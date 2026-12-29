@@ -1,0 +1,5860 @@
+{
+  "issue": 157,
+  "recordedAt": "2026-12-28T11:22:07.145Z",
+  "label": "Desktop Chromium (headless) with CDP network emulation. Not a phone or tablet measurement.",
+  "app": {
+    "version": "1.0.0",
+    "commit": "e3018d787e01089aec5490054d7d4e9024150075",
+    "dirty": false
+  },
+  "browser": {
+    "name": "chromium",
+    "version": "158.0.8127.36",
+    "viewport": "1440×900",
+    "renderer": {
+      "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    }
+  },
+  "network": {
+    "profile": "constrained-4g",
+    "description": "170 ms RTT, 9 Mbit/s down, 1.5 Mbit/s up (CDP emulation)",
+    "latency": 170,
+    "downloadThroughput": 1125000,
+    "uploadThroughput": 187500
+  },
+  "fixtures": {
+    "venue": {
+      "objects": 208,
+      "sha256": "8d4c283cd80aff4d259641850a42ec8a823804b54f7769abaf4354f96c15c2a9"
+    },
+    "largeAsset": {
+      "bytes": 17657396,
+      "triangles": 980000,
+      "sha256": "49d6ae4874c5b90ac305105a1ccbd25bc421573177398f34a91834df2709868b"
+    }
+  },
+  "method": {
+    "samples": 5,
+    "cold": "A new persistent Chromium profile per sample (empty disk cache), same signed-in owner.",
+    "warm": "A second navigation in the same profile immediately after the cold load (disk cache warm).",
+    "wire": "wireBytesSettled / wireBytesAtFirstEditable: every byte the server sent through a loopback TCP proxy during the load (HTTP and WebSocket, headers included); AtFirstEditable is read just after the first editable frame is detected. This is the authoritative transfer figure.",
+    "transfer": "Per-category split from Resource Timing transferSize per entry (headers plus encoded body; 0 from cache, ~300 B for a 304), grouped by resource; a non-cache entry reporting transferSize 0 counts its encodedBodySize and is flagged estimated. bytesAtFirstEditable counts entries whose responseEnd precedes the first editable frame; bytesSettled adds the route settle step and 3 s. WebSocket frames are not counted.",
+    "longTasks": "Long Tasks API over the whole load, until 3 s after it settled: main-thread tasks over 50 ms.",
+    "contentVisibleMs": "Large-asset route only: performance.now() once the viewport stats report the GLB triangles (polled by Playwright, so an upper bound).",
+    "firstEditableMs": "performance.now() at the first animation frame after the viewport canvas exists and the named object is an enabled outliner button. Studio routes only.",
+    "orbit": "One sample: requestAnimationFrame deltas while dragging across the viewport for 120 moves 25 ms apart, after the settle step.",
+    "served": "Per category from CDP Network.responseReceived: network200 (full body), revalidated304 (conditional request, empty body), fromCache (disk or memory cache, no request), and the Cache-Control values the server sent.",
+    "assetFetch": "Large-asset route only, from Resource Timing on the /api/assets/ entry that finished last: startTime (when the app issued the fetch), its offset from the first editable frame, and responseStart / responseEnd relative to it (first and last byte, from the network or the disk cache).",
+    "decode": "Large-asset route only: windowMs from the last /api/assets/ responseEnd to contentVisibleMs, and the Long Tasks API entries (main-thread tasks over 50 ms) overlapping that window.",
+    "heap": "Peak CDP Performance.getMetrics JSHeapUsedSize, sampled every 250 ms during each load.",
+    "backgroundResume": "One sample: CDP Page.setWebLifecycleState frozen for 5 s while the API renames an object, then active; time to next frame and to the renamed outliner entry."
+  },
+  "unsupported": [
+    "GPU memory and whole-process memory: not exposed to the page or via these CDP domains; only the JS heap is reported.",
+    "Real mobile radio behaviour: CDP throttling shapes loopback traffic only; it does not model packet loss or radio wake-up.",
+    "OS-level backgrounding (tab discard, iOS page suspension): CDP freeze is the closest desktop emulation.",
+    "Frame times reflect the reported renderer; a software renderer (SwiftShader) is not representative of phone GPUs."
+  ],
+  "errors": [],
+  "rows": [
+    {
+      "route": "Landing",
+      "path": "/",
+      "cold": [
+        {
+          "domContentLoadedMs": 806.0999999998603,
+          "loadMs": 806.0999999998603,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 490739,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 482684,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4424,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 2,
+              "bytes": 1445,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 10207568,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 801.6000000000931,
+          "loadMs": 801.6999999999534,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 490735,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 482683,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4423,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 2,
+              "bytes": 1445,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 10092408,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 803.3000000000466,
+          "loadMs": 803.5,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 490706,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 482683,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4423,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 2,
+              "bytes": 1445,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 9638544,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 804.3999999999069,
+          "loadMs": 804.6000000000931,
+          "firstContentfulPaintMs": 824,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 490735,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 482684,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4424,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 2,
+              "bytes": 1445,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 10082604,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 798.6999999999534,
+          "loadMs": 798.8999999999069,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 490734,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 482685,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4425,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 2,
+              "bytes": 1445,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 9636364,
+          "samples": 16
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 400.80000000004657,
+          "loadMs": 400.89999999990687,
+          "firstContentfulPaintMs": 420,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 10865,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4793,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3293,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 15608980,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 378.19999999995343,
+          "loadMs": 378.29999999981374,
+          "firstContentfulPaintMs": 412,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 10865,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4793,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3293,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 15574452,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 382.19999999995343,
+          "loadMs": 382.39999999990687,
+          "firstContentfulPaintMs": 400,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 10865,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4793,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3293,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 15205908,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 384.4000000001397,
+          "loadMs": 384.5,
+          "firstContentfulPaintMs": 404,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 10865,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4793,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3293,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 15466612,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 386.69999999995343,
+          "loadMs": 386.80000000004657,
+          "firstContentfulPaintMs": 408,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 10865,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 4793,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3293,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 15512756,
+          "samples": 14
+        }
+      ],
+      "orbit": null,
+      "backgroundResume": null
+    },
+    {
+      "route": "Projects",
+      "path": "/projects",
+      "cold": [
+        {
+          "domContentLoadedMs": 799,
+          "loadMs": 799.1999999999534,
+          "firstContentfulPaintMs": 812,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 484243,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 479382,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 8487644,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 799.1999999999534,
+          "loadMs": 799.3000000000466,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 484256,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 479382,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 8403860,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 808.6000000000931,
+          "loadMs": 808.8000000000466,
+          "firstContentfulPaintMs": 828,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 484352,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 479382,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 8206760,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 806.3000000000466,
+          "loadMs": 806.5,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 484250,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 479382,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 8208272,
+          "samples": 16
+        },
+        {
+          "domContentLoadedMs": 805.8000000000466,
+          "loadMs": 805.8999999999069,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 484315,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 479382,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 323912,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 8212780,
+          "samples": 16
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 378.20000000018626,
+          "loadMs": 378.30000000004657,
+          "firstContentfulPaintMs": 400,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 6796,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2622,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 16175056,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 380.10000000009313,
+          "loadMs": 380.20000000018626,
+          "firstContentfulPaintMs": 400,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 6796,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2622,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 16154792,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 384.89999999990687,
+          "loadMs": 385,
+          "firstContentfulPaintMs": 404,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 6796,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2622,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 16233972,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 381.89999999990687,
+          "loadMs": 382,
+          "firstContentfulPaintMs": 404,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 6796,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2622,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 16205296,
+          "samples": 14
+        },
+        {
+          "domContentLoadedMs": 391.30000000004657,
+          "loadMs": 391.5,
+          "firstContentfulPaintMs": 416,
+          "longTasks": {
+            "count": 0,
+            "totalMs": 0,
+            "longestMs": 0
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": []
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": null,
+          "wireBytesSettled": 6796,
+          "assetRequests": [],
+          "firstEditableMs": null,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": null,
+          "bytesSettled": 2622,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 2,
+              "bytes": 1122,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 16163644,
+          "samples": 14
+        }
+      ],
+      "orbit": null,
+      "backgroundResume": null
+    },
+    {
+      "route": "Studio · venue (208 objects)",
+      "path": "/studio/scen:id",
+      "cold": [
+        {
+          "domContentLoadedMs": 799.8999999999069,
+          "loadMs": 800.1000000000931,
+          "firstContentfulPaintMs": 812,
+          "longTasks": {
+            "count": 13,
+            "totalMs": 2882,
+            "longestMs": 893
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1108453,
+          "wireBytesSettled": 1108453,
+          "assetRequests": [],
+          "firstEditableMs": 3563.5,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1092957,
+          "bytesSettled": 1092957,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 10137,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 65906908,
+          "samples": 27
+        },
+        {
+          "domContentLoadedMs": 797.3000000000466,
+          "loadMs": 797.5,
+          "firstContentfulPaintMs": 808,
+          "longTasks": {
+            "count": 13,
+            "totalMs": 2953,
+            "longestMs": 923
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1108500,
+          "wireBytesSettled": 1108500,
+          "assetRequests": [],
+          "firstEditableMs": 3610,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1093098,
+          "bytesSettled": 1093098,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 10278,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 62351032,
+          "samples": 28
+        },
+        {
+          "domContentLoadedMs": 802,
+          "loadMs": 802,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 11,
+            "totalMs": 2753,
+            "longestMs": 906
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1108501,
+          "wireBytesSettled": 1108501,
+          "assetRequests": [],
+          "firstEditableMs": 3549.600000000093,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1093099,
+          "bytesSettled": 1093099,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 10279,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 62016756,
+          "samples": 28
+        },
+        {
+          "domContentLoadedMs": 799.2999999998137,
+          "loadMs": 799.5,
+          "firstContentfulPaintMs": 812,
+          "longTasks": {
+            "count": 13,
+            "totalMs": 2911,
+            "longestMs": 930
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1108500,
+          "wireBytesSettled": 1108500,
+          "assetRequests": [],
+          "firstEditableMs": 3572.1999999999534,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1093098,
+          "bytesSettled": 1093098,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 10278,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 62576392,
+          "samples": 28
+        },
+        {
+          "domContentLoadedMs": 807.2999999998137,
+          "loadMs": 807.5999999998603,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 12,
+            "totalMs": 2815,
+            "longestMs": 906
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1108506,
+          "wireBytesSettled": 1108506,
+          "assetRequests": [],
+          "firstEditableMs": 3586.7999999998137,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1093099,
+          "bytesSettled": 1093099,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 10279,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 62024872,
+          "samples": 28
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 401.4000000001397,
+          "loadMs": 401.5,
+          "firstContentfulPaintMs": 420,
+          "longTasks": {
+            "count": 14,
+            "totalMs": 2933,
+            "longestMs": 884
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 28018,
+          "wireBytesSettled": 28018,
+          "assetRequests": [],
+          "firstEditableMs": 2948.4000000001397,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 14706,
+          "bytesSettled": 14706,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 9006,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 84791844,
+          "samples": 24
+        },
+        {
+          "domContentLoadedMs": 393.5,
+          "loadMs": 393.60000000009313,
+          "firstContentfulPaintMs": 412,
+          "longTasks": {
+            "count": 9,
+            "totalMs": 2552,
+            "longestMs": 888
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 28160,
+          "wireBytesSettled": 28160,
+          "assetRequests": [],
+          "firstEditableMs": 2827.600000000093,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 14848,
+          "bytesSettled": 14848,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 9148,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 49761660,
+          "samples": 25
+        },
+        {
+          "domContentLoadedMs": 427.89999999990687,
+          "loadMs": 428.0999999998603,
+          "firstContentfulPaintMs": 452,
+          "longTasks": {
+            "count": 20,
+            "totalMs": 3452,
+            "longestMs": 982
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 28160,
+          "wireBytesSettled": 28160,
+          "assetRequests": [],
+          "firstEditableMs": 3064.1999999999534,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 14848,
+          "bytesSettled": 14848,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 9148,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 49358108,
+          "samples": 25
+        },
+        {
+          "domContentLoadedMs": 420.5,
+          "loadMs": 420.60000000009313,
+          "firstContentfulPaintMs": 440,
+          "longTasks": {
+            "count": 11,
+            "totalMs": 2673,
+            "longestMs": 885
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 28160,
+          "wireBytesSettled": 28160,
+          "assetRequests": [],
+          "firstEditableMs": 2853,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 14848,
+          "bytesSettled": 14848,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 9148,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 77780820,
+          "samples": 24
+        },
+        {
+          "domContentLoadedMs": 395.39999999990687,
+          "loadMs": 395.5999999998603,
+          "firstContentfulPaintMs": 416,
+          "longTasks": {
+            "count": 15,
+            "totalMs": 2959,
+            "longestMs": 870
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 28160,
+          "wireBytesSettled": 28160,
+          "assetRequests": [],
+          "firstEditableMs": 2856.5,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 14848,
+          "bytesSettled": 14848,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 9148,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 81590380,
+          "samples": 25
+        }
+      ],
+      "orbit": {
+        "frames": 377,
+        "p50Ms": 49.899999999999636,
+        "p95Ms": 66.59999999999854,
+        "maxMs": 83.39999999999782,
+        "over50Ms": 37
+      },
+      "backgroundResume": {
+        "frozenForMs": 5000,
+        "nextFrameMs": 29,
+        "editVisibleMs": 69,
+        "recovered": true
+      }
+    },
+    {
+      "route": "Studio · large hall (500 objects)",
+      "path": "/studio/scen:id",
+      "cold": [
+        {
+          "domContentLoadedMs": 799,
+          "loadMs": 799.1000000000931,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 22,
+            "totalMs": 3566,
+            "longestMs": 916
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1114720,
+          "wireBytesSettled": 1114720,
+          "assetRequests": [],
+          "firstEditableMs": 3701.600000000093,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1099314,
+          "bytesSettled": 1099314,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 16494,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 86549688,
+          "samples": 30
+        },
+        {
+          "domContentLoadedMs": 810.3000000000466,
+          "loadMs": 810.6000000000931,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 26,
+            "totalMs": 3934,
+            "longestMs": 908
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1114857,
+          "wireBytesSettled": 1114857,
+          "assetRequests": [],
+          "firstEditableMs": 3698.5,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1099464,
+          "bytesSettled": 1099464,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 16644,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 82243296,
+          "samples": 29
+        },
+        {
+          "domContentLoadedMs": 799,
+          "loadMs": 799.0999999998603,
+          "firstContentfulPaintMs": 812,
+          "longTasks": {
+            "count": 26,
+            "totalMs": 3974,
+            "longestMs": 922
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1114875,
+          "wireBytesSettled": 1114875,
+          "assetRequests": [],
+          "firstEditableMs": 3730.5999999998603,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1099465,
+          "bytesSettled": 1099465,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 16645,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 84736488,
+          "samples": 28
+        },
+        {
+          "domContentLoadedMs": 804,
+          "loadMs": 804.0999999998603,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 30,
+            "totalMs": 4470,
+            "longestMs": 1106
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1114874,
+          "wireBytesSettled": 1114874,
+          "assetRequests": [],
+          "firstEditableMs": 3972.1999999999534,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1099465,
+          "bytesSettled": 1099465,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 16645,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 78147064,
+          "samples": 30
+        },
+        {
+          "domContentLoadedMs": 797.7999999998137,
+          "loadMs": 797.8999999999069,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 21,
+            "totalMs": 3527,
+            "longestMs": 902
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 16,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 1114869,
+          "wireBytesSettled": 1114869,
+          "assetRequests": [],
+          "firstEditableMs": 3695.399999999907,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 1099465,
+          "bytesSettled": 1099465,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 928472,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 16645,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 84740680,
+          "samples": 28
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 413,
+          "loadMs": 413.10000000009313,
+          "firstContentfulPaintMs": 432,
+          "longTasks": {
+            "count": 26,
+            "totalMs": 3839,
+            "longestMs": 978
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 34381,
+          "wireBytesSettled": 34381,
+          "assetRequests": [],
+          "firstEditableMs": 3090.4000000001397,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 21063,
+          "bytesSettled": 21063,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 15363,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 132658156,
+          "samples": 26
+        },
+        {
+          "domContentLoadedMs": 427.39999999990687,
+          "loadMs": 427.5,
+          "firstContentfulPaintMs": 468,
+          "longTasks": {
+            "count": 21,
+            "totalMs": 3532,
+            "longestMs": 893
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 34534,
+          "wireBytesSettled": 34534,
+          "assetRequests": [],
+          "firstEditableMs": 3079.0999999998603,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 21214,
+          "bytesSettled": 21214,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 15514,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 135860436,
+          "samples": 26
+        },
+        {
+          "domContentLoadedMs": 426.80000000004657,
+          "loadMs": 426.9000000001397,
+          "firstContentfulPaintMs": 452,
+          "longTasks": {
+            "count": 24,
+            "totalMs": 3706,
+            "longestMs": 904
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 34534,
+          "wireBytesSettled": 34534,
+          "assetRequests": [],
+          "firstEditableMs": 3065.3000000000466,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 21214,
+          "bytesSettled": 21214,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 15514,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 135544228,
+          "samples": 26
+        },
+        {
+          "domContentLoadedMs": 445.69999999995343,
+          "loadMs": 445.80000000004657,
+          "firstContentfulPaintMs": 468,
+          "longTasks": {
+            "count": 28,
+            "totalMs": 3972,
+            "longestMs": 888
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 34534,
+          "wireBytesSettled": 34534,
+          "assetRequests": [],
+          "firstEditableMs": 3049,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 21214,
+          "bytesSettled": 21214,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 15514,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 136150144,
+          "samples": 26
+        },
+        {
+          "domContentLoadedMs": 433.69999999995343,
+          "loadMs": 433.80000000004657,
+          "firstContentfulPaintMs": 460,
+          "longTasks": {
+            "count": 21,
+            "totalMs": 3449,
+            "longestMs": 866
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 16,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            }
+          },
+          "decode": null,
+          "wireBytesAtFirstEditable": 34534,
+          "wireBytesSettled": 34534,
+          "assetRequests": [],
+          "firstEditableMs": 3024.1999999999534,
+          "contentVisibleMs": null,
+          "bytesAtFirstEditable": 21214,
+          "bytesSettled": 21214,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 16,
+              "bytes": 4800,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 15514,
+              "fromCache": 1,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 136114168,
+          "samples": 26
+        }
+      ],
+      "orbit": {
+        "frames": 376,
+        "p50Ms": 50,
+        "p95Ms": 66.70000000000073,
+        "maxMs": 83.29999999999927,
+        "over50Ms": 116
+      },
+      "backgroundResume": {
+        "frozenForMs": 5000,
+        "nextFrameMs": 52,
+        "editVisibleMs": 116,
+        "recovered": true
+      }
+    },
+    {
+      "route": "Studio · large asset (980,000 tris GLB)",
+      "path": "/studio/scen:id",
+      "cold": [
+        {
+          "domContentLoadedMs": 804.1999999999534,
+          "loadMs": 804.3999999999069,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 59,
+            "totalMs": 4190,
+            "longestMs": 245
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 18,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 8,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "asset": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 2017,
+              "requestedAfterFirstEditableMs": -398,
+              "firstByteAfterRequestMs": 172,
+              "lastByteAfterRequestMs": 15970
+            },
+            "assetResponseEndMs": 17987,
+            "contentVisibleMs": 18775,
+            "windowMs": 788,
+            "longTasks": 7,
+            "longTaskMs": 527,
+            "longestTaskMs": 137
+          },
+          "wireBytesAtFirstEditable": 5107409,
+          "wireBytesSettled": 18813052,
+          "assetRequests": [
+            {
+              "transferSize": 17657696,
+              "encodedBodySize": 17657396,
+              "deliveryType": "",
+              "startMs": 2017,
+              "responseStartMs": 2189,
+              "responseEndMs": 17987
+            }
+          ],
+          "firstEditableMs": 2415.3000000000466,
+          "contentVisibleMs": 18775.300000000047,
+          "bytesAtFirstEditable": 1088196,
+          "bytesSettled": 18795537,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 978117,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 8,
+              "bytes": 5376,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 1,
+              "bytes": 17657696,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 24180924,
+          "samples": 85
+        },
+        {
+          "domContentLoadedMs": 796.3000000000466,
+          "loadMs": 796.4000000001397,
+          "firstContentfulPaintMs": 808,
+          "longTasks": {
+            "count": 63,
+            "totalMs": 4296,
+            "longestMs": 197
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 18,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 8,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "asset": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1972,
+              "requestedAfterFirstEditableMs": -331,
+              "firstByteAfterRequestMs": 170,
+              "lastByteAfterRequestMs": 15947
+            },
+            "assetResponseEndMs": 17919,
+            "contentVisibleMs": 18619,
+            "windowMs": 700,
+            "longTasks": 6,
+            "longTaskMs": 448,
+            "longestTaskMs": 134
+          },
+          "wireBytesAtFirstEditable": 5067796,
+          "wireBytesSettled": 18813110,
+          "assetRequests": [
+            {
+              "transferSize": 17657696,
+              "encodedBodySize": 17657396,
+              "deliveryType": "",
+              "startMs": 1972,
+              "responseStartMs": 2142,
+              "responseEndMs": 17919
+            }
+          ],
+          "firstEditableMs": 2303.1999999999534,
+          "contentVisibleMs": 18619.300000000047,
+          "bytesAtFirstEditable": 1050314,
+          "bytesSettled": 18795605,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 978117,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 8,
+              "bytes": 5444,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 1,
+              "bytes": 17657696,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 24830608,
+          "samples": 86
+        },
+        {
+          "domContentLoadedMs": 796.1000000000931,
+          "loadMs": 796.1000000000931,
+          "firstContentfulPaintMs": 812,
+          "longTasks": {
+            "count": 57,
+            "totalMs": 4093,
+            "longestMs": 208
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 18,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 8,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "asset": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1989,
+              "requestedAfterFirstEditableMs": -325,
+              "firstByteAfterRequestMs": 171,
+              "lastByteAfterRequestMs": 15954
+            },
+            "assetResponseEndMs": 17943,
+            "contentVisibleMs": 18607,
+            "windowMs": 664,
+            "longTasks": 5,
+            "longTaskMs": 403,
+            "longestTaskMs": 139
+          },
+          "wireBytesAtFirstEditable": 5135444,
+          "wireBytesSettled": 18813121,
+          "assetRequests": [
+            {
+              "transferSize": 17657696,
+              "encodedBodySize": 17657396,
+              "deliveryType": "",
+              "startMs": 1989,
+              "responseStartMs": 2160,
+              "responseEndMs": 17943
+            }
+          ],
+          "firstEditableMs": 2313.7000000001863,
+          "contentVisibleMs": 18606.800000000047,
+          "bytesAtFirstEditable": 1050316,
+          "bytesSettled": 18795607,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 978117,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 8,
+              "bytes": 5446,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 1,
+              "bytes": 17657696,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 24873996,
+          "samples": 85
+        },
+        {
+          "domContentLoadedMs": 799.1000000000931,
+          "loadMs": 799.1999999999534,
+          "firstContentfulPaintMs": 816,
+          "longTasks": {
+            "count": 60,
+            "totalMs": 4182,
+            "longestMs": 206
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 18,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 8,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "asset": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1982,
+              "requestedAfterFirstEditableMs": -334,
+              "firstByteAfterRequestMs": 170,
+              "lastByteAfterRequestMs": 15961
+            },
+            "assetResponseEndMs": 17943,
+            "contentVisibleMs": 18653,
+            "windowMs": 710,
+            "longTasks": 6,
+            "longTaskMs": 455,
+            "longestTaskMs": 135
+          },
+          "wireBytesAtFirstEditable": 5119074,
+          "wireBytesSettled": 18813128,
+          "assetRequests": [
+            {
+              "transferSize": 17657696,
+              "encodedBodySize": 17657396,
+              "deliveryType": "",
+              "startMs": 1982,
+              "responseStartMs": 2152,
+              "responseEndMs": 17943
+            }
+          ],
+          "firstEditableMs": 2316.3000000000466,
+          "contentVisibleMs": 18653.100000000093,
+          "bytesAtFirstEditable": 1087514,
+          "bytesSettled": 18795606,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 978117,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 8,
+              "bytes": 5445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 1,
+              "bytes": 17657696,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 24826648,
+          "samples": 86
+        },
+        {
+          "domContentLoadedMs": 799.6000000000931,
+          "loadMs": 799.8000000000466,
+          "firstContentfulPaintMs": 820,
+          "longTasks": {
+            "count": 60,
+            "totalMs": 4245,
+            "longestMs": 222
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 18,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 7,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "image": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "asset": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1990,
+              "requestedAfterFirstEditableMs": -340,
+              "firstByteAfterRequestMs": 171,
+              "lastByteAfterRequestMs": 16031
+            },
+            "assetResponseEndMs": 18021,
+            "contentVisibleMs": 18739,
+            "windowMs": 718,
+            "longTasks": 6,
+            "longTaskMs": 463,
+            "longestTaskMs": 137
+          },
+          "wireBytesAtFirstEditable": 5160842,
+          "wireBytesSettled": 18811888,
+          "assetRequests": [
+            {
+              "transferSize": 17657696,
+              "encodedBodySize": 17657396,
+              "deliveryType": "",
+              "startMs": 1990,
+              "responseStartMs": 2161,
+              "responseEndMs": 18021
+            }
+          ],
+          "firstEditableMs": 2330.5,
+          "contentVisibleMs": 18739.200000000186,
+          "bytesAtFirstEditable": 1050316,
+          "bytesSettled": 18794856,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 963,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 128825,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 978117,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 23115,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 4695,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "image": {
+              "requests": 1,
+              "bytes": 1445,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 1,
+              "bytes": 17657696,
+              "fromCache": 0,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 24470984,
+          "samples": 86
+        }
+      ],
+      "warm": [
+        {
+          "domContentLoadedMs": 389.5,
+          "loadMs": 389.60000000009313,
+          "firstContentfulPaintMs": 412,
+          "longTasks": {
+            "count": 66,
+            "totalMs": 4438,
+            "longestMs": 197
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 18,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "asset": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1870,
+              "requestedAfterFirstEditableMs": 231,
+              "firstByteAfterRequestMs": 170,
+              "lastByteAfterRequestMs": 238
+            },
+            "assetResponseEndMs": 2108,
+            "contentVisibleMs": 2852,
+            "windowMs": 744,
+            "longTasks": 9,
+            "longTaskMs": 657,
+            "longestTaskMs": 143
+          },
+          "wireBytesAtFirstEditable": 23291,
+          "wireBytesSettled": 25669,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1337,
+              "responseStartMs": 1507,
+              "responseEndMs": 1721
+            },
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1870,
+              "responseStartMs": 2040,
+              "responseEndMs": 2108
+            }
+          ],
+          "firstEditableMs": 1638.8999999999069,
+          "contentVisibleMs": 2851.8000000000466,
+          "bytesAtFirstEditable": 9195,
+          "bytesSettled": 9795,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 5400,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3495,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 2,
+              "bytes": 0,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 31242144,
+          "samples": 22
+        },
+        {
+          "domContentLoadedMs": 394,
+          "loadMs": 394.10000000009313,
+          "firstContentfulPaintMs": 420,
+          "longTasks": {
+            "count": 65,
+            "totalMs": 4405,
+            "longestMs": 198
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 18,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "asset": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1865,
+              "requestedAfterFirstEditableMs": 232,
+              "firstByteAfterRequestMs": 171,
+              "lastByteAfterRequestMs": 234
+            },
+            "assetResponseEndMs": 2099,
+            "contentVisibleMs": 2833,
+            "windowMs": 734,
+            "longTasks": 9,
+            "longTaskMs": 648,
+            "longestTaskMs": 145
+          },
+          "wireBytesAtFirstEditable": 23360,
+          "wireBytesSettled": 25738,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1331,
+              "responseStartMs": 1502,
+              "responseEndMs": 1675
+            },
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1865,
+              "responseStartMs": 2036,
+              "responseEndMs": 2099
+            }
+          ],
+          "firstEditableMs": 1633.3000000000466,
+          "contentVisibleMs": 2833.100000000093,
+          "bytesAtFirstEditable": 9264,
+          "bytesSettled": 9864,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 5400,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3564,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 2,
+              "bytes": 0,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 28927976,
+          "samples": 23
+        },
+        {
+          "domContentLoadedMs": 397.30000000004657,
+          "loadMs": 397.5,
+          "firstContentfulPaintMs": 420,
+          "longTasks": {
+            "count": 63,
+            "totalMs": 4406,
+            "longestMs": 206
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 18,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "asset": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1912,
+              "requestedAfterFirstEditableMs": 254,
+              "firstByteAfterRequestMs": 171,
+              "lastByteAfterRequestMs": 251
+            },
+            "assetResponseEndMs": 2163,
+            "contentVisibleMs": 2938,
+            "windowMs": 775,
+            "longTasks": 9,
+            "longTaskMs": 674,
+            "longestTaskMs": 156
+          },
+          "wireBytesAtFirstEditable": 23360,
+          "wireBytesSettled": 25738,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1347,
+              "responseStartMs": 1517,
+              "responseEndMs": 1712
+            },
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1912,
+              "responseStartMs": 2083,
+              "responseEndMs": 2163
+            }
+          ],
+          "firstEditableMs": 1657.9000000001397,
+          "contentVisibleMs": 2938.2000000001863,
+          "bytesAtFirstEditable": 9264,
+          "bytesSettled": 9864,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 5400,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3564,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 2,
+              "bytes": 0,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 28619548,
+          "samples": 23
+        },
+        {
+          "domContentLoadedMs": 399.39999999990687,
+          "loadMs": 399.5,
+          "firstContentfulPaintMs": 428,
+          "longTasks": {
+            "count": 62,
+            "totalMs": 4274,
+            "longestMs": 204
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 18,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "asset": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1887,
+              "requestedAfterFirstEditableMs": 248,
+              "firstByteAfterRequestMs": 171,
+              "lastByteAfterRequestMs": 259
+            },
+            "assetResponseEndMs": 2146,
+            "contentVisibleMs": 2953,
+            "windowMs": 807,
+            "longTasks": 10,
+            "longTaskMs": 721,
+            "longestTaskMs": 145
+          },
+          "wireBytesAtFirstEditable": 23360,
+          "wireBytesSettled": 25738,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1342,
+              "responseStartMs": 1513,
+              "responseEndMs": 1675
+            },
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1887,
+              "responseStartMs": 2058,
+              "responseEndMs": 2146
+            }
+          ],
+          "firstEditableMs": 1639,
+          "contentVisibleMs": 2953.1999999999534,
+          "bytesAtFirstEditable": 9264,
+          "bytesSettled": 9864,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 5400,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3564,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 2,
+              "bytes": 0,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 22416280,
+          "samples": 23
+        },
+        {
+          "domContentLoadedMs": 396.29999999981374,
+          "loadMs": 396.39999999990687,
+          "firstContentfulPaintMs": 424,
+          "longTasks": {
+            "count": 63,
+            "totalMs": 4400,
+            "longestMs": 207
+          },
+          "served": {
+            "document": {
+              "network200": 1,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "css": {
+              "network200": 0,
+              "revalidated304": 1,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "js": {
+              "network200": 0,
+              "revalidated304": 18,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "font": {
+              "network200": 0,
+              "revalidated304": 2,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=0, must-revalidate"
+              ]
+            },
+            "api": {
+              "network200": 6,
+              "revalidated304": 0,
+              "fromCache": 1,
+              "other": 0,
+              "cacheControl": [
+                "public, max-age=30"
+              ]
+            },
+            "asset": {
+              "network200": 2,
+              "revalidated304": 0,
+              "fromCache": 0,
+              "other": 0,
+              "cacheControl": [
+                "private, no-cache"
+              ]
+            }
+          },
+          "decode": {
+            "assetFetch": {
+              "requestedMs": 1885,
+              "requestedAfterFirstEditableMs": 236,
+              "firstByteAfterRequestMs": 171,
+              "lastByteAfterRequestMs": 239
+            },
+            "assetResponseEndMs": 2124,
+            "contentVisibleMs": 2865,
+            "windowMs": 741,
+            "longTasks": 9,
+            "longTaskMs": 657,
+            "longestTaskMs": 143
+          },
+          "wireBytesAtFirstEditable": 23360,
+          "wireBytesSettled": 25738,
+          "assetRequests": [
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1343,
+              "responseStartMs": 1514,
+              "responseEndMs": 1719
+            },
+            {
+              "transferSize": 300,
+              "encodedBodySize": 17657396,
+              "deliveryType": "cache",
+              "startMs": 1885,
+              "responseStartMs": 2056,
+              "responseEndMs": 2124
+            }
+          ],
+          "firstEditableMs": 1649.2999999998137,
+          "contentVisibleMs": 2865.399999999907,
+          "bytesAtFirstEditable": 9264,
+          "bytesSettled": 9864,
+          "transfer": {
+            "document": {
+              "requests": 1,
+              "bytes": 0,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "font": {
+              "requests": 2,
+              "bytes": 600,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "js": {
+              "requests": 18,
+              "bytes": 5400,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "css": {
+              "requests": 1,
+              "bytes": 300,
+              "fromCache": 0,
+              "estimated": 0
+            },
+            "api": {
+              "requests": 7,
+              "bytes": 3564,
+              "fromCache": 1,
+              "estimated": 0
+            },
+            "asset": {
+              "requests": 2,
+              "bytes": 0,
+              "fromCache": 2,
+              "estimated": 0
+            }
+          },
+          "peakJsHeapBytes": 30432324,
+          "samples": 23
+        }
+      ],
+      "orbit": {
+        "frames": 369,
+        "p50Ms": 66.60000000000036,
+        "p95Ms": 66.70000000000073,
+        "maxMs": 66.80000000000109,
+        "over50Ms": 276
+      },
+      "backgroundResume": {
+        "frozenForMs": 5000,
+        "nextFrameMs": 10,
+        "editVisibleMs": 72,
+        "recovered": true
+      }
+    }
+  ]
+}
