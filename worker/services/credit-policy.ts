@@ -25,8 +25,8 @@ export interface CreditPack {
 export interface CreditPolicy {
   /** The most one admin can add to or take from an account at once, in credits. */
   adjustmentLimitCredits: number | null;
-  /** Credits that each paid invoice of a plan brings. */
-  monthly: { studio: number | null; production: number | null; lifetime: CreditLifetime } | null;
+  /** How long the monthly credits of a plan last. How many it brings is `credits.monthly` in shared/plans.ts. */
+  monthly: { lifetime: CreditLifetime } | null;
   topUps: {
     packs: CreditPack[];
     lifetime: Exclude<CreditLifetime, "period">;

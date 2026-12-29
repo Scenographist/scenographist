@@ -73,6 +73,11 @@ monthly credits are granted and nothing is sold until those values exist.
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
 
+## Several jobs at once
+
+The credits of every job of a run are reserved before the first is saved, and its jobs are saved
+together: all of them or none. A job that was not saved gives its credits back.
+
 ## States
 
 A reservation is one row in `workspace_credit_reservations`. It is **open** until
