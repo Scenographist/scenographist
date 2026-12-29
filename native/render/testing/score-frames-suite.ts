@@ -149,6 +149,13 @@ test('a cue that waits for a visitor does not fire, and the frame says so', asyn
   assert.deepEqual(still.metadata.notShown!.map(n => n.id), ['score']);
 });
 
+test('a cue whose target the take does not hold is named by the frame', async () => {
+  const t = await compiled(score([track('x', 'object', 'block', 'move-x', 0), track('gone', 'object', 'chair', 'move-x', 0), track('dark', 'light', 'spot', 'intensity', 1), track('hum', 'media', 'speaker', 'gain', 0)],
+    [cue('near', time(1), [['x', [[0, 1]], 'step']]), cue('both', time(2), [['gone', [[0, 1]], 'step'], ['dark', [[0, 0]], 'step'], ['x', [[0, 2]], 'step']]), cue('sound', time(3), [['hum', [[0, 1]], 'step']])]));
+  assert.deepEqual(renderFrame(t.take, planOf(t), 0, 'engine').meta.notShown, [{ id: 'both', reason: 'it changes chair, spot, which this take does not hold' }]);
+  close(at(t, 3).place('block')!.x, 2, 'the rest of the cue is shown');
+});
+
 test('the score file is checked against the take', async () => {
   const t = await compiled(score([], [])), hash = t.sealed.manifest.score!.sha256;
   const edit = (change: (files: Record<string, string>) => void) => { const b = JSON.parse(Buffer.from(t.bundle).toString()) as { files: Record<string, string> }; change(b.files); return Buffer.from(JSON.stringify(b)); };
