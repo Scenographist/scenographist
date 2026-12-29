@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { applyMatrix, glbJson, glbParts, IDENTITY, multiply, trs } from '../../shared/glb-parts';
+import { decodeTextureJpeg } from './jpeg';
 import { decodeTexturePng } from './png';
 import type { MeshFile, TextureFile, TextureWrap } from './take-manifest';
 
@@ -24,6 +25,8 @@ const NO_MATERIAL = -1;
 const READ = new Set(['KHR_mesh_quantization', 'KHR_texture_transform', 'KHR_materials_unlit']);
 const COLOUR_ONLY = /^KHR_(materials_|lights_punctual$)/;
 const WRAPS: Record<number, TextureWrap> = { 10497: 'repeat', 33071: 'clamp', 33648: 'mirror' };
+/** The two image forms that glTF itself allows. */
+const IMAGES: Record<string, (data: Uint8Array) => TextureFile> = { 'image/png': decodeTexturePng, 'image/jpeg': decodeTextureJpeg };
 const WIDTH: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3 };
 
 type Extensions = Record<string, unknown>;
@@ -88,15 +91,15 @@ export function readUpload(bytes: Uint8Array): Upload {
     for (const name of Object.keys(m.extensions ?? {})) if (name !== 'KHR_materials_unlit') notShown.add(`${name} is not drawn`);
     let texture: UploadMaterial['texture'] = null;
     if (ref) {
-      const t = json.textures?.[ref.index], image = t?.source === undefined ? undefined : json.images?.[t.source];
-      if (!t || !image || image.mimeType !== 'image/png' || Object.keys(t.extensions ?? {}).length) throw new Error('a colour texture is not a PNG');
+      const t = json.textures?.[ref.index], image = t?.source === undefined ? undefined : json.images?.[t.source], decode = IMAGES[image?.mimeType ?? ''];
+      if (!t || !image || !decode || Object.keys(t.extensions ?? {}).length) throw new Error('a colour texture is not a PNG or JPEG');
       const other = Object.keys(ref.extensions ?? {}).find(name => name !== 'KHR_texture_transform');
       const move = (ref.extensions?.KHR_texture_transform ?? {}) as { offset?: number[]; scale?: number[]; rotation?: number; texCoord?: number };
       if (other || move.rotation) throw new Error('a colour texture is placed in a way that is not read');
       if (!textures.has(t.source!)) {
         const at = slice(image.bufferView), data = bytes.subarray(at.at, at.at + at.length);
         let decoded: TextureFile;
-        try { decoded = decodeTexturePng(data); } catch (e) { throw new Error(`a colour texture cannot be read (${(e as Error).message})`); }
+        try { decoded = decode(data); } catch (e) { throw new Error(`a colour texture cannot be read (${(e as Error).message})`); }
         textures.set(t.source!, { ...decoded, sha256: createHash('sha256').update(data).digest('hex') });
       }
       const sampler = t.sampler === undefined ? {} : json.samplers?.[t.sampler] ?? {}, wrap = [sampler.wrapS ?? 10497, sampler.wrapT ?? 10497].map(w => WRAPS[w]) as [TextureWrap, TextureWrap];

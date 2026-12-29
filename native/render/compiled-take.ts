@@ -105,8 +105,14 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
   const score = c.score ? readScore(c.score, bundle, files) : null;
   const at = (state: ReadonlyMap<string, ObjectCueState> | null): VerifiedTake => sceneAt(c, digest, { files, parts, uploads, score }, state);
   if (!score) return at(null);
-  const known = cuedObjects(c);
-  return { ...at(null), playback: { score, at: values => at(cueState(known, values)) } };
+  const known = cuedObjects(c), ids = new Set(known.map(o => o.id));
+  // The cue rules pass over a target that the take does not hold, so its cue is named here.
+  const away = new Map(score.tracks.flatMap(t => ['object', 'light', 'camera'].includes(t.target.kind) && !ids.has(t.target.id) ? [[t.id, t.target.id]] : []));
+  const missing = score.cues.flatMap(cue => {
+    const targets = Array.from(new Set(cue.changes.flatMap(change => away.get(change.trackId) ?? [])));
+    return targets.length ? [{ id: cue.id, reason: `it changes ${targets.join(', ')}, which this take does not hold` }] : [];
+  });
+  return { ...at(null), playback: { score, at: values => { const now = at(cueState(known, values)); return { ...now, notShown: [...(now.notShown ?? []), ...missing] }; } } };
 }
 
 type FrozenScore = NonNullable<Compiled['score']>;

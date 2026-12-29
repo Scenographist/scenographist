@@ -5,6 +5,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { NewSceneSheet, errorText, failedBreakdownId, openNewScene } from "./new-scene-sheet";
 
+/** The review opens first and sends nothing; the paid reading is its own button, with its price. */
+const readBrief = async () => {
+  const read = await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  await waitFor(() => expect(read).toHaveProperty("disabled", false));
+  fireEvent.click(read);
+};
+/** The review is one step on; going there sends nothing. */
+const toReview = () => fireEvent.click(screen.getByRole("button", { name: "Review brief · free" }));
+const toBrief = () => { fireEvent.click(screen.getByRole("button", { name: "Back to the brief" })); return screen.findByLabelText("Brief"); };
+
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -72,11 +82,12 @@ it("shows the price before the call, then a failed state that retries the stored
     </QueryClientProvider>,
   );
   act(() => openNewScene({ projectId: "p1", brief: failed.brief }));
+  toReview();
   const line = await screen.findByTestId("breakdown-price");
   expect(line.textContent).toContain("1 credits");
   expect(line.textContent).toContain("$0.02");
   expect(calls.some((c) => c.startsWith("POST /api/breakdowns"))).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  await readBrief();
   expect(await screen.findByTestId("breakdown-failed")).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toBe(failed.error);
   fireEvent.click(screen.getByTestId("button-retry-breakdown"));
@@ -93,8 +104,6 @@ it("rejects unsupported and oversized reference batches before uploading any fil
   const client = new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({projectId:"upload-fixture"}));
-  // #353: without a brief the sheet opens on creation; the brief is one step away.
-  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   const field = screen.getByLabelText(/Reference images/);
   expect(field.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
   fireEvent.change(field,{target:{files:[new File(["png"],"good.png",{type:"image/png"}),new File(["GIF89a"],"bad.gif",{type:"image/gif"})]}});
@@ -134,8 +143,8 @@ it("retains successful reference receipts when a later upload fails and retries 
   expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("1/6");
   fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [second] } });
   await waitFor(() => expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("2/6"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
-  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  toReview();
+  await readBrief();
   await waitFor(() => expect(submitted).toHaveLength(1));
   expect(submitted[0]).toMatchObject({ referenceKeys: ["users/fixture/assets/first.png", "users/fixture/assets/second.png"] });
   expect(uploaded).toEqual(["first.png", "second.png", "second.png"]);
@@ -148,8 +157,6 @@ it.each([{}, { key: "" }, { key: 42 }])("refuses a malformed reference receipt %
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "receipt-fixture" }));
-  // #353: without a brief the sheet opens on creation; the brief is one step away.
-  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [new File(["png"], "first.png", { type: "image/png" })] } });
   expect((await screen.findByRole("alert")).textContent).toContain("missing asset receipt");
   expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("0/6");
@@ -162,6 +169,7 @@ it("keeps source attribution highlighted for keyboard focus and clears it on lea
   const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({projectId:"source-fixture",brief:failed.brief,startBreakdown:true}));
+  await readBrief();
   const element=await screen.findByLabelText("Element 1"), row=element.closest("tr")!;
   fireEvent.focus(element);
   expect(within(screen.getByRole("region",{name:"Brief source"})).getByText(phrase).tagName).toBe("MARK");
@@ -179,14 +187,17 @@ it("requires a known price and offers recovery when the quote request fails", as
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "price-fixture", brief: failed.brief }));
+  toReview();
   await waitFor(() => expect(client.getQueryState(["/api/breakdowns/price?references=0"])?.status).toBe("error"));
-  expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", true);
-  expect(screen.getByRole("button", { name: "Retry price" })).toBeTruthy();
+  // Without a price there is no paid button at all, and the free way is the main one.
+  expect(screen.queryByRole("button", { name: /^Read the brief/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "List the parts yourself · free" })).toHaveProperty("disabled", false);
+  expect(await screen.findByRole("button", { name: "Retry price" })).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toContain("price");
   expect(screen.getByText("Estimate unavailable · price could not be read")).toBeTruthy();
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(price)));
   fireEvent.click(screen.getByRole("button", { name: "Retry price" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Read the brief · 1 credits" })).toHaveProperty("disabled", false));
 });
 
 it("opens a fresh supplied brief while discarding the previous flow's delayed UI response", async () => {
@@ -206,8 +217,10 @@ it("opens a fresh supplied brief while discarding the previous flow's delayed UI
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "first-brief", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await waitFor(() => expect(submitted).toContain("first-brief"));
   act(() => openNewScene({ projectId: "second-brief", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await act(async () => { finish(Response.json(draft("first-brief"))); await first; });
   await waitFor(() => expect(submitted).toEqual(["first-brief", "second-brief"]));
   expect(screen.getByLabelText("Element 1")).toHaveProperty("value", "second-brief");
@@ -233,6 +246,7 @@ it("records a create that lands after the sheet moved on, so its project restore
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   // A create for "late-run" is pending when the designer opens New scene again elsewhere.
   act(() => openNewScene({ projectId: "late-run", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await waitFor(() => expect(creates).toEqual(["late-run"]));
   act(() => openNewScene({ projectId: "elsewhere" }));
   await act(async () => { held["late-run"](Response.json(draft("late-run"))); });
@@ -244,6 +258,7 @@ it("records a create that lands after the sheet moved on, so its project restore
 
   // A stale create never replaces a run a newer flow already recorded.
   act(() => openNewScene({ projectId: "kept-run", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await waitFor(() => expect(creates).toEqual(["late-run", "kept-run"]));
   act(() => openNewScene({ projectId: "elsewhere" }));
   sessionStorage.setItem("breakdown-draft:kept-run", "run-newer");
@@ -263,8 +278,8 @@ it("restores the latest failed run after closing and reopening the sheet", async
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "failed-recovery", brief: failed.brief }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
-  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  toReview();
+  await readBrief();
   await screen.findByTestId("breakdown-failed");
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   act(() => openNewScene({ projectId: "failed-recovery" }));
@@ -284,6 +299,7 @@ it("saves the latest cell edit before closing the sheet", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "close-edits", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   fireEvent.change(await screen.findByLabelText("Element 1"), { target: { value: "Edited stage" } });
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByLabelText("Element 1")).toBeNull());
@@ -301,6 +317,7 @@ it("preserves a refused close save until the user corrects or explicitly discard
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "refused-close", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   fireEvent.change(await screen.findByLabelText("Element 1"), { target: { value: "Edited stage" } });
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Revision changed; reload");
@@ -309,7 +326,7 @@ it("preserves a refused close save until the user corrects or explicitly discard
   await waitFor(() => expect(screen.queryByLabelText("Element 1")).toBeNull());
 });
 
-it("waits for a refreshed quote before auto-starting a supplied brief", async () => {
+it("a cached price offers no paid reading once it cannot be confirmed", async () => {
   const submitted: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.includes("/price")) return Response.json({ error: "Quote unavailable" }, { status: 503 });
@@ -321,6 +338,7 @@ it("waits for a refreshed quote before auto-starting a supplied brief", async ()
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "cached-price", brief: failed.brief, startBreakdown: true }));
   await screen.findByRole("button", { name: "Retry price" });
+  expect(screen.queryByRole("button", { name: /^Read the brief/ })).toBeNull();
   expect(submitted).toEqual([]);
 });
 
@@ -332,7 +350,7 @@ const draftRow = (element: string, over: Record<string, unknown> = {}) => ({
   element, type: "set", quantity: 1, size: { width: 3, depth: 2, height: 1 }, material: "wood", sourcePhrase: null, source: null, assumed: true, ...over,
 });
 
-it("prechecks a short brief supplied from the Dashboard without calling the breakdown", async () => {
+it("a short brief from the Scenes page is reviewed, and only the paid reading is off for its length", async () => {
   const posts: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") posts.push(url);
@@ -341,16 +359,18 @@ it("prechecks a short brief supplied from the Dashboard without calling the brea
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "short-brief", brief: "A stage with a ring truss.", startBreakdown: true }));
-  const alert = await screen.findByTestId("brief-precheck");
-  expect(alert.getAttribute("role")).toBe("alert");
-  expect(alert.textContent).toContain("Too short to break down: 6 words, and at least 12 are needed.");
-  expect(alert.textContent).toContain("Failed: Length · 6 words; at least 12 are needed");
-  expect(alert.textContent).toContain("Passed: Where it takes place");
-  expect(alert.textContent).toContain("Advisory: A sense of scale");
-  expect(alert.textContent).toContain("Nothing was generated and no credits were used.");
+  const read = await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  expect(read).toHaveProperty("disabled", true);
+  expect(document.getElementById(read.getAttribute("aria-describedby")!)!.textContent).toBe("Too short to break down: 6 words, and at least 12 are needed.");
+  // What did not pass is listed; what passed is not.
+  const checks = screen.getByRole("list", { name: "Brief checks" }).textContent;
+  expect(checks).toContain("Length · 6 words; at least 12 are needed");
+  expect(checks).toContain("A sense of scale");
+  expect(checks).not.toContain("Where it takes place");
+  expect(screen.getByRole("button", { name: "List the parts yourself · free" })).toHaveProperty("disabled", false);
   await new Promise((r) => setTimeout(r, 20));
   expect(posts).toEqual([]);
-  expect(screen.getByText("1 / Brief").className).toContain("text-primary");
+  expect(await toBrief()).toHaveProperty("value", "A stage with a ring truss.");
 });
 
 it("shows a live word count, fills a sample, clears it and starts only a ready brief", async () => {
@@ -362,33 +382,41 @@ it("shows a live word count, fills a sample, clears it and starts only a ready b
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "word-count" }));
-  // #353: without a brief the sheet opens on creation; the brief is one step away.
-  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
-  const field = screen.getByLabelText("Design brief or script page");
+  const field = screen.getByLabelText("Brief");
   const help = screen.getByTestId("brief-readiness");
   expect(field.getAttribute("aria-describedby")).toBe(help.id);
   expect(help.textContent).toContain("0 words · 0 characters · at least 12 words");
   fireEvent.change(field, { target: { value: "One two three four five" } });
   expect(help.textContent).toContain("5 words · 23 characters · 7 more words needed");
   // Under the minimum the button is off, with the count as its description.
+  toReview();
   await screen.findByTestId("breakdown-price");
-  const start = screen.getByRole("button", { name: "Start breakdown" });
-  expect(start).toHaveProperty("disabled", true);
-  expect(start.getAttribute("aria-describedby")).toBe(help.id);
-  fireEvent.click(start);
+  const start = () => screen.getByRole("button", { name: "Read the brief · 1 credits" });
+  expect(start()).toHaveProperty("disabled", true);
+  expect(document.getElementById(start().getAttribute("aria-describedby")!)!.textContent).toContain("5 words, and at least 12 are needed");
+  fireEvent.click(start());
   expect(posts).toEqual([]);
-  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
-  expect(start).toHaveProperty("disabled", true);
-  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
-  expect(start).toHaveProperty("disabled", false);
-  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
-  expect((field as HTMLTextAreaElement).value).toContain("INT. ORBITAL OPERA HOUSE");
-  expect(help.textContent).toContain("ready to break down");
-  expect(screen.queryByTestId("brief-precheck")).toBeNull();
+  for (const [words, off] of [[11, true], [12, false]] as const) {
+    fireEvent.change(await toBrief(), { target: { value: Array(words).fill("word").join(" ") } });
+    toReview();
+    await waitFor(() => expect(start(), `${words}`).toHaveProperty("disabled", off));
+  }
+  // Sample words fill an empty brief only: typed ones are never replaced.
+  const again = await toBrief() as HTMLTextAreaElement;
+  const use = screen.getByRole("button", { name: "Use sample text" });
+  expect(use).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  expect((field as HTMLTextAreaElement).value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
-  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  expect(again.value).toBe("");
+  fireEvent.click(use);
+  expect(again.value).toContain("INT. ORBITAL OPERA HOUSE");
+  expect(document.activeElement).toBe(again);
+  expect(screen.getByTestId("brief-readiness").textContent).toContain("ready to break down");
+  toReview();
+  await waitFor(() => expect(start()).toHaveProperty("disabled", false));
+  // The second click of a double click on the button before it lands here on a phone: it pays for nothing.
+  fireEvent.click(start(), { detail: 2 });
+  expect(posts).toEqual([]);
+  fireEvent.click(start());
   await waitFor(() => expect(posts).toEqual(["/api/breakdowns"]));
 });
 
@@ -401,29 +429,41 @@ it("refuses a size that is not a length in bounds for both routes, while it is t
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "sizes", brief: failed.brief }));
-  await screen.findByTestId("breakdown-price");
-  const start = screen.getByRole("button", { name: "Start breakdown" }), empty = screen.getByRole("button", { name: "Create empty scene" });
-  fireEvent.change(screen.getByLabelText("Design brief or script page"), { target: { value: Array(12).fill("word").join(" ") } });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
-  expect(start).toHaveProperty("disabled", false);
-  const width = screen.getByRole("textbox", { name: "Scene width" });
+  const on = screen.getByRole("button", { name: "Review brief · free" }), blank = screen.getByRole("button", { name: /^Start blank/ });
+  const sample = screen.getByRole("button", { name: "Open the free sample" });
+  fireEvent.change(screen.getByLabelText("Brief"), { target: { value: Array(12).fill("word").join(" ") } });
+  await waitFor(() => expect(blank).toHaveProperty("disabled", false));
+  const size = (axis: string) => screen.getByRole("textbox", { name: `Scene ${axis}` });
   // No blur in between: typing or pasting alone decides.
-  for (const bad of ["-2", "0", "abc", "", "0.05", "10001"]) {
-    fireEvent.change(width, { target: { value: bad } });
-    expect(start, bad).toHaveProperty("disabled", true);
-    expect(empty, bad).toHaveProperty("disabled", true);
-    fireEvent.click(start); fireEvent.click(empty);
+  for (const bad of ["-2", "0", "abc", "0.05", "10001"]) {
+    fireEvent.change(size("width"), { target: { value: bad } });
+    for (const button of [on, blank, sample]) { expect(button, bad).toHaveProperty("disabled", true); fireEvent.click(button); }
   }
-  fireEvent.blur(width);
-  expect(width.getAttribute("aria-invalid")).toBe("true");
-  expect(start).toHaveProperty("disabled", true);
+  fireEvent.blur(size("width"));
+  expect(size("width").getAttribute("aria-invalid")).toBe("true");
+  expect(blank).toHaveProperty("disabled", true);
   expect(posts).toEqual([]);
-  // Turning fixed sizes off frees both; turning them on again starts from the last valid size.
-  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
-  expect(empty).toHaveProperty("disabled", false);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Scene width" }), { target: { value: "750 cm" } });
-  fireEvent.click(start);
+  // Emptied, the size is not known, and that holds nothing up.
+  fireEvent.change(size("width"), { target: { value: "" } });
+  expect(blank).toHaveProperty("disabled", false);
+  // One size of three is enough for a blank scene, not for a parts list: the review asks for the rest, right there.
+  fireEvent.change(size("width"), { target: { value: "750 cm" } });
+  fireEvent.click(on);
+  const read = await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  const manual = screen.getByRole("button", { name: "List the parts yourself · free" });
+  for (const button of [read, manual]) {
+    expect(button).toHaveProperty("disabled", true);
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)!.textContent).toContain("Give all three room sizes to list parts");
+    fireEvent.click(button);
+  }
+  expect(posts).toEqual([]);
+  expect(size("width")).toHaveProperty("value", "7.5");
+  fireEvent.change(size("depth"), { target: { value: "18" } });
+  // The press is the person's choice of the size an empty field would give.
+  fireEvent.click(screen.getByRole("button", { name: "Use 12.0 m" }));
+  expect(size("height")).toHaveProperty("value", "12");
+  expect(document.activeElement).toBe(size("height"));
+  await readBrief();
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ url: "/api/breakdowns", body: { fixedDimensions: { width: 7.5, depth: 18, height: 12 } } });
 });
@@ -439,11 +479,12 @@ it("lists the items of a server 'Brief is missing' error and keeps Edit brief an
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "missing-items", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await screen.findByTestId("breakdown-failed");
   const lists = await screen.findAllByRole("list", { name: "Missing from the brief" });
   expect(within(lists[0]).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["a named place", "objects to place"]);
   fireEvent.click(screen.getByRole("button", { name: "Edit brief and retry" }));
-  expect(screen.getByLabelText("Design brief or script page")).toHaveProperty("value", failed.brief);
+  expect(screen.getByLabelText("Brief")).toHaveProperty("value", failed.brief);
 });
 
 it("adds and deletes breakdown rows through the saved draft and numbers every source phrase", async () => {
@@ -461,6 +502,7 @@ it("adds and deletes breakdown rows through the saved draft and numbers every so
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "rows-fixture", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await screen.findByLabelText("Element 1");
   const source = screen.getByRole("region", { name: "Brief source" });
   expect(source.querySelector('[data-source-row="1"]')?.textContent).toBe(p1);
@@ -486,7 +528,7 @@ it("adds and deletes breakdown rows through the saved draft and numbers every so
   expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", true);
 });
 
-it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Draft blockout (#6)", async () => {
+it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Open the scene (#6)", async () => {
   const draft = { ...failed, id: "deleted-scene-fixture", status: "draft", discipline: "film", rows: [draftRow("Flats")] };
   const refusal = "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.";
   const confirms: string[] = [];
@@ -501,9 +543,9 @@ it("shows the server's plain refusal when the confirmed blockout's scene was del
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "deleted-scene-fixture", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await screen.findByLabelText("Element 1");
-  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
-  const button = await screen.findByRole("button", { name: /Draft blockout/ });
+  const button = await screen.findByRole("button", { name: "Open the scene · free" });
   button.focus();
   fireEvent.click(button);
   const alert = await screen.findByRole("alert");
@@ -512,10 +554,11 @@ it("shows the server's plain refusal when the confirmed blockout's scene was del
   expect(confirms).toHaveLength(1); // one confirm; nothing rebuilds
   await waitFor(() => expect(button).toHaveProperty("disabled", false));
   expect(document.activeElement).toBe(button);
-  expect(screen.getByRole("button", { name: "Back to breakdown" })).toBeTruthy();
+  // The list is still there to work on: it is the same step.
+  expect(screen.getByLabelText("Element 1")).toHaveProperty("value", "Flats");
 });
 
-it("summarises unit types, discipline, dimensions and the header on Confirm", async () => {
+it("summarises unit types, discipline, dimensions and the header beside the parts", async () => {
   const draft = { ...failed, id: "confirm-fixture", status: "draft", discipline: "film",
     fixedDimensions: { width: 24, depth: 18, height: 12 },
     header: { period: "1920s", mood: "Smoky", palette: ["#112233", "#445566"], performerCount: 4 },
@@ -527,8 +570,8 @@ it("summarises unit types, discipline, dimensions and the header on Confirm", as
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "confirm-fixture", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   await screen.findByLabelText("Element 1");
-  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
   const summary = await screen.findByRole("list", { name: "Blockout summary" });
   expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
     "6 set · 1 light · 1 people", "film", "fixed 24.0 m × 18.0 m × 12.0 m",
@@ -566,6 +609,7 @@ it("sends the stamp it reviewed, and an edit typed during a save does not refuse
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "stamp", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
   const element = await screen.findByLabelText("Element 1");
   // First save is held while the designer keeps typing.
   hold = new Promise((r) => { release = r; });
@@ -579,4 +623,70 @@ it("sends the stamp it reviewed, and an edit typed during a save does not refuse
   expect(sent[1]).toMatchObject({ method: "PATCH", expected: "2026-12-10T10:00:01.000Z", element: "Stage AB" });
   await waitFor(() => expect(stored.rows[0].element).toBe("Stage AB"));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a paid run already made from the same words is offered after reopening, never repeated", async () => {
+  const creates: string[] = [];
+  const draft = { ...failed, id: "paid-run", projectId: "same-words", status: "draft", rows: [draftRow("Ring truss")] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && init?.method === "POST") { creates.push(url); return Response.json(draft); }
+    return Response.json(url.endsWith("paid-run") ? draft : []);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "same-words", brief: failed.brief, startBreakdown: true }));
+  await readBrief();
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  act(() => openNewScene({ projectId: "same-words", brief: failed.brief, startBreakdown: true }));
+  const open = await screen.findByRole("button", { name: "Open the parts list you started · free" });
+  expect(screen.queryByRole("button", { name: /^Read the brief/ })).toBeNull();
+  fireEvent.click(open);
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Ring truss");
+  expect(creates).toHaveLength(1);
+});
+
+/** The review with a price that comes when it is let go. */
+async function latePrice(brief: string) {
+  const posts: string[] = [];
+  let answer = (_: Response) => {};
+  const pending = new Promise<Response>((resolve) => { answer = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") posts.push(url);
+    if (url.includes("/price")) return pending;
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "late-price", brief, startBreakdown: true }));
+  await screen.findByText("Estimate · calculating…");
+  return { posts, arrive: async () => { await act(async () => answer(Response.json(price))); await screen.findByTestId("breakdown-price"); } };
+}
+const labels = (testId: string) => within(screen.getByTestId(testId)).getAllByRole("button").map((one) => one.textContent);
+
+it("a price that comes late never puts the paid button where a free one was", async () => {
+  const { posts, arrive } = await latePrice(failed.brief);
+  // Held, not lent to another action; the free way is beside it.
+  expect(labels("review-actions")).toEqual(["Start blank · free", "Checking…"]);
+  expect(screen.getByRole("button", { name: "Checking…" })).toHaveProperty("disabled", true);
+  const manual = screen.getByRole("button", { name: "List the parts yourself · free" });
+  await waitFor(() => expect(manual).toHaveProperty("disabled", false));
+  await arrive();
+  expect(labels("review-actions")).toEqual(["Start blank · free", "Read the brief · 1 credits"]);
+  expect(screen.getByRole("button", { name: "List the parts yourself · free" })).toBe(manual);
+  expect(posts).toEqual([]);
+});
+
+it("where a free button is the main one already, a late paid button comes below them all, and the words name both readings", async () => {
+  const { posts, arrive } = await latePrice("Bench | prop | 2 | 1.8m x 0.4m x 0.4m | oak\nTall screen | set | 1 | 4m x 0.1m x 3m | painted canvas");
+  const free = () => screen.getByTestId("review-actions").parentElement!;
+  const before = within(free()).getAllByRole("button");
+  await arrive();
+  // The very same buttons in the same order, and the paid one after them.
+  expect(within(free()).getAllByRole("button")).toEqual(before);
+  const paid = screen.getByRole("button", { name: "Read the brief · 1 credits" });
+  expect(free().compareDocumentPosition(paid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("rowheader", { name: "Your words" }).closest("tr")!.textContent)
+    .toContain("Read line by line, without AI, only if you press Read the listed sizes; by a model only if you press Read the brief.");
+  expect(posts).toEqual([]);
 });
