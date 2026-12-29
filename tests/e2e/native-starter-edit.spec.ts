@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openForm, startBlank } from './new-scene';
 
 test('places and freezes the native starter kit without hosted geometry', async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -8,8 +9,8 @@ test('places and freezes the native starter kit without hosted geometry', async 
   page.on('request', request => {
     if (request.method() === 'POST') requests.push(new URL(request.url()).pathname);
   });
-  await page.goto('/projects/new');
-  await page.getByRole('dialog', { name: 'New scene' }).getByRole('button', { name: /^Create project and scene/ }).click();
+  await openForm(page);
+  await startBlank(page);
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   const open = () => page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: 'Native assets' }).click();

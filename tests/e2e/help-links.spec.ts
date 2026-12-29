@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { briefField, expectStart, listParts, openForm, openScene, projectPicker } from './new-scene';
 import { pickObject, sizePanel } from './simple-studio';
 
 // #550 (production QA, 23 December 2026): Docs and Knowledge base opened a
@@ -116,7 +117,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // The free sample starts from here too, and sends nothing by itself.
     await page.goto('/help');
     await page.getByRole('button', { name: 'Open the free sample' }).click();
-    await expect(page.getByRole('dialog', { name: /New scene/ }).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+    await expectStart(page, 'sample');
   });
 
   test(`Help finds an article by keyboard, and following it makes the room it promises at ${width} px`, async ({ page }) => {
@@ -140,15 +141,11 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
     // The steps, as the article gives them.
     const line = (await page.locator('code').first().textContent())!;
-    await page.goto('/projects/new');
-    const sheet = page.getByRole('dialog', { name: 'New scene' });
-    await sheet.getByText('More options').click();
-    await sheet.getByRole('button', { name: 'Write a brief instead' }).click();
-    await sheet.getByRole('combobox', { name: /^Project/ }).selectOption({ label: 'Create a new project' });
-    await sheet.getByLabel('Design brief or script page').fill(line);
-    await sheet.getByRole('button', { name: 'Parse explicit dimensions' }).click();
-    await sheet.getByRole('button', { name: 'Review confirmation' }).click();
-    await sheet.getByRole('button', { name: /Draft blockout/ }).click();
+    await openForm(page);
+    await projectPicker(page).selectOption({ label: 'New project…' });
+    await briefField(page).fill(line);
+    await listParts(page, 'listed');
+    await openScene(page);
     await expect(page).toHaveURL(/\/studio\//);
     const scene = await (await page.request.get(new URL(page.url()).pathname.replace('/studio/', '/api/scenes/'))).json();
     expect(scene.objects).toHaveLength(1);
