@@ -6,7 +6,8 @@ import { PLAYBACK_SETTINGS_KEY, type Score } from "@shared/playback/score";
 import { EXPERIENCE_KEY, newExperience } from "@shared/lens/experience/saved";
 import { seconds } from "@shared/playback/ticks";
 import { cueCaptions } from "./object-list-model";
-import { minutes, VisitPlayer, type VisitHandle } from "./visit-player";
+import { VisitPlayer, type VisitHandle } from "./visit-player";
+import { minutes } from "./visit-score";
 
 afterEach(cleanup);
 const bench = { id: "bench", parentId: null, name: "Bench", group: "set", role: "", kind: "box", params: {}, position: { x: 0, y: 0, z: 0 }, size: { width: 1, height: 1, depth: 1 },

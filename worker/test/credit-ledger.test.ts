@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creditAccount, creditHistory, expireCredits, HISTORY_PAGE, openCaps, reconcileCredits, recordCredit, sweepCredits, type CreditEntry } from "../services/credit-ledger";
 import { creditPolicy } from "../services/credit-policy";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "../services/workspace-credits";
-import { fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { adjustCredits } from "../services/admin/credits";
+import { adminActor, ageReservations, fundWallet, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 const NOW = Math.floor(Date.now() / 1000), DAY = 86_400;
 let user: TestUser, n = 0;
@@ -142,8 +143,11 @@ describe("the record", () => {
       [`INSERT OR REPLACE INTO ${RESERVATION} VALUES (?, 'new', 'q', 'v', 5, 'free:end', 5)`, user.id],
       ["UPDATE OR REPLACE workspace_credit_reservations SET settlement_event_id = 'free:end', settled_microcredits = 5 WHERE job_id = 'open'"],
       ["UPDATE OR REPLACE workspace_credit_reservations SET job_id = 'free' WHERE job_id = 'open'"],
+      ["UPDATE workspace_credit_reservations SET created_at = 1 WHERE job_id = 'open'"],
+      ["INSERT OR REPLACE INTO workspace_credit_reservations (rowid, user_id, job_id, quote_id, quote_version, cap_microcredits) VALUES (1, ?, 'other', 'q', 'v', 5)", user.id],
+      ["INSERT OR REPLACE INTO credit_disputes (rowid, id, user_id, payment_ref, status, opened_at) VALUES (1, 'dp', ?, 'p', 'open', 1)", user.id],
       ["UPDATE workspace_credit_reservations SET cap_microcredits = 1 WHERE job_id = 'open'"],
-    ] as [string, ...string[]][]) await expect(env.DB.prepare(sql).bind(...args).run(), sql).rejects.toThrow(/append-only|cannot/);
+    ] as [string, ...string[]][]) await expect(env.DB.prepare(sql).bind(...args).run(), sql).rejects.toThrow(/append-only|cannot|no column named rowid/);
     // A repeat of a reservation is not an error; it changes nothing.
     await env.DB.prepare(`INSERT OR REPLACE INTO ${RESERVATION} VALUES (?, 'free', 'q', 'v', 5, NULL, NULL)`).bind(user.id).run();
     const after = await env.DB.batch(["credit_ledger", "credit_postings", "workspace_credit_reservations", "workspace_credit_wallets"].map((t) => env.DB.prepare(`SELECT * FROM ${t}`)));
@@ -331,7 +335,7 @@ describe("reconciliation", () => {
       "INSERT INTO generation_jobs (id, user_id, kind, prompt, status, finished_at) VALUES (?, ?, 'object', 'Fixture', ?, ?)").bind(id, user.id, status, finished).run();
     await job("failed-but-charged", "failed"); await reserve("failed-but-charged", 1); await settle("failed-but-charged", 1);
     await job("never-settled", "succeeded"); await reserve("never-settled", 1);
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = 1 WHERE job_id = 'never-settled'").run();
+    await ageReservations(30 * DAY, "never-settled");
     await env.DB.prepare("UPDATE workspace_credit_wallets SET funded_microcredits = funded_microcredits + 1").run();
     const found = await differences();
     expect(found).toEqual([
@@ -402,6 +406,18 @@ describe("an admin's adjustment", () => {
     const audit = await env.DB.prepare("SELECT outcome, COUNT(*) AS n FROM admin_audit WHERE action = 'admin.adjust-credits' GROUP BY outcome ORDER BY outcome").all();
     expect(audit.results).toEqual([{ outcome: "refused", n: 5 }, { outcome: "success", n: 2 }]);
     expect(await (await requestAs(admin, "/api/admin/credits/reconciliation")).json()).toMatchObject({ differences: [] });
+  });
+
+  it("moves nothing once the admin's session has ended, even for a request already let in", async () => {
+    creditPolicy.adjustmentLimitCredits = 10;
+    const subject = "108500000000000000049", admin = await makeSuperAdmin(await registerUser("credit-admin@example.test"), subject);
+    const actor = await adminActor(admin, subject), input = { userId: user.id, credits: 5, operationId: "adjust-operation-0002", reason: "Goodwill" };
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(admin.id).run();
+    await expect(adjustCredits(env, actor, input)).rejects.toMatchObject({ status: 403 });
+    expect(await creditAccount(env.DB, user.id)).toBeNull();
+    // The same person, signed in again, still can.
+    const again = await adminActor(await googleSessionFor(admin, subject), subject);
+    expect(await adjustCredits(env, again, input)).toMatchObject({ repeated: false });
   });
 });
 

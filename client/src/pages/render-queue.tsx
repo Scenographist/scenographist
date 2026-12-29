@@ -1,4 +1,6 @@
 // #14: jobs grouped by scene, with per-object children, retries and cost.
+import { useLive } from "@/hooks/use-live-feed";
+import { pollEvery } from "@/lib/live-feed";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,15 +30,15 @@ import { Finished } from "@/components/renders/finished";
 import { NotFinished } from "@/components/renders/not-finished";
 import type { ListedJob } from "@/components/renders/job-words";
 import { useToast } from "@/hooks/use-toast";
-import { ApiResponseError, apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { apiRequest } from "@/lib/queryClient";
+import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { changedPrices, runOutcome, type NotStarted, type ShownPrice } from "@/lib/run-outcome";
 import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { StatusLabel } from "@/components/ui/status-label";
 import type { JobCharge, JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
 import { RECONCILIATION_REQUIRED } from "@shared/dress";
-import type { Confirmation } from "@shared/confirmation";
 
 const statuses = ["queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"] as const;
 /** #159: statuses that stop a job with a reason rather than an error. */
@@ -70,20 +72,15 @@ const askedInProject = (j: JobChild) => j.kind === "image" || j.kind === "prompt
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
 const retryable = (j: JobChild) => !askedInProject(j) && (j.status === "failed" || j.status === "interrupted") && !cancelledAsFailed(j) && !j.superseded && !j.reconciliationRequired;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
+/** The price a retry was shown with; null when it has none. */
+const retryPrice = (j: JobChild) => (j.retryCost !== null && j.provider ? { credits: j.retryCost, provider: j.provider } : null);
+const jobLabel = (j: JobChild) => j.objectName ?? j.id.slice(0, 8);
+const confirmed = (j: JobChild) => ({ id: j.id, price: retryPrice(j) });
+const NO_ANSWER = "No answer. The list shows whether it started; a job is never retried twice.";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
   jobs.every((j) => j.retryCost !== null) ? jobs.reduce<number>((s, j) => s + (j.retryCost ?? 0), 0) : null;
 type RetryFailedBody = { retried: string[]; skipped?: { id: string; reason: string }[] };
-/** The new price, when the server refused because the confirmed one no longer holds (docs/credit-lifecycle.md). */
-function changedPrice(error: unknown): number | null {
-  if (!(error instanceof ApiResponseError) || error.status !== 409) return null;
-  try {
-    const { details } = JSON.parse(error.message.replace(/^409:\s*/, "")) as { details?: { reason?: string; credits?: number } };
-    return (details?.reason === "price_changed" || details?.reason === "confirmation_required") && details.credits ? details.credits : null;
-  } catch {
-    return null;
-  }
-}
 type Tab = "request" | "logs" | "outputs";
 const selectedRow = "bg-primary/10 outline outline-1 outline-primary";
 /** Roving focus: the selected row is the one tab stop among queue rows. aria-current, not aria-selected, which buttons do not support. */
@@ -427,6 +424,7 @@ export default function RenderQueue() {
   const search = new URLSearchParams(useSearch());
   const { toast } = useToast();
   const client = useQueryClient();
+  useLive();
   const [view, setView] = useState<"tree" | "flat">("tree");
   const [filters, setFilters] = useState<Filters>({ ...noFilters, status: search.get("status") ?? "" });
   const [detailsOpen, setDetailsOpen] = useState(search.has("status"));
@@ -441,8 +439,8 @@ export default function RenderQueue() {
   const tree = useQuery<JobTree>({
     queryKey: [`/api/jobs/tree${query ? `?${query}` : ""}`],
     staleTime: 0,
-    // The default client never refetches; poll only while something is live.
-    refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
+    // The default client never refetches. The live channel says when something changed; without it, poll.
+    refetchInterval: (q) => (q.state.data?.active ? pollEvery(3000) : false),
     enabled: view === "tree",
   });
   // The unfiltered first page: what is not finished, and the "of <total>" count while filters are set.
@@ -450,7 +448,7 @@ export default function RenderQueue() {
     queryKey: ["/api/jobs/tree"],
     staleTime: 0,
     // Not finished is always on the page, so it follows live work whatever the filters or the view below.
-    refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.active ? pollEvery(3000) : false),
   });
   const flat = useQuery<ListedJob[]>({ queryKey: ["/api/generate/jobs"], staleTime: 0 });
   /** Every view of the jobs, whatever its filters. */
@@ -499,65 +497,36 @@ export default function RenderQueue() {
     countLine = `${shown} of ${total ?? "unavailable"} jobs${more}`;
   } else if (view === "flat" && flat.data) countLine = `${flatRows.length} of ${flat.data.length} jobs`;
 
-  /** Ids of presses that got no reply. The same press keeps its id, so sending it again cannot pay twice (#1196). */
-  const unanswered = useRef(new Map<string, string>());
-  /** Sends the price shown for each job, with one id per job and press. A job without a price has none to agree to. */
-  const confirmed = useCallback(async <T,>(jobs: { id: string; credits: number | null }[], send: (confirm: Record<string, Confirmation>) => Promise<T>) => {
-    const keys: string[] = [];
-    const confirm: Record<string, Confirmation> = {};
-    for (const { id, credits } of jobs) {
-      if (credits === null) continue;
-      const key = `${id}:${credits}`;
-      const operationId = unanswered.current.get(key) ?? crypto.randomUUID();
-      unanswered.current.set(key, operationId);
-      keys.push(key);
-      confirm[id] = { credits, operationId };
-    }
-    const answered = () => keys.forEach((key) => unanswered.current.delete(key));
-    try {
-      const result = await send(confirm);
-      answered();
-      return result;
-    } catch (e) {
-      // A failed fetch is a TypeError: nobody knows whether the server had it.
-      if (!(e instanceof TypeError)) answered();
-      throw e;
-    }
-  }, []);
-  /** #9's single-job retry route. */
-  const sendRetry = useCallback(
-    (id: string, credits: number | null) =>
-      confirmed([{ id, credits }], (confirm) => apiRequest("POST", `/api/jobs/${id}/retry`, confirm[id] ? { confirm: confirm[id] } : {})),
-    [confirmed],
-  );
   const retryJob = useCallback(
     (j: JobChild) => {
-      const ask = (cost: number | null, note?: string) =>
+      const ask = (price: ShownPrice | null, note?: string): void =>
         setConfirm({
           action: "retry",
-          title: `Retry ${j.objectName ?? j.id.slice(0, 8)}`,
-          cost,
+          title: `Retry ${jobLabel(j)}`,
+          cost: price?.credits ?? null,
           note,
           run: async () => {
+            // #9's single-job retry route.
             try {
-              await sendRetry(j.id, cost);
+              await apiRequest("POST", `/api/jobs/${j.id}/retry`, price ? { prices: [price] } : {});
             } catch (e) {
-              const price = changedPrice(e);
-              if (price === null) throw e;
-              ask(price, "The price is now the one below. Nothing was sent or charged.");
+              const [current] = changedPrices(e) ?? [];
+              if (current) ask(current, "The price is now the one below. Nothing was sent or charged.");
+              else if (!outcomeUnknown(e)) throw e;
+              else toast({ title: "Result not known yet", description: `${jobLabel(j)}: ${NO_ANSWER}`, variant: "destructive" });
             } finally {
               await refresh();
             }
           },
         });
-      ask(j.retryCost);
+      ask(retryPrice(j));
     },
-    [refresh, sendRetry],
+    [refresh, toast],
   );
-  // The scene route retries every failed job in the scene, including jobs a
-  // provider or kind filter hides; then retry exactly the jobs shown, so the
-  // confirmed estimate covers everything that is sent.
-  const partial = !!(filters.provider || filters.kind);
+  // Each scene is one request that names exactly the jobs shown and their
+  // prices, so the confirmed estimate covers everything that is sent. Each also
+  // names the jobs still to come, so that the first is refused when the whole run
+  // cannot be paid or a price in it changed.
   const retryScenes = useCallback(
     (groups: JobSceneGroup[], title: string) => {
       const jobs = groups.flatMap((g) => g.jobs.filter(retryable));
@@ -566,35 +535,45 @@ export default function RenderQueue() {
         title,
         cost: sumCosts(jobs),
         run: async () => {
-          let retried = 0;
-          const skipped: string[] = [];
+          const started: string[] = [], notStarted: NotStarted[] = [];
+          let left = jobs, stopped = false;
           try {
-            if (partial) {
-              for (const j of jobs) {
-                try {
-                  await sendRetry(j.id, j.retryCost);
-                  retried++;
-                } catch (e) {
-                  skipped.push(serverReason(e instanceof Error ? e.message : String(e)));
-                }
+            for (const g of groups) {
+              const own = g.jobs.filter(retryable);
+              if (stopped) {
+                notStarted.push(...own.map((j) => ({ objectName: jobLabel(j), reason: "The run stopped before this one." })));
+                continue;
               }
-            } else {
-              for (const g of groups) {
-                const priced = g.jobs.filter(retryable).map((j) => ({ id: j.id, credits: j.retryCost }));
-                const res = await confirmed(priced, (confirm) => apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`, { confirm }));
+              try {
+                const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`, {
+                  jobs: own.map(confirmed),
+                  ...(left.length > own.length ? { later: left.filter((j) => !own.includes(j)).map(confirmed) } : {}),
+                });
                 const body = (await res.json()) as RetryFailedBody;
-                retried += body.retried.length;
-                skipped.push(...(body.skipped ?? []).map((s) => s.reason));
+                for (const j of own) {
+                  const skip = body.skipped?.find((s) => s.id === j.id);
+                  if (skip) notStarted.push({ objectName: jobLabel(j), reason: skip.reason });
+                  else if (body.retried.includes(j.id)) started.push(jobLabel(j));
+                }
+              } catch (e) {
+                const unknown = outcomeUnknown(e);
+                // Refused before anything started: the server's sentence is the whole answer.
+                if (!started.length && !unknown) throw e;
+                stopped = true;
+                notStarted.push(...own.map((j) => unknown
+                  ? { objectName: jobLabel(j), reason: NO_ANSWER, unknown }
+                  : { objectName: jobLabel(j), reason: serverReason((e as Error).message).replace(/ Nothing was sent or charged\.$/, "") }));
               }
+              left = left.filter((j) => !own.includes(j));
             }
           } finally {
             await refresh();
           }
-          if (skipped.length) throw new Error(`Retried ${retried}; skipped ${skipped.length}: ${skipped.join("; ")}`);
+          if (notStarted.length) toast({ title: started.length ? "Some jobs were not retried" : "No job was retried", description: runOutcome({ started, notStarted }), variant: "destructive" });
         },
       });
     },
-    [confirmed, partial, refresh, sendRetry],
+    [refresh, toast],
   );
   const cancelJob = useCallback(
     (id: string, label: string) =>
@@ -955,7 +934,7 @@ export default function RenderQueue() {
                 const c = confirm;
                 setConfirm(null);
                 const refused = c?.action === "cancel" ? "Cancel refused" : "Retry refused";
-                c?.run().catch((e) => toast({ title: refused, description: serverReason(e instanceof Error ? e.message : String(e)), variant: "destructive" }));
+                c?.run().catch((e: Error) => toast({ title: refused, description: serverReason(e.message), variant: "destructive" }));
               }}
             >
               {confirm?.action === "cancel" ? "Cancel job" : "Retry"}

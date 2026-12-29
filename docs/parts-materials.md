@@ -21,7 +21,7 @@
 The designer's own prompt is kept as written in `generation_jobs.prompt`. The constrained text is what is sent: `refined_prompt` and `request_json.prompt`. The lead is shortened to keep the constraint whole within `OBJECT_PROMPT_LIMIT`. `POST /api/jobs/:id/regenerate` reuses the stored request as is, so it carries the palette from when that request was made.
 
 ## Parts when an object is regenerated
-A new candidate does not touch the scene. When a candidate is accepted (`set asset` with a different asset), the object's parts stay, with their names, hidden state and materials, but `params.meshRef` is cleared to null. Their mesh indices referred to the old GLB. A part with no `meshRef` is unmatched until the object is split again (see "Split into parts"). The palette is never changed.
+A new candidate does not touch the scene. When a candidate is accepted (`set asset` with a different asset), the object's parts stay, with their names, hidden state and materials, but `params.meshRef` is cleared to null. Their mesh indices referred to the old GLB. A part with no `meshRef` is unmatched until the object is split again (see "Split into parts"), or until Undo in the comparison sheet puts the earlier model and its matches back. The palette is never changed.
 
 ## Split into parts (#32)
 

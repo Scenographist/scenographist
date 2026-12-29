@@ -8,6 +8,7 @@
  * 503 "not configured" before any row is written. A finished job stores its
  * layout result as JSON in R2 and lists the key in output_keys.
  */
+import { publishJob } from "../services/feed";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -16,6 +17,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { usableProjectFile } from "../services/projectFiles";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
+import { paidAction } from "./dress";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, capabilityRefused } from "../lib/errors";
@@ -32,8 +34,7 @@ import {
   proposeLayout,
   type LayoutJob,
 } from "../services/imageLayout";
-import { confirmedRun } from "../services/job-credits";
-import { insertJob, jobsById, pricedJob } from "../services/jobs";
+import { insertJob } from "../services/jobs";
 import { adapterProblem, adaptersForKind } from "../services/adapters";
 import { executionRefused, HOSTED_OFF } from "../services/executionPolicy";
 import { priceTable } from "../services/pricing";
@@ -105,6 +106,7 @@ async function failLayoutJob(env: Env, userId: string, jobId: string, error: str
   )
     .bind(error, now(), jobId, userId)
     .run();
+  await publishJob(env, userId, jobId);
 }
 
 async function snapshot(env: Env, userId: string, id: string) {
@@ -174,7 +176,7 @@ export function createImageLayoutRoutes() {
     async (c) => {
       const input = await parseBody(
         await c.req.json().catch(() => null),
-        startImageLayoutSchema,
+        startImageLayoutSchema.merge(paidAction),
       );
       const userId = c.get("userId"),
         sceneId = c.req.param("id");
@@ -203,7 +205,13 @@ export function createImageLayoutRoutes() {
           "price_missing",
         );
       const scene = await ownedScene(c.env.DB, sceneId, userId);
-      const layoutRequest = {
+      const job = await insertJob(c.env, {
+        userId,
+        projectId: scene.project_id,
+        sceneId,
+        confirm: { prices: input.prices },
+        ...(input.operationId ? { operation: `action:${input.operationId}` } : {}),
+        request: {
           kind: "image_layout",
           provider: adapter.provider,
           userId,
@@ -213,11 +221,8 @@ export function createImageLayoutRoutes() {
           referenceKey: input.assetKey,
           // A priced host records its cost on the row (#31).
           ...(imageLayoutPrice(adapter.provider) ? { quality: "draft" as const } : {}),
-        } satisfies Omit<ImageLayoutMessage, "jobId"> as unknown as GenerationRequest;
-      const { confirm, ...asked } = input;
-      const job = await confirmedRun(c.env, userId, confirm, { layout: sceneId, ...asked }, [pricedJob(c.env, layoutRequest)],
-        (run) => insertJob(c.env, { userId, projectId: scene.project_id, sceneId, run, request: layoutRequest }),
-        async (ids) => (await jobsById(c.env, userId, ids))[0]);
+        } satisfies Omit<ImageLayoutMessage, "jobId"> as unknown as GenerationRequest,
+      });
       return c.json(
         { jobId: job.id, costCredits: job.costCredits, notice: IMAGE_LAYOUT_NOTICE },
         202,
@@ -288,6 +293,7 @@ export function createImageLayoutRoutes() {
     await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
       .fetch("https://do/cancel", { method: "POST" })
       .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+    await publishJob(c.env, userId, jobId);
     return c.json({ cancelled: true });
   });
 

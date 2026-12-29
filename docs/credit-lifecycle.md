@@ -7,7 +7,7 @@ what the code does once the owner approves those, and what they must still decid
 
 ## The ledger
 
-Every movement of credits is one row in `credit_ledger` (migration 0049). Rows are
+Every movement of credits is one row in `credit_ledger` (migration 0073). Rows are
 never changed, replaced or deleted; the database refuses it. Writing the row is all the code
 does. Triggers in the same transaction update the rest:
 
@@ -50,7 +50,7 @@ monthly credits are granted and nothing is sold until those values exist.
 | `checkout.session.completed` or `async_payment_succeeded`, paid | The bought amount, if amount, currency, pack and account all match | payment |
 | `refund.*`, succeeded | Takes back the same share of the credits as of the money, less what already expired | refund |
 | `refund.*`, failed | Gives those credits back | refund |
-| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won: nothing | dispute |
+| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won, prevented or closed another way: nothing | dispute |
 
 - **The return page grants nothing.** Only a signed event does, and only in the Stripe
   mode (test or live) of the Worker's own key.
@@ -62,40 +62,16 @@ monthly credits are granted and nothing is sold until those values exist.
 - **Older and newer events:** since the Stripe API of March 2025 an invoice event no longer names
   the plan or the payment. Both are then read from Stripe, so the key needs to read prices and
   invoices. If Stripe does not answer, the event is refused and comes again.
+- **Disputes that end without a decision** are logged. Stripe's prevention refunds the buyer; check that
+  the refund event came and took the credits. This has not been tried against Stripe.
+- **Tax:** the price of a top-up is checked before tax, and what was paid is recorded with tax. Stripe
+  states a refund with tax too, so half the money back takes half the credits. Tested with synthetic
+  events only, not with Stripe Tax.
+- **Known limits:** a dispute that is lost and later won keeps the
+  credits taken. One that is won and later lost takes them but stays "won", and reconciliation reports it.
 - **Before going live,** the webhook in Stripe must also send `invoice.paid`,
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
-
-## One press, one charge
-
-Every paid Studio action (dress, dress all, world, split, layout, retry, regenerate) takes
-`confirm: { credits, operationId }`: the price the person saw and a new id for that press.
-Images already did. A command sends `credits` in its `guard`. A scene's retry-failed takes one
-`confirm` per job id; a job without one is skipped while charging is on.
-
-| Answer | Reason | Meaning |
-| --- | --- | --- |
-| 409 | `confirmation_required`, `price_changed` | Show `details.credits` and ask again |
-| 409 | `operation_reused` | The id belongs to another request. Use a new one |
-| 409 | `already_submitted` | The first press is still being started. Look in Queue |
-| 409 | `already_finished` | It ended. For a Studio job: nothing started and nothing was charged |
-| 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
-| 429 | `spend_ceiling` | The approved spending limit is reached |
-
-Repeat the id only when no reply arrived. The first run's jobs then come back. All credits of
-a run are reserved before anything is written, and a job that was not started gives its back.
-
-A scene breakdown is one charged call without a job row. Creating one and trying a failed one
-again both take `confirm`; the same confirmation again returns the first breakdown, or 409
-`already_submitted` for a retry. Without an approved price it is refused before anything is stored.
-Editing by written command has no price and nothing charges for it, so its model call is refused
-wherever work is charged.
-
-Work a connected app proposes is confirmed by approving the proposal, at the price shown there.
-A proposal has one id, whichever of its rows are approved, so a repeat after a failure finds the
-work the first try started.
- Queue shows each job's charge from its reservation (`charge`), and images
-appear there once they have ended.
 
 ## States
 
@@ -105,32 +81,117 @@ it is **settled**, and it is settled once.
 | Step | Image | Studio job (object, world, split) |
 | --- | --- | --- |
 | Reserve | Under the confirmed operation id, before anything is saved | Under the job's id, before its row is written |
-| Refused: no price, no limit, no funds, over the limit | Nothing saved, sent or charged | The same. A run of several objects is refused as a whole when the balance cannot cover it |
+| Refused: no price, no limit, no funds, over the limit | Nothing saved, sent or charged | The same. A run of several objects (Dress all, Retry failed, Apply, an approved proposal) is refused as a whole when its price is not the one shown, or the balance or the limit cannot cover it |
+| A run fails half way all the same | – | The answer names what started, and what did not with its reason. Sending the run again starts only the rest |
+| The same request again: a lost answer, a reload, or several at once | The first result, or that it is not known yet | The first job. Its id comes from the operation, so there is one reservation. For Dress all the operation is the request itself: the same object, size, prompt, quality and provider is not paid again while a result is being made, is there, or is unknown. A World request carries an operation id too, and the same World is not made twice while an equal request runs. Regenerate makes another on purpose |
+| The image service clearly refuses: one of Workers AI's [documented](https://developers.cloudflare.com/workers-ai/platform/errors/) 4xx codes, except timeout (3007) and aborted (3008) | Settled at zero at once, and not counted towards the limit. Any other error, including AI Gateway's own, stays **held**. Keep automatic retries off on the gateway: the last answer would not say what an earlier try did | – |
+| The reply is saved, but the chat or project cannot be marked as updated | A normal reply, full price | – |
 | Row not written, or another request already made the same retry | – | Settled at zero |
 | Submit | Once per operation id | Only with an open reservation; one delivery wins |
+| Already queued without an approved price or a reservation, for example by an earlier release or replayed from the dead-letter queue | – | Refused before any provider call and never retried: the job ends as failed with the reason. A reservation it did hold is settled at zero |
 | Provider refuses, or the job never leaves the queue | – | Settled at zero |
 | Usable result stored | Full price | Full price, after the result is in the scene |
-| Putting the result in the scene is interrupted | – | Still reserved. The job finishes it later and then charges, or fails and charges zero |
+| The chat reply is saved, but the database's answer is lost | The reply is looked up by its id. Saved: a normal reply, full price. Not saved: the image is removed, zero, counts towards the limit. If that cannot be known either, the image is kept and the credits are **held** | – |
+| A World request is refused | – | The scene is not changed, and a World that is being made goes on |
+| The World, part or structure is locked meanwhile | – | The result is still filled in, and charged. The lock stays on, and a locked part keeps its place |
+| The World is removed or replaced while it is being made | – | The provider's final answer is awaited. Then zero, counts towards the limit, and no file is kept |
+| The object of a finished result is gone, or has another model or World, when it is put in the scene | – | Zero, counts towards the limit, and no file is kept |
+| Putting the result in the scene is interrupted, the scene does not answer, or other edits land at the same moment | – | Still reserved, and tried again. A result that had arrived is not written twice, and a later attempt keeps the placement a person set since. If the scene's history no longer reaches back that far, everything already placed is kept. A result the scene refuses fails the job: zero, and no file is kept |
+| The same, left by a release before this one | – | Never failed. Put in the scene from the stored files, unless the scene or its history shows it had arrived |
+| Its scene or project is in Recently deleted by then | – | A result that had arrived is charged, and its files are kept. Any other stays reserved and is looked at every hour: restoring the scene delivers it, deleting the scene for good settles it at zero and keeps no file |
+| Five tries fail | – | The job stays succeeded and still reserved, its files are kept, the reason is stored on its row and shown, and it is logged. The hourly sweep tries once more each time. If its object is given another model or World by then, it is never delivered and never charged: it stays reserved until the next row, and Held credits says that it was made but is not in the scene |
+| The tries have failed for 7 days | – | One last try. A minute later, unless it did arrive: zero, counts towards the limit, no file is kept, and the job ends as failed with the reason. See [below](#results-that-cannot-be-put-in-the-scene) |
 | Provider's final answer is a failure, or the files cannot be stored | Zero, counts towards the limit | The same |
 | Cancelled before it is sent, or the provider refused it | – | Settled at zero |
 | Cancelled after the provider accepted it | – | **Held** |
 | No final answer: lost response, interruption, timeout, or a key, price, clearance or policy that changed | **Held** | **Held** |
 
+## The price a person confirms
+
+An object or World that starts from a picture has its own price (`reference: true` in
+`priceTable`). There is none, so it is refused, also once the other prices are approved. The
+price is one number with two uses: what the person pays, and the estimated cost that the
+spend limit counts.
+
+Every paid Studio request carries `prices`, one `{ credits, provider }` for each paid item in
+order, as the page showed them. Without them, or when one is not the current price and provider,
+nothing starts: 409 with `details.reason` `confirmation_required` or `price_changed`, and
+`details.prices` with what holds now. A retry repeats the job's own provider and quality.
+
+A split, a layout from an image and a breakdown also take `operationId`, a new id for each
+action. Send the same id again only when no answer arrived: the first job or breakdown comes
+back, and nothing is charged again.
+
+## Breakdowns and typed commands
+
+Reading a script into a breakdown is one call to a model, without a job row (#1079). Starting one
+and trying a failed one again both need `prices` and `operationId` wherever work is charged.
+Without an approved price and spend limit it is refused before anything is stored.
+
+| Ending | Credits |
+| --- | --- |
+| A usable breakdown | Full price |
+| An answer nobody can use, or a run that was replaced meanwhile | Zero, counts towards the limit |
+| Refused before the model was called | Zero |
+| No answer | **Held** |
+
+The same id for another brief is refused with `operation_reused`. An open reservation from a call
+that got no answer is under [Held credits](#held-credits), with the model service that has the record.
+
+A typed command is read by free rules. The model that could read the rest has no price and nothing
+charges for it, so it is never called while work is charged.
+
+## What Queue shows
+
+Each job in Queue carries `charge`, from its reservation: `none`, `reserved`, `settled` or
+`released`, with the credits and the reason (#1080). `none` means that there is no record, for
+example for a job from before reservations; it is not shown as free. An image gets its row when
+it has ended. It cannot be retried there. Deleting its chat removes the file and keeps the row.
+
 ## Held credits
 
-- They stay reserved, count towards the spend limit, and are never returned or
-  charged because time passed. There is no expiry on purpose: a pending
+- They stay reserved, and are never returned or
+  charged because time passed. The one exception is a finished result that could not
+  be put in the scene, described below. There is no expiry on purpose: a pending
   reservation older than 15 minutes is *shown* (Settings, the admin recovery
   report, the Held credits screen), not released.
 - A Studio job that is still queued or running is not held, however long it takes.
+- For their own account they count towards the spend limit however old they are. Towards the
+  limit for everyone they count in the period in which they were reserved, like all other
+  credits, so one account's held credits never stop the others for good.
+  Held credits without a recorded time (reserved by a Worker from before migration 0048) count
+  only for their own account. Once settled, what they cost counts for everyone without end,
+  because nothing says in which period it fell.
 - An admin settles one from the provider's own records, never their own account's
-  ([super-admin.md](super-admin.md#credits-left-reserved)).
+  ([super-admin.md](super-admin.md#credits-left-reserved)). A job that still settles, delivers
+  its result or returns its credits by itself is not for an admin: the screen says why, and
+  from when it can be settled if it is still held.
 - A held job cannot be retried or regenerated, also after an admin settled it.
   A person can still start separate new work on the object.
 - A split or a layout records its cancel as a failure, without saying whether it had been
   sent, so its credits are held too.
 - A job whose row was deleted while its credits were open stays held, because
   nothing is left that proves what happened.
+
+## Results that cannot be put in the scene
+
+The owner decided on 27 December 2026 that these credits go back by themselves after
+7 days of failed tries.
+
+- The 7 days start at the first failed try to put the finished result in the scene. The
+  job's own object keeps that time. For a job that failed under an earlier release they
+  start at the first failed try after this one.
+- Time in Recently deleted does not count: the scene can still be restored, and the result
+  is then put in it. Until then the credits stay reserved, as before.
+- They are never returned while the job is being made, or when any scene of the person, its
+  history or a take names one of the files, also in Recently deleted. A result used only in
+  another scene has no return time. The tries to put it in its own scene go on, and it is
+  charged if one succeeds. An admin can settle it 8 days after the first failed try.
+- The settlement and the job's ending are one transaction, so an admin and the job cannot
+  both settle, and an admin's charge never loses its files.
+- The hourly sweep starts the last try, so the credits go back within about an hour of the time
+  shown under Held credits. An admin can settle them a day after that time, if they are still
+  held then.
 
 ## If a step is interrupted
 
@@ -145,19 +206,19 @@ every unresolved job alone.
 
 Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
 
-- **Confirming a price.** An image request names the price and an id for the
-  action. A Studio request does neither, so pressing twice starts two jobs and
-  reserves twice.
+- **Sending the price** from the page for a split, a layout from an image and an assisted
+  breakdown. The server asks for it; until the page sends it, they are refused once charging is on.
 - **Resuming a held job** once an admin has settled it.
 
 Owner decisions:
 
-1. Prices for objects, worlds and splits, and the spend limit per account and in total.
+1. Prices for objects, worlds and splits, and separate ones for objects and worlds that start
+   from a picture (P30 in [platform-owner-decisions.md](platform-owner-decisions.md)), and the spend limit per account and in total.
 2. Whether a provider's failure is free to the person, as built here and for images.
 3. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
 4. Whether hosted providers are allowed at all (D1 in #439).
 
-**Going back past the ledger.** The release before migration 0049 still gets the right
+**Going back past the ledger.** The release before migration 0073 still gets the right
 balance, reserves and settles, but it knows nothing of expiry, debt or disputes. Stop
 paid work first (`studioJobs.approved = false`, no image price).
 

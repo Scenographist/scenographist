@@ -53,16 +53,55 @@ it("explains a failed scene load with Retry, All scenes and New empty scene", ()
   expect(onNewScene).toHaveBeenCalledTimes(1);
 });
 
-it("keeps 'Scene not found' for a 404 and disables Retry while retrying", () => {
-  render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
-  expect(screen.getByRole("heading", { name: "Scene not found" })).toBeTruthy();
+it.each([403, 404])("says the scene cannot be opened after a %i and disables Retry while retrying", (status) => {
+  render(<SceneLoadFailed error={new Error(`${status}: Not found`)} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
+  expect(screen.getByRole("heading", { name: "You cannot open this scene" })).toBeTruthy();
+  expect(screen.getByText("It was deleted, or it belongs to another account.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/recently-deleted");
+  expect(screen.queryByText(/not saved yet/)).toBeNull();
   expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("does not call a scene gone when no answer has come", () => {
+  render(<SceneLoadFailed error={null} onRetry={vi.fn()} onNewScene={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "Scene could not be opened" })).toBeTruthy();
+  expect(screen.getByText("Scenographist could not be reached. Check your connection.")).toBeTruthy();
 });
 
 it("says that held edits are kept when the scene is not open to this account", () => {
   render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} unsaved />);
-  expect(screen.getByRole("heading", { name: "Scene not open to this account" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "You cannot open this scene" })).toBeTruthy();
   expect(screen.getByText(/not saved yet are kept on this page\. Sign back in/)).toBeTruthy();
+});
+
+it.each([
+  ["with no connection", null],
+  ["after a server failure", new Error("503: Storage unavailable")],
+])("says that held edits are kept %s, not that nothing was changed", (_, error) => {
+  render(<SceneLoadFailed error={error} onRetry={vi.fn()} onNewScene={vi.fn()} unsaved />);
+  expect(screen.getByRole("heading", { name: "Scene could not be opened" })).toBeTruthy();
+  expect(screen.getByText("Your changes that are not saved yet are kept on this page. Retrying usually works.")).toBeTruthy();
+  expect(screen.queryByText(/Nothing was changed|Sign back in/)).toBeNull();
+});
+
+it("keeps keyboard focus on the page when one kind of failure becomes the other", () => {
+  const page = (error: string) => <><input aria-label="Elsewhere" /><SceneLoadFailed error={new Error(error)} onRetry={vi.fn()} onNewScene={vi.fn()} /></>;
+  const { rerender } = render(page("503: Storage unavailable"));
+  const other = screen.getByRole("button", { name: "New empty scene" });
+  other.focus();
+  rerender(page("502: Bad gateway"));
+  expect(document.activeElement).toBe(other);
+  rerender(page("404: Not found"));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "You cannot open this scene" }));
+  screen.getByRole("button", { name: "Retry" }).focus();
+  rerender(page("503: Storage unavailable"));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Scene could not be opened" }));
+  // Someone typing outside this page is not pulled into it.
+  const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
+  elsewhere.focus();
+  rerender(page("404: Not found"));
+  expect(document.activeElement).toBe(elsewhere);
 });
 
 it("shows a rolled-back edit over the viewport with the server reason", () => {
@@ -86,6 +125,9 @@ it("shows a rolled-back edit over the viewport with the server reason", () => {
   expect(onConsole).toHaveBeenCalled();
   expect(onDismiss).toHaveBeenCalled();
   expect(describeOp(s, { type: "set scene setting", key: "blockout", value: {} })).toBe("Change scene setting blockout");
+  // The scene keeps degrees.
+  expect(describeOp(s, { type: "rotate", id: "box", rotation: { x: 0, y: 90, z: 0 } })).toBe("Rotate Platform to 90°");
+  expect(describeOp(s, { type: "set scene setting", key: "assumed-sizes", value: {} })).toBe("Update assumed sizes");
   expect(serverReason('422: {"error":"Object lies outside the footprint"}')).toBe("Object lies outside the footprint");
   expect(serverReason("503: Store unavailable")).toBe("Store unavailable");
 });

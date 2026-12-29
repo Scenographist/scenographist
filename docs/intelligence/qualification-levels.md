@@ -51,7 +51,9 @@ Another session than the index's author ran both. Neither is an accepted receipt
 node scripts/intelligence/qualification-levels.mjs
 ```
 
-It prints what each level lacks. A requirement is met only by a receipt that:
+It prints what each level lacks. [acceptance-manifest.json](acceptance-manifest.json) says the same for programs: for each level its dependencies, rates, trials, reviews, security gates, baseline, result and blockers. `--manifest` writes it, and `null` there means that nobody has set the value.
+
+A requirement is met only by a receipt that:
 
 - comes from real work. Made-up data is always refused;
 - names this exact commit, hasn't expired, and was reviewed by someone other than its producer;

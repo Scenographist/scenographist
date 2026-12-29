@@ -1,8 +1,8 @@
 import { MIN_BRIEF_WORDS, countWords } from "@shared/brief-policy";
 
 /**
- * A local precheck run before any priced breakdown call. Only length blocks:
- * the place, element and scale checks are keyword hints and cannot recognise
+ * What the review says of the brief, and what the paid reading waits for. Only
+ * length blocks that reading, and nothing else: the place, element and scale checks are keyword hints and cannot recognise
  * every venue or object, so they inform the checklist without refusing a brief.
  */
 export { MIN_BRIEF_WORDS, countWords };
@@ -55,11 +55,6 @@ export function checkBrief(text: string): BriefCheck[] {
       blocking: false,
     },
   ];
-}
-
-/** True when the brief may be sent to the priced breakdown call. */
-export function briefReady(text: string): boolean {
-  return checkBrief(text).every((c) => c.ok || !c.blocking);
 }
 
 /** The items of a server "Brief is missing: a, b" error, or null. */

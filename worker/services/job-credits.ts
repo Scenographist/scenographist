@@ -11,30 +11,35 @@
  *
  * Any other ending (no final answer, or stopped after the provider accepted it)
  * leaves the credits reserved. An admin settles those from the provider's own
- * records (admin/credits.ts). Nothing here releases credits because of their age.
+ * records (admin/credits.ts). Age alone never releases credits. The one timed ending
+ * is a finished result that could not be put in the scene for RETURN_AFTER_MS of
+ * failed tries: nothing is charged, and the price counts towards the ceiling.
  */
+import { z } from "zod";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
-import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import type { Confirmation } from "../../shared/confirmation";
+import { liveJob } from "../db/deleted";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
+import { creditAccount } from "./credit-ledger";
+import { approvedCeiling, findPrice, priceFor, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   cannotPay,
   isCannotPay,
+  passesSpendLimit,
   reconcileWorkspaceJob,
   reserveWorkspaceCredits,
   settleWorkspaceCredits,
-  workspaceCreditBalance,
+  type SpendLimit,
   type TerminalEvidence,
 } from "./workspace-credits";
 
 const MICRO = 1_000_000;
 const eventId = (jobId: string) => `${jobId}:end`;
 
-export interface Priced { kind: string; provider: string; quality: Quality | null }
+interface Priced { kind: string; provider: string; quality: Quality | null; reference?: boolean }
 const capability = (job: Priced) => `generation.${job.kind}.${job.provider}`;
 
 /** Whether this job must hold a reservation. Work without a price is refused by requireStudioPrice. */
@@ -45,11 +50,10 @@ export function requireStudioPrice(job: Priced) {
   if (job.quality === null) {
     // No quality means no price row: 3D from a prompt, splits and layouts. Also
     // checked at dispatch, for a job queued before prices were required.
-    if (studioJobs.charge || priceTable.some((r) => r.kind === job.kind && r.provider === job.provider))
-      throw capabilityRefused("This work has no approved price. Nothing was sent or charged.", capability(job), "price_missing");
+    if (studioJobs.charge) throw capabilityRefused("This work has no approved price. Nothing was sent or charged.", capability(job), "price_missing");
     return;
   }
-  const missing = !studioJobs.approved ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;
+  const missing = !studioJobs.approved || !findPrice(job.kind, job.provider, job.quality, job.reference) ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;
   if (missing)
     throw capabilityRefused(
       `This has no approved ${missing === "price_missing" ? "price" : "spend limit"} yet. Nothing was sent or charged.`,
@@ -59,187 +63,147 @@ export function requireStudioPrice(job: Priced) {
 const refused = (status: 402 | 429, reason: string, credits: number) =>
   new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : cannotPay(reason)} Nothing was sent or charged.`, { reason, credits });
 
-/** Refuse a whole run before its first job when the balance cannot cover it. */
-export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
-  const credits = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!).credits, 0);
-  if (!credits) return;
-  const balance = await workspaceCreditBalance(env.DB, userId);
-  if (!balance) throw refused(402, "unfunded", credits);
-  if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);
-}
-
-/** Reserve the price under the job's id. Nothing has been written or sent yet. */
-async function reserveJobCredits(env: Env, userId: string, jobId: string, job: Priced, digest: string) {
-  requireStudioPrice(job);
+function spendLimit(): SpendLimit {
   const ceiling = approvedCeiling()!;
-  const { credits } = priceFor(job.kind, job.provider, job.quality!);
-  const status = await reserveWorkspaceCredits(env.DB, userId, jobId, {
-    id: capability(job),
-    version: `${credits}:${job.quality}:${digest}`,
-    capMicrocredits: credits * MICRO,
-  }, {
+  return {
     accountMicrocredits: ceiling.accountCredits * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,
     since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
-  });
+  };
+}
+
+/** One price a person saw and agreed to. A quality and a provider decide the model. */
+export const shownPriceSchema = z
+  .object({ credits: z.number().int().positive(), provider: z.string().min(1).max(100) })
+  .strict();
+export type ShownPrice = z.infer<typeof shownPriceSchema>;
+
+/**
+ * Refuse, before anything starts, when the price or provider is not the one the
+ * person saw. `current` and `shown` list the paid items in the same order. The
+ * refusal carries what holds now, so that it can be shown and confirmed.
+ */
+export function requireShownPrices(current: ShownPrice[], shown: ShownPrice[] | undefined) {
+  if (!current.length || (!shown && !studioJobs.charge)) return;
+  const same = shown?.length === current.length &&
+    current.every((now, i) => shown[i].credits === now.credits && shown[i].provider === now.provider);
+  if (same) return;
+  const credits = current.reduce((sum, p) => sum + p.credits, 0);
+  const now = `${credits} credits with ${[...new Set(current.map((p) => p.provider))].join(" and ")}`;
+  throw new ApiError(409, shown
+    ? `The price or its provider changed. It is now ${now}. Check it and confirm again. Nothing was sent or charged.`
+    : `Confirm the price first: ${now}. Nothing was sent or charged.`,
+  { reason: shown ? "price_changed" : "confirmation_required", credits, prices: current });
+}
+
+/**
+ * Refuse a whole run before its first job when the balance or a spend ceiling
+ * cannot cover it.
+ */
+export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
+  const credits = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!, j.reference).credits, 0);
+  if (!credits) return;
+  const balance = await creditAccount(env.DB, userId);
+  if (!balance) throw refused(402, "unfunded", credits);
+  if (balance.frozen) throw refused(402, "frozen", credits);
+  if (balance.debt > 0) throw refused(402, "debt", credits);
+  if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);
+  if (await passesSpendLimit(env.DB, userId, credits * MICRO, spendLimit())) throw refused(429, "spend_ceiling", credits);
+}
+
+/** Reserve the price under the job's id. Nothing has been written or sent yet. False when the id already has a reservation. */
+export async function reserveJobCredits(env: Env, userId: string, jobId: string, job: Priced): Promise<boolean> {
+  if (!charged(job)) return true;
+  requireStudioPrice(job);
+  const { credits } = priceFor(job.kind, job.provider, job.quality!, job.reference);
+  const status = await reserveWorkspaceCredits(env.DB, userId, jobId, {
+    id: capability(job),
+    version: `${credits}:${job.quality}${job.reference ? ":reference" : ""}`,
+    capMicrocredits: credits * MICRO,
+  }, spendLimit());
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
   if (isCannotPay(status)) throw refused(402, status, credits);
-  // Another delivery of the same press reserved it first and is starting the work.
-  if (status !== "reserved") throw submitted(credits);
+  return status === "reserved";
 }
 
-export const submitted = (credits: number) =>
-  new ApiError(409, "This request was already submitted. It was not run again.", { reason: "already_submitted", credits });
+/** Whether a reservation without a job is over: it was given back, or its request stopped before the job was written. */
+export async function unusedReservation(env: Env, userId: string, jobId: string): Promise<boolean> {
+  return !!(await env.DB.prepare(
+    "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND (settlement_event_id IS NOT NULL OR created_at <= ?)",
+  ).bind(userId, jobId, Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS).first());
+}
 
-/** The reservations of one confirmed press. Each job takes its own. */
-export interface PaidRun { take(job: Priced): string }
-
-const priceOf = (job: Priced) => priceFor(job.kind, job.provider, job.quality!).credits;
-
-/** A priced job starts only inside a confirmed run. Returns the id its credits are reserved under, or null when it is not charged. */
-export function takeReservation(job: Priced, run: PaidRun | null | undefined) {
-  if (!charged(job)) return null;
-  if (!run) {
-    requireStudioPrice(job);
-    throw unconfirmed(job);
-  }
-  return run.take(job);
+/** The job's row was never written, so nothing can have been sent for it. */
+export async function releaseUnwrittenJob(env: Env, userId: string, jobId: string, job: Priced) {
+  if (!charged(job)) return;
+  await settleWorkspaceCredits(env.DB, userId, jobId, eventId(jobId), 0)
+    .catch(() => console.error(`Credits of unwritten job ${jobId} are still reserved`));
 }
 
 /**
- * Do `work`, which starts `jobs`, once for one confirmed press (#1196).
- *
- * The credits of every job are reserved before anything is written, so a run
- * cannot stop half paid. The same operation id returns the first run's jobs
- * through `replay`; with another request it is refused. A job that `work` did
- * not write releases its credits. Work that charges nothing passes straight through.
+ * What a person agreed to before one model call that has no job, such as a
+ * scene breakdown (#1079). Returns the id it is charged under, or null when the
+ * request named none. The account is part of it, because the browser chose the
+ * operation id; `scope` keeps the same id on another item a call of its own.
  */
-export async function confirmedRun<T>(
-  env: Env,
-  userId: string,
-  confirm: Confirmation | undefined,
-  request: unknown,
-  jobs: Priced[],
-  work: (run: PaidRun | null) => Promise<T>,
-  replay: (jobIds: string[]) => Promise<T>,
-): Promise<T> {
-  const paid = jobs.filter(charged);
-  if (!paid.length) return work(null);
-  paid.forEach(requireStudioPrice);
-  const credits = paid.reduce((sum, job) => sum + priceOf(job), 0);
-  if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { reason: "confirmation_required", credits });
-
-  // The browser chose the operation id, so the account is part of every job id.
-  const [key, digest] = await Promise.all([sha256Hex(canonicalJson([userId, confirm.operationId])), sha256Hex(canonicalJson(request))]);
-  const reserved = paid.map((job, i) => ({ job, id: `job-${key.slice(0, 32)}-${i}`, taken: false }));
-  const saved = await env.DB.prepare(
-    `SELECT r.job_id, r.quote_version, r.settlement_event_id, g.id AS written FROM workspace_credit_reservations r
-       LEFT JOIN generation_jobs g ON g.id = r.job_id AND g.user_id = r.user_id
-      WHERE r.user_id = ? AND r.job_id >= ? AND r.job_id < ? ORDER BY length(r.job_id), r.job_id`,
-  ).bind(userId, `job-${key.slice(0, 32)}-`, `job-${key.slice(0, 32)}.`)
-    .all<{ job_id: string; quote_version: string; settlement_event_id: string | null; written: string | null }>();
-  if (saved.results.length) {
-    if (saved.results.some((r) => !r.quote_version.endsWith(`:${digest}`)))
-      throw new ApiError(409, "This confirmation was already used for a different request.", { reason: "operation_reused", credits });
-    const written = saved.results.filter((r) => r.written);
-    if (written.length) return replay(written.map((r) => r.job_id));
-    if (saved.results.every((r) => r.settlement_event_id !== null))
-      throw new ApiError(409, "This request did not start and was not charged. Send it again as a new request.", { reason: "already_finished", credits });
-    throw submitted(credits);
-  }
-  if (confirm.credits !== credits)
-    throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { reason: "price_changed", credits });
-
-  await requireBalance(env, userId, paid);
-  const release = async (ids: string[]) => {
-    for (const id of ids) {
-      try {
-        // A row means it may be sent: its own ending settles it.
-        if (await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ?").bind(id).first()) continue;
-        await settleWorkspaceCredits(env.DB, userId, id, eventId(id), 0);
-      } catch {
-        console.error(`Credits of unwritten job ${id} are still reserved`);
-      }
-    }
-  };
-  const held: string[] = [];
-  try {
-    for (const { id, job } of reserved) {
-      await reserveJobCredits(env, userId, id, job, digest);
-      held.push(id);
-    }
-    return await work({
-      take(job) {
-        const next = reserved.find((r) => !r.taken && r.job.kind === job.kind && r.job.provider === job.provider && r.job.quality === job.quality);
-        if (!next) throw new ApiError(409, "This work changed after its price was confirmed. Nothing more was started.", { reason: "price_changed", credits });
-        next.taken = true;
-        return next.id;
-      },
-    });
-  } finally {
-    await release(held);
-  }
-}
-
-const unconfirmed = (job: Priced) =>
-  new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { reason: "confirmation_required", credits: priceOf(job), capability: capability(job) });
-
-/**
- * The id one confirmed call is charged under, or null when it is not charged.
- * The account is part of it, because the browser chose the operation id.
- */
-export async function confirmCall(userId: string, job: Priced, confirm: Confirmation | undefined): Promise<string | null> {
+export async function confirmCall(
+  userId: string, scope: string, job: Priced, { prices, operationId }: { prices?: ShownPrice[]; operationId?: string },
+): Promise<string | null> {
   requireStudioPrice(job);
-  if (!charged(job)) return null;
-  if (!confirm) throw unconfirmed(job);
-  if (confirm.credits !== priceOf(job))
-    throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { reason: "price_changed", credits: priceOf(job) });
-  return `call-${(await sha256Hex(canonicalJson([userId, confirm.operationId]))).slice(0, 32)}`;
+  const current = [{ credits: priceFor(job.kind, job.provider, job.quality!, job.reference).credits, provider: job.provider }];
+  requireShownPrices(current, prices);
+  if (charged(job) && !operationId) requireShownPrices(current, undefined);
+  return operationId ? `call-${(await sha256Hex(canonicalJson([userId, scope, operationId]))).slice(0, 32)}` : null;
 }
 
 /** Whether this confirmed call was already reserved, whatever became of it. */
 export const callReserved = async (env: Env, userId: string, callId: string) =>
   !!(await env.DB.prepare("SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(userId, callId).first());
 
+/** One model call: say when it is sent, refused before it left, or answered, and at the end whether there is a usable result. */
+export interface PaidCall { sent(): void; refused(): void; answered(): void; end(usable: boolean): Promise<void> }
+
 /**
- * Charge one model call that has no job row, such as a scene breakdown (#1079).
- * `work` says when the call is sent, refused before it left, or answered. No usable
- * result charges nothing. A call that got no answer stays reserved until an
- * admin has looked it up (admin/credits.ts).
+ * Reserve the price of one model call. No usable result charges nothing, but an
+ * answered call still counts towards the spend limit. A call that got no answer
+ * stays reserved until an admin has looked it up (admin/credits.ts).
  */
-export async function chargeCall<T>(
-  env: Env, userId: string, callId: string | null, job: Priced,
-  work: (call: { sent(): void; refused(): void; answered(): void }) => Promise<T>,
-): Promise<T> {
+export async function openCall(env: Env, userId: string, callId: string | null, job: Priced): Promise<PaidCall> {
   requireStudioPrice(job);
-  if (!charged(job)) return work({ sent() {}, refused() {}, answered() {} });
-  if (!callId) throw unconfirmed(job);
-  await reserveJobCredits(env, userId, callId, job, callId);
-  const full = priceOf(job) * MICRO;
+  if (!charged(job)) return { sent() {}, refused() {}, answered() {}, async end() {} };
+  if (!callId || !(await reserveJobCredits(env, userId, callId, job)))
+    throw new ApiError(409, "This request was already submitted. It was not run again.", { reason: "already_submitted" });
+  const full = priceFor(job.kind, job.provider, job.quality!, job.reference).credits * MICRO;
   let state: "not-sent" | "sent" | "answered" = "not-sent";
-  const settleCall = async (actual: number) => {
-    if (state === "sent") return console.error(`Call ${callId} got no answer; its credits are still reserved`);
-    await settleWorkspaceCredits(env.DB, userId, callId, eventId(callId), actual, state === "answered" ? full : 0)
-      .catch(() => console.error(`Credits of call ${callId} are still reserved`));
+  return {
+    sent() { state = "sent"; },
+    refused() { state = "not-sent"; },
+    answered() { state = "answered"; },
+    async end(usable) {
+      if (state === "sent") return console.error(`Call ${callId} got no answer; its credits are still reserved`);
+      await settleWorkspaceCredits(env.DB, userId, callId, eventId(callId), usable ? full : 0, state === "answered" ? full : 0)
+        .catch(() => console.error(`Credits of call ${callId} are still reserved`));
+    },
   };
-  let result: T;
-  try {
-    result = await work({ sent: () => { state = "sent"; }, refused: () => { state = "not-sent"; }, answered: () => { state = "answered"; } });
-  } catch (error) {
-    await settleCall(0);
-    throw error;
-  }
-  await settleCall(full);
-  return result;
 }
 
-/** Checked just before submission: a job queued without a reservation is never sent. */
-export async function assertReserved(env: Env, userId: string, jobId: string, job: Priced) {
-  if (!charged(job)) return;
+export const NO_PRICE = "This has no approved price, so it was not started. Nothing was sent or charged.";
+export const NO_RESERVATION = "No credits were reserved for this, so it was not started. Nothing was sent or charged.";
+
+/**
+ * Why a queued job may not be sent, or null. Jobs queued by an earlier release,
+ * or replayed from the dead-letter queue, never passed today's checks. `job` is
+ * the stored row: a message can be old or incomplete.
+ */
+export async function sendRefusal(env: Env, userId: string, jobId: string, job: Priced): Promise<string | null> {
+  const { kind, provider, quality, reference } = job;
+  if (quality === null) return studioJobs.charge ? NO_PRICE : null;
+  if (!studioJobs.approved || !findPrice(kind, provider, quality, reference)) return NO_PRICE;
+  if (!charged(job)) return null;
   const open = await env.DB.prepare(
     "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL",
   ).bind(userId, jobId).first();
-  if (!open) throw new ApiError(409, "This job has no reserved credits. It was not sent.");
+  return open ? null : NO_RESERVATION;
 }
 
 interface Ended {
@@ -293,6 +257,110 @@ export async function settleJobCredits(env: Env, userId: string, jobId: string, 
     console.error(`Credits of job ${jobId} are still reserved; the sweep will settle them`);
     return null;
   }
+}
+
+/** Owner decision: how long tries to put a finished result in the scene may fail before its credits go back. */
+const RETURN_AFTER_MS = 7 * 86_400_000;
+
+/** Kept by the job's own object, in Unix milliseconds. */
+export interface FailedPlacing {
+  /** The first failed try. Moved forward by the time the scene spent in Recently deleted. */
+  notPlacedSince?: number;
+  /** Set while the scene is in Recently deleted, where no try can succeed and none counts. */
+  waitingSince?: number;
+}
+/** When the credits go back, or null before the first failed try. */
+export const returnTime = ({ notPlacedSince, waitingSince }: FailedPlacing, nowMs = Date.now()) =>
+  notPlacedSince === undefined ? null : notPlacedSince + RETURN_AFTER_MS + (waitingSince === undefined ? 0 : nowMs - waitingSince);
+
+/**
+ * Whether a file of job `g` is in any of the person's scenes, their history or
+ * takes, also in Recently deleted. Then the person has the result, so it is never
+ * returned here and its files are never removed.
+ */
+const inUse = (where = "") => `EXISTS (SELECT 1 FROM scenes s, json_each(json_insert(g.output_keys, '$[#]', g.r2_key)) k
+  WHERE s.user_id = g.user_id ${where} AND k.type = 'text' AND (instr(s.graph, json_quote(k.value))
+    OR EXISTS (SELECT 1 FROM scene_operations o WHERE o.scene_id = s.id AND instr(o.entry, json_quote(k.value)))
+    OR EXISTS (SELECT 1 FROM takes t WHERE t.scene_id = s.id AND instr(t.snapshot, json_quote(k.value)))))`;
+const RETURNABLE = `EXISTS (SELECT 1 FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
+  AND g.user_id = workspace_credit_reservations.user_id AND g.status = 'succeeded' AND ${liveJob("g")} AND NOT ${inUse()})`;
+
+/** Whether credits are still reserved for a result that is nowhere, and whose scene is not in Recently deleted. */
+export async function canReturnCredits(env: Env, userId: string, jobId: string): Promise<boolean> {
+  return !!(await env.DB.prepare(`SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL AND ${RETURNABLE}`)
+    .bind(userId, jobId).first());
+}
+
+/**
+ * Settle at zero and fail the job with the reason, both or neither: an admin
+ * settling at the same moment must not charge for files that are then removed.
+ * False when it was settled already, or may not be returned.
+ */
+export async function returnJobCredits(env: Env, userId: string, jobId: string, reason: string): Promise<boolean> {
+  const time = new Date().toISOString();
+  const [returned] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE workspace_credit_reservations SET settlement_event_id = ?, settled_microcredits = 0, incurred_microcredits = cap_microcredits
+       WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL AND ${RETURNABLE}`,
+    ).bind(eventId(jobId), userId, jobId),
+    env.DB.prepare(
+      `UPDATE generation_jobs SET status = 'failed', status_reason = NULL, error = ?, finished_at = ?, updated_at = ?,
+         r2_key = NULL, output_keys = '[]', thumbnail_key = NULL
+       WHERE id = ? AND user_id = ? AND status = 'succeeded' AND changes() > 0`,
+    ).bind(reason, time, time, jobId, userId),
+  ]);
+  return returned.meta.changes > 0;
+}
+
+/** Ample for the hourly sweep and a job's own object to settle. After it an admin may, in case they cannot. */
+const OWN_ENDING_MS = 86_400_000;
+
+/** Why an ended job is not for an admin to settle yet, and from when it is. `until` is null while nobody can say. */
+export interface OwnEnding { reason: "ending" | "placing" | "used-elsewhere" | "scene-deleted" | "unanswered"; until: string | null }
+export interface EndedJob {
+  waits: OwnEnding | null;
+  /** When a result that is not in the scene gives its credits back. */
+  returnsAt: string | null;
+  returnPaused: boolean;
+  /** The row this was read from: a settlement checks that it has not changed since. */
+  updatedAt: string | null;
+}
+
+/** Whether a job that is over will still settle, deliver its result or return its credits without an admin. */
+export async function ownEnding(env: Env, userId: string, jobId: string): Promise<EndedJob> {
+  const row = await env.DB.prepare(
+    `SELECT e.*, g.updated_at, ${liveJob("g")} AS live, ${inUse()} AS used, ${inUse("AND s.id = g.scene_id")} AS arrived
+     FROM (${ENDED} AND r.user_id = ? AND r.job_id = ?) e JOIN generation_jobs g ON g.id = e.id`,
+  ).bind(userId, jobId).first<Ended & { updated_at: string; live: number; used: number; arrived: number }>();
+  const answer = (waits: OwnEnding | null, more: Partial<EndedJob> = {}): EndedJob =>
+    ({ waits, returnsAt: null, returnPaused: false, updatedAt: row?.updated_at ?? null, ...more });
+  if (!row) return answer(null);
+  const wait = (reason: OwnEnding["reason"], untilMs: number) =>
+    untilMs > Date.now() ? { reason, until: new Date(untilMs).toISOString() } : null;
+  const ended = Date.parse(row.updated_at);
+
+  if (jobEvidence(row).kind === "usage-pending") {
+    // A cancel while the job was being sent: the sender still records whether it was (queue.ts).
+    const sending = row.status === "cancelled" && !row.provider_job_id && !row.started_at;
+    return answer(sending ? wait("ending", ended + HELD_AFTER_SECONDS * 1000) : null);
+  }
+  if (row.status !== "succeeded") return answer(wait("ending", ended + OWN_ENDING_MS));
+  let job: FailedPlacing | null;
+  try {
+    const res = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId)).fetch("https://job/status");
+    if (!res.ok) throw new Error("The job did not answer");
+    job = ((await res.json()) as { job: FailedPlacing | null }).job;
+  } catch {
+    return answer({ reason: "unanswered", until: null });
+  }
+  if (!job) return answer(wait("ending", ended + OWN_ENDING_MS));
+  const at = returnTime(job);
+  const last = (at ?? ended) + OWN_ENDING_MS;
+  if (row.arrived) return answer(wait("ending", last));
+  if (!row.live) return answer({ reason: "scene-deleted", until: null }, { returnPaused: !row.used });
+  // The person has the file somewhere else, so it is never returned. The tries go on, and one that succeeds charges it.
+  if (row.used) return answer(wait("used-elsewhere", last));
+  return answer(wait("placing", last), { returnsAt: at === null ? null : new Date(at).toISOString() });
 }
 
 /**
