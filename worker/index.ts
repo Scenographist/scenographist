@@ -31,6 +31,7 @@ import buildSheetRoutes from "./routes/buildsheet";
 import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
+import accountRoutes from "./routes/account";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
 import { requestSize } from "./middleware/bodyLimit";
@@ -66,6 +67,8 @@ import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
+import { currentNotices } from "./services/admin/notices";
+import { watched } from "./services/schedule";
 import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
 /** Pictures, video and PDFs still open in a tab; scripts, forms and frames do not work. */
@@ -193,6 +196,15 @@ export function createApp(
     return c.json(publicInventory(await capabilityInventory(c.env)));
   });
 
+  // #1323: what an operator tells customers about an incident; anyone may read it.
+  // Counted apart: signed-in people are counted by network address here, so an
+  // office with many open tabs would otherwise spend what its sign-ins need.
+  app.use("/api/notices/*", rateLimit("RL_DEFAULT", "notices"));
+  app.get("/api/notices", async (c) => {
+    c.header("Cache-Control", "public, max-age=15");
+    return c.json({ notices: await currentNotices(c.env) });
+  });
+
   // First: it answers DELETE for projects and scenes, and hides what is deleted.
   app.route("/", deletedRoutes);
   app.route("/", createBreakdownRoutes(breakdownModel));
@@ -200,6 +212,7 @@ export function createApp(
   app.route("/", createPartRoutes());
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
+  app.route("/", accountRoutes);
   app.route("/", authRoutes);
   app.route("/", sessionRoutes);
   app.route("/", adminRoutes);
@@ -274,17 +287,17 @@ export default {
     // One id per run, so the failures of one tick can be read together.
     const run = crypto.randomUUID();
     // Recently deleted: what is past its 30 days goes for good.
-    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
-    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
+    ctx.waitUntil(watched(env,"sweepDeleted",() => sweepDeleted(env,controller.scheduledTime)).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
+    ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
-    ctx.waitUntil(recoverExports(env).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
+    ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
     // Jobs whose credit settlement was interrupted (#360).
-    ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
+    ctx.waitUntil(watched(env,"sweepJobCredits",() => sweepJobCredits(env,controller.scheduledTime)).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
     // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
-    ctx.waitUntil(sweepCredits(env.DB,controller.scheduledTime).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
+    ctx.waitUntil(watched(env,"sweepCredits",() => sweepCredits(env.DB,controller.scheduledTime)).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
     // Private copies of uploads that nothing needs any more (#363).
-    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
-    ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
+    ctx.waitUntil(watched(env,"sweepQuarantine",() => sweepQuarantine(env,controller.scheduledTime)).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
+    ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),

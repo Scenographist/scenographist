@@ -4,6 +4,7 @@ import { registerShortcut } from "@/lib/shortcuts";
 import { hideResetToken, readResetToken } from "@/lib/reset-token";
 import { workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
+import { ServiceNotices } from "@/components/service-notices";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
@@ -267,6 +268,7 @@ function AuthenticatedApp() {
               <ShellCommands />
             </div>
           </header>
+          <ServiceNotices />
           <main className="flex-1 overflow-hidden flex flex-col">
             <Router />
             <NewSceneSheet />
@@ -357,6 +359,8 @@ function AppContent() {
   // a retry in place instead of a sign-in form (#355). The public pages stay.
   if (failed && location !== "/" && location !== "/login") {
     return (
+      <>
+      <ServiceNotices />
       <main className="min-h-screen flex items-center justify-center p-6">
         <div role="alert" className="max-w-md space-y-4" data-testid="account-check-failed">
           <h1 className="font-serif text-2xl">Your account could not be checked</h1>
@@ -367,6 +371,7 @@ function AppContent() {
           </div>
         </div>
       </main>
+      </>
     );
   }
 
@@ -374,6 +379,7 @@ function AppContent() {
   if (failed && location === "/") {
     return (
       <>
+        <ServiceNotices />
         <div role="alert" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b bg-card px-4 py-2 text-sm text-card-foreground" data-testid="account-check-notice">
           <p>Your account could not be checked. You may still be signed in.</p>
           <Button className="h-11" variant="outline" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
@@ -399,7 +405,7 @@ function AppContent() {
     // Help without an account is the public pages, not a sign-in form.
     const help = /^\/help(\/[a-z0-9-]+)?\/?$/.exec(location);
     if (help && !resetToken) return <Redirect to={`/knowledge${help[1] ?? ""}`} replace />;
-    return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
+    return <><ServiceNotices /><LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} /></>;
   }
 
   return (

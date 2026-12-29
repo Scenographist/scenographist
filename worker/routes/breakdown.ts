@@ -1,3 +1,4 @@
+import { requireEntitlement } from "../services/entitlements";
 import { liveScene } from "../db/deleted";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -186,6 +187,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
     assertModel(c.env, input.referenceKeys.length);
+    await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, "create", breakdownJob(input.referenceKeys.length), { prices, operationId });
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
     // One action, one breakdown: the same operation always names the same one.
@@ -238,6 +240,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
     assertModel(c.env, current.referenceKeys.length);
+    await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, current.id, breakdownJob(current.referenceKeys.length), agreed);
     // The same action again: it ran, and ended as the row says.
     if (callId && (await callReserved(c.env, userId, callId))) return c.json(response(current));

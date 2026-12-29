@@ -4,6 +4,7 @@ import { ASSUMED_SIZES_KEY, AXES, marksFromRows, type AssumedSize } from '../../
 import { sceneAssetKeys, sceneSchema, SceneValidationError, validateScene, type Scene } from '../../shared/scene';
 import { defaultTakeCamera, takesSettings } from '../../shared/takes';
 import { isOwnerSceneMedia } from '../lib/scene-media-access';
+import { noRoom, requireEntitlement, room } from './entitlements';
 import { ownedScene, repairProvenance } from './scene';
 import { deriveStage } from './stage';
 import { ownedProject } from '../routes/projects';
@@ -86,16 +87,25 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   }
   receipt ??= await reserve(env, userId, input.requestId, asked.rest, input.project.kind === 'existing' ? input.project.id : projectId());
   if (!receipt.completed) {
+    const making = input.project.kind === 'new';
+    if (making) await requireEntitlement(env, userId, 'project.modes', 'concept');
+    const account = making ? await requireEntitlement(env, userId, 'project.count', 1) : null;
+    const free = account ? room(account, 'project.count') : { sql: '1', args: [] };
     const scene: Scene = { id: receipt.scene_id, projectId: receipt.project_id, title: input.title,
       discipline: input.discipline, bounds: input.bounds, objects: content.objects, revision: 0,
       settings: { ...content.settings, takes: { currentTakeId: receipt.take_id, approvedTakeId: null, camera: defaultTakeCamera(input.bounds) } } };
     const statements: D1PreparedStatement[] = [];
     if (input.project.kind === 'new') statements.push(env.DB.prepare(`INSERT INTO projects(id,user_id,title,category,chat_type,status,design_intent,spatial_constraints,created_at,updated_at)
-      SELECT ?,?,?,?,'concept','draft',?,?,?,? WHERE EXISTS (${pending})`)
+      SELECT ?,?,?,?,'concept','draft',?,?,?,? WHERE EXISTS (${pending}) AND ${free.sql}`)
       .bind(receipt.project_id, userId, input.project.title, input.project.category,
-        JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId));
+        JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId, ...free.args));
     statements.push(...sceneStatements(env, userId, input.requestId, receipt, scene, encoded));
-    await commit(env, statements, target);
+    await commit(env, statements, async () => {
+      await target();
+      // Another request may have taken the last project meanwhile. Nothing was written, so a retry can still finish.
+      const refusal = account && await noRoom(env, account, 'project.count');
+      if (refusal) throw refusal;
+    });
   }
   const scene = await createdScene(env, userId, receipt);
   // Checked last: a deleted scene took its brief along, so there is nothing to

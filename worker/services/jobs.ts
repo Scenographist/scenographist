@@ -17,6 +17,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor, startsFromPicture } from "./pricing";
+import { accountPlan, noRoom, requireJobs, room } from "./entitlements";
 import { filesNamed, requireUsableFiles } from "./file-scan";
 import {
   releaseUnwrittenJob, requireBalance, requireShownPrices, requireStudioPrice, reserveJobCredits, settleJobCredits,
@@ -88,9 +89,10 @@ export async function insertJob(env: Env, input: JobInput): Promise<GenerationJo
     return toJob(earlier);
   }
   const { kind, provider, reference, cost } = quoteJob(env, input.request);
+  const priced = { kind, provider, quality: quality(input.request), reference };
+  await requireJobs(env, input.userId, [priced]);
   await requireUsableFiles(env, input.userId, filesNamed(input.request));
   if (input.confirm && cost !== null) requireShownPrices([{ credits: cost, provider }], input.confirm.prices);
-  const priced = { kind, provider, quality: quality(input.request), reference };
   if (!(await reserveJobCredits(env, input.userId, jobId, priced))) {
     const written = await findJob(env, input.userId, jobId);
     if (written) return toJob(written);
@@ -121,7 +123,7 @@ export async function insertJob(env: Env, input: JobInput): Promise<GenerationJo
 
 /** A refusal, without a claim about the whole run: other parts of it may have started. */
 export const itemReason = (error: unknown) =>
-  error instanceof ApiError ? error.message.replace(/ Nothing was sent( or charged)?\.$/, "") : "Something went wrong on our side.";
+  error instanceof ApiError ? error.message.replace(/ Nothing was (sent( or charged)?|started)\.$/, "") : "Something went wrong on our side.";
 /** Nobody knows whether it started, so it must not be offered again as if it had not. */
 const unconfirmed = (error: unknown) => error instanceof ApiError && (error.details as { reason?: string } | undefined)?.reason === "unconfirmed";
 
@@ -170,13 +172,14 @@ async function writeJob(
     kind === "segmentation" && input.sceneId && input.objectId
       ? JSON.stringify([input.userId, input.sceneId, input.objectId])
       : null;
+  const account = await accountPlan(env.DB, input.userId), free = room(account, "jobs.open");
   await input.scene?.write();
   try {
-    await env.DB.prepare(
+    const added = await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
        request_json, created_at, updated_at, dedupe_key, retry_of${input.plan ? ", plan_id, plan_operation_id" : ""})
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""})`,
+     SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""} WHERE ${free.sql}`,
     )
       .bind(
         jobId,
@@ -199,8 +202,10 @@ async function writeJob(
         dedupeKey,
         input.retryOf ?? null,
         ...(input.plan ? [input.plan.id, input.plan.operation] : []),
+        ...free.args,
       )
       .run();
+    if (!added.meta.changes) throw await noRoom(env, account, "jobs.open") ?? new ApiError(409, "Another request took the last one. Try again.");
   } catch (error) {
     if (input.retryOf) {
       const next = await env.DB.prepare(
@@ -343,6 +348,7 @@ export async function planRetries(env: Env, userId: string, ids: string[], run: 
   if (!own.length && refusal) throw refusal;
   const paid = ready.filter((r) => r.price);
   requireShownPrices(paid.map((r) => r.price!), shown && paid.flatMap((r) => shown.find((j) => j.id === r.id)?.price ?? []));
+  await requireJobs(env, userId, ready.map((r) => r.quote));
   await requireBalance(env, userId, ready.map((r) => r.quote));
   return { ready: own.map(({ id, price }) => ({ id, price })), skipped: skipped.filter((s) => ids.includes(s.id)) };
 }

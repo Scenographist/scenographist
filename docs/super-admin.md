@@ -582,6 +582,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
   | `auth` | start of the newest `auth_events` minute |
   | `connectors` | newest creation, use or revocation of an MCP token |
   | `capabilities` | finish time of the newest provider run read (last 30 minutes); `null` when none, since settings are read live at `checkedAt` |
+  | `schedule` | newest recorded end, good or bad, of any hourly job; `null` before the first |
 
   Timestamps are whole seconds (or whole minutes for rollups), UTC, ISO 8601.
 - **Stale collection is not a measured zero.** When telemetry is on and rollups
@@ -608,6 +609,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
 | `auth` | `auth_events` and unexpired `sessions` | any sign-in attempt was rate limited in the last 24 hours, or at least 10 failed sign-ins outnumber the successful ones |
 | `connectors` | `api_tokens`; MCP errors from `request_rollups` | any 5xx on `/api/mcp` in the last 24 hours |
 | `capabilities` | the #132 inventory (`docs/capabilities.md`): settings and bindings present, provider register, price table, finished `generation_jobs` of the last 30 minutes | any capability is `unconfigured` here or `unavailable` (provider failing), or provider runs could not be read. `disabled` (a product decision) never degrades it |
+| `schedule` | `scheduled_runs` (#1323): when each hourly job last worked and last failed | a job has not worked for 2 hours 10 minutes, or its last run failed |
 
 `unavailable` reasons: `telemetry is switched off`, `no request telemetry
 recorded yet`, `no sign-in telemetry recorded yet`, `source query failed`.
@@ -777,6 +779,24 @@ type Grant = { userId: string; grantedAt: string; grantedBy: string | null;
 
 Errors are `{ "error": string, "correlationId": string }` with the status
 codes listed under "Granting and revoking".
+
+## Service notices (#1323)
+
+An operator can tell customers about a problem without a release. `/admin/notices` posts a
+notice with a severity (`info`, `maintenance`, `degraded`, `outage`), the affected area, a text of
+plain words and an optional start and end. It shows above every signed-in page, on the sign-in page
+and where an account could not be checked, within about 45 seconds at most. The landing page, the
+public guides and review links do not show it. In the app a person can hide it until the page is loaded again.
+Planned maintenance shows from 7 days before it starts.
+
+- Posting and ending need an active super admin grant. Both are written to the audit trail
+  (`notice.post` with the text, `notice.end`) in the same transaction as the change.
+- A posted text cannot be edited. End the notice and post a new one, so the record stays true.
+- `GET /api/notices` is public and holds only the notices that apply now, without who posted them.
+  It allows 100 requests a minute for each network address, counted apart from every other
+  request. An office with more than about 50 open tabs may see a new notice late, but can still sign in.
+- If the database is down, no notice can be read. Nothing here replaces a status page on
+  another host, which is an owner decision (#1323).
 
 ## What the console never shows
 
