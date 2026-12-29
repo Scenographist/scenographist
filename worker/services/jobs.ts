@@ -31,6 +31,11 @@ export interface JobInput {
   batchId?: string | null;
   candidateIndex?: number | null;
   retryOf?: string;
+  /**
+   * What this request changes in the scene. Written only once nothing can refuse
+   * the job any more, and undone when the job could not be saved after all.
+   */
+  scene?: { write(): Promise<void>; undo(): Promise<void> };
   /** The stored plan that this job belongs to, and the operation that `claimStep` gave (#1214). */
   plan?: { id: string; operation: string };
 }
@@ -72,6 +77,7 @@ export async function insertJob(env: Env, input: JobInput) {
     return job;
   } catch (error) {
     written = !!(await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ?").bind(jobId).first());
+    if (!written) await input.scene?.undo().catch(() => console.error(`The scene still shows unwritten job ${jobId}`));
     throw error;
   } finally {
     if (!written) await releaseUnwrittenJob(env, input.userId, jobId, priced);
@@ -97,6 +103,7 @@ async function writeJob(
     kind === "segmentation" && input.sceneId && input.objectId
       ? JSON.stringify([input.userId, input.sceneId, input.objectId])
       : null;
+  await input.scene?.write();
   try {
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,

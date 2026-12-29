@@ -43,6 +43,15 @@ it.each([
   expect(screen.queryByRole("radio")).toBeNull();
 });
 
+it("says when the result was made but is not in the scene, and only then", async () => {
+  open({ count: 2, items: [item, { ...item, jobId: "job-2", capability: "generation.world.worldlabs", notPlaced: true }] });
+  await screen.findAllByTestId("held-credit");
+  const [said] = screen.getAllByTestId("held-credit-not-placed");
+  expect(screen.getAllByTestId("held-credit-not-placed")).toHaveLength(1);
+  expect(said.textContent).toMatch(/could not be put in the scene/);
+  expect(said.closest("li")!.textContent).toContain("job-2");
+});
+
 it("needs an answer and evidence, offers none for unknown, and asks again after a change", async () => {
   open({ count: 1, items: [item] });
   await screen.findByTestId("held-credit");

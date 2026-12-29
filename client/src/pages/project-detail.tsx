@@ -139,6 +139,7 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { useSpeechNote } from "@/components/speech-note";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
 /** The price the person agreed to, and one id for that action (docs/capabilities.md). */
@@ -400,6 +401,12 @@ export default function ProjectDetail() {
     };
   }, []);
 
+  const speechNote = useSpeechNote(() => {
+    // Keep existing message as starting point, adding space if needed
+    finalTranscriptRef.current = message.trim() ? message.trim() + " " : "";
+    recognitionRef.current.start();
+    setIsRecording(true);
+  });
   const toggleRecording = () => {
     if (!recognitionRef.current) {
       toast({
@@ -414,10 +421,7 @@ export default function ProjectDetail() {
       recognitionRef.current.stop();
       setIsRecording(false);
     } else {
-      // Keep existing message as starting point, adding space if needed
-      finalTranscriptRef.current = message.trim() ? message.trim() + " " : "";
-      recognitionRef.current.start();
-      setIsRecording(true);
+      speechNote.ask();
     }
   };
 
@@ -1740,6 +1744,7 @@ export default function ProjectDetail() {
         returnFocus={() => (editButton.current ?? optionsButton.current)?.focus()}
       />
       
+      {speechNote.note}
       {/* Share sheet: review links to one take (#19) */}
       <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />
       <Sheet open={connectOpen} onOpenChange={setConnectOpen}>
