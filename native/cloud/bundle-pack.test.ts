@@ -18,7 +18,7 @@ import { probeIsolation } from '../agent/isolation';
 import { startFleetService, type FleetService } from '../agent/testing/fleet-service';
 import { tempConfig, waitFor } from '../agent/testing/harness';
 import type { StillMetadata } from '../render/still';
-import { fixtureTake } from '../render/testing/fixture';
+import { frozenFixture } from '../render/testing/frozen-fixture';
 import { assemble, buildFromMirror, fillMirror, lockedPackages, packageFiles } from './bundle-pack';
 import { reviewBundle } from './bundle-review';
 
@@ -78,12 +78,12 @@ const bootEnvironment = (root: string, code: string) => ({ PATH: '/usr/bin:/bin'
   SCENOGRAPHIST_BUNDLE_URL: `${origin}/bundle`, SCENOGRAPHIST_BUNDLE_SHA256: bundle.sha256, SCENOGRAPHIST_BUNDLE_BYTES: String(bundle.bytes), SCENOGRAPHIST_BUNDLE_ROOT: root });
 
 test('boots from the bundle alone, enrols under the reviewed digest and renders a still', { timeout: 120_000 }, async () => {
-  const take = fixtureTake(), root = path.join(dir, 'node'), file = path.join(dir, 'agent.json');
+  const take = await frozenFixture(), root = path.join(dir, 'node'), file = path.join(dir, 'agent.json');
   const { isolated } = await probeIsolation(await tempConfig({ recipeIsolation: 'required' }));
   writeFileSync(file, JSON.stringify(await tempConfig({ environment: 'test', pool: 'local', slots: 1, serviceUrl: origin, ...(isolated ? { recipeIsolation: 'required' as const } : {}) })));
   const admitted = await fleet.admit('bundled', fleetAssignmentSchema.parse({
     schema: 'scenographist.fleet-assignment/v1', device: 'cpu', recipe: { id: 'render.still', version: '1' },
-    params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile: 'preview', seed: 7 },
+    params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 7, profile: 'preview', seed: 7 },
     inputs: [{ name: 'take', kind: 'scene-package', bytes: take.bundle.length, sha256: await sha256Hex(take.bundle) }],
     outputs: [{ name: 'still', maxBytes: 8 * 1024 * 1024, mediaType: 'image/png' }, { name: 'still-meta', maxBytes: 64 * 1024, mediaType: 'application/json' }],
     limits: { wallClockMs: 20_000, scratchBytes: 48 * 1024 * 1024, inputBytes: 4 * 1024 * 1024 },

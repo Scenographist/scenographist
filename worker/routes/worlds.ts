@@ -134,11 +134,11 @@ async function runningWorld(env: Env, userId: string, world: SceneObject | undef
 const worlds = new Hono<AppEnv>();
 worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
 
-/** Price for Draft and Final, in credits and dollars, from the price table. */
+/** Price for Draft and Final, in credits and dollars, from the price table. `?reference=1`: when it starts from a picture. */
 worlds.get("/api/scenes/:id/worlds/estimate", async (c) => {
   await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
   const quote = estimate(
-    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality })),
+    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality, reference: c.req.query("reference") === "1" })),
   );
   const row = (q: "draft" | "final") => {
     const o = quote.objects.find((x) => x.quality === q)!;
