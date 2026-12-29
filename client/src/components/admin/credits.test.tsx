@@ -43,6 +43,28 @@ it.each([
   expect(screen.queryByRole("radio")).toBeNull();
 });
 
+it("says when the result was made but is not in the scene, and only then", async () => {
+  open({ count: 2, items: [item, { ...item, jobId: "job-2", capability: "generation.world.worldlabs", notPlaced: true }] });
+  await screen.findAllByTestId("held-credit");
+  const [said] = screen.getAllByTestId("held-credit-not-placed");
+  expect(screen.getAllByTestId("held-credit-not-placed")).toHaveLength(1);
+  expect(said.textContent).toMatch(/could not be put in the scene/);
+  expect(said.closest("li")!.textContent).toContain("job-2");
+});
+
+it("shows the day on which the credits go back, or that the days are not counted, and only for such a result", async () => {
+  open({ count: 4, items: [item, { ...item, jobId: "job-2", notPlaced: true, returnsAt: "2027-01-03T10:00:00.000Z", returnPaused: false },
+    { ...item, jobId: "job-3", notPlaced: true, returnsAt: null, returnPaused: true }, { ...item, jobId: "job-4", notPlaced: true, returnsAt: null, returnPaused: false }] });
+  await screen.findAllByTestId("held-credit");
+  const [day, paused, ...rest] = screen.getAllByTestId("held-credit-returns");
+  expect(rest).toEqual([]);
+  expect(day.querySelector("time")!.dateTime).toBe("2027-01-03T10:00:00.000Z");
+  expect(day.textContent).toMatch(/2027.*unless it reaches the scene or you settle it first/);
+  expect([paused.closest("li")!.textContent, paused.textContent]).toEqual([expect.stringContaining("job-3"), expect.stringMatching(/Recently deleted/)]);
+  // Settling earlier stays possible.
+  expect(screen.getAllByRole("button", { name: "Settle" })).toHaveLength(4);
+});
+
 it("needs an answer and evidence, offers none for unknown, and asks again after a change", async () => {
   open({ count: 1, items: [item] });
   await screen.findByTestId("held-credit");

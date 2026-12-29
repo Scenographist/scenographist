@@ -10,10 +10,11 @@ import { cameraOptics } from '../../shared/lens/film/optics';
 import { aspectValue } from '../../shared/lens/film/schema';
 import { rotate } from '../../shared/lens/geometry';
 import { kelvinRgb, peakCandela } from '../../shared/lens/stage/light';
-import { COMPILED_NATIVE_TAKE, type compileFrozenNativeTake } from '../../shared/native/frozen-take';
+import { COMPILED_NATIVE_TAKE, COMPILED_NATIVE_TAKE_V2, type compileFrozenNativeTake } from '../../shared/native/frozen-take';
 import { canonicalJson } from './canonical';
 import { COLOR_CONFIG, COLOR_CONFIG_DIGEST, srgbDecode } from './color';
-import { checkNumbers, fileEntry, TakeError, TAKE_ADAPTER, type MeshFile, type TakeInstance, type TakeLight, type TakeManifest, type VerifiedTake, type Xyz } from './take-manifest';
+import { sceneShapes } from './scene-objects';
+import { checkNumbers, fileEntry, TakeError, TAKE_ADAPTER, type MeshFile, type TakeInstance, type TakeLight, type TakeManifest, type TakeMesh, type VerifiedTake, type Xyz } from './take-manifest';
 
 type Compiled = Awaited<ReturnType<typeof compileFrozenNativeTake>>['compiled'];
 export const COMPILED_BUNDLE = 'scenographist.compiled-take-bundle/0' as const;
@@ -69,7 +70,7 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
   const bytes = Buffer.from(bundle.compiled, 'base64'), digest = sha(bytes);
   if (digest !== expectedDigest) throw new TakeError('digest', `Compiled take digest ${digest.slice(0, 12)} does not match the pinned ${String(expectedDigest).slice(0, 12)}`);
   const c = JSON.parse(bytes.toString('utf8')) as Compiled;
-  if (c.contract !== COMPILED_NATIVE_TAKE) throw new TakeError('digest', 'Unknown compiled take contract');
+  if (c.contract !== (c.scene ? COMPILED_NATIVE_TAKE_V2 : COMPILED_NATIVE_TAKE)) throw new TakeError('digest', 'Unknown compiled take contract');
   if (canonicalJson(c.frame) !== canonicalJson(SOURCE_FRAME)) throw new TakeError('frame', 'Take is not in the scene frame (metres, +Y up, right-handed, XYZ degrees)');
 
   const files = new Map<string, Uint8Array>(), meshes = new Map<string, MeshFile>([[MOUNT, { units: 'metres', positions: [], uvs: [], indices: [] }]]);
@@ -84,9 +85,17 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
   }
 
   const version = c.source.sceneRevision, notShown: { id: string; reason: string }[] = [];
-  const materials: TakeManifest['materials'] = [{ id: PLAIN, version, baseColorLinear: [0.6, 0.6, 0.6] }, ...c.materials.map(m => ({ id: m.id, version, baseColorLinear: hexLinear(m.color) }))];
-  if (c.materials.some(m => m.id === PLAIN)) throw new TakeError('reference', `The material ID ${PLAIN} is reserved`, PLAIN);
-  for (const m of c.materials) if (m.metalness > 0) notShown.push({ id: m.id, reason: 'metal is drawn as a matt colour' });
+  // The native parts and the other objects list the materials they use from the one palette.
+  const palette = new Map(c.materials.map(m => [m.id, m]));
+  for (const m of c.scene?.materials ?? []) {
+    const same = palette.get(m.id);
+    if (same && canonicalJson(same) !== canonicalJson(m)) throw new TakeError('reference', `The material ${m.id} has two meanings in this take`, m.id);
+    palette.set(m.id, m);
+  }
+  const used = Array.from(palette.values());
+  const materials: TakeManifest['materials'] = [{ id: PLAIN, version, baseColorLinear: [0.6, 0.6, 0.6] }, ...used.map(m => ({ id: m.id, version, baseColorLinear: hexLinear(m.color) }))];
+  if (palette.has(PLAIN)) throw new TakeError('reference', `The material ID ${PLAIN} is reserved`, PLAIN);
+  for (const m of used) if (m.metalness > 0) notShown.push({ id: m.id, reason: 'metal is drawn as a matt colour' });
 
   const instances: TakeInstance[] = [];
   for (const i of c.instances) {
@@ -101,6 +110,14 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
       instances.push({ id: `${i.id}/${p.featureId}`, name: p.name, meshId, parentId: i.id, ...own, materialId: material });
     }
   }
+  const shapes = sceneShapes(c.scene?.objects ?? [], id => palette.has(id) ? id : null, PLAIN), standIns = new Map<string, TakeMesh>();
+  for (const { mesh, data } of shapes.meshes) {
+    if (meshes.has(mesh.id)) throw new TakeError('reference', `Two parts of the take have the same ID ${mesh.id}`, mesh.id);
+    meshes.set(mesh.id, data);
+    if (mesh.fidelity === 'proxy') standIns.set(mesh.id, mesh);
+  }
+  instances.push(...shapes.instances);
+  notShown.push(...shapes.notShown);
   const known = new Set(instances.map(i => i.id));
   if (known.size !== instances.length) throw new TakeError('reference', 'Two parts of the take have the same ID');
   for (const i of instances) if (i.parentId !== null && !known.has(i.parentId)) throw new TakeError('reference', `${i.id} has unknown parent ${i.parentId}`, i.parentId);
@@ -128,7 +145,7 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
     contract: TAKE_ADAPTER,
     source: { projectId: c.source.projectId, sceneId: c.source.sceneId, takeId: c.source.takeId, sceneRevision: version },
     frame: SOURCE_FRAME, color: { configDigest: COLOR_CONFIG_DIGEST, display: COLOR_CONFIG.display, view: COLOR_CONFIG.view },
-    meshes: Array.from(meshes.keys(), id => ({ id, file: id, fidelity: 'exact' as const })), materials, instances, cameras, lights,
+    meshes: Array.from(meshes.keys(), id => standIns.get(id) ?? { id, file: id, fidelity: 'exact' as const }), materials, instances, cameras, lights,
     files: Array.from(files, ([hash, data]) => fileEntry(hash, 'model/gltf-binary', data)),
   };
   checkNumbers(manifest, meshes);
