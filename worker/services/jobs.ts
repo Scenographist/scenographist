@@ -16,6 +16,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
 import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
@@ -35,6 +36,8 @@ export interface JobInput {
    * the job any more, and undone when the job could not be saved after all.
    */
   scene?: { write(): Promise<void>; undo(): Promise<void> };
+  /** The stored plan that this job belongs to, and the operation that `claimStep` gave (#1214). */
+  plan?: { id: string; operation: string };
 }
 
 const quality = (request: GenerationRequest): Quality | null =>
@@ -61,6 +64,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
+  await requireUsableFiles(env, input.userId, filesNamed(input.request));
   const jobId = id("job"),
     time = now();
   const priced = { kind, provider, quality: quality(input.request) };
@@ -104,8 +108,8 @@ async function writeJob(
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key, retry_of)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       request_json, created_at, updated_at, dedupe_key, retry_of${input.plan ? ", plan_id, plan_operation_id" : ""})
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""})`,
     )
       .bind(
         jobId,
@@ -127,6 +131,7 @@ async function writeJob(
         time,
         dedupeKey,
         input.retryOf ?? null,
+        ...(input.plan ? [input.plan.id, input.plan.operation] : []),
       )
       .run();
   } catch (error) {
@@ -220,6 +225,7 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     batchId: old.batch_id,
     candidateIndex: old.candidate_index,
     retryOf: old.id,
+    ...(old.plan_id && old.plan_operation_id ? { plan: { id: old.plan_id, operation: old.plan_operation_id } } : {}),
   });
   await env.DB.prepare(
     "UPDATE generation_jobs SET superseded_by = ?, updated_at = ? WHERE id = ? AND user_id = ?",

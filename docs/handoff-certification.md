@@ -41,8 +41,10 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #373 | Starter parts made, edited and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter`, `client/src/lib/native-geometry.test.ts` |
 | #373 | Bounds, normals, UVs, materials, hashes, bad input | Checked | `client/src/lib/native-geometry.test.ts`, `native-cad-glb.test.ts` beside it |
 | #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
+| #373 | The buttons, the size fields and a written piece share one recipe | Checked | `client/src/lib/native-brief.test.ts`, `native-starter-edit.spec.ts` |
 | #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
 | #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
+| #374 | A take without native parts can be frozen in full, and its contents are listed in words | Checked | `native-frozen-files`, `take-contents.spec.ts` |
 | #374 | Textures, collision and imported meshes in the frozen take, a missing file stops the freeze, a labelled proxy can be chosen | Checked | `native-frozen-files`, `frozen-cells` |
 | #377 | Walk through a hosted door in Godot | Checked | `run_godot.sh`: passed from both sides, stopped at the jamb and the solid wall. 17 planted faults refused. |
 | #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
@@ -53,7 +55,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
 | #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
-| #380 | One clock in the whole app, and a frame rate the designer can change | Open | Studio and `native/render` still use the first tick rate, and nothing changes a score's frame rate. |
+| #380 | A frame rate the designer can change, with a duration choice and the rounding shown | Checked | `playback-frame-rate`, `tests/e2e/rehearsal-dock.spec.ts` at two sizes |
+| #380 | One clock in the whole app | Open | Studio's stored score and `native/render` still use the first tick rate, 705,600,000 a second. |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
@@ -61,7 +64,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
-| #445 | The CPU renderer reads only the compiled take | Open | `native/render` still renders a synthetic take. |
+| #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Open | Compiled takes hold native geometry only: no rooms, exhibits, textures or proxies. Frames cannot follow a score yet. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -78,12 +82,12 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
 | #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
-| #559 | A change of rights expires a claim | Open | Rights are not recorded. See `docs/package-receipts.md`. |
+| #559 | A change of rights expires a claim | Checked | `export-receipts`: stated rights that change, end or are first stated. The rights are what the issuer typed. |
 | #559 | A change of settings, writer profile or environment expires a claim | Checked | `export-receipts`, one case for each reason |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
-| #560 | A real export is held by these checks | Open | Only tests and a script run `verifyPortableHandoff`. |
+| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named. FBX and USDZ copies from a provider are not read. |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -161,9 +165,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, #563 was completed and read again by an independent session, and #382 has no open row left. #382 needs one more reading of its full text before it closes.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
 
-These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build.
+On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which has not been read in full yet. #619 and #620 stay open until the limits stated in their receipts are corrected.
 
 ## Run the open receivers
 

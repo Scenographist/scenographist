@@ -55,7 +55,7 @@ for (const [width, height] of sizes) {
     const brief = page.getByRole('textbox', { name: 'Design brief or script page' });
     const box = (await brief.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
-    for (const name of ['Speak', 'Sketch']) {
+    for (const name of ['Voice', 'Draw']) {
       const b = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
       expect(Math.min(b.width, b.height), name).toBeGreaterThanOrEqual(width < 640 ? 44 : 24);
     }
