@@ -10,7 +10,7 @@ import { providerGlb } from "./fixtures/provider-assets";
 import worker from "../index";
 import { registerAdapter, type PollResult, type ProviderAdapter } from "../services/adapters";
 import { evaluateCapabilities } from "../services/capabilities";
-import { jobEvidence, sweepJobCredits } from "../services/job-credits";
+import { jobEvidence, NO_RESERVATION, sweepJobCredits } from "../services/job-credits";
 import { cancelJob, insertJob, retryJob, SCENE_GONE } from "../services/jobs";
 import { spendCeiling, studioJobs } from "../services/pricing";
 import { revokeProjectFile } from "../services/file-scan";
@@ -182,6 +182,25 @@ describe("when the database goes away while the result is put in the scene", () 
   });
 });
 
+it("keeps a finished job succeeded when an earlier release left it without a delivery record", async () => {
+  const job = await running();
+  const held = await runInDurableObject(stub(job.id), (_i, state) => state.storage.get("job"));
+  // Interrupted after the row was written: the job is still held, in the older shape.
+  await env.DB.prepare("CREATE TRIGGER refuse_settle BEFORE UPDATE ON workspace_credit_reservations BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+  try {
+    poll.mockResolvedValue(done);
+    await alarm(job.id);
+  } finally { await env.DB.prepare("DROP TRIGGER refuse_settle").run(); }
+  const row = () => env.DB.prepare("SELECT * FROM generation_jobs WHERE id = ?").bind(job.id).first();
+  const before = await row();
+  expect([before?.status, await balance()]).toEqual(["succeeded", HELD]);
+  await runInDurableObject(stub(job.id), async (_i, state) => { await state.storage.put("job", held); await state.storage.setAlarm(Date.now() + HOUR); });
+  expect(await alarm(job.id)).toBe(true);
+  expect([await row(), await balance(), poll.mock.calls.length]).toEqual([before, PAID, 1]);
+  expect(await runInDurableObject(stub(job.id), async (_i, state) => [...(await state.storage.list()).keys()])).toEqual([]);
+  expect(await alarm(job.id)).toBe(false);
+});
+
 it("refuses with nothing written: unfunded, too little, over a ceiling, or no ceiling approved", async () => {
   await fund(user, PRICE - 1);
   await expect(insert()).rejects.toMatchObject({ status: 402, details: { reason: "insufficient" } });
@@ -320,6 +339,7 @@ it("does not send a job that has no open reservation", async () => {
   studioJobs.charge = true;
   expect(await deliver()).toEqual(["ack"]);
   expect(start).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, error, cost_credits FROM generation_jobs").first()).toEqual({ status: "failed", error: NO_RESERVATION, cost_credits: null });
 });
 
 it("ends a queued job whose scene was deleted for good, and gives its credits back once", async () => {

@@ -6,6 +6,7 @@ import {
   LIMITS, SCHEMAS, buildGeneration, consolidate, digest, emptyStore, evaluateLongitudinal,
   install, isRevoked, lineage, revoke, rollback, validateEntry, validateGeneration,
 } from './memory.mjs';
+import { knownQualification } from './repair-qualification.mjs';
 import { recordDigest, validate } from './schemas.mjs';
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -125,8 +126,7 @@ export class VerifiedMemory {
   admit(qualification, admissionId) {
     if (!this.#refresh()) return denied(this.#why);
     const repair = qualification?.record;
-    if (!hasOwnKeys(qualification, 'afterSha,beforeSha,digest,fingerprint,patchSha256,reason,record,regression,reproduction,schema,status') ||
-        qualification.schema !== 'sceno.intelligence.repair-qualification/v1' ||
+    if (!knownQualification(qualification) ||
         !repair || validate('repair', repair).length || repair.repository !== this.#repository ||
         qualification.fingerprint !== repair.failure.fingerprint || qualification.status !== repair.status ||
         qualification.beforeSha !== repair.failure.beforeSha || qualification.afterSha !== repair.testedSha ||
