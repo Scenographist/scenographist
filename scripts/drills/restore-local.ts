@@ -38,6 +38,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { parse, stringify } from "smol-toml";
+import { cubeGlb } from "../../tests/e2e/fixture-glb";
 import { prepareLocal } from "../deployment/local";
 import { startLocalWorker } from "./local-worker";
 import { BACKUP_CONTRACT, JOURNAL_FILE, restorePreflight, type BackupManifest, type RestoreEndpoint, type RestoreJournal, type TargetState } from "./restore-preflight";
@@ -525,9 +526,11 @@ async function main(args: string[]) {
       const sceneRes = await api(`/api/projects/${project.id}/scenes`, body({ title: "Restore drill scene", discipline: "stage" }));
       if (sceneRes.status !== 201) throw new Error(`scene ${sceneRes.status}`);
       const scene = (await sceneRes.json()) as { id: string; revision: number; objects: { id: string }[] };
-      // One synthetic 1x1 PNG.
+      // One synthetic 1x1 PNG, for the project upload and the thumbnail.
       const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
-      const upload = await api("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: png });
+      // The object's mesh. An export refuses a file that is not a readable GLB (#560).
+      const mesh = Uint8Array.from(cubeGlb());
+      const upload = await api("/api/assets", { method: "POST", headers: { "Content-Type": "model/gltf-binary" }, body: mesh });
       if (upload.status !== 201) throw new Error(`upload ${upload.status}`);
       const { key } = (await upload.json()) as { key: string };
       let objectId = scene.objects[0]?.id;
@@ -596,8 +599,8 @@ async function main(args: string[]) {
         `project ${redact(project.id)}: ${count("project-uploads")} upload; take ${redact(takeId)} with a thumbnail; package ${redact(packageId)} with ${count("export-files")} file(s); publication with ${count("archived-takes") - 1} file(s)`,
         count("project-uploads") === 1 && count("export-files") > 0 && count("archived-takes") > 1);
       const reopened = (await (await api(`/api/scenes/${scene.id}`)).json()) as { revision: number; title: string };
-      expected = { sceneId: scene.id, revision: reopened.revision, title: reopened.title, objectId, asset: key, assetSha: sha(png) };
-      record("Seed source", "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops", `scene ${redact(scene.id)} at revision ${reopened.revision}; asset ${redact(key)} (${png.length} bytes)`);
+      expected = { sceneId: scene.id, revision: reopened.revision, title: reopened.title, objectId, asset: key, assetSha: sha(mesh) };
+      record("Seed source", "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops", `scene ${redact(scene.id)} at revision ${reopened.revision}; asset ${redact(key)} (${mesh.length} bytes)`);
 
       if (withFaults) {
         // A second object whose asset blob will be lost from the source.

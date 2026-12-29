@@ -108,8 +108,114 @@ describe("describeError", () => {
     ["client_secret=ab12cd34ef", "ab12cd34"],
     [`Unexpected token 'h', "hunter2-pw" is not valid JSON`, "hunter2"],
     ["connect to 203.0.113.77 failed", "203.0.113"],
+    ["connect to 203.0.113.77.", "203.0.113"],
+    [`Unexpected token 'h', "hunter2 pw and mo`, "hunter2"],
+    [`Unexpected token 'h', "{"a": "hunter2"}" is not valid JSON`, "hunter2"],
+    ['Unexpected identifier "hunter2x"', "hunter2"],
+    ['sent Bearer "abcdefghijklmnop"', "abcdefgh"],
+    ["sent Bearer <abcdefghijklmnop>", "abcdefgh"],
+    ["sent Bearer+abcdefghijklmnop", "abcdefgh"],
+    ["user_session=abc123def", "abc123"],
+    ['{"session-id":"abc123def"}', "abc123"],
+    ['Unterminated string "hunter2x', "hunter2"],
+    ["sent Bearer%20abcdefghijklmnop", "abcdefgh"],
+    ['{"session":"abc123def"}', "abc123"],
+    ['{"sessionId":"abc123def"}', "abc123"],
+    ['{"pass":"hunter2x"}', "hunter2"],
+    ["key 5lJ0a/Zk+Qm7Vt2Xh9sWc4Rb8Np1Ky3Ue6Gi0Tf5Dx=", "5lJ0a"],
+    ["id 3xQm7Vt2Xh9sWc4Rb8Np1Ky3Ue6Gi0Tf", "3xQm7"],
   ])("removes the secret from %s", (text, secret) => {
     expect(safeText(text, 500)).not.toContain(secret);
+  });
+
+  // Email addresses in any alphabet: nothing of the name or the domain stays.
+  it.each([
+    ["maria@müller.test failed", "[redacted] failed"],
+    ["josé.garcía@example.test failed", "[redacted] failed"],
+    ["jose\u0301.garci\u0301a@example.test failed", "[redacted] failed"],
+    ["maria@mu\u0308ller.test failed", "[redacted] failed"],
+    ["мария@пример.испытание failed", "[redacted] failed"],
+    ["denied (josé@example.test), retry", "denied ([redacted]), retry"],
+    ['to "Garcia" <josé.garcía@mail.example.test>.', 'to "Garcia" <[redacted]>.'],
+    ["mailto:josé+news@example.test?", "mailto:[redacted]?"],
+    ["GET /people?email=jos%C3%A9.garc%C3%ADa%40example.test failed", "GET /people?email=[redacted] failed"],
+    ["josé@example.test,maria@müller.test", "[redacted],[redacted]"],
+    ["seán.o'brien@example.test failed", "[redacted] failed"],
+    ["seán.o’brien@example.test failed", "[redacted] failed"],
+    ["se%C3%A1n.o'brien%40example.test failed", "[redacted] failed"],
+    ["no user 'josé@example.test'", "no user '[redacted]'"],
+  ])("removes the whole email address from %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
+  });
+
+  it("still finds a password in an address when it has an accented letter", () => {
+    const logged = safeText("fetch https://admin:hunter2/pässword@files.example.test/a failed", 500);
+    expect(logged).not.toMatch(/hunter2|ssword/);
+    expect(safeText("run --password hunter2é@example.test/Tr0ub4", 500)).not.toMatch(/hunter2|Tr0ub4/);
+  });
+
+  // The name of the credential must survive the email step, or its value is not recognised.
+  it.each([
+    ["body email%3Djos%C3%A9%40example.test%26password%3DTr0ub4!dour99 failed", "body [redacted]%26password%3D[redacted] failed"],
+    ["password%3Dhunter2é@example.test/Tr0ub4dour", "password%3D[redacted]"],
+    ["josé@example.test_password=hunter22 x", "[redacted]_password=[redacted] x"],
+    ["https://jos%C3%A9%40example.test:Tr0ub4!dour99@host.test/a failed", "https://[redacted][redacted]/a failed"],
+    ["josé@example.test.password=hunter22 x", "[redacted]=[redacted] x"],
+    ["josé@example.test.session=hunter22 x", "[redacted]=[redacted] x"],
+    ["password='abc def'é@example.test x", "password='[redacted]'[redacted] x"],
+  ])("hides the credential next to an accented address in %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
+  });
+
+  it.each([
+    ["connect to 2001:db8:85a3::8a2e:370:7334 failed", "connect to [redacted] failed"],
+    ["connect to 2001:0DB8:85A3:0000:0000:8A2E:0370:7334 failed", "connect to [redacted] failed"],
+    ["connect ECONNREFUSED 2001:db8:0:0:0:0:0:1:5432", "connect ECONNREFUSED [redacted]:5432"],
+    ["connect ECONNREFUSED ::1", "connect ECONNREFUSED [redacted]"],
+    ["connect ECONNREFUSED ::1:54321", "connect ECONNREFUSED [redacted]:54321"],
+    ["connect to fe80::1%eth0 failed", "connect to [redacted] failed"],
+    ["connect to ::ffff:203.0.113.77 failed", "connect to [redacted] failed"],
+    ["connect to 0:0:0:0:0:ffff:203.0.113.77 failed", "connect to [redacted] failed"],
+    ["GET http://[2001:db8::1]:8080/x failed", "GET http://[[redacted]]:8080/x failed"],
+    ["bad peer (2001:db8::1), 2001:db8::2; 2001:db8::3.", "bad peer ([redacted]), [redacted]; [redacted]."],
+    ["2001:db8::1: timed out", "[redacted]: timed out"],
+    ["address:2001:db8::1", "address:[redacted]"],
+    ["range 2001:db8::/32", "range [redacted]/32"],
+    ["line\\n2001:db8::1 failed", "line\\n[redacted] failed"],
+    ["fdab:cdef::abc failed", "[redacted] failed"],
+    ["%5B2001:db8:85a3:0:0:8a2e:370:7334%5D x", "%5B[redacted] x"],
+    ["x%202001:db8:85a3:0:0:8a2e:370:7334 x", "x%20[redacted] x"],
+    ["\x1b[31m2001:db8:85a3:0:0:8a2e:370:7334\x1b[0m x", "\x1b[31m[redacted]\x1b[0m x"],
+    ["\\u001b[31m2001:db8::1\\u001b[0m x", "\\u001b[31m[redacted]\\u001b[0m x"],
+    ["peer_2001:db8:85a3:0:0:8a2e:370:7334", "peer_[redacted]"],
+    ["peer_2001:db8::1_port", "peer_[redacted]_port"],
+    ["ip=2001%3Adb8%3A85a3%3A0%3A0%3A8a2e%3A370%3A7334", "ip=[redacted]"],
+    ["ip=2001%3Adb8%3A%3A1&page=2", "ip=[redacted]&page=2"],
+    ["peer::fe80::1", "peer::[redacted]"],
+    // Cannot be told from an address, so it goes too.
+    ["c3::d3 and vec[1::2]", "[redacted] and vec[[redacted]]"],
+  ])("removes the IPv6 address from %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
+  });
+
+  it.each([
+    "failed at 12:34:56, again at 2026-12-27T12:34:56.789Z",
+    "at a (index.js:12:34)",
+    "at index.js:12:34: unexpected end",
+    "Foo::bar and std::dec::add in ::before, a::after, ::add and a::b",
+    "at std::a1::b, f32::a1::go, e2::add_one and vec_2::push",
+    "at 12%3A34%3A56",
+    "commit 412d861b, colour ::, ratio 16:9 or 4:3:2",
+    "from 00:1a:2b:3c:4d:5e",
+    "ask @oncall about @scope/name and naïve@oncall",
+    "café: déjà vu à 50%, größe@2",
+    "función@https://app.example/x",
+  ])("keeps what only resembles an address: %s", (text) => {
+    expect(safeText(text, 500)).toBe(text);
+  });
+
+  it("reads a package name with a version as before: the shared redactor takes it for an address", () => {
+    expect(safeText("cannot load @scope/name@1.2.3 now", 500)).toBe("cannot load @scope/[redacted] now");
   });
 
   it("removes every one of the app's own tokens, whatever separators they happen to hold", () => {
@@ -125,8 +231,22 @@ describe("describeError", () => {
   });
 
   it("keeps what tells one failure from another", () => {
-    const text = "TypeError: Cannot read properties of undefined (reading 'revision') at SceneGraph.commit (worker.js:120:14)";
-    expect(safeText(text, 500)).toBe(text);
+    for (const text of [
+      "TypeError: Cannot read properties of undefined (reading 'revision') at SceneGraph.commit (worker.js:120:14)",
+      "D1_ERROR: UNIQUE constraint failed: export_packages.request_id at recoverPendingExportDispatches",
+      "job 7f9c2ba4-e88f-4277-8c1b-3f2a7d5e9b10 timed out after 30000 ms",
+    ]) expect(safeText(text, 500)).toBe(text);
+    expect(safeText('Unexpected number of rows for "scenes": expected 1, got 0', 500)).toBe('Unexpected number of rows for "scenes": expected 1, got 0');
+    // V8 shortens a long excerpt; the stack below it must stay.
+    for (const text of ["<!DOCTYPE html><html><body>hunter2 hunter2 hunter2</body></html>", '{"a":hunter2 and much more text than V8 repeats}', "hunter2"]) {
+      let error: unknown;
+      try { JSON.parse(text); } catch (e) { error = e; }
+      const logged = describeError(error);
+      expect(JSON.stringify(logged)).not.toContain("hunter2");
+      expect(logged.stack).toMatch(/ is not valid JSON\n\s+at /);
+    }
+    expect(safeText(`Provider "meshy" returned 502 for job 12: Unexpected token '<', "<html>" is not valid JSON`, 500))
+      .toMatch(/^Provider "meshy" returned 502 for job 12: Unexpected token '<', /);
   });
 
   it("logs an error whose own fields throw, instead of throwing", () => {
@@ -201,6 +321,8 @@ describe("scheduled work", () => {
     expect(deletion[0].error.message).toContain("database unavailable");
     expect(deletion[0].error.stack).toContain("Error");
 
+    expect(logged("Job credit sweep failed")).toMatchObject([{ job: "sweepJobCredits", correlationId: deletion[0].correlationId }]);
+
     const all: Record<string, any>[] = errors.mock.calls.map((call: unknown[]) => call[1] as Record<string, any>);
     const records = all.filter((r) => r?.routeGroup === CRON_ROUTE_GROUP);
     expect(records.length).toBeGreaterThanOrEqual(2);
@@ -271,6 +393,16 @@ describe("browser error reports", () => {
     expect(record.error.stack).not.toContain("u_91");
     expect(record.error.stack).not.toContain("set.zip");
     expect(record.error.stack).not.toContain("4f9aK2mPq8Zx71LbT0cW");
+  });
+
+  it("removes accented and IPv6 addresses, and keeps Firefox frames of accented functions", async () => {
+    const user = await registerUser("accents@example.com");
+    const stack = `función@${TEST_ORIGIN}/assets/studio-Dk3f9aB2.js:3:77\nb@${TEST_ORIGIN}/assets/studio-Dk3f9aB2.js:4:7`;
+    const res = await requestAs(user, CLIENT_ERROR_PATH, json("POST", report({ message: "josé.garcía@example.test via 2001:db8::1 failed", stack })));
+    expect(res.status).toBe(204);
+    const [record] = logged("Client error report");
+    expect(record.error.message).toBe("[redacted] via [redacted] failed");
+    expect(record.error.stack).toBe("función studio-Dk3f9aB2.js:3:77\nb studio-Dk3f9aB2.js:4:7");
   });
 
   it("cuts long fields to their caps", async () => {

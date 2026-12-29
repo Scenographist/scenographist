@@ -13,7 +13,7 @@ import {
   type PublicNotice,
 } from "../../../shared/service-notice";
 import { conditionalAuditStatement } from "./audit";
-import { ACTOR_AUTHORIZED, type Actor } from "./grants";
+import { ACTOR_AUTHORIZED, actorBinds, type Actor } from "./grants";
 
 interface Row {
   id: string;
@@ -84,7 +84,7 @@ export async function postNotice(env: Env, actor: Actor, input: NoticeInput): Pr
     env.DB.prepare(
       `INSERT INTO service_notices (id, severity, area, body, starts_at, ends_at, created_at, created_by)
        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${ACTOR_AUTHORIZED}`,
-    ).bind(id, input.severity, input.area, input.body, input.startsAt, input.endsAt, at, actor.userId, actor.userId, actor.googleSub),
+    ).bind(id, input.severity, input.area, input.body, input.startsAt, input.endsAt, at, actor.userId, ...actorBinds(actor)),
     conditionalAuditStatement(env.DB, {
       actorUserId: actor.userId,
       action: "notice.post",
@@ -105,7 +105,7 @@ export async function endNotice(env: Env, actor: Actor, id: string): Promise<Adm
     env.DB.prepare(
       `UPDATE service_notices SET ended_at = ?, ended_by = ?
         WHERE id = ? AND ended_at IS NULL AND ${ACTOR_AUTHORIZED}`,
-    ).bind(at, actor.userId, id, actor.userId, actor.googleSub),
+    ).bind(at, actor.userId, id, ...actorBinds(actor)),
     conditionalAuditStatement(env.DB, {
       actorUserId: actor.userId,
       action: "notice.end",

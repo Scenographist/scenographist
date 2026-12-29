@@ -2,7 +2,7 @@
 // fail on deliberately wrong products, and the validator refuses tampering.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PRODUCT, ROOT, buildAudioOracleReceipt, verifyReceipt, type Product, type AudioOracleReceipt } from './oracle';
 import { validateAudioOracleReceipt, verdictOf } from './validate.mjs';
@@ -32,9 +32,12 @@ test('the reference imports nothing', () => {
   assert.doesNotMatch(src, /require\(/);
 });
 
-test('notRun lists every required area, including the conformance work that waits on other issues', () => {
+/** Repository files and folders that the not-run reasons name. Tests run from the repository root. */
+const namedPaths = (rows: { reason: string }[]) => rows.flatMap((n) => n.reason.match(/\b(?:scripts|docs|client|native|shared)\/[\w./-]*\w/g) ?? []);
+test('notRun lists every required area, and says where the format conformance work runs', () => {
   for (const a of REQUIRED_NOT_RUN) assert.ok(base.notRun.some((n) => n.area === a), a);
-  assert.match(base.notRun.find((n) => n.area === 'gltf-usd-ifc-conformance')!.reason, /#590.*#591/);
+  assert.match(base.notRun.find((n) => n.area === 'gltf-usd-ifc-conformance')!.reason, /not run in this receipt.*format-conformance\.ts/i);
+  assert.deepEqual(namedPaths(base.notRun).filter((p) => !existsSync(p)), []);
 });
 
 // --- Wrong products ------------------------------------------------------------------------

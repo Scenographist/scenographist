@@ -5,11 +5,13 @@ import { areaTable, clearances, dimensionStrings, planOpenings, planRooms, planW
 import { archPlanPdf } from "@shared/export/plans";
 import { cities, sunDirection, sunPath, sunPosition } from "@shared/lens/arch/sun";
 import { catalogue, finishesBoard, scheduleCsv, scheduleRows, selectedRows, type CatalogueReplacementPreview, type CatalogueReplacementRequest } from "@shared/lens/arch/schedule";
+import { canonicalJson } from "@shared/playback/targets";
 import { formatArea } from "@shared/units";
 import type { Vec2 } from "@shared/lens/geometry";
 import { materialName, type SceneOp } from "@shared/scene";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
+import { useDraft } from "@/lib/drafts";
 import { useMaterialHistory } from "@/components/studio/material-history";
 import { LengthInput } from "@/components/ui/length-input";
 import { Button } from "@/components/ui/button";
@@ -357,7 +359,8 @@ function SectionView({ section, units }: { section: ReturnType<typeof sectionCut
 export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
   const { a, save } = useArch(scene, onEdit);
   const stored = a.sun ?? { ...cities[0], date: new Date().toISOString().slice(0, 10), time: "12:00", label: cities[0].label };
-  const [draft, setDraft] = useState(stored);
+  const [unsaved, setDraft] = useDraft<typeof stored>(`daylight:${scene.id}`);
+  const draft = unsaved ?? stored;
   const north = northAngle(scene);
   const pos = sunPosition(draft);
   const dir = sunDirection(pos, north);
@@ -367,7 +370,10 @@ export function ArchDaylightPanel({ scene, onEdit, disabled }: PanelProps) {
   );
   useSun({ direction: dir, arc });
   const minutes = Number(draft.time.slice(0, 2)) * 60 + Number(draft.time.slice(3));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(a.sun);
+  // By value: what comes back from the scene has its keys in another order.
+  const dirty = canonicalJson(draft) !== canonicalJson(a.sun);
+  // Once saved it is no draft any more, or it would hide what is saved after it.
+  useEffect(() => { if (unsaved && !dirty) setDraft(null); });
   return (
     <div className="space-y-2 text-foreground" data-testid="arch-daylight-panel">
       <Section title="Daylight">

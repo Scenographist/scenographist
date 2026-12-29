@@ -5,6 +5,7 @@ import type { Env } from "../env";
 import { SWITCH_PLANS } from "../../shared/service-switch";
 import { createApp, jobServices } from "../index";
 import { assertGeneration, pausedBy, readSwitches } from "../services/switches";
+import { edit, primitive } from "./scene-fixtures";
 import { TEST_ORIGIN, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 const app = createApp(undefined, jobServices);
@@ -24,8 +25,9 @@ describe("pause switches", () => {
     const before = (await requestAs(user, "/api/stripe/checkout", json("POST", { priceId: "price_x" }))).status;
     expect((await set({ name: "checkout", reason: "Prices are being corrected." })).status).toBe(200);
     expect(await refused(await requestAs(user, "/api/stripe/checkout", json("POST", { priceId: "price_x" })))).toMatchObject({
-      status: 503, error: "Checkout is paused. Prices are being corrected. Nothing was submitted or charged.", details: { capability: "checkout", reason: "paused" },
+      status: 503, error: "Checkout is paused. Prices are being corrected. Nothing was sent or charged.", details: { capability: "checkout", reason: "paused" },
     });
+    expect(await refused(await requestAs(user, "/api/billing/credits/top-up", json("POST", {})))).toMatchObject({ status: 503, details: { capability: "checkout", reason: "paused" } });
     // Nothing else is touched.
     expect((await project(user)).status).toBe(201);
     expect((await set({ name: "checkout", paused: null })).status).toBe(200);
@@ -79,18 +81,21 @@ describe("pause switches", () => {
         expect(await refused(await requestAs(user, path, json("POST", body))), path).toMatchObject({ status: 503, details: { capability: "generation.workersai", reason: "paused" } });
       // Drafts written by hand and other generators are not Workers AI.
       expect((await requestAs(user, "/api/breakdowns/manual", json("POST", {}))).status).toBe(400);
-      expect((await send("/api/generate", { ...image, mode: "3D" })).status).toBe(202);
-      expect((await send("/api/iterate", { projectId: made.id, basePrompt: "A chair", changes: "Red", mode: "3D" })).status).toBe(202);
+      expect(await (await send("/api/generate", { ...image, mode: "3D" })).text()).not.toContain("paused");
       expect(calls).toEqual([]);
 
       await set({ name: "generation.workersai", paused: null });
       await set({ name: "generation.meshy" });
       await set({ name: "generation.worldlabs" });
-      expect((await send("/api/generate", { ...image, mode: "3D" })).status).toBe(503);
-      expect(calls).toEqual([]);
+      await edit(user, scene.id, [{ type: "add", object: primitive("column", "chair", { name: "Chair" }) }]);
       const read = async () => await (await requestAs(user, `/api/scenes/${scene.id}`)).json() as { revision: number; objects: unknown[] };
       const before = await read();
       expect(await refused(await send(`/api/scenes/${scene.id}/worlds`, { source: "text", prompt: "A forest", quality: "draft" }))).toMatchObject({ status: 503, details: { reason: "paused" } });
+      const objects = [{ objectId: "chair", quality: "draft", provider: "meshy" }];
+      for (const [path, body] of [["dress", objects[0]], ["dress-all", { objects }]] as const)
+        expect(await refused(await send(`/api/scenes/${scene.id}/${path}`, body)), path).toMatchObject({ status: 503, details: { capability: "generation.meshy", reason: "paused" } });
+      expect(calls).toEqual([]);
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first("n")).toBe(0);
       const after = await read();
       expect([after.revision, after.objects.length]).toEqual([before.revision, before.objects.length]);
     } finally { ai.mockRestore(); }

@@ -11,6 +11,7 @@
  * Everything is in metres in the scene's centred X/Z frame, Y up. These are
  * planning documents, not fabrication, structural, fire or access approvals.
  */
+import { csvGuard } from "../../csv-guard";
 import type { Scene, SceneObject } from "../../scene";
 import { effectiveMaterialKey, materialName } from "../../scene";
 import { displayUnitsFor, formatLengthIn, type DisplayUnits } from "../../units";
@@ -34,13 +35,13 @@ export const sourceText = (s: PackSource) =>
 
 // ---- CSV ----
 // Free text is guarded against spreadsheet formula execution with a leading
-// apostrophe. ID columns are opaque saved keys and are written exactly.
+// apostrophe. An ID is an opaque saved key, written exactly unless it could
+// itself start a formula: the scene accepts any text as an ID.
 // Numbers keep six decimals; a nonzero value below that is never written as 0.
-const guard = (v: string) => (/^[\s]*[=+@-]/.test(v) ? `'${v}` : v);
 const quote = (v: string) => `"${v.replace(/"/g, '""')}"`;
 export type Cell = { id: string } | string | number | null;
 const cell = (v: Cell) =>
-  v === null ? '""' : typeof v === "number" ? (v !== 0 && Math.abs(v) < 1e-6 ? String(v) : String(Number(v.toFixed(6)))) : typeof v === "string" ? quote(guard(v)) : quote(v.id);
+  v === null ? '""' : typeof v === "number" ? (v !== 0 && Math.abs(v) < 1e-6 ? String(v) : String(Number(v.toFixed(6)))) : typeof v === "string" ? quote(csvGuard(v)) : quote(csvGuard(v.id));
 export const csv = (header: string[], rows: Cell[][]) =>
   [header.map((h) => quote(h)).join(","), ...rows.map((r) => r.map(cell).join(","))].join("\r\n") + "\r\n";
 export const id = (v: string) => ({ id: v });
@@ -61,7 +62,7 @@ const toPlan = (p: { x: number; z: number }) => ({ x: p.x, y: -p.z });
 
 /** The stand: objects the plan references (zones, equipment, points); else every drawn object. */
 export function standObjects(scene: Scene, plan: SavedExperiencePlan): SceneObject[] {
-  const drawn = scene.objects.filter((o) => o.visible && o.kind !== "camera" && o.kind !== "world" && o.kind !== "part");
+  const drawn = scene.objects.filter((o) => o.visible && o.kind !== "camera" && o.kind !== "world" && o.kind !== "part" && o.kind !== "cable");
   const referenced = new Set([
     ...plan.zones.flatMap((z) => z.objectIds),
     ...plan.equipment.map((e) => e.objectId),
@@ -164,7 +165,7 @@ export function standDrawingShapes(scene: Scene, plan: SavedExperiencePlan): Sta
     units,
   };
 }
-export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale?: number; paper?: PaperSize } = {}) {
+export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale?: number; paper?: PaperSize; date?: string } = {}) {
   const plan = experienceOf(scene);
   if (!plan) throw new Error("No saved experience preset");
   const d = standDrawingShapes(scene, plan);
@@ -174,6 +175,7 @@ export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale
     subtitle: `Units: ${unitsLabel} · Source: ${sourceText(source)} · Venue grid C/R from the saved origin`,
     scale: sheet.scale ?? 50,
     ...(sheet.paper ? { paper: sheet.paper } : {}),
+    date: sheet.date,
     units: d.units,
     shapes: d.shapes,
     mark: provenanceMark(standObjects(scene, plan)),

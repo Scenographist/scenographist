@@ -1,5 +1,6 @@
-import { workspaceCreditBalance } from "../services/workspace-credits";
-import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
+import { heldReservations } from "../services/workspace-credits";
+import { creditAccount, creditHistory } from "../services/credit-ledger";
+import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus } from "../../shared/billing-status";
 import { Hono } from "hono";
@@ -10,6 +11,7 @@ import { parseBody } from "./projects";
 import { now } from "../lib/ids";
 import {
   createPortalSession,
+  createTopUpSession,
   listPrices,
   listCustomerSubscriptions,
   verifyWebhookSignature,
@@ -19,6 +21,10 @@ import {
   tierFromLookupKey,
   type StripeEvent,
 } from "../services/stripe";
+
+import { rateLimit } from "../middleware/rateLimit";
+import { creditPolicy } from "../services/credit-policy";
+import { assertSameMode, findPack, planCreditEvent } from "../services/stripe-credits";
 
 const billing = new Hono<AppEnv>();
 
@@ -38,10 +44,73 @@ function checkoutSecret(env: AppEnv["Bindings"]) {
 
 billing.get("/api/billing/credits", async c => {
   c.header("Cache-Control", "private, no-store");
-  const balance = await workspaceCreditBalance(c.env.DB, c.get("userId"));
+  const balance = await creditAccount(c.env.DB, c.get("userId"));
   return c.json(balance
-    ? { status: "funded", unit: "microcredits", ...balance }
+    ? { status: "funded", unit: "microcredits", ...balance, held: await heldReservations(c.env.DB, c.get("userId")) }
     : { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
+});
+
+/** Every grant, charge, refund and expiry, newest first (#1078). */
+billing.get("/api/billing/credits/history", async c => {
+  c.header("Cache-Control", "private, no-store");
+  const raw = c.req.query("before");
+  const before = raw === undefined ? undefined : Number(raw);
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw badRequest("Invalid cursor");
+  return c.json(await creditHistory(c.env.DB, c.get("userId"), before));
+});
+
+const topUpUnavailable = () => capabilityRefused("Credits are not for sale yet. Nothing was charged.", "billing.top-up", "price_missing");
+
+/** What can be bought. An empty list means credits are not for sale. */
+billing.get("/api/billing/credits/top-ups", (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const policy = creditPolicy.topUps;
+  const configured = !!c.env.STRIPE_SECRET_KEY?.trim() && !!c.env.STRIPE_WEBHOOK_SECRET?.trim();
+  return c.json({
+    offered: !!policy && configured,
+    reason: !policy ? "price_missing" : configured ? "ok" : "setting_missing",
+    packs: policy && configured
+      ? policy.packs.filter((pack) => !pack.retired).map(({ id, credits, amount, currency }) => ({ id, credits, amount, currency }))
+      : [],
+    expiresAfterDays: policy && policy.lifetime !== "never" ? policy.lifetime.days : null,
+  });
+});
+
+const topUpSchema = z.object({
+  packId: z.string().min(1).max(100),
+  operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/),
+}).strict();
+
+/**
+ * Start a one-off purchase. It grants nothing: the signed payment event does
+ * (services/stripe-credits.ts). Leaving the payment page has no effect.
+ */
+billing.post("/api/billing/credits/top-up", rateLimit("RL_GENERATION"), async (c) => {
+  const policy = creditPolicy.topUps;
+  if (!policy) throw topUpUnavailable();
+  const secret = checkoutSecret(c.env);
+  const { packId, operationId } = await parseBody(await c.req.json().catch(() => null), topUpSchema);
+  const pack = findPack(packId);
+  if (!pack || pack.retired) throw badRequest("Choose an available amount of credits");
+  const user = c.get("user");
+  const [account, today] = await Promise.all([
+    creditAccount(c.env.DB, user.id),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM credit_ledger WHERE user_id = ? AND kind = 'top_up' AND created_at > unixepoch() - 86400").bind(user.id).first<number>("n"),
+  ]);
+  const refuse = (message: string, reason: string) => new ApiError(409, `${message} Nothing was charged.`, { reason });
+  if (account?.frozen) throw refuse("A payment on this account is disputed.", "frozen");
+  if ((today ?? 0) >= policy.perDay) throw refuse(`You can buy credits ${policy.perDay} times in 24 hours.`, "top_up_count");
+  if ((account?.available ?? 0) / 1_000_000 + pack.credits > policy.maxBalanceCredits)
+    throw refuse(`An account can hold at most ${policy.maxBalanceCredits} credits.`, "max_balance");
+  const origin = new URL(c.req.url).origin;
+  const session = await createTopUpSession(secret, {
+    userId: user.id, operationId, packId: pack.id, priceId: pack.priceId,
+    customerId: user.stripeCustomerId ?? null, email: user.email ?? null,
+    successUrl: `${origin}/settings?credits=paid`, cancelUrl: `${origin}/settings?credits=cancelled`,
+  });
+  if (!session.url) throw new ApiError(409, "This purchase was already completed or has expired. Start a new one.");
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ url: session.url });
 });
 
 /** The recorded plan, and whether a payment still waits for the webhook, the same on every device. */
@@ -128,7 +197,7 @@ const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "u
  * The customer and email come from the session, never the request body. The
  * Express version took an arbitrary email from the client.
  */
-billing.post("/api/stripe/checkout", async (c) => {
+billing.post("/api/stripe/checkout", rateLimit("RL_GENERATION"), async (c) => {
   const secret = checkoutSecret(c.env);
   const user = c.get("user");
   const body = await parseBody(await c.req.json().catch(() => null), checkoutSchema);
@@ -152,7 +221,7 @@ billing.post("/api/stripe/checkout", async (c) => {
       const product = price.product;
       const tier = product?.metadata?.tier;
       return price.id === body.priceId && product?.active === true
-        && paidPlan(tier) && isMonthlyPlanPrice(price, tier);
+        && planOnSale(tier) && isMonthlyPlanPrice(price, tier);
     });
     if (!allowed) throw badRequest("Choose an available monthly plan price");
   });
@@ -206,6 +275,7 @@ billing.post("/api/stripe/webhook", async (c) => {
   const payload = await c.req.text();
   const event = await verifyWebhookSignature(payload, signature, secret);
   if (typeof event?.id !== "string" || typeof event.type !== "string") throw badRequest("Invalid event");
+  assertSameMode(event, c.env.STRIPE_SECRET_KEY);
 
   const db = c.env.DB;
   // One Stripe read per customer per delivery, however often it is re-planned.
@@ -215,7 +285,7 @@ billing.post("/api/stripe/webhook", async (c) => {
     const seen = await db.prepare("SELECT 1 AS ok FROM stripe_events WHERE id = ?").bind(event.id).first();
     if (seen) return c.json({ received: true, duplicate: true });
 
-    const plan = await planEvent(db, event, readPlan);
+    const plan: EventPlan = (await planCreditEvent(db, event, c.env.STRIPE_SECRET_KEY!)) ?? (await planEvent(db, event, readPlan));
     const claim = crypto.randomUUID();
     const cutoff = new Date(Date.now() - STRIPE_EVENT_RETENTION_DAYS * 86_400_000).toISOString();
     // Claim and apply in one transaction. A failure rolls everything back, and

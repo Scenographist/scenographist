@@ -18,6 +18,8 @@ export interface Env {
   SCENE_GRAPH: DurableObjectNamespace;
   /** Deletions and revocations, one object per account, outside D1 (#548). */
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
+  /** Live progress, one object per account (#1144). Absent until its release; pages then only poll. */
+  USER_FEED?: DurableObjectNamespace<import("./durable/UserFeed").UserFeed>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
@@ -107,8 +109,19 @@ export interface Env {
    */
   EXECUTION_POLICY?: string;
 
+  /** Hold uploads until a scanner passes them (#363). Unset or "off" means no scan. See services/file-scan.ts. */
+  FILE_SCANNING?: string;
+  /** The private scanner Worker, and the exact name it must answer with. None is approved yet. */
+  FILE_SCANNER?: Fetcher;
+  FILE_SCANNER_ID?: string;
+  /** Days to keep refused and unchecked files in quarantine. Unset keeps them until their project is deleted. */
+  QUARANTINE_RETENTION_DAYS?: string;
+
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
+
+  /** Storage the owner approved for keeping World API files (#1111), in bytes. Unset means none may be copied. See docs/world-copies.md. */
+  WORLD_COPY_MAX_BYTES?: string;
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
@@ -145,6 +158,8 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
+  /** The image model was asked during this request: whether it answered, or nobody knows (also whether the reply with the image was saved). Unset when it was never asked. */
+  imageCall?: "answered" | "refused" | "unknown";
   /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }

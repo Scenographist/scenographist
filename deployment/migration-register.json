@@ -40,28 +40,46 @@
       "name": "0048_credit_reservation_time.sql",
       "pr": 943,
       "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
-      "workerFirst": "Every credit reservation fails, so no paid request starts.",
+      "workerFirst": "No credit can be reserved, settled or returned, so no paid request starts. The hourly credit sweep, the admin recovery report and the Held credits screen fail. The credits section in Settings fails for an account with a balance.",
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
     },
     {
-      "number": 49,
-      "name": "0049_credit_ledger.sql",
-      "pr": 1465,
-      "summary": "Adds the append-only credit ledger with lots, and rebuilds the credit reservation and wallet tables without their link to users.",
-      "workerFirst": "Credit routes and reservations fail.",
-      "workerRollback": "Safe by the author's test: the earlier Worker computes the same balance."
+      "number": 72,
+      "name": "0072_generation_plans.sql",
+      "pr": 1634,
+      "summary": "Adds generation_plans and generation_plan_steps, and the plan of a job and of a breakdown.",
+      "workerFirst": "Plans cannot be saved or read. Nothing else reads them.",
+      "workerRollback": "Safe. The older Worker does not read them and leaves the new columns empty."
     },
     {
-      "number": 50,
-      "name": "0050_service_operations.sql",
+      "number": 73,
+      "name": "0073_credit_ledger.sql",
+      "pr": 1465,
+      "summary": "Adds the append-only credit ledger with its lots, and triggers that keep them in step with the balance.",
+      "workerFirst": "The credit balance, history and adjustments, every reservation and the hourly credit sweep fail. No paid request starts and no credit can be granted.",
+      "workerRollback": "Safe for the schema: the older Worker's balance, reservation and settlement queries give the same amounts, and are tested. It knows nothing of expiry, debt or disputes, so stop paid work first. The triggers keep recording what the older Worker reserves and settles, but it reports each settlement as already done, because the triggers add to the change count it reads. The accounts of a deleted user now stay on purpose; no earlier Worker deletes a user.",
+      "breaksPrevious": [
+        "workspace_credit_reservations.user_id loses its reference",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_agreed",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_final",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_once",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_settled",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_starts_open",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservations_no_delete",
+        "workspace_credit_wallets.user_id loses its reference"
+      ]
+    },
+    {
+      "number": 74,
+      "name": "0074_service_operations.sql",
       "pr": 1497,
       "summary": "Adds scheduled_runs (when each hourly job last worked) and service_notices.",
       "workerFirst": "The hourly jobs still run, but log that their record failed. /api/ready fails, and /api/notices answers 500, which the app ignores.",
       "workerRollback": "Safe. The older Worker does not read the tables."
     },
     {
-      "number": 51,
-      "name": "0051_service_switches.sql",
+      "number": 75,
+      "name": "0075_service_switches.sql",
       "pr": 1498,
       "summary": "Adds service_switches: what an operator paused, for everyone, a plan or an account.",
       "workerFirst": "Nothing can be paused, and the console page fails. Everything else works.",
