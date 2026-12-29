@@ -49,7 +49,7 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
     // The plan links render only once GET /api/stripe/products settles (success or
     // error); until then #plans shows skeletons with aria-busy=true. Count after it.
     await expect(page.locator('#plans')).toHaveAttribute('aria-busy','false');
-    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(2);
+    await expect(page.locator('#plans a[href^="/login?next=checkout&tier="]')).toHaveCount(1);
     await expect(page.locator('#plans a[href="/login"]')).toHaveCount(1);
     const header=page.getByRole('banner');
     for(const link of await header.getByRole('link').all()){
@@ -60,7 +60,8 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
     }
     const cdp=await context.newCDPSession(page);
     const hits=await nativeHits(page,cdp,'a[href],button');
-    expect(hits.controls).toBeGreaterThanOrEqual(19);
+    // One fewer than before Production closed: its card has no link.
+    expect(hits.controls).toBeGreaterThanOrEqual(18);
     console.log('Landing native hit coverage',{width,height,controls:hits.controls,points:hits.points});
     expect((await new AxeBuilder({page}).withRules(['target-size']).analyze()).violations).toEqual([]);
   });
