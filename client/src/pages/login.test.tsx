@@ -68,6 +68,23 @@ it("offers recovery from email sign-in, keeps the address, and never says whethe
 });
 
 it.each([
+  ["/help", "Help", "/knowledge"],
+  ["/help/visitor-reveal", "Plan the first reveal", "/knowledge/exhibition/visitor-reveal"],
+  ["/help/change-one-size", "Change one size and check it", "/knowledge/examples/change-one-size"],
+  ["/guides", "Help", "/knowledge"],
+  ["/guides/crew-drawing", "Show the crew what changed", "/knowledge/exhibition/crew-drawing"],
+  ["/guides/gone", "Help article not found", "/knowledge/exhibition/gone"],
+  ["/knowledge/examples", "Help", "/knowledge"],
+  ["/knowledge/examples/crew-drawing/", "Show the crew what changed", "/knowledge/exhibition/crew-drawing"],
+])("opens %s without an account, and leaves no step in the history that Back could loop on", async (path, title, address) => {
+  const steps = window.history.length;
+  open(path);
+  expect(await screen.findByRole("heading", { level: 1, name: title }, { timeout: 5000 })).toBeTruthy();
+  expect(window.location.pathname).toBe(address);
+  expect(window.history.length).toBe(steps);
+});
+
+it.each([
   ["/login?next=oauth", { next: "oauth" }],
   ["/login?next=checkout&tier=studio", { next: "checkout", tier: "studio" }],
   ["/login?next=page&path=%2Fstudio%2Fscene-1", { next: "page", path: "/studio/scene-1" }],
