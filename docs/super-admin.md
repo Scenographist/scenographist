@@ -202,7 +202,8 @@ service fails without an answer, nobody here
 knows whether the provider ran, so the credits stay reserved (#547).
 
 - `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
-  (at most 100, with the full count).
+  (at most 100, with the full count). `notPlaced` marks a result that was made
+  and stored but could not be put in the scene.
 - `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
   settles one. First find the request in the provider's own records.
 

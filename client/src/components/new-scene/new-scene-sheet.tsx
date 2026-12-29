@@ -57,6 +57,7 @@ import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { useDictation } from "@/hooks/use-dictation";
+import { useSpeechNote } from "@/components/speech-note";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { shownAccount } from "@/lib/shown-account";
@@ -907,7 +908,17 @@ function BreakdownFlow({
     (said) => { setBrief(spokenAfter(spokenOnto.current, said)); setPrecheck(null); },
     () => briefField.current?.focus(),
   );
-  const speak = () => { if (!dictation.recording) spokenOnto.current = brief; dictation.toggle(); };
+  const speechNote = useSpeechNote(() => {
+    // The brief can leave the screen while the note closes.
+    if (!speakShown) return;
+    spokenOnto.current = brief;
+    dictation.toggle();
+  });
+  const speak = () => {
+    // Without speech in this browser the note would be untrue: the refusal shows at once.
+    if (dictation.recording || !("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) return dictation.toggle();
+    speechNote.ask();
+  };
   const speechStatus = dictation.problem ?? (dictation.recording ? "Listening… your words are added to the brief. Typing or Stop ends it."
     : dictation.stopped ? "Stopped. Your words are in the brief to edit." : "");
   // A change made by hand ends the recording first, so what is heard next cannot take its place.
@@ -929,7 +940,7 @@ function BreakdownFlow({
   // A recording ends whenever its Stop button is not on screen: another step or
   // view, a creation that lost its reply, or the sketch board over the brief.
   const speakShown = mode === "brief" && step === 0 && !sketching && !(pendingCreation && !firstReplyDue);
-  useEffect(() => { if (!speakShown) dictation.stop(); }, [speakShown]);
+  useEffect(() => { if (!speakShown) { dictation.stop(); speechNote.close(); } }, [speakShown]);
   const upload = async (files: File[], wanted = () => true) => {
     if (files.length + references.length > 6) {
       setError("Choose up to six reference images");
@@ -1319,6 +1330,7 @@ function BreakdownFlow({
           </Button>
         </>
       )}
+      {speechNote.note}
       {/* The board fills the window, as its own page did; the brief waits underneath. */}
       <Dialog open={sketching} onOpenChange={(next) => !next && leaveBoard()}>
         <DialogContent className="flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 p-0 left-0 top-0 sm:rounded-none [&>button]:hidden" data-testid="brief-sketch">
