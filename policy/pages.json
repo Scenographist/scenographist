@@ -23,7 +23,7 @@
     { "route": "/help", "name": "Help", "heading": "Help", "who": "owner", "screenReader": null },
     { "route": "/tasks", "name": "Tasks", "heading": "Tasks", "who": "owner", "screenReader": null },
     { "route": "/voice", "name": "New scene, speaking", "heading": "New scene", "who": "owner", "screenReader": null },
-    { "route": "/draw", "name": "New scene, sketching", "heading": "Sketch a reference", "who": "owner", "screenReader": null },
+    { "route": "/draw", "name": "New scene, drawing", "heading": "Draw a reference", "who": "owner", "screenReader": null },
     { "route": "/studio", "name": "Studio without a scene", "heading": "Studio", "who": "owner", "screenReader": null },
     { "route": "/studio/:id", "name": "Studio", "who": "owner", "test": "tests/e2e/design-accessibility.spec.ts", "screenReader": null },
     { "route": "/review/:token", "name": "Review link", "who": "reviewer", "test": "tests/e2e/review-journey.spec.ts", "screenReader": null },

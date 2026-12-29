@@ -519,7 +519,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     <div ref={boardRef} className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-lg font-semibold">{reopened ? "Drawing" : source ? "Mark up photo" : "Sketch a reference"}</h1>
+          <h1 className="text-lg font-semibold">{reopened ? "Drawing" : source ? "Mark up photo" : "Draw a reference"}</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
         </div>
         {source && (
