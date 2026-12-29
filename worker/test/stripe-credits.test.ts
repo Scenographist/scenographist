@@ -24,7 +24,7 @@ const invoice = (id: string, extra: object = {}, line: object = {}) => event("in
 });
 const paid = (extra: object = {}, type = "checkout.session.completed") => event(type, {
   id: "cs_1", object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: "pi_top", customer: "cus_1",
-  client_reference_id: user.id, amount_subtotal: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra,
+  client_reference_id: user.id, amount_subtotal: 1000, amount_total: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra,
 });
 const refund = (id: string, amount: number, extra: object = {}) =>
   event("refund.updated", { id, object: "refund", amount, payment_intent: "pi_top", status: "succeeded", ...extra });
@@ -216,6 +216,7 @@ describe("buying credits", () => {
 
   it.each([
     ["another amount", { amount_subtotal: 1 }], ["another currency", { currency: "usd" }], ["no payment", { payment_intent: null }],
+    ["no total", { amount_total: null }], ["a total of zero", { amount_total: 0 }],
     ["an unknown amount of credits", { metadata: { userId: "USER", packId: "million", purpose: "credit_top_up" } }],
     ["two different accounts", { client_reference_id: "someone-else" }],
   ])("grants nothing for %s, and says so in the log", async (_, extra) => {
@@ -234,7 +235,7 @@ describe("buying credits", () => {
   });
 
   it("still honours a payment for an amount that is no longer sold", async () => {
-    await send(paid({ amount_subtotal: 400, metadata: { userId: user.id, packId: "old", purpose: "credit_top_up" } }));
+    await send(paid({ amount_subtotal: 400, amount_total: 400, metadata: { userId: user.id, packId: "old", purpose: "credit_top_up" } }));
     expect(await rows()).toEqual([["top_up", 5]]);
   });
 });
@@ -248,6 +249,17 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ available: 0, debt: 0 });
     const { results } = await env.DB.prepare("SELECT SUM(microcredits) AS total, COUNT(*) AS n FROM credit_ledger WHERE kind = 'refund'").all();
     expect(results).toEqual([{ total: -M, n: 3 }]);
+  });
+
+  it("takes the same share of the credits as of the money when tax was charged", async () => {
+    // 10.00 and 2.00 tax. Half the money back is half the credits, and the rest of it is the rest.
+    await send(paid({ amount_total: 1200 }));
+    await send(refund("re_1", 600));
+    expect((await account())!.available).toBe(5 * M);
+    await send(refund("re_2", 599));
+    expect((await account())!.available).toBeGreaterThan(0);
+    await send(refund("re_3", 1));
+    expect(await account()).toMatchObject({ available: 0, debt: 0 });
   });
 
   it("records what was already spent as debt", async () => {

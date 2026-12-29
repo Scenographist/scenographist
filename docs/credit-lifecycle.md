@@ -64,8 +64,10 @@ monthly credits are granted and nothing is sold until those values exist.
   invoices. If Stripe does not answer, the event is refused and comes again.
 - **Disputes that end without a decision** are logged. Stripe's prevention refunds the buyer; check that
   the refund event came and took the credits. This has not been tried against Stripe.
-- **Known limits:** a top-up records its price before tax, while Stripe refunds with tax, so a partial
-  refund would take too many credits once tax is charged. A dispute that is lost and later won keeps the
+- **Tax:** the price of a top-up is checked before tax, and what was paid is recorded with tax. Stripe
+  states a refund with tax too, so half the money back takes half the credits. Tested with synthetic
+  events only, not with Stripe Tax.
+- **Known limits:** a dispute that is lost and later won keeps the
   credits taken. One that is won and later lost takes them but stays "won", and reconciliation reports it.
 - **Before going live,** the webhook in Stripe must also send `invoice.paid`,
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,

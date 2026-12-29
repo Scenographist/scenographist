@@ -141,6 +141,9 @@ async function topUp(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
   if (!policy || !pack || !wholeCredits(pack.credits) || expiresAt === undefined) return alert("a top-up was paid that is not in the catalogue", event);
   if (!payment || session.amount_subtotal !== pack.amount || session.currency !== pack.currency)
     return alert("a top-up was paid with another amount or currency", event);
+  // What was paid, with tax: Stripe states a refund the same way, and a refund takes the same share of the credits.
+  const total = integer(session.amount_total);
+  if (total === null || total <= 0) return alert("a paid top-up does not say what was paid", event);
   if (session.client_reference_id !== metadata.userId) return alert("a top-up names two accounts", event);
   const account = await payer(db, customer, text(metadata.userId));
   if (!account) return alert("a paid top-up belongs to no account, or to another customer", event);
@@ -149,7 +152,7 @@ async function topUp(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
     effects: [
       creditEntry({
         userId: account.id, kind: "top_up", microcredits: pack.credits * MICRO, sourceId: `payment:${payment}`, expiresAt,
-        payment: { ref: payment, amount: pack.amount, currency: pack.currency },
+        payment: { ref: payment, amount: total, currency: pack.currency },
       }, at),
       ...(customer && account.stripe_customer_id === null
         ? [{ sql: "UPDATE users SET stripe_customer_id = ? WHERE id = ? AND stripe_customer_id IS NULL", args: [customer, account.id] }]
