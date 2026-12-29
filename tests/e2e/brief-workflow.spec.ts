@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { brief, chooseProject, listParts, openForm, openSceneButton, toReview } from './new-scene';
 
 /**
  * #6: the versioned brief workflow in one run, by keyboard and without a hosted
@@ -21,31 +22,26 @@ for (const width of [1440, 390]) test(`three rooms from an incomplete brief to o
   page.on('request', (r) => { const { pathname } = new URL(r.url()); if (r.method() === 'POST' && pathname.startsWith('/api/breakdowns')) sent.push(pathname); });
   const press = async (control: Locator) => { await expect(control).toBeEnabled(); await control.focus(); await expect(control).toBeFocused(); await page.keyboard.press('Enter'); };
 
-  await page.goto('/projects/new');
-  const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await press(sheet.getByText('More options'));
-  await press(sheet.getByRole('button', { name: 'Write a brief instead' }));
-  const destination = sheet.getByRole('combobox', { name: 'Project', exact: true });
-  await destination.selectOption(project.id);
+  const sheet = await openForm(page);
+  await chooseProject(page, project.id, press);
 
-  // Unknown scale: the line is named and nothing is sent.
-  const brief = sheet.getByRole('textbox', { name: 'Design brief or script page' });
-  const parse = sheet.getByRole('button', { name: 'Parse explicit dimensions' });
-  await brief.fill(ROOMS('6 x 4 x 3'));
-  await press(parse);
-  await expect(sheet.getByRole('alert').filter({ hasText: /Line 2/ })).toBeVisible();
-  await expect(brief).toHaveValue(ROOMS('6 x 4 x 3'));
+  // Unknown scale: the review names the line, does not offer to read it, and nothing is sent.
+  await (await brief(page, press)).fill(ROOMS('6 x 4 x 3'));
+  await toReview(page, press);
+  await expect(sheet.getByTestId('review-line')).toContainText('Line 2');
+  await expect(sheet.getByRole('button', { name: 'Read the listed sizes · free' })).toHaveCount(0);
+  await expect(await brief(page, press)).toHaveValue(ROOMS('6 x 4 x 3'));
   expect(sent).toEqual([]);
 
   // Replay: the draft is stored, its reply is lost, and Retry returns the same one.
-  await brief.fill(ROOMS('6m x 4m x 3m'));
+  await (await brief(page, press)).fill(ROOMS('6m x 4m x 3m'));
   let stored = '';
   await page.route('**/api/breakdowns/deterministic', async (route) => {
     if (stored) return route.continue();
     stored = (await (await route.fetch()).json() as { id: string }).id;
     await route.abort('failed');
   });
-  await press(parse);
+  await listParts(page, 'listed', press);
   const replayed = page.waitForResponse((r) => r.url().endsWith('/api/breakdowns/deterministic') && r.ok());
   await press(sheet.getByRole('button', { name: 'Retry original draft' }));
   expect((await (await replayed).json() as { id: string }).id).toBe(stored);
@@ -71,12 +67,11 @@ for (const width of [1440, 390]) test(`three rooms from an incomplete brief to o
   // Interrupted and resumed: the other tab's version is the one that comes back.
   await page.reload();
   await press(page.getByTestId('button-new-scene-header'));
-  await press(sheet.getByRole('button', { name: 'Change' }));
-  await destination.selectOption(project.id);
+  await chooseProject(page, project.id, press);
   await expect(sheet.getByLabel('Element 2', { exact: true })).toHaveValue('Projection hall');
 
   // Confirm once, lose the reply, confirm again: one scene with three rooms.
-  await press(sheet.getByRole('button', { name: 'Review confirmation' }));
+  const draftBlockout = openSceneButton(page);
   let lost = false;
   await page.route('**/confirm', async (route) => {
     if (lost) return route.continue();
@@ -84,7 +79,6 @@ for (const width of [1440, 390]) test(`three rooms from an incomplete brief to o
     expect((await route.fetch()).ok()).toBe(true);
     await route.abort('failed');
   });
-  const draftBlockout = sheet.getByRole('button', { name: /Draft blockout/ });
   await press(draftBlockout);
   await expect(sheet.getByRole('alert').first()).toBeVisible();
   await expect(draftBlockout).toBeFocused();

@@ -225,7 +225,7 @@ it("never reserves more than the balance for requests at the same moment", async
 it("refuses a whole run before its first job when the balance cannot cover it", async () => {
   expect((await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }])).status).toBe(200);
   await fund(user, PRICE * 2 - 1);
-  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })) }));
+  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), prices: Array(2).fill({ credits: 5, provider: "tripo" }) }));
   expect((await run()).status).toBe(402);
   expect([await jobs(), await reservations()]).toEqual([0, 0]);
   await fund(user, PRICE * 2);
@@ -233,13 +233,17 @@ it("refuses a whole run before its first job when the balance cannot cover it", 
   expect(await reservations()).toBe(2);
 });
 
-it("starts no job of a run when one of them cannot be saved, and gives every credit back", async () => {
+it("gives back the credits of the job of a run that cannot be saved, names it, and starts only that one the next time", async () => {
   await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }]);
-  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })) }));
+  const run = async () => {
+    const res = await requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), prices: Array(2).fill({ credits: 5, provider: "tripo" }) }));
+    const body = (await res.json()) as { jobs: { objectId: string }[]; already: unknown[]; notStarted: { objectId: string }[] };
+    return [res.status, body.jobs.map((j) => j.objectId), body.already.length, body.notStarted.map((n) => n.objectId)];
+  };
   await env.DB.prepare("CREATE TRIGGER refuse_second BEFORE INSERT ON generation_jobs WHEN NEW.object_id = 'second' BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
-  try { expect((await run()).status).toBe(500); } finally { await env.DB.prepare("DROP TRIGGER refuse_second").run(); }
-  expect([await balance(), await jobs(), sent.length, await reservations()]).toEqual([FREE, 0, 0, 2]);
-  expect((await run()).status).toBe(202);
+  try { expect(await run()).toEqual([202, ["deck"], 0, ["second"]]); } finally { await env.DB.prepare("DROP TRIGGER refuse_second").run(); }
+  expect([await balance(), await jobs(), sent.length]).toEqual([HELD, 1, 1]);
+  expect(await run()).toEqual([202, ["second"], 1, []]);
   expect([await balance(), await jobs(), sent.length]).toEqual([{ available: FUNDED - 2 * PRICE, reserved: 2 * PRICE, spent: 0 }, 2, 2]);
 });
 

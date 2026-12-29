@@ -100,12 +100,15 @@ describe.each(names)("%s", (name) => {
     offer(); await fund(100);
     const once = { confirm: confirm() };
     const first = await Promise.all([send(once), send(once), send(once)]);
-    expect(first.filter((r) => r.ok)).toHaveLength(1);
-    expect(first.filter((r) => r.status === 409)).toHaveLength(2);
+    // A repeated message that comes a moment later may already get the saved reply (200).
+    expect(first.filter((r) => r.status === (name === "message" ? 201 : 200))).toHaveLength(1);
+    expect(first.filter((r) => r.status === 409 || (name === "message" && r.status === 200))).toHaveLength(2);
     const after = await state();
     expect(after).toMatchObject({ ai: 2, reservations: 1 });
     const late = await send(once);
-    expect([late.status, await reason(late)]).toEqual([409, "already_finished"]);
+    // A message names its operation, so the page gets the first result. The other two only say that it ended.
+    if (name === "message") expect([late.status, ((await late.json()) as { replayed: boolean }).replayed]).toEqual([200, true]);
+    else expect([late.status, await reason(late)]).toEqual([409, "already_finished"]);
     expect(await state()).toEqual(after);
     expect(await balance()).toEqual({ available: 97 * MICRO, reserved: 0, spent: PRICE * MICRO });
   });
@@ -127,7 +130,9 @@ describe.each(names)("%s", (name) => {
     const HELD = { available: 97 * MICRO, reserved: PRICE * MICRO, spent: 0 };
     expect(await balance()).toEqual(HELD);
     const again = await send(once);
-    expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
+    // The first message has a saved reply that says so, and gets that one again.
+    if (name === "message") expect(await again.json()).toMatchObject({ replayed: true, assistantMessage: { content: expect.stringContaining("did not answer") } });
+    else expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
     expect(await balance()).toEqual(HELD);
   });
 
@@ -142,6 +147,69 @@ describe.each(names)("%s", (name) => {
     expect((await requestAs(user, "/api/logout", { method: "POST" })).status).toBe(200);
     expect((await send(body)).status).toBe(401);
     expect(await state()).toEqual(NOTHING);
+  });
+});
+
+describe("the same message again after a reload, with an operation id of its own", () => {
+  type Saved = { userMessage: { id: string }; assistantMessage: { id: string }; replayed: boolean };
+  const say = (seen: string | null | undefined, body = {}) => routes.message({ confirm: confirm(), ...(seen === undefined ? {} : { seen }), ...body });
+
+  it("shows the reply the page has not shown yet, and makes a new one once it has", async () => {
+    offer(); await fund(100);
+    const first = (await (await say(null)).json()) as Saved;
+    const paid = await state();
+    // Reloaded before anything was saved, or while only the message was there.
+    for (const seen of [null, first.userMessage.id]) {
+      const again = await say(seen);
+      expect([again.status, await again.json()]).toEqual([200, { ...first, applied: null, replayed: true }]);
+    }
+    expect(await state()).toEqual(paid);
+    // Other words, or a page that shows the reply, ask for something new.
+    expect((await say(null, { content: "Another set" })).status).toBe(201);
+    const wanted = await say(first.assistantMessage.id);
+    expect(wanted.status).toBe(201);
+    expect(((await wanted.json()) as Saved).assistantMessage.id).not.toBe(first.assistantMessage.id);
+    expect((await balance())!.spent).toBe(3 * PRICE * MICRO);
+  });
+
+  it("is not sent while the first is being made, and says that its result is not known yet", async () => {
+    offer(); await fund(100);
+    let release!: () => void;
+    const started = new Promise<void>((entered) => {
+      image = () => { entered(); return new Promise((done) => { release = () => done({ image: btoa("late") }); }); };
+    });
+    const running = say(null);
+    await started;
+    const again = await say(null);
+    expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
+    release();
+    const first = (await (await running).json()) as Saved;
+    expect(((await (await say(null)).json()) as Saved).assistantMessage.id).toBe(first.assistantMessage.id);
+    expect((await balance())!.spent).toBe(PRICE * MICRO);
+  });
+
+  it("is made again when the first ended without a reply and was given back", async () => {
+    offer(); await fund(100);
+    await env.DB.prepare("CREATE TRIGGER fail_reply BEFORE INSERT ON chat_messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    const once = { confirm: confirm(), seen: null };
+    try { expect((await routes.message(once)).status).toBe(500); }
+    finally { await env.DB.prepare("DROP TRIGGER fail_reply").run(); }
+    // The same id is over for good; a new one is a new request.
+    const same = await routes.message(once);
+    expect([same.status, await reason(same)]).toEqual([409, "already_finished"]);
+    expect((await say(null)).status).toBe(201);
+    expect((await balance())!.spent).toBe(PRICE * MICRO);
+  });
+
+  it("keeps two accounts apart that use the same id", async () => {
+    offer(); await fund(100);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    const theirs = ((await (await requestAs(other, "/api/projects", json("POST", { title: "Stage", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+    const theirChat = ((await (await requestAs(other, `/api/projects/${theirs}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string }).id;
+    const body = { content: "A set", confirm: confirm(), seen: null };
+    expect((await routes.message(body)).status).toBe(201);
+    expect((await requestAs(other, `/api/chats/${theirChat}/messages`, json("POST", body))).status).toBe(201);
   });
 });
 

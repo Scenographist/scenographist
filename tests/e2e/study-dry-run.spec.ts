@@ -13,6 +13,7 @@ import { expect, test, type Page, type Request } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fixtureOwner } from './fixture-auth';
+import { projectName, trySample } from './new-scene';
 // @ts-expect-error plain ESM helper without type declarations
 import { SCHEMA, validate, score } from '../../scripts/study/score.mjs';
 import { briefDestinationKnown, openBrief } from './brief-destination';
@@ -61,8 +62,8 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
   let start = await now();
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   await page.getByTestId('button-try-sample').click();
-  await expect(sheet.getByText('Proposed together · no project to pick')).toBeVisible();
-  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect(projectName(page)).toHaveValue('My first project');
+  await trySample(page);
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
   type Item = { id: string; name: string; size: { width: number } };
@@ -144,7 +145,7 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
   await page.goto('/dashboard');
   await openBrief(page);
   await briefDestinationKnown(page);
-  await brief.fill('Gallery room with three plinths and a projection wall');
+  await brief.fill('Gallery room with three plinths, one long bench and a projection wall');
   await brief.press('ControlOrMeta+Enter');
   await expect(sheet).toBeVisible();
   const capabilities=await (await context.request.get('/api/capabilities')).json();
@@ -153,14 +154,14 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
     await expect(price).toContainText(/Estimate · \d+ credits/);
     observations.priceText = (await price.locator('[role=status]').innerText()).trim();
     observations.resultingBalanceShown = await sheet.getByText(/\bleft\b|balance/i).count() > 0;
-    await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeEnabled();
+    await expect(sheet.getByRole('button', { name: /^Read the brief · / })).toBeEnabled();
     tasks.push({ id: 'T8-price', status: 'success', help: 'none', startMs: start, endMs: await now(), priceIdentified: true, balanceShown: observations.resultingBalanceShown, balanceIdentified: observations.resultingBalanceShown ? true : null });
   } else {
     // A withdrawn hosted quote is not an available paid action. Preserve C2
     // as blocked/unrecognised instead of inventing a replacement price.
     await expect(sheet.getByTestId('breakdown-price')).toHaveCount(0);
-    await expect(sheet.getByRole('button',{name:'Start breakdown'})).toBeDisabled();
-    await expect(sheet.getByRole('button',{name:'Write rows manually'})).toBeEnabled();
+    await expect(sheet.getByRole('button',{name:/^Read the brief/})).toHaveCount(0);
+    await expect(sheet.getByRole('button',{name:'List the parts yourself · free'})).toBeEnabled();
     observations.priceText='Unavailable: approved replacement assistance/quote pending';
     tasks.push({id:'T8-price',status:'blocked',blocker:'#6',help:'none',startMs:start,endMs:await now(),priceIdentified:false,balanceShown:false,balanceIdentified:null});
   }

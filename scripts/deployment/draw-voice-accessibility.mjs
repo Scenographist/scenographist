@@ -97,13 +97,13 @@ const briefTools = '[data-testid="brief-tools"]';
 /** `/voice` opens New scene on the brief, with Voice in focus (#155). */
 async function checkSpeak(page, writes) {
   const sheet = page.getByRole("dialog", { name: "New scene", exact: true });
-  const brief = sheet.getByRole("textbox", { name: "Design brief or script page", exact: true });
+  const brief = sheet.getByRole("textbox", { name: "Brief", exact: true });
   const tools = sheet.locator(briefTools), status = sheet.getByTestId("brief-speech");
   const speak = tools.getByRole("button", { name: "Voice", exact: true });
   await expect(brief).toBeVisible();
   await expect(speak).toBeFocused();
   const idle = await axButtons(page, briefTools);
-  assert.deepEqual(idle.map(button => button.name), ["Voice", "Draw", "Use sample", "Clear"]);
+  assert.deepEqual(idle.map(button => button.name), ["Attach", "Voice", "Draw", "Clear"]);
   assert.ok(idle.find(button => button.name === "Clear")?.disabled, "Chrome did not expose Clear as disabled on an empty brief");
 
   await speak.press("Space");
@@ -117,7 +117,7 @@ async function checkSpeak(page, writes) {
   const stop = tools.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeFocused();
   // The name is the next action; a pressed state beside it would read "Stop, pressed".
-  assert.deepEqual(recording.map(button => [button.name, button.pressed]), [["Stop", undefined], ["Draw", undefined], ["Use sample", undefined], ["Clear", undefined]]);
+  assert.deepEqual(recording.map(button => [button.name, button.pressed]), [["Attach", undefined], ["Stop", undefined], ["Draw", undefined], ["Clear", undefined]]);
   await stop.press("Space");
   await expect(speak).toBeFocused();
   await expect(status).toContainText("Stopped.");

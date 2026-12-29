@@ -9,11 +9,11 @@ updated: 2026-12-29
 ---
 You write each room and its size on one line, and the app draws a box for it. This is free. No model reads your words, and nothing is guessed.
 
-1. Open **New scene**, then **More options**, then **Write a brief instead**.
-2. Choose a project, or **Create a new project**.
-3. Write one line for each room: `room: Gallery | set | 1 | 6m x 4m x 3m | painted plywood`. The sizes are width, depth and height, and each one needs its unit.
-4. Press **Parse explicit dimensions**. If a line has no size or no unit, the app names the line and changes nothing.
-5. Read the rows. You can edit every cell. Then press **Review confirmation** and **Draft blockout**.
+1. Open **New scene**.
+2. Choose a project, or **New project…**.
+3. In **Brief**, write one line for each room: `room: Gallery | set | 1 | 6m x 4m x 3m | painted plywood`. The sizes are width, depth and height, and each one needs its unit.
+4. Press **Review brief · free**, then **Read the listed sizes · free**. If a line has no size or no unit, the app names the line and changes nothing.
+5. Check the parts and their sizes. You can change any of them. Then press **Open the scene · free**.
 
 ## Check it
 
@@ -21,4 +21,4 @@ In Studio, choose a room and compare its **Width**, **Depth** and **Height** wit
 
 The boxes stand in for the rooms. Their sizes are the ones you typed, not a survey.
 
-To look at a finished scene first, open [New scene](/projects/new) and choose **Try a sample**.
+To look at a finished scene first, open [New scene](/projects/new) and press **Open the free sample**.

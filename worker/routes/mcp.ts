@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { accountPlan, choiceRefusal } from "../services/entitlements";
-import { rateLimit } from "../middleware/rateLimit";
+import { countRequest, rateLimit } from "../middleware/rateLimit";
 import { unauthorized, correlateRpcError } from "../lib/errors";
 import { handleRpc, OAuthWriteScopeRequired, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
 import { audit, bearerChallenge, scopeFor, serverOrigin } from "../services/oauth";
@@ -46,7 +46,7 @@ mcp.post("/api/mcp", async (c) => {
     return c.json({ jsonrpc: "2.0", id, error: correlateRpcError(error, c.get("correlationId") ?? "") });
   }
   try {
-    const response = await handleRpc({ env: c.env, userId, token }, message);
+    const response = await handleRpc({ env: c.env, userId, token, admit: () => countRequest(c, "RL_GENERATION") }, message);
     if (!response) return c.body(null, 202);
     const correlationId = c.get("correlationId");
     if (response.error && correlationId)

@@ -25,12 +25,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (40)
+## Local and session storage (39)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
-| `breakdown-draft:<draft.projectId>` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | purpose to be confirmed | until the tab is closed |
-| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | purpose to be confirmed | until the tab is closed |
+| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | Where this tab keeps the last run of a project. | until the tab is closed |
 | `film-review-move:<sceneId>` | sessionStorage | `client/src/components/lens/film-review.tsx` | An unsaved move outlives the dialog, the panel and a reload of this tab. | until the tab is closed |
 | `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | purpose to be confirmed | until the tab is closed |
 | `free-scene-creation:<user?.id??'unknown'>` | sessionStorage | `client/src/lib/free-scene-recovery.ts` | purpose to be confirmed | until the tab is closed |

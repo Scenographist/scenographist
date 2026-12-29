@@ -46,12 +46,15 @@ export async function loadExtras(ctx: ExportContext, kind: PackKind) {
   return extras;
 }
 
-/** Provider copies whose file references the export check cannot follow (#560), or not in every case. */
-export function uncheckedCopies(files: Pick<PlannedFile, "writer">[]): string[] {
-  const count = (writer: string) => files.filter((f) => f.writer === writer).length;
-  const fbx = count("models-fbx"), usdz = count("models-usdz"), out: string[] = [];
-  if (fbx) out.push(`${fbx} FBX ${fbx === 1 ? "copy is" : "copies are"} as the generation provider returned ${fbx === 1 ? "it" : "them"}, and ${fbx === 1 ? "its" : "their"} links to textures are not checked. If a texture is missing, use the GLB of the same object.`);
-  if (usdz) out.push(`${usdz} USDZ ${usdz === 1 ? "copy is" : "copies are"} as the generation provider returned ${usdz === 1 ? "it" : "them"}. Links in binary USD layers are not checked, so open ${usdz === 1 ? "it" : "each one"} before you send the package.`);
+/** Provider copies whose file references the export check cannot follow (#560), or not in every case, by path. */
+export function uncheckedCopies(files: Pick<PlannedFile, "writer" | "path">[]): string[] {
+  const out: string[] = [];
+  const note = (writer: string, type: string, links: string, advice: (one: boolean) => string) => {
+    const paths = files.filter((f) => f.writer === writer).map((f) => f.path), one = paths.length === 1;
+    if (paths.length) out.push(`${paths.length} ${type} ${one ? "copy is" : "copies are"} as the generation provider returned ${one ? "it" : "them"}, and ${links} are not checked: ${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ` and ${paths.length - 5} more` : ""}. ${advice(one)}`);
+  };
+  note("models-fbx", "FBX", "links to textures", () => "If a texture is missing, use the GLB of the same object.");
+  note("models-usdz", "USDZ", "links in binary USD layers", (one) => `Open ${one ? "it" : "each one"} before you send the package.`);
   return out;
 }
 

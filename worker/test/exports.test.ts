@@ -5,7 +5,7 @@ import { resetDatabase, registerUser, request, requestAs, json, type TestUser } 
 import { writeScene } from "../services/scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { handleQueueBatch, type QueueBody } from "../queue";
-import { planPackage, blockoutWarning, loadExtras } from "../services/export/manifest";
+import { planPackage, blockoutWarning, loadExtras, uncheckedCopies } from "../services/export/manifest";
 import { registerFileContributor, contributor, type ExportContext, type PackKind } from "../services/export/registry";
 import { defaultWorldParams } from "../../shared/world";
 import { readMvr } from "../../shared/export/mvr";
@@ -462,14 +462,23 @@ describe("lens writers and stored variants in packages", () => {
       collision: { node: "chair-convcolonly", fidelity: "visual_only" },
     });
     expect(((await written("models/chair.fbx", plan, "engine")) as Uint8Array).byteLength).toBe(30);
-    expect(plan.warnings).toContain("1 FBX copy is as the generation provider returned it, and its links to textures are not checked. If a texture is missing, use the GLB of the same object.");
+    expect(plan.warnings).toContain("1 FBX copy is as the generation provider returned it, and links to textures are not checked: models/chair.fbx. If a texture is missing, use the GLB of the same object.");
   });
 
   it("bim: copies the provider's USDZ and drops the boxes-only warning for it", async () => {
     const plan = await planned("bim");
     expect(plan.files.find((f) => f.path === "models/chair.usdz")).toMatchObject({ fidelity: "visual_only", estimatedBytes: 20 });
     expect(plan.warnings.some((w) => w.includes("no generated mesh is written"))).toBe(false);
-    expect(plan.warnings).toContain("1 USDZ copy is as the generation provider returned it. Links in binary USD layers are not checked, so open it before you send the package.");
+    expect(plan.warnings).toContain("1 USDZ copy is as the generation provider returned it, and links in binary USD layers are not checked: models/chair.usdz. Open it before you send the package.");
+  });
+
+  it("names the first five unchecked copies and counts the rest", () => {
+    const files = Array.from({ length: 7 }, (_, i) => ({ writer: "models-fbx", path: `models/m${i}.fbx` }));
+    expect(uncheckedCopies([...files, { writer: "models", path: "models/m0.glb" }])).toEqual([
+      "7 FBX copies are as the generation provider returned them, and links to textures are not checked: models/m0.fbx, models/m1.fbx, models/m2.fbx, models/m3.fbx, models/m4.fbx and 2 more. If a texture is missing, use the GLB of the same object.",
+    ]);
+    expect(uncheckedCopies(files.slice(0, 5))[0]).toContain("models/m4.fbx. If a texture");
+    expect(uncheckedCopies([{ writer: "models", path: "models/m0.glb" }])).toEqual([]);
   });
 
   it.each(['unbound','changed'])('engine: omits %s LODs from files and manifest with a visible warning',async(reason)=>{
