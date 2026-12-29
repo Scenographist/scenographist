@@ -92,7 +92,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await settled(page.getByRole('menu'));
     if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await expect(page.getByRole('menu')).not.toContainText(/Recent|Shared with me|All Projects/);
-    await page.getByRole('menuitem', { name: /Sketch a reference/ }).click();
+    await page.getByRole('menuitem', { name: /Draw a reference/ }).click();
     // Sketching is part of New scene now: the board opens there, over this page and for this project.
     await expect(page.getByTestId('brief-sketch').getByRole('button', { name: 'Add to brief', exact: true })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/conversations$`));
