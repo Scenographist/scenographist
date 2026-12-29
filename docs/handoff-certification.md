@@ -64,7 +64,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
-| #445 | The CPU renderer reads only the compiled take | Open | `native/render` still renders a synthetic take. |
+| #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Open | Compiled takes hold native geometry only: no rooms, exhibits, textures or proxies. Frames cannot follow a score yet. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -86,7 +87,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
-| #560 | A real export is held by these checks | Open | Only tests and a script run `verifyPortableHandoff`. |
+| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named. FBX and USDZ copies from a provider are not read. |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
