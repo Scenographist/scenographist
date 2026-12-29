@@ -35,6 +35,8 @@ export function directLight(take: Uint8Array, params: { takeDigest: string; poin
   if (points.some(p => typeof p?.id !== 'string' || !finite(p.position_m) || !finite(p.normal) || !(length(p.normal) > 0)) || new Set(points.map(p => p.id)).size !== points.length)
     throw new Error('Every point needs its own id, a finite position and a direction');
   const scene = resolveScene(readTake(take, takeDigest));
+  const aimed = scene.lights.find(l => l.beam);
+  if (aimed) throw new Error(`Light ${aimed.id} has a beam, which this estimate does not model`);
   return {
     schema: 'scenographist.direct-light/1' as const, evidence: 'cpu-reference' as const, takeDigest, units: 'lux' as const,
     model: 'direct light from point sources; no reflections, beam shapes or measured fixture data' as const,
