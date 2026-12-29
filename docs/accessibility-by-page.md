@@ -30,7 +30,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Help | `/help` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Tasks | `/tasks` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene, speaking | `/voice` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
-| New scene, sketching | `/draw` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| New scene, drawing | `/draw` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Studio without a scene | `/studio` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Studio | `/studio/:id` | Signed in | `design-accessibility.spec.ts` | **none recorded** |
 | Review link | `/review/:token` | Holder of a review link | `review-journey.spec.ts` | **none recorded** |

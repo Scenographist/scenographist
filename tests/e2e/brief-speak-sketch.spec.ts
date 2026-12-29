@@ -66,12 +66,12 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await speak.click();
   await expect(status).toContainText('Stopped. Your words are in the brief to edit.');
   await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a table.');
-  await expect(speak).toHaveAccessibleName('Speak');
+  await expect(speak).toHaveAccessibleName('Voice');
 
   // A sketch becomes one of the brief's reference images.
   await page.getByTestId('button-brief-sketch').click();
   const board = page.getByTestId('brief-sketch'), add = board.getByRole('button', { name: 'Add to brief', exact: true });
-  await expect(board.getByRole('heading', { level: 1, name: 'Sketch a reference' })).toBeVisible();
+  await expect(board.getByRole('heading', { level: 1, name: 'Draw a reference' })).toBeVisible();
   await expect(add).toBeDisabled();
   await settled(board);
   const canvas = (await board.getByTestId('canvas-drawing').boundingBox())!;
@@ -114,7 +114,7 @@ for (const mode of ['refuse', 'none'] as const) test(`a microphone that is ${mod
   const brief = page.getByRole('textbox', { name: 'Design brief or script page' }), speak = page.getByTestId('button-brief-speak');
   await speak.click();
   await expect(page.getByTestId('brief-speech')).toContainText(mode === 'refuse' ? 'Microphone access was refused. Type the brief instead' : "Speech input isn't available in this browser. Type the brief instead.");
-  await expect(speak).toHaveAccessibleName('Speak');
+  await expect(speak).toHaveAccessibleName('Voice');
   await expect(brief).toBeFocused();
   await page.keyboard.type('A raked stage');
   await expect(brief).toHaveValue('A raked stage');
@@ -135,7 +135,7 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(speak).toBeFocused();
   await settled(sheet);
   expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  for (const name of ['Speak', 'Sketch', 'Use sample', 'Clear']) {
+  for (const name of ['Voice', 'Draw', 'Use sample', 'Clear']) {
     const box = (await sheet.getByRole('button', { name, exact: true }).boundingBox())!;
     expect([name, box.x >= 0, box.x + box.width <= 320]).toEqual([name, true, true]);
   }
@@ -152,7 +152,7 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await brief.press('End');
   await page.keyboard.type('TYPED');
   await expect(status).toContainText('Stopped.');
-  await expect(speak).toHaveAccessibleName('Speak');
+  await expect(speak).toHaveAccessibleName('Voice');
   expect(await stops()).toBe(1);
   await say(page, [['spoken one', true], ['two', true]], 1);
   await expect(brief).toHaveValue('Typed before. spoken one TYPED');
@@ -177,14 +177,14 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(sheet.getByRole('alert').filter({ hasText: 'Use PNG, JPEG or WebP images' })).toBeVisible();
   await page.getByTestId('button-brief-sketch').click();
   const board = page.getByTestId('brief-sketch');
-  await expect(board.getByRole('heading', { level: 1, name: 'Sketch a reference' })).toBeVisible();
-  await expect(board).toHaveAccessibleName('Sketch a reference');
+  await expect(board.getByRole('heading', { level: 1, name: 'Draw a reference' })).toBeVisible();
+  await expect(board).toHaveAccessibleName('Draw a reference');
   await expect(board.getByRole('alert')).toHaveCount(0);
   expect(await stops()).toBe(3);
   await say(page, [['said under the board', true]]);
   await board.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(brief).toHaveValue('Base text.');
-  await expect(speak).toHaveAccessibleName('Speak');
+  await expect(speak).toHaveAccessibleName('Voice');
 });
 
 test('leaving a board that holds a drawing asks first; an empty one just closes', async ({ page, context }) => {
@@ -230,7 +230,7 @@ test('Speak, run from Commands, starts in the project last worked in, and a choi
   await page.goto('/dashboard');
   await expect(page.getByTestId('button-more')).toBeVisible();
   await find(page, 'speak a brief');
-  await page.getByRole('option', { name: /Speak a brief \(New scene\)/ }).click();
+  await page.getByRole('option', { name: /Voice: speak a brief \(New scene\)/ }).click();
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   await expect(page.getByTestId('button-brief-speak')).toBeFocused();
   const destination = sheet.getByRole('combobox', { name: 'Project' });
