@@ -228,7 +228,7 @@ export function measure(repo: string, commit: string, graph: RepoGraph = buildGr
     .filter((e) => e.mode.startsWith("100") && languageOf(e.path) && (expanded || !/\.([mc]?js|jsx)$/.test(e.path)));
   const unread: SymbolCoverage["unread"] = [];
   const texts = new Map<string, string>();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
   // One read per file, straight from Git, so a file the graph skipped is still counted here.
   const bulk = git(repo, ["cat-file", "--batch"], Buffer.from(paths.map((p) => `${sha}:${p.path}\n`).join("")));
   let at = 0;
