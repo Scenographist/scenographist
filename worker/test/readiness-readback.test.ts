@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { providerGlb } from "./fixtures/provider-assets";
 import { resetDatabase, registerUser, requestAs, json, type TestUser } from "./helpers";
 import { writeScene } from "../services/scene";
 import { handleQueueBatch, type QueueBody } from "../queue";
@@ -42,7 +43,7 @@ beforeEach(async () => {
   const ops = [truss, spot, ...powerAvObjectInputs()].map((object) => ({ type: "add", object }));
   expect((await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops }))).status).toBe(200);
   // A generated mesh: a visual proxy in every file that draws it.
-  await env.BUCKET.put(meshKey(), new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+  await env.BUCKET.put(meshKey(), providerGlb());
   const generated = await writeScene(env, user.id, scene.id,
     { baseRevision: scene.revision + 1, ops: [{ type: "add", object: primitive("box", "chair", { name: "Chair", group: "props", position: { x: 2, y: 0.5, z: 2 }, asset: meshKey() }) }] },
     "test", "generated asset");

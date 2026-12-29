@@ -43,7 +43,7 @@ interface Base {
   objectName: string;
 }
 export type RailRow =
-  | (Base & { kind: "operation"; op: SceneOp | null; changes: RailChange[]; credits: number; free: boolean })
+  | (Base & { kind: "operation"; op: SceneOp | null; ops?: SceneOp[]; changes: RailChange[]; credits: number; free: boolean })
   | (Base & { kind: "blocked"; reason: string; violation: { code: string } | null })
   | { kind: "choice"; phrase: string; candidates: { id: string; name: string }[] };
 export interface Proposal {
@@ -124,9 +124,11 @@ export function railExtras(scene: Scene, rows: RailRow[]): ViewportExtras | unde
       const object = scene.objects.find((o) => o.id === row.objectId);
       const op = row.op;
       let target = object ? { ...object } : null;
-      if (op?.type === "move" && target) target = { ...target, position: op.position };
-      if (op?.type === "resize" && target) target = { ...target, size: op.size };
-      if (op?.type === "rotate" && target) target = { ...target, rotation: op.rotation };
+      for (const each of row.ops ?? [op]) {
+        if (each?.type === "move" && target) target = { ...target, position: each.position };
+        if (each?.type === "resize" && target) target = { ...target, size: each.size };
+        if (each?.type === "rotate" && target) target = { ...target, rotation: each.rotation };
+      }
       if (op?.type === "add") target = { ...op.object, provenance: "exact" };
       if (!target) continue;
       const colour = op?.type === "remove" ? 0xe5484d : op === null || op.type === "set material" ? 0xf5d90a : 0x88e9bd;
