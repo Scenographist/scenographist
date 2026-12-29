@@ -67,7 +67,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | Frames of a compiled take follow its score | Checked | `native/render/testing/score-frames-suite.ts`, run by `kernel-corpus.test.ts` |
-| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG textures. JPEG textures and compressed models are still stand-ins. Most render tests still start from the synthetic take. |
+| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG and JPEG textures (`upload-mesh-suite.ts`, `jpeg-suite.ts`). Compressed models are still stand-ins. Most render tests still start from the synthetic take. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
