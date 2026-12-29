@@ -4,8 +4,32 @@ Refs #6, #362, #150. Manual rows and `explicit-lines/v1` are local deterministic
 authoring, not a replacement model evaluation. Neither invokes a provider,
 queues generation, reserves credits or changes the hosted-execution policy.
 
-New scene exposes **Write rows manually**, **Parse explicit dimensions** and
-**Use three-room recipe**. Manual starts an editable assumed 1 m placeholder;
+**Review brief · free** in New scene, on the Scenes page and with ⌘/Ctrl+Enter in
+the brief opens the review (`review-step.tsx`, its rules in `brief-review.ts`). It
+sends nothing and starts nothing. It shows what was given and what happens to each
+part, and what is missing: a room size, a brief check that did not pass, or the
+first listed line that cannot be read, with its number. Its main button is the
+first that fits:
+
+1. An unfinished list from these same words: **Open the parts list you started · free**.
+   A list from other words is offered as **Open the unfinished parts list** beside
+   **Start another list**; the tab keeps one list for each project, and says so.
+2. Every line lists a part with its size: **Read the listed sizes · free**.
+3. A model is available and the server gave its price: **Read the brief · {price}**.
+   It is the only paid button, and without both there is none. A brief under 12
+   words turns it off; length stops nothing else.
+4. Otherwise **List the parts yourself · free**, which stays beside 2 and 3 too.
+
+While the model's availability or its price is still being read, the main place of 3
+is held with **Checking…**. The paid button never takes a place where the review
+has shown a free one: if it comes after them, it stands below them all.
+
+**Start blank** is always there. An empty size field can be filled in the review;
+**Use 12.0 m** takes the size an empty field would give. **Use three-room recipe** is under
+More options and fills an empty brief. A parts list needs all three room sizes or
+none. A project's unfinished list opens by itself only for a project the person or
+the entry chose, and only over an empty brief; otherwise the form offers **Open the
+unfinished parts list**, which leaves the typed brief as it is. Manual starts an editable assumed 1 m placeholder;
 its dimensions are not extracted from the brief. Existing row/proposal editing,
 stamped autosave, review and confirmation remain shared. Existing saved brief
 reference data is untouched. These free actions do not analyze or attach images;
@@ -43,7 +67,7 @@ The free response reports zero quoted credits and identifies `manual` or
 `explicit-lines/v1`. Historical hosted estimates are not execution permission.
 No hosted baseline, model quality, latency or licence approval is claimed.
 
-Help and Commands expose versioned `workspace-tools/v3` purpose, inputs, outputs,
+Help and Commands expose versioned `workspace-tools/v4` purpose, inputs, outputs,
 availability and cost guidance, plus the free sample (Harbour light, `docs/free-scene-creation.md`) and this
 explicit three-room recipe. Opening Help, the sample or the recipe sends no
 authoring/generation request. The recipe explicitly names a new project and does not choose #514's dashboard loading default.

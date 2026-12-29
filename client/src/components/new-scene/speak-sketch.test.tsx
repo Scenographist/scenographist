@@ -104,7 +104,7 @@ it("keeps the drawing when New scene is asked for again, and does not undo a sce
   answer("Discard sketch");
   // The sheet under the board covers the scene too.
   const sheet = await screen.findByRole("dialog", { name: "New scene" });
-  fireEvent.keyDown(within(sheet).getByRole("button", { name: "Use sample" }), { key: "z", ctrlKey: true });
+  fireEvent.keyDown(within(sheet).getByRole("button", { name: "Use sample text" }), { key: "z", ctrlKey: true });
   expect(undo).not.toHaveBeenCalled();
 }, 30_000);
 
