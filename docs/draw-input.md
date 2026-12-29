@@ -101,12 +101,14 @@ scene adds to a brief holds its strokes too.
   A picture sent to a model goes without them (`withoutDrawing`): scene briefs,
   worlds, objects and layout from an image. If a damaged file still holds strokes
   that cannot be taken out, nothing is sent.
-- Not built yet: labels, and the controls in New scene for the rooms below.
+- Not built yet: labels.
 
 ### Rooms from a plan
 
-`shared/drawing/rooms.ts` reads rooms from the strokes by fixed rules, without a model.
-**No screen uses it yet.**
+`shared/drawing/rooms.ts` reads rooms from the strokes by fixed rules, without a model. In New scene they are offered on *Parts and sizes*, under the
+parts list (`client/src/components/drawn-rooms/`), for sketches made in that form.
+After a reload the strokes are gone from the form, but rooms added before can still
+get a height or be taken back.
 
 | | |
 |---|---|
@@ -124,7 +126,11 @@ scene adds to a brief holds its strokes too.
 - **Taking back** (`withoutRooms`) removes the added rooms and keeps every other edit.
 - Where a room sits on the page is not kept: a breakdown has no place for it.
 
-Tests: `worker/test/drawing-rooms.test.ts`.
+- **Deleting a part** moves the numbers by which the proposal points at parts, so every
+  room keeps its own.
+
+Tests: `worker/test/drawing-rooms.test.ts`, `drawn-rooms.test.tsx`,
+`parts-step.test.tsx` and `tests/e2e/drawn-rooms.spec.ts`.
 
 ## Acceptance evidence
 
