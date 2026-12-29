@@ -894,7 +894,7 @@ function BesideThisStep() {
       <ol className="space-y-2 font-mono text-xs" aria-label="First scene steps">
         {[
           ["Open the sample", "Try a sample · ↵"],
-          ["One edit: widen Opening B to 2.20 m", "Adjust · Length"],
+          ["One edit: widen Opening B to 2.20 m", "Pick it · Width"],
           ["Undo it", "Undo scene edit · ⌘Z"],
           ["Saved as you go", "Studio header"],
           ["Reopen from Scenes", "Resume"],

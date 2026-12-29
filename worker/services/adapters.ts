@@ -33,9 +33,9 @@ import { glbJson, glbParts } from "../../shared/glb-parts";
 import { splitOps } from "../../shared/parts-split";
 import { id as newId } from "../lib/ids";
 import { generateWorld, getWorldOperation, mediaFrom, pickSplat, type WorldPrompt } from "./worldlabs";
-import { sceneRequest, writeScene } from "./scene";
+import { ResultUnwanted, sceneAnswer, sceneRequest, SceneUnavailable, writeScene } from "./scene";
 import { sam3dLayout } from "./sam3d";
-import type { Scene } from "../../shared/scene";
+import { blockoutSettings, type Scene, type SceneLog, type SceneOp } from "../../shared/scene";
 import type { WorldParams } from "../../shared/world";
 import { validateStoredSplat } from "../lib/splatAsset";
 import { userRoot } from "../lib/storage-keys";
@@ -114,7 +114,10 @@ export interface ProviderAdapter {
    * A prefix ending in "/" stores files as {prefix}{role or format}.{format}.
    */
   prefix?(job: { userId: string; jobId: string; objectId?: string | null }): string;
-  /** After outputs are stored and the row succeeded (e.g. write a world node). */
+  /**
+   * After outputs are stored and the row succeeded (e.g. write a world node).
+   * Returns only when the result is in the scene: the job is charged then.
+   */
   finish?(
     env: Env,
     job: import("../durable/GenerationJob").JobState,
@@ -356,7 +359,7 @@ export const tripoSegmentation: ProviderAdapter = {
     };
   },
   async finish(env, job, stored) {
-    await applySegmentation(env, job, stored.byRole.glb ?? stored.primary);
+    await applySegmentation(env, job, stored.byRole.glb ?? stored.primary, job.finishing?.at);
   },
 };
 
@@ -364,15 +367,42 @@ export const tripoSegmentation: ProviderAdapter = {
 export const MAX_SEGMENTED_BYTES = 100 * 1024 * 1024;
 
 /**
+ * A lock stops a person's edit by accident, not the result they asked for. Every
+ * lock in the way is set again in the same step, so nobody sees it open.
+ */
+function throughLocks(scene: Scene, ops: SceneOp[]): SceneOp[] {
+  const filled = new Set(ops.flatMap((op) => (op.type === "set params" ? [op.id] : [])));
+  const locks: SceneOp[] = scene.objects.filter((o) => o.locked && filled.has(o.id)).map((o) => ({ type: "set locked", id: o.id, locked: true }));
+  const blockout = blockoutSettings(scene);
+  if (blockout.structureLocked) locks.push({ type: "set scene setting", key: "blockout", value: blockout });
+  const open = locks.map((op) =>
+    op.type === "set locked" ? { ...op, locked: false } : ({ ...op, value: { ...blockout, structureLocked: false } } as SceneOp));
+  return [...open, ...ops, ...locks];
+}
+
+/**
+ * The scene's saved changes, oldest first. Only the latest are kept: `cut` when
+ * they do not reach back before `since`, so an edit after it may be missing.
+ */
+async function sceneLog(env: Env, userId: string, sceneId: string, since: string) {
+  const read = await sceneAnswer(sceneRequest(env, userId, sceneId, "/log"));
+  const log = (await read.json()) as SceneLog[];
+  return { log, cut: log.length > 0 && log[0].time >= since };
+}
+
+/**
  * Write a finished segmentation into the scene: the segmented GLB becomes the
- * object's asset and each mesh becomes a part. Skipped when the object is gone
- * or its asset changed while the job ran (the job's GLB stays in R2 and in the
- * job row). Retries once on a revision race.
+ * object's asset and each mesh becomes a part. Refused when the object is gone
+ * or its asset changed while the job ran. Tries once more on a revision race.
+ * A part that is locked, or that a person moved since the split finished
+ * (`since`), keeps its place. When the history no longer shows who moved what,
+ * every part that is there keeps its place.
  */
 export async function applySegmentation(
   env: Env,
   job: { jobId: string; userId: string; sceneId: string | null; objectId: string | null },
   key: string | null,
+  since?: string,
 ) {
   if (!job.sceneId || !job.objectId || !key) return;
   const row = await env.DB.prepare("SELECT request_json FROM generation_jobs WHERE id = ?")
@@ -383,29 +413,43 @@ export async function applySegmentation(
   if (!object) throw new Error("Segmented model is missing");
   if (object.size > MAX_SEGMENTED_BYTES) throw new Error("Segmented model is too large to read");
   const parts = glbParts(glbJson(new Uint8Array(await object.arrayBuffer())));
+  let refused: number | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const read = await sceneRequest(env, job.userId, job.sceneId, "/snapshot");
-    if (!read.ok) return;
+    const read = await sceneAnswer(sceneRequest(env, job.userId, job.sceneId, "/snapshot"));
     const scene = (await read.json()) as Scene;
+    // Nobody edited in between, so the scene refuses the split itself, every time.
+    if (scene.revision === refused) throw new ResultUnwanted("The scene does not take these parts");
     const target = scene.objects.find((o) => o.id === job.objectId);
-    if (!target || (request && target.asset !== request.assetKey && target.asset !== key)) return;
-    const ops = splitOps(scene.objects, target, parts, key, () => newId("part"));
-    const response = await writeScene(
+    if (!target) throw new ResultUnwanted("The object was removed before the split was finished");
+    if (request && target.asset !== request.assetKey && target.asset !== key)
+      throw new ResultUnwanted("The model was replaced before the split was finished");
+    const places = (op: SceneOp) => op.type === "move" || op.type === "resize" || op.type === "rotate" || op.type === "reparent";
+    const { log, cut } = since ? await sceneLog(env, job.userId, job.sceneId, since) : { log: [], cut: false };
+    const edits = log.filter((e) => e.time >= since!).flatMap((e) => e.ops);
+    const kept = new Set(edits.flatMap((op) => (op.type === "add" ? [op.object.id] : places(op) && "id" in op ? [op.id] : [])));
+    for (const o of scene.objects) if (cut || o.locked || blockoutSettings(scene).structureLocked) kept.add(o.id);
+    const ops = splitOps(scene.objects, target, parts, key, () => newId("part")).filter((op) => !(places(op) && "id" in op && kept.has(op.id)));
+    const response = await sceneAnswer(writeScene(
       env,
       job.userId,
       job.sceneId,
-      { baseRevision: scene.revision, ops },
+      { baseRevision: scene.revision, ops: throughLocks(scene, ops) },
       "parts",
       "generated asset",
-    );
+    ));
     if (response.ok) return;
     if (response.status !== 409) throw new Error(`Segmentation write refused: ${response.status}`);
+    refused = scene.revision;
   }
+  throw new SceneUnavailable("The scene kept changing");
 }
 
 /**
  * Write a world node's params through the scene's Durable Object, so open
- * editors receive it. Retries once on a revision race; a deleted node is left.
+ * editors receive it, also when the node is locked. Tries once more on a
+ * revision race. False when the node is gone or belongs to a newer request; it
+ * is left alone then. With `since`, placement a person changed after that time
+ * is kept.
  */
 export async function updateWorldNode(
   env: Env,
@@ -415,29 +459,29 @@ export async function updateWorldNode(
   change: Partial<WorldParams>,
   status?: Scene["objects"][number]["status"],
   sourceJobId?: string,
-) {
+  since?: string,
+): Promise<boolean> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const read = await sceneRequest(env, userId, sceneId, "/snapshot");
-    if (!read.ok) return;
+    const read = await sceneAnswer(sceneRequest(env, userId, sceneId, "/snapshot"));
     const scene = (await read.json()) as Scene;
     const node = scene.objects.find(
       (o) => o.id === objectId && o.kind === "world",
     );
-    if (!node) return;
+    if (!node) return false;
     // A supplied tag identifies the request being patched, not a new tag to
     // install. Creation failures must not revert a later scene request.
     if (
       change.generationTag !== undefined &&
       node.params.generationTag !== change.generationTag
     )
-      return;
+      return false;
     if (sourceJobId) {
       const source = await env.DB.prepare(
         "SELECT request_json FROM generation_jobs WHERE id = ? AND user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world'",
       )
         .bind(sourceJobId, userId, sceneId, objectId)
         .first<{ request_json: string | null }>();
-      if (!source) return;
+      if (!source) return false;
       let tag: string | undefined;
       try {
         tag = (
@@ -446,48 +490,66 @@ export async function updateWorldNode(
           }
         ).request?.generationTag;
       } catch {
-        return;
+        return false;
       }
       if (tag) {
         // The scene commit and D1 insert are separate operations. A current
         // tag takes precedence even if an older request inserted its row last.
-        if (node.params.generationTag !== tag) return;
+        if (node.params.generationTag !== tag) return false;
       } else {
         // Historical untagged requests retain the conservative latest-job
         // fallback and can never replace a node with a modern request tag.
-        if (node.params.generationTag) return;
+        if (node.params.generationTag) return false;
         const latest = await env.DB.prepare(
           "SELECT id FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world' ORDER BY rowid DESC LIMIT 1",
         )
           .bind(userId, sceneId, objectId)
           .first<{ id: string }>();
-        if (latest?.id !== sourceJobId) return;
+        if (latest?.id !== sourceJobId) return false;
       }
     }
-    const response = await writeScene(
+    const kept = since ? await placedSince(env, userId, sceneId, node, since) : {};
+    const response = await sceneAnswer(writeScene(
       env,
       userId,
       sceneId,
       {
         baseRevision: scene.revision,
-        ops: [
+        ops: throughLocks(scene, [
           {
             type: "set params",
             id: objectId,
-            params: { ...node.params, ...change },
+            params: { ...node.params, ...change, ...kept },
           },
           ...(status
             ? [{ type: "set status" as const, id: objectId, status }]
             : []),
-        ],
+        ]),
       },
       "worlds",
       "generated asset",
-    );
-    if (response.ok) return;
+    ));
+    if (response.ok) return true;
     if (response.status !== 409)
       throw new Error(`World node update refused: ${response.status}`);
   }
+  throw new SceneUnavailable("The scene kept changing");
+}
+
+/**
+ * The world's placement that differs from what it was at `since`, as it is now.
+ * When the history no longer tells what it was, all that is set is kept.
+ */
+async function placedSince(env: Env, userId: string, sceneId: string, node: Scene["objects"][number], since: string) {
+  const { log, cut } = await sceneLog(env, userId, sceneId, since);
+  const params = (entries: SceneLog[]) => entries.flatMap((entry) => entry.ops)
+    .flatMap((op) => (op.type === "add" && op.object.id === node.id ? [op.object.params] : op.type === "set params" && op.id === node.id ? [op.params] : []));
+  if (!cut && !params(log.filter((entry) => entry.time >= since)).length) return {};
+  const before = params(log.filter((entry) => entry.time < since)).at(-1) as Partial<WorldParams> | undefined;
+  const now = node.params as Partial<WorldParams>;
+  return Object.fromEntries((["metricScale", "groundOffset", "flipY"] as const)
+    .filter((field) => (now[field] ?? null) !== (before?.[field] ?? null))
+    .map((field) => [field, now[field]]));
 }
 
 /** World Labs World API: one world per job (#12). Never reads MESHY_API_KEY. */
@@ -611,7 +673,7 @@ export const worldlabsWorld: ProviderAdapter = {
     const pointCount = splatKey
       ? await validateStoredSplat(env, splatKey)
       : null;
-    await updateWorldNode(
+    const written = await updateWorldNode(
       env,
       job.userId,
       job.sceneId,
@@ -642,7 +704,9 @@ export const worldlabsWorld: ProviderAdapter = {
       },
       job.quality ?? "draft",
       job.jobId,
+      job.finishing?.at,
     );
+    if (!written) throw new ResultUnwanted("The World was removed or replaced before it was finished");
   },
   async failed(env, job, reason) {
     if (!job.sceneId || !job.objectId) return;
