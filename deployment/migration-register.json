@@ -76,6 +76,14 @@
       "summary": "Adds scheduled_runs (when each hourly job last worked) and service_notices.",
       "workerFirst": "The hourly jobs still run, but log that their record failed. /api/ready fails, and /api/notices answers 500, which the app ignores.",
       "workerRollback": "Safe. The older Worker does not read the tables."
+    },
+    {
+      "number": 76,
+      "name": "0076_plan_periods.sql",
+      "pr": 1500,
+      "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
+      "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
+      "workerRollback": "Safe. The older Worker does not read the new columns or tables. Use is not counted, and plans given by an operator do not apply, while it runs."
     }
   ]
 }

@@ -14,6 +14,8 @@ export type AuditAction =
   | "admin.revoke"
   | "admin.settle-credits"
   | "admin.adjust-credits"
+  | "admin.give-plan"
+  | "admin.remove-plan"
   | "admin.end-access"
   | "admin.denied"
   | "world.copy"

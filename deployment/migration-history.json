@@ -180,6 +180,10 @@
     {
       "name": "0074_service_operations.sql",
       "sha256": "8be223c51ab4d8702798d4b2e96423e3abc12eb12f4e9d345a0b195c8706d2b3"
+    },
+    {
+      "name": "0076_plan_periods.sql",
+      "sha256": "692837eeedf86325c19a86a94ea569158e2f9034c0d508bd90b9ae0f0b6e1cec"
     }
   ],
   "durableObjects": [

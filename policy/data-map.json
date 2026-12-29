@@ -39,6 +39,7 @@
     {"name": "oauth_codes", "holds": "Connection codes as hashes", "readers": ["the Worker only"], "goesWith": ["api_tokens", "projects", "users"], "deletedIn": ["worker/services/access-end.ts"], "note": "An expired code keeps its row."},
     {"name": "oauth_refresh_tokens", "holds": "Refresh tokens as hashes", "readers": ["the Worker only"], "goesWith": ["api_tokens"], "deletedIn": [], "note": "An expired one keeps its row."},
     {"name": "password_resets", "holds": "Password reset links as hashes", "readers": ["the Worker only"], "goesWith": ["users"], "deletedIn": ["worker/services/password-recovery.ts"], "limit": {"file": "worker/services/password-recovery.ts", "constant": "HOUR", "hours": 1}, "note": "Old ones are removed when the next reset is asked for."},
+    {"name": "plan_overrides", "holds": "Plans and limits an operator gave, with reasons", "readers": ["owner (what it gives)", "super admin"], "goesWith": ["users"], "deletedIn": [], "note": "A row stays, also when it ended, until its account goes."},
     {"name": "project_chats", "holds": "Conversations: title and dates", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": ["worker/routes/projects.ts"]},
     {"name": "project_media_versions", "holds": "Uploads waiting for a check, and the result", "readers": ["the Worker only"], "goesWith": ["projects", "users"], "deletedIn": ["worker/services/quarantine-sweep.ts"], "note": "The sweep removes an undecided upload after QUARANTINE_RETENTION_DAYS. While that is not set, it stays until its project goes."},
     {"name": "project_versions", "holds": "Named project versions", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": []},
@@ -64,6 +65,7 @@
     {"name": "takes", "holds": "Saved takes, each a full copy of its scene", "readers": ["owner", "reviewer link"], "goesWith": ["scenes", "users"], "deletedIn": []},
     {"name": "tasks", "holds": "Tasks: title, description, points and dates", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/routes/tasks.ts"]},
     {"name": "telemetry_control", "holds": "One switch for telemetry", "readers": ["super admin"], "goesWith": [], "deletedIn": []},
+    {"name": "usage_counters", "holds": "How much of each plan limit an account used per period", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/services/entitlements.ts"]},
     {"name": "users", "holds": "Accounts: email, name, password hash and plan", "readers": ["owner", "super admin"], "goesWith": [], "deletedIn": [], "note": "No route deletes an account yet (#1117)."},
     {"name": "workspace_credit_reservations", "holds": "Credits held and spent per job", "readers": ["owner", "super admin"], "goesWith": [], "deletedIn": [], "note": "A database trigger refuses to delete one. It stays after its account is deleted."},
     {"name": "workspace_credit_wallets", "holds": "Credit balance", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."}

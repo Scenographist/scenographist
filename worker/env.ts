@@ -69,6 +69,8 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET?: string;
   /** "on" only after the owner approves real payments. A live key does nothing without it. */
   STRIPE_LIVE?: string;
+  /** The billing portal configuration to use (bpc_...), so its rules cannot change by accident. Not a secret. */
+  STRIPE_PORTAL_CONFIGURATION?: string;
 
   /** Third-party text/image-to-3D provider (Meshy). */
   MESHY_API_KEY?: string;

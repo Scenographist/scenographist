@@ -34,7 +34,12 @@ export interface StripeSubscription {
   customer: string;
   /** Unix seconds when the subscription was created. */
   created?: number;
-  items: { data: Array<{ price: { id: string; lookup_key?: string | null; product: string } }> };
+  /** Newer Stripe versions give the period on the item instead. */
+  current_period_start?: number;
+  current_period_end?: number;
+  cancel_at_period_end?: boolean;
+  cancel_at?: number | null;
+  items: { data: Array<{ price: { id: string; lookup_key?: string | null; product: string }; current_period_start?: number; current_period_end?: number }> };
 }
 
 export interface StripeEvent {
@@ -201,10 +206,12 @@ export async function createPortalSession(
   secretKey: string,
   customerId: string,
   returnUrl: string,
+  /** Which switches and proration the portal allows (#1279). Without it, Stripe's default is used. */
+  configuration?: string,
 ): Promise<{ id: string; url: string }> {
   return stripeRequest(secretKey, "/billing_portal/sessions", {
     method: "POST",
-    body: { customer: customerId, return_url: returnUrl },
+    body: { customer: customerId, return_url: returnUrl, ...(configuration ? { configuration } : {}) },
   });
 }
 
