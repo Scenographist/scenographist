@@ -31,11 +31,27 @@ The caller lists which values may change and how far. Locked objects can never b
 - `conflictMinimal: false` means the budget ended while narrowing the conflict, so the list may be longer than necessary.
 - A distance rule whose minimum equals its maximum needs a whole-micrometre solution. Give it a small range instead.
 
-## Evidence
+## Results
 
-`worker/test/constraint-diagnosis.test.ts` compares the result with a separately written enumerator on 3,000 small generated problems. It also commits one repair through the real scene route. All fixtures are synthetic.
+Recorded 28 December 2026 on code `e0e71d1f`, with the test runner and a local Chromium build. All fixtures are
+synthetic and written in the test files. No browser row was run on a deployed site.
 
-Not run: the plan overlay and blocked-opening screens from the issue, undo in a browser, a real project's rules, and a review by a practitioner.
+| Case | Fixture | Expected | Observed |
+| --- | --- | --- | --- |
+| Missing dimension | Doorway, plinth without a width | `unknown`, naming the width and the rule | As expected |
+| Inconsistent bounds, and eight other malformed inputs | Doorway | `invalid` with its own code | As expected, 9 of 9 |
+| Search budget runs out | `constraint-diagnosis.test.ts` | `inconclusive`, never `infeasible` | As expected |
+| Several repairs of the same size | Same file | Each listed with its own recheck | As expected |
+| Locked object makes it impossible | Same file | `infeasible`, naming the lock and the rules | As expected |
+| A new width that breaks another clearance | Same file | Not offered | As expected |
+| Independent enumerator | 3,000 small generated problems | Same answer, same number of changes, and the same least movement where one change is enough | 3,000 of 3,000 |
+| Changed dependency before commit | A rule's other object moved | Refused | As expected |
+| One undoable edit | Real scene route in the Worker tests | One batch, stale one refused | As expected |
+| Blocked Studio edit against trying every 5 cm | 120 crowded scenes | No closer passing value missed | As expected |
+| Size of a tilted object against trying every 5 cm | 90 scenes | Same | As expected |
+| Preview, alternative, Apply and Undo | Two plinths, 1440 × 900 and 390 × 844, Chromium | Saved once, undone once | As expected |
+
+**Not run:** a practitioner's review, a real project's rules, a deployed build, a phone or a screen reader.
 
 ## Rollback
 
