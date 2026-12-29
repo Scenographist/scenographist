@@ -963,6 +963,8 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112],
       expect(projectId).toBe(x);
       expect(workingTitle).not.toBe('');
       expect(settings).toHaveProperty('takes');
+      // Which sizes were assumed is for the owner only: the link never carries it.
+      expect(settings).toHaveProperty('assumed-sizes');
       expect(sent).toMatchObject({ link: { takeId }, scene: { ...shown, projectId: '', title: '' } });
       expect(Object.keys(sent.scene.settings)).toEqual(['blockout']);
       expect(JSON.stringify(sent.scene)).not.toContain(x);
