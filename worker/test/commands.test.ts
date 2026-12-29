@@ -137,6 +137,23 @@ describe("propose", () => {
     expect(await height()).toBe(9);
   });
 
+  it("changes a height with the base in place, as one step that undoes as one", async () => {
+    const truss = async () => (await getScene(user, scene.id)).objects.find((o) => o.id === "truss")!;
+    const before = await truss(), base = before.position.y - before.size.height / 2;
+    const { body } = await propose("make the ring truss 20 cm taller");
+    expect(body.rows).toEqual([expect.objectContaining({ kind: "operation", changes: [expect.objectContaining({ field: "height" })], ops: [expect.objectContaining({ type: "resize" }), expect.objectContaining({ type: "move" })] })]);
+    const res = await apply([(body.rows[0] as { call: unknown }).call]);
+    expect(res.status).toBe(201);
+    const after = await truss();
+    expect(after.size.height).toBeCloseTo(before.size.height + 0.2, 9);
+    expect(after.position.y - after.size.height / 2).toBeCloseTo(base, 9);
+    // Both operations are in one saved batch.
+    const { command } = (await res.json()) as { command: { id: string; batchRevision: number } };
+    expect(command.batchRevision).toBe(scene.revision + 1);
+    expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    expect(await truss()).toMatchObject({ size: before.size, position: before.position });
+  });
+
   it("prices regenerate in credits and keeps move, resize, rotate, material, add and remove free", async () => {
     (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
     reply = {
