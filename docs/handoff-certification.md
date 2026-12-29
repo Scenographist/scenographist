@@ -67,7 +67,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | Frames of a compiled take follow its score | Checked | `native/render/testing/score-frames-suite.ts`, run by `kernel-corpus.test.ts` |
-| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG and JPEG textures (`upload-mesh-suite.ts`, `jpeg-suite.ts`). Compressed models are still stand-ins. Most render tests still start from the synthetic take. |
+| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG and JPEG textures (`upload-mesh-suite.ts`, `jpeg-suite.ts`). Compressed models are still stand-ins. The tests of the agent, the cloud rehearsal, the CPU recipes, the geometry passes, the layout check and the finish start from a compiled take (`testing/frozen-fixture.ts`). The still, shot, delivery and backend tests still start from the synthetic take. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -90,6 +90,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | A change of settings, writer profile or environment expires a claim | Checked | `export-receipts`, one case for each reason |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
+| #560 | The check of one file stays within a time budget | Checked | The size limits, and work that grows only with the size: seven hostile layers, alone and in a USDZ (`portable-usdz`) |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
 | #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named; `portable-usdz` for a USDZ |
 | #560 | FBX and binary USD copies from a provider are held when they need another file | Accepted difference | They cannot be read here. On 29 December 2026 the owner chose that the export goes out and names them as unchecked, and is not stopped (`exports`). |
@@ -172,7 +173,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 and #560 each have an accepted difference and wait for an independent reading.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #380, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 has an accepted difference. So has #560, which waits for its final reading.
 
 #373, #379 and #568 are closed too. #568 was closed with its unrun cases named: Unity, Unreal, a calibrated screen and measured light.
 

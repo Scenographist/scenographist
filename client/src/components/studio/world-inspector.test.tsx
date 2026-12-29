@@ -125,6 +125,33 @@ describe("with a verified World price", () => {
     expect(sent[2].operationId).not.toBe(sent[0].operationId);
   });
 
+  it("asks for a picture's own price, and sends the picture only for a source that uses it", async () => {
+    mount(world({}));
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    const sent: Record<string, unknown>[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/worlds/estimate?reference=1")) return Response.json({ ...estimate, draft: { credits: 41, usd: 0.82, minutes: 1 } });
+      if (String(url).startsWith("/api/assets")) return Response.json({ key: "users/u/ref.png" });
+      if (init?.method !== "POST") return answered(url, init);
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ error: "Refused" }), { status: 409 });
+    });
+    fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "a city at dusk" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Image" }));
+    fireEvent.change(screen.getByLabelText("Reference image"), { target: { files: [new File(["png"], "ref.png", { type: "image/png" })] } });
+    await screen.findByText("Uploaded");
+    fireEvent.click(await screen.findByRole("button", { name: /^Generate · 41 credits/ }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ source: "image", referenceKey: "users/u/ref.png", prices: [{ credits: 41, provider: "worldlabs" }] });
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Generate · 13 credits/ })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate/ }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ source: "text", prices: [{ credits: 13, provider: "worldlabs" }] });
+    expect(sent[1].referenceKey).toBeUndefined();
+  });
+
   it("shows the provider's reason on failure and retries the failed run", async () => {
     const calls: string[] = [];
     mount(world({ state: "failed", error: "Prompt was refused" }), calls);

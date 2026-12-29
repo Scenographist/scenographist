@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import app from "../index";
 import { drawingDocument, type DrawAction } from "../../shared/drawing/document";
-import { drawnRooms, MAX_WALL_LINES, roomRow, withDrawnRooms, withoutRooms } from "../../shared/drawing/rooms";
+import { drawnIn, drawnRooms, MAX_WALL_LINES, roomRow, withDrawnRooms, withoutDrawnRooms, withoutRooms, withoutRows, withRoomHeight, type RoomDraft } from "../../shared/drawing/rooms";
 import { confirmDimension, MAX_PROPOSAL_ROOMS, proposalIssues, proposalSchema, type Proposal } from "../../shared/breakdown-proposal";
 import type { Breakdown } from "../../shared/breakdown";
 import { json, registerUser, resetDatabase } from "./helpers";
@@ -87,6 +87,7 @@ describe("which marks are rooms", () => {
   });
 });
 
+const none = { value: null, basis: "unresolved", source: null } as const;
 const two = read(box([0, 0], [200, 100]), box([300, 0], [600, 150])).rooms;
 describe("sizes", () => {
   it("are all unresolved without a length from the designer", () => {
@@ -114,7 +115,6 @@ describe("sizes", () => {
 });
 
 describe("adding and taking back", () => {
-  const none = { value: null, basis: "unresolved", source: null } as const;
   const own: Proposal = { version: 1, rooms: [{ id: "room-drawn-1", label: "Foyer", width: none, depth: none, height: none, source: null }], objects: [{ row: 0, roomId: "room-drawn-1" }], ambience: [], cues: [] };
   it("keeps the rooms that were there, and taking back gives the same proposal", () => {
     const { proposal, added } = withDrawnRooms(own, two, { room: 1, side: "width", metres: 6 });
@@ -133,6 +133,44 @@ describe("adding and taking back", () => {
     const many = Array.from({ length: MAX_PROPOSAL_ROOMS }, () => two[0]);
     expect(withDrawnRooms(null, many, null).added).toHaveLength(MAX_PROPOSAL_ROOMS);
     expect(() => withDrawnRooms(own, many, null)).toThrow(/at most 24/);
+  });
+});
+
+describe("rooms and rows of one draft", () => {
+  const plain = (element: string): Breakdown["rows"][number] => ({ element, type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true });
+  const foyer = { version: 1, rooms: [{ id: "room-foyer", label: "Foyer", width: none, depth: none, height: none, source: null }], objects: [{ row: 1, roomId: "room-foyer" }], ambience: [], cues: [] } as Proposal;
+  const before: RoomDraft = { rows: [plain("Plinth"), plain("Bench")], proposal: foyer };
+  const added = (): RoomDraft => ({ ...before, proposal: withDrawnRooms(before.proposal, two, { room: 0, side: "depth", metres: 5 }).proposal });
+  const names = (draft: RoomDraft) => drawnIn(draft).map(({ room, row }) => [room.id, row === null ? null : draft.rows[row].element]);
+  const sound = (draft: RoomDraft) => expect(proposalIssues(draft.proposal!, "", draft.rows.length)).toEqual([]);
+
+  it("gives a room one row with its height, once", () => {
+    const tall = withRoomHeight(added(), "room-drawn-2", 4);
+    expect(names(tall)).toEqual([["room-drawn-1", null], ["room-drawn-2", "Drawn room 2"]]);
+    expect(withRoomHeight(tall, "room-drawn-2", 9)).toEqual(tall);
+    sound(tall);
+  });
+  it("refuses a height while the plan has no size", () => {
+    expect(() => withRoomHeight({ ...before, proposal: withDrawnRooms(foyer, two, null).proposal }, "room-drawn-1", 3)).toThrow(/no width or depth/);
+  });
+  it("keeps every room on its own row when another row goes", () => {
+    const tall = withRoomHeight(withRoomHeight(added(), "room-drawn-2", 4), "room-drawn-1", 3);
+    const less = withoutRows(tall, [0]);
+    expect(names(less)).toEqual([["room-drawn-1", "Drawn room 1"], ["room-drawn-2", "Drawn room 2"]]);
+    expect(less.proposal!.objects.find((o) => o.roomId === "room-foyer")).toEqual({ row: 0, roomId: "room-foyer" });
+    sound(less);
+    // Its own row gone, the room waits for a height again.
+    const open = withoutRows(less, [1]);
+    expect(names(open)).toEqual([["room-drawn-1", "Drawn room 1"], ["room-drawn-2", null]]);
+    expect(open.proposal!.rooms.find((r) => r.id === "room-drawn-2")!.height).toEqual(none);
+    sound(open);
+  });
+  it("takes back only the drawn rooms and their rows, with later edits kept", () => {
+    const tall = withRoomHeight(withRoomHeight(added(), "room-drawn-1", 3), "room-drawn-2", 4);
+    expect(withoutDrawnRooms(tall)).toEqual(before);
+    const later = { ...tall, rows: [...tall.rows, plain("Lamp")] };
+    expect(withoutDrawnRooms(later)).toEqual({ ...before, rows: [...before.rows, plain("Lamp")] });
+    expect(withoutDrawnRooms({ rows: before.rows, proposal: null })).toEqual({ rows: before.rows, proposal: null });
   });
 });
 
