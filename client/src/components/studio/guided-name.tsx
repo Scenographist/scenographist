@@ -3,7 +3,7 @@
  * same row (#543), so the panel is no taller. The scene's own rename operation
  * says which names are accepted, as in the Advanced Inspector.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { Pencil } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { operationSchema, type SceneObject, type SceneOp } from "@shared/scene";
@@ -12,13 +12,15 @@ import { Input } from "@/components/ui/input";
 
 type Rename = Extract<SceneOp, { type: "rename" }>;
 
-export function GuidedName({ object, mobile, disabled, editing, field, onEditing, onRename }: {
+export function GuidedName({ object, mobile, disabled, editing, field, kept, onEditing, onRename }: {
   object: SceneObject;
   mobile: boolean;
   /** Saving: the name waits, read-only, like the size fields. */
   disabled: boolean;
   editing: boolean;
   field: RefObject<HTMLInputElement>;
+  /** What is typed goes on when a turned tablet draws the name elsewhere. */
+  kept: MutableRefObject<string | null>;
   onEditing: (editing: boolean) => void;
   onRename: (op: Rename) => void;
 }) {
@@ -31,7 +33,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
     if (!editing) return;
     closing.current = false;
     base.current = object.name;
-    setDraft(object.name);
+    setDraft(kept.current ?? object.name);
     setError("");
     // From the command palette: wait until its dialog has closed and handed
     // focus back, or it would take the focus away again.
@@ -61,6 +63,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
   }, [draft]);
   const close = (refocus: boolean) => {
     closing.current = true;
+    kept.current = null;
     onEditing(false);
     if (refocus) requestAnimationFrame(() => {
       if (!document.activeElement || document.activeElement === document.body) button.current?.focus({ preventScroll: true });
@@ -92,7 +95,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
       <h2 className="sr-only">{object.name}</h2>
       <Input ref={field} aria-label="Name" value={draft} readOnly={disabled || undefined} aria-invalid={!!error} aria-describedby={error ? id : undefined}
         className={mobile ? "h-11" : "mb-1 h-7"}
-        onChange={(event) => { setDraft(event.target.value); setError(""); }}
+        onChange={(event) => { setDraft(event.target.value); kept.current = event.target.value; setError(""); }}
         onBlur={() => commit(false)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;

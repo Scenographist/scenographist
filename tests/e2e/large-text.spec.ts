@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { toolsButton } from './simple-studio';
 
 // Text at twice the usual size on a phone (#137, WCAG 1.4.4). Synthetic scene only.
 test.use({ storageState: { cookies: [], origins: [] }, hasTouch: true });
@@ -63,11 +64,11 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
 
   // An edit in the sheet, with the scene still folded.
   await rows.first().tap();
-  const length = page.getByRole('textbox', { name: 'Length', exact: true });
+  const length = page.getByRole('textbox', { name: 'Width', exact: true });
   await expect(length).toBeVisible();
   await expect(view).toBeHidden();
   await length.fill('3');await length.press('Enter');
-  await expect(page.getByTestId('guided-applied')).toContainText('Length 3.00 m applied');
+  await expect(page.getByTestId('guided-applied')).toContainText('Width 3.00 m applied');
   await shot('sheet');
   const sheet = page.getByTestId('guided-sheet'), fits = () => sheet.evaluate((el) => el.scrollWidth <= el.clientWidth);
   expect(await fits()).toBe(true);
@@ -168,7 +169,7 @@ test('Commands gives the focus back to where it was opened', async ({ page, cont
   const project = await (await context.request.post('/api/projects', { data: { title: 'Focus', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Focus' } })).json() as Scene;
   await page.goto(`/studio/${scene.id}?workspace=guided`);
-  const tools = page.getByRole('button', { name: 'Scene tools', exact: true }), find = page.getByPlaceholder('Find a command'), open = page.getByRole('button', { name: /^Open commands/ });
+  const tools = toolsButton(page), find = page.getByPlaceholder('Find a command'), open = page.getByRole('button', { name: /^Open commands/ });
   await tools.focus();await page.keyboard.press('Control+k');await expect(find).toBeFocused();
   await page.keyboard.press('Escape');await expect(tools).toBeFocused();
   await open.click();await expect(find).toBeFocused();await page.keyboard.press('Escape');await expect(open).toBeFocused();

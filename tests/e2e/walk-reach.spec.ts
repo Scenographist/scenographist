@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { startWalk } from './simple-studio';
 
 // The start point and the reach check (#1228), in a real browser with its real worker. Synthetic data only.
 for (const phone of [false, true]) test(`a start point is kept and an unreachable object is named ${phone ? 'on a phone' : 'on a desktop'}`, async ({ browser, baseURL }, info) => {
@@ -18,8 +19,7 @@ for (const phone of [false, true]) test(`a start point is kept and an unreachabl
     const open = async () => {
       await page.goto(`/studio/${scene.id}?workspace=guided`);
       await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
-      await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-      await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
+      await startWalk(page);
       if (phone) await page.getByRole('button', { name: 'Place and view' }).tap();
     };
     await open();
