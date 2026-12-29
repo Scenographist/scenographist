@@ -38,6 +38,9 @@ does. Triggers in the same transaction update the rest:
   ledger row Stripe does not know, another amount, and `paid-without-credits`: money that arrived and gave
   no credits, for example for a pack that is not in the list, or before credits were turned on. It is off until
   credits are granted for money. It reads Stripe's event list, so a restricted key needs read access to events.
+- **Expected lines:** a finished result that could not be put in the scene keeps its credits for up to
+  7 days of tries. Until then the comparison lists it as `finished-job-not-settled` (after 2 hours) and
+  `reserved-for-over-a-day`. `GET /api/admin/credits/held` shows it as `notPlaced`, with `returnsAt`.
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
 `GET /api/billing/credits/history`, and one month at a time with
