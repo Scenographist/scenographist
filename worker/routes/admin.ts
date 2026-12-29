@@ -13,6 +13,8 @@ import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
+import { NOTICE_AREA_MAX, NOTICE_BODY_MAX, NOTICE_SEVERITIES } from "../../shared/service-notice";
+import { endNotice, listNotices, postNotice } from "../services/admin/notices";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { reconcileCredits } from "../services/credit-ledger";
@@ -186,5 +188,42 @@ admin.post("/api/admin/world-copies", async (c) => {
     throw error;
   }
 });
+
+/** Notices are public, so their text is refused when it carries a private shape. */
+const noticeText = (label: string, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1, `${label} is required`)
+    .max(max, `${label} must be ${max} characters or fewer`)
+    .superRefine((text, ctx) => {
+      const shape = findPrivateShape(text);
+      if (shape) ctx.addIssue({ code: "custom", message: privateShapeMessage(shape) });
+    });
+const instant = (label: string) =>
+  z.string().datetime({ offset: true, message: `${label} must be an ISO timestamp` }).transform((t) => new Date(t).toISOString());
+const noticeSchema = z
+  .object({
+    severity: z.enum(NOTICE_SEVERITIES),
+    area: noticeText("The area", NOTICE_AREA_MAX),
+    body: noticeText("The text", NOTICE_BODY_MAX),
+    startsAt: instant("The start").optional(),
+    endsAt: instant("The end").nullish(),
+  })
+  .strict();
+
+admin.get("/api/admin/notices", async (c) => c.json({ notices: await listNotices(c.env) }));
+
+admin.post("/api/admin/notices", async (c) => {
+  const parsed = noticeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  const nowIso = new Date().toISOString();
+  const { startsAt = nowIso, endsAt = null, ...text } = parsed.data;
+  if (endsAt && (endsAt <= startsAt || endsAt <= nowIso)) throw badRequest("The end must be after the start and in the future");
+  return c.json({ notice: await postNotice(c.env, await actorOf(c), { ...text, startsAt, endsAt }) }, 201);
+});
+
+admin.post("/api/admin/notices/:id/end", async (c) =>
+  c.json({ notice: await endNotice(c.env, await actorOf(c), c.req.param("id")) }));
 
 export default admin;

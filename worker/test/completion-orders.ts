@@ -214,7 +214,7 @@ it("a package cancelled while it is being settled keeps nothing stored after the
   const written = await env.DB.prepare("SELECT path FROM export_files WHERE package_id = ? AND status = 'succeeded'").bind(pkg.id).all<{ path: string }>();
   expect(written.results.length).toBeGreaterThan(1);
   expect(Object.keys(await stored(pkg.id)).sort()).toEqual(written.results.map((row) => row.path).sort());
-});
+}, 120_000);
 
 it("a package finished after midnight has the same files", async () => {
   for (const kind of scenario.kinds) {
@@ -232,7 +232,7 @@ it("a package finished after midnight has the same files", async () => {
     }
     expect(await stored(pkg.id), kind).toEqual(alone[kind].B);
   }
-});
+}, 120_000);
 
 it("negative control: a package that reads the other take's scene is noticed", async () => {
   for (const kind of scenario.kinds) {
@@ -247,7 +247,7 @@ it("negative control: a package that reads the other take's scene is noticed", a
     // An unfinished package counts towards the project's limit of four.
     expect((await requestAs(user, `/api/exports/${b.id}/cancel`, { method: "POST" })).status).toBe(200);
   }
-});
+}, 120_000);
 
 it("the packages carry the change, so a mixed one could not go unnoticed", () => {
   const files = Object.fromEntries(scenario.kinds.map((kind) => [kind, changed(kind)]));

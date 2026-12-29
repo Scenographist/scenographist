@@ -45,6 +45,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/health": "public",
   "GET /api/release": "public",
   "GET /api/capabilities": "public",
+  "GET /api/notices": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
   "POST /api/auth/password/forgot": "public",
@@ -114,6 +115,9 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/world-copies": "admin",
   "POST /api/admin/world-copies": "admin",
   "GET /api/admin/fleet": "admin",
+  "GET /api/admin/notices": "admin",
+  "POST /api/admin/notices": "admin",
+  "POST /api/admin/notices/:id/end": "admin",
 
   "POST /api/logout": "session",
   "GET /api/account/sessions": "session",
