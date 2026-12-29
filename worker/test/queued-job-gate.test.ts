@@ -13,6 +13,7 @@ import { handleQueueBatch, type GenerationRequest, type QueueBody } from "../que
 import { findAdapter, registerAdapter } from "../services/adapters";
 import { NO_PRICE, NO_RESERVATION } from "../services/job-credits";
 import { insertJob, retryJob } from "../services/jobs";
+import { SubmissionBusy, SubmissionUnknown } from "../lib/providerHttp";
 import { priceTable, spendCeiling, studioJobs, type PriceRow } from "../services/pricing";
 import { overrideProvider } from "../services/providers";
 import { workspaceCreditBalance } from "../services/workspace-credits";
@@ -214,5 +215,44 @@ describe("what works today keeps working", () => {
     while (sent.length) expect(await deliver(sent.shift()!)).toEqual(["ack"]);
     expect(await env.DB.prepare("SELECT status FROM export_packages WHERE id = ?").bind(id).first("status")).toBe("succeeded");
     expect(await reservations()).toBe(0);
+  });
+});
+
+describe("a World that cannot be started", () => {
+  const world = async () => (await getScene(user, sceneId)).objects.find((o) => o.id === "world")!.params;
+  /** A World with a price and reserved credits, waiting on the queue. */
+  async function waiting(change: Record<string, unknown> = {}) {
+    approve();
+    const job = await insertJob(env, { userId: user.id, sceneId, objectId: "world", request: { ...requestOf("world", "worldlabs", "draft"), ...change } as GenerationRequest });
+    expect((await workspaceCreditBalance(env.DB, user.id))!.reserved).toBe(13_000_000);
+    return { jobId: job.id, message: sent.at(-1)! };
+  }
+
+  it("shows why in the scene, and costs nothing, when its picture is missing", async () => {
+    const { jobId, message } = await waiting({ referenceKey: `${userRoot(user.id)}2026-01-01/gone.png` });
+    expect(await deliver(message)).toEqual(["ack"]);
+    expect(await row(jobId)).toEqual(refused("Reference image not found"));
+    expect(await world()).toMatchObject({ state: "failed", error: "Reference image not found" });
+    expect([start.mock.calls.length, await workspaceCreditBalance(env.DB, user.id)]).toEqual([0, FREE]);
+  });
+
+  it("stays waiting while it is tried again, and shows the reason after the last try", async () => {
+    const { jobId, message } = await waiting();
+    start.mockRejectedValue(new SubmissionBusy());
+    expect(await deliver(message)).toEqual(["retry"]);
+    expect(await world()).toMatchObject({ state: "queued" });
+    expect(await deliver(message, 3)).toEqual(["ack"]);
+    expect(await row(jobId)).toEqual(refused("The provider is busy. Try again later."));
+    expect(await world()).toMatchObject({ state: "failed", error: "The provider is busy. Try again later." });
+    expect(await workspaceCreditBalance(env.DB, user.id)).toEqual(FREE);
+  });
+
+  it("stops showing as generating when the provider's answer was lost, and keeps its credits reserved", async () => {
+    start.mockRejectedValue(new SubmissionUnknown());
+    const { jobId, message } = await waiting();
+    await deliver(message);
+    expect(await row(jobId)).toMatchObject({ status: "failed", status_reason: "provider-outcome-unknown", cost_credits: 13 });
+    expect(await world()).toMatchObject({ state: "failed", error: new SubmissionUnknown().message });
+    expect((await workspaceCreditBalance(env.DB, user.id))!.reserved).toBe(13_000_000);
   });
 });
