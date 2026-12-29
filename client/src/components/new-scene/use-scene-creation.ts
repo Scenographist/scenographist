@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { lookUpCreation, useCreationCheck, type useFreeSceneRecovery } from "@/lib/free-scene-recovery";
@@ -12,6 +12,7 @@ import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import type { Scene } from "@shared/scene";
 import type { DashboardScene } from "@shared/schema";
 import { SAMPLE, type CreationFailure, type CreationStart } from "./creation-panel";
+import type { AskFirst } from "./leave-question";
 import { axes, type Axis, type NewSceneInput, type SceneForm } from "./new-scene-sheet";
 /** Select value for the project that newProject describes, before it exists. */
 export const NEW_PROJECT = "new";
@@ -32,16 +33,17 @@ export function refusal(status: number | undefined, message: string): string {
   return `${serverReason(message).replace(/[.\s]+$/, "")}. Nothing was created. Your choices are kept.`;
 }
 /** The free creation of a scene (#353): its name, its one request, and what became of that request. */
-export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent, recovery }: {
+export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent, recovery, askFirst }: {
   initial: NewSceneInput;
   onClose: () => void;
   isCurrent: () => boolean;
   recovery: ReturnType<typeof useFreeSceneRecovery>;
+  askFirst: MutableRefObject<AskFirst>;
 }) {
   const {
-    mounted, user, navigate, projectsQuery, brief, setBrief, sendBrief, keepWords, view, setView, setProjectsMoved, refreshProjects,
+    mounted, user, navigate, projectsQuery, brief, setBrief, sendBrief, keepWords, lostWords, view, setView, setProjectsMoved, refreshProjects,
     destinationId, destinationReady, setProjectId, destinationTouched, destinationRestored, newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory,
-    discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError,
+    discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError, typedName, setTypedName,
   } = form;
   const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=recovery;
   // #543: a request found unconfirmed when the sheet opens is looked up once;
@@ -53,9 +55,6 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   const holds = (requestId?: string) => !!requestId && held.current === requestId;
   // The start the form was opened for, or was last pressed or refused.
   const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
-  // Null until the person names the scene: until then the sheet proposes a
-  // name the destination does not already hold.
-  const [typedName, setTypedName] = useState<string | null>(null);
   // What this sheet's own attempts of one request came to. It is read only
   // while that request is the stored one, so whatever settles the request,
   // here or behind the sheet, also ends what was said about it (#543).
@@ -135,7 +134,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
    * before it is sent, so a lost acknowledgement retries the same request id
    * (no duplicate) and Cancel before sending writes nothing.
    */
-  const empty = async (start: CreationStart = "blank") => {
+  const empty = async (start: CreationStart = "blank", agreed = false) => {
     if (sending.current) return;
     if (!pendingCreation) {
       // The whole brief stays with the scene (#362), so one that is too long is refused, never cut.
@@ -150,7 +149,8 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
       if (sizeRefusal) { setError(sizeRefusal); return; }
       // The sample takes none of the person's words, so they stay as this device's draft.
       const lost = start === "blank" ? "" : keepWords();
-      if (lost) { setError(lost); return; }
+      if (lost) { setError(lostWords(lost)); return; }
+      if (!agreed && askFirst.current(start === "blank" ? "blank" : "sample", () => void empty(start, true))) return;
       setCreationStart(start);
     }
     sending.current = true;
@@ -292,7 +292,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
   const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   return {
-    pendingCreation, attempt, creationCheck, firstReplyDue, sceneName, nameFor, typedName, setTypedName, nameNote,
+    pendingCreation, attempt, creationCheck, firstReplyDue, sceneName, nameFor, nameNote,
     creationStart, canCreate, empty, startOver,
   };
 }

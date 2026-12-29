@@ -74,11 +74,8 @@ export async function readBrief(page: Page) {
   await toReview(page);
   await readButton(page).click();
 }
-/** From the parts list to the button that saves it as a scene. */
-export async function reviewParts(page: Page, press: Press = click) {
-  await press(sheet(page).getByRole('button', { name: 'Review confirmation' }));
-  return sheet(page).getByRole('button', { name: /Draft blockout/ });
-}
+/** The button beside the parts list that makes it a scene. */
+export const openSceneButton = (page: Page) => sheet(page).getByRole('button', { name: 'Open the scene · free', exact: true });
 export async function openScene(page: Page, press: Press = click) {
-  await press(await reviewParts(page, press));
+  await press(openSceneButton(page));
 }

@@ -93,12 +93,29 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   // The name is the next action; no pressed state is read out beside it.
   await expect(speak).toHaveAccessibleName('Stop');expect(await speak.getAttribute('aria-pressed')).toBeNull();
   await expect(status).toContainText('Listening');
+  const heard = page.getByRole('textbox', { name: 'What was heard. Change it before you add it' });
   await say(page, [['Two chairs downstage', true], ['and a tab', false]]);
-  // Added to what was written, not in its place.
-  await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a tab');
-  await say(page, [['Two chairs downstage', true], ['and a table.', true]], 1);
+  await expect(heard).toHaveValue('Two chairs downstage and a tab');
+  await say(page, [['Two chairs downstage', true], ['and a tabel.', true]], 1);
   await speak.click();
-  await expect(status).toContainText('Stopped. Your words are in the brief to edit.');
+  await expect(status).toContainText('Stopped. What was heard is not in the brief yet.');
+  await expect(heard).toBeFocused();
+  // Nothing goes into the brief without a press.
+  await expect(brief).toHaveValue('A bare black-box stage.');
+  // All of it is on screen, clear of the row of buttons that stays at the bottom.
+  const row = (await page.getByTestId('creation-actions').boundingBox())!, box = (await page.getByTestId('voice-box').boundingBox())!;
+  if (size.width < 640) expect(box.y + box.height).toBeLessThanOrEqual(row.y);
+  await info.attach(`voice-heard-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+  expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
+  // The review names them, and going back finds them as they were.
+  await page.getByRole('button', { name: 'Review brief · free' }).click();
+  await expect(page.getByRole('row', { name: /From your voice/ })).toContainText('Not in the brief yet');
+  await page.getByRole('button', { name: 'Back to the brief' }).click();
+  await heard.fill('Two chairs downstage and a table.');
+  await page.getByRole('button', { name: 'Add to the brief' }).click();
+  await expect(brief).toBeFocused();
+  await expect(status).toHaveText('Added to the brief.');
+  await expect(heard).toHaveCount(0);
   await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a table.');
   await expect(speak).toHaveAccessibleName('Voice');
   // Said once in a visit: the next press listens at once.
@@ -130,12 +147,39 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await expect(board).toHaveCount(0);
   await expect(page.getByText('Reference images · 1/6')).toBeVisible();
   await expect(page.getByRole('img', { name: 'Reference 1' })).toBeVisible();
+  // Edit opens the same strokes. Unchanged, the board closes without a question; changed, the picture takes the old one's place.
+  const edit = page.getByRole('button', { name: 'Edit', exact: true });
+  const source = await page.getByRole('img', { name: 'Reference 1' }).getAttribute('src');
+  await edit.click();
+  await expect(board.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await expect(board.getByTestId('button-undo')).toBeEnabled();
+  await settled(board);
+  await page.keyboard.press('Escape');
+  await expect(board).toHaveCount(0);
+  await edit.click();
+  await settled(board);
+  await page.mouse.move(canvas.x + 20, canvas.y + canvas.height - 20);await page.mouse.down();
+  await page.mouse.move(canvas.x + canvas.width - 20, canvas.y + 20, { steps: 8 });await page.mouse.up();
+  await board.getByRole('textbox', { name: 'What it shows, in words' }).fill('Two paths that cross');
+  await info.attach(`draw-words-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+  await board.getByRole('button', { name: 'Save changes' }).click();
+  await expect(board).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await expect(page.getByText('Reference images · 1/6')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Two paths that cross' })).not.toHaveAttribute('src', source!);
   await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a table.');
   await info.attach(`brief-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
   // Cancel keeps the brief and adds nothing.
   await page.getByTestId('button-brief-sketch').click();
   await board.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('Reference images · 1/6')).toBeVisible();
+  // Words written with nothing drawn go into the brief instead.
+  await page.getByTestId('button-brief-sketch').click();
+  await board.getByRole('textbox', { name: 'What it shows, in words' }).fill('A door upstage.');
+  await board.getByRole('button', { name: 'Add these words to the brief' }).click();
+  await expect(board).toHaveCount(0);
+  await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a table. A door upstage.');
+  await expect(status).toHaveText('Added to the brief.');
   // Nothing was created by speaking or sketching: no project, no scene.
   expect(created).toEqual([]);
 
@@ -197,7 +241,9 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
   await startListening(page);
   await say(page, [['spoken one', true]]);
-  await expect(brief).toHaveValue('Typed before. spoken one ');
+  const heard = sheet.getByRole('textbox', { name: 'What was heard. Change it before you add it' });
+  await expect(heard).toHaveValue('spoken one ');
+  await expect(brief).toHaveValue('Typed before.');
   expect(await scan()).toEqual([]);
   // Typing ends the recording, and what is heard afterwards does not take the typing's place.
   await brief.press('End');
@@ -206,18 +252,30 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(speak).toHaveAccessibleName('Voice');
   expect(await stops()).toBe(1);
   await say(page, [['spoken one', true], ['two', true]], 1);
-  await expect(brief).toHaveValue('Typed before. spoken one TYPED');
+  await expect(brief).toHaveValue('Typed before.TYPED');
+  await expect(heard).toHaveValue('spoken one');
+  expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await sheet.getByRole('button', { name: 'Discard', exact: true }).click();
+  await expect(heard).toHaveCount(0);
+  await expect(brief).toHaveValue('Typed before.TYPED');
 
   // A line that was ended stays ended: speech begins on the next one.
   await brief.fill('Line one.\n');
   await speak.click();
   await say(page, [['line two', true]]);
-  await expect(brief).toHaveValue('Line one.\nline two ');
+  await speak.click();
+  await sheet.getByRole('button', { name: 'Add to the brief' }).click();
+  await expect(brief).toHaveValue('Line one.\nline two');
   // Clear while listening stays cleared.
+  await speak.click();
+  await say(page, [['line three', true]]);
   await sheet.getByRole('button', { name: 'Clear', exact: true }).click();
-  expect(await stops()).toBe(2);
-  await say(page, [['line two', true], ['back again', true]], 1);
+  expect(await stops()).toBe(3);
+  await say(page, [['line three', true], ['back again', true]], 1);
   await expect(brief).toHaveValue('');
+  // It clears the brief, not what was heard.
+  await expect(heard).toHaveValue('line three');
+  await sheet.getByRole('button', { name: 'Discard', exact: true }).click();
 
   // The board covers Stop, so opening it ends the recording too.
   await brief.fill('Base text.');
@@ -231,11 +289,38 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(board.getByRole('heading', { level: 1, name: 'Draw a reference' })).toBeVisible();
   await expect(board).toHaveAccessibleName('Draw a reference');
   await expect(board.getByRole('alert')).toHaveCount(0);
-  expect(await stops()).toBe(3);
+  expect(await stops()).toBe(4);
   await say(page, [['said under the board', true]]);
   await board.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(brief).toHaveValue('Base text.');
   await expect(speak).toHaveAccessibleName('Voice');
+});
+
+for (const size of [{ width: 1024, height: 768 }, { width: 844, height: 390 }, { width: 320, height: 568 }]) test(`nothing more can be said, typed or drawn once Start blank is sent at ${size.width}`, async ({ page, context }) => {
+  await page.setViewportSize(size);
+  await fixtureOwner(context, `brief-inputs-sent-${size.width}`);
+  await speech(page, 'grant');
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route('**/api/scenes/create', async (route) => { await held; await route.fulfill({ status: 422, json: { error: 'Not this time' } }); });
+  await page.goto('/voice');
+  const brief = briefField(page), speak = page.getByTestId('button-brief-speak'), blank = page.getByRole('button', { name: 'Start blank · free' });
+  await expect(blank).toBeEnabled();
+  await speak.click();
+  await startListening(page);
+  await expect(speak).toHaveAccessibleName('Stop');
+  await blank.click();
+  await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+  expect(await page.evaluate(() => (window as any).stops)).toBe(1);
+  await say(page, [['words that go', true]]);
+  await expect(page.getByRole('textbox', { name: /^What was heard/ })).toHaveCount(0);
+  for (const control of [brief, speak, page.getByTestId('button-brief-sketch'), page.getByRole('button', { name: 'Attach' })]) await expect(control).toBeDisabled();
+  // Refused, the form is as it was and can be used again.
+  answer();
+  await expect(page.getByRole('alert').filter({ hasText: 'Not this time' })).toBeVisible();
+  await expect(speak).toHaveAccessibleName('Voice');
+  await brief.fill('A raked stage.');
+  await expect(brief).toHaveValue('A raked stage.');
 });
 
 test('leaving a board that holds a drawing asks first; an empty one just closes', async ({ page, context }) => {
@@ -292,4 +377,49 @@ test('Speak, run from Commands, starts in the project last worked in, and a choi
   await expect(destination).toHaveValue(project.id);
   // That the two commands are off over an open New scene is in app-shell-nav.test.tsx:
   // Commands opened a second time over a sheet does not reliably take the keyboard.
+});
+
+test('what was heard is not lost without a question: closing, Start blank and a reload ask first', async ({ page, context }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await fixtureOwner(context, 'brief-heard-leave');
+  await speech(page, 'grant');
+  await page.goto('/voice');
+  const speak = page.getByTestId('button-brief-speak'), sheet = page.getByRole('dialog', { name: 'New scene' }), ask = page.getByRole('alertdialog', { name: 'This would be lost' });
+  const heard = sheet.getByRole('textbox', { name: 'What was heard. Change it before you add it' });
+  await speak.click();
+  await startListening(page);
+  await say(page, [['a low ramp', true]]);
+  // Held sideways, Stop and then the whole box stay above the row at the bottom.
+  const clear = async (control: Locator) => {
+    const row = (await page.getByTestId('creation-actions').boundingBox())!, box = (await control.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);expect(box.y + box.height).toBeLessThanOrEqual(row.y);
+  };
+  await clear(speak);
+  await speak.click();
+  await expect(heard).toBeFocused();
+  for (const name of ['Add to the brief', 'Discard']) await clear(sheet.getByRole('button', { name, exact: true }));
+  await clear(speak);
+  // Escape in the field asks; the safe answer keeps the words and the focus.
+  await page.keyboard.press('Escape');
+  await expect(ask).toContainText('a low ramp');
+  await expect(ask.getByRole('button', { name: 'Stay here' })).toBeFocused();
+  await settled(ask);
+  await expect.poll(() => ask.evaluate((el) => el.style.pointerEvents)).toBe('auto');
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(heard).toBeFocused();
+  await expect(heard).toHaveValue('a low ramp');
+  await sheet.getByRole('button', { name: 'Start blank · free' }).click();
+  await expect(ask.getByRole('button', { name: 'Start blank anyway' })).toBeVisible();
+  await ask.getByRole('button', { name: 'Stay here' }).click();
+  // The browser asks before a reload.
+  const asked = page.waitForEvent('dialog');
+  await page.evaluate(() => { setTimeout(() => location.reload()); });
+  const dialog = await asked;
+  expect(dialog.type()).toBe('beforeunload');
+  await dialog.dismiss();
+  await expect(heard).toHaveValue('a low ramp');
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  await ask.getByRole('button', { name: 'Close anyway' }).click();
+  await expect(sheet).toHaveCount(0);
 });

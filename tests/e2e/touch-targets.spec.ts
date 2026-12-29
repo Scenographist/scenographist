@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { briefField } from './new-scene';
+import { briefField, sheet } from './new-scene';
 
 // #155: target size on landing, queue and Voice at 320, 390 and 844x390.
 // Draw's landscape controls are rewritten in #164 and are checked after it lands.
@@ -54,6 +54,8 @@ for (const [width, height] of sizes) {
     // Speaking a brief is part of New scene; the old address opens it there.
     await page.goto('/voice');
     const brief = briefField(page);
+    // At rest: while the sheet still slides in, a button's centre can be right on the edge of the window.
+    await expect.poll(async () => (await sheet(page).boundingBox())!.x).toBe(0);
     const box = (await brief.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
     for (const name of ['Voice', 'Draw']) {
