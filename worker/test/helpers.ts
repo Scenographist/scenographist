@@ -53,9 +53,11 @@ export async function resetDatabase(): Promise<void> {
   await flushTelemetry();
   await resetAdminTables();
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
+  await env.DB.prepare("DELETE FROM scheduled_runs WHERE task <> '*'").run();
   const tables = [
     "credit_lots",
     "workspace_credit_wallets",
+    "service_notices",
     "request_rollups",
     "request_errors",
     "auth_events",
