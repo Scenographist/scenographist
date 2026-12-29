@@ -6,11 +6,15 @@ import { fixtureOwner } from './fixture-auth';
 // site that answered 404, and /help was "Page not found". These cases follow
 // the links a person presses instead of opening the target address directly.
 const CHAPTERS = ['Plan the first reveal', 'Show the crew what changed', 'Carry the reveal into another medium'];
+/** Answer "who is signed in" here. Each page load asks it, and the server counts those by address: the cases
+ * below load over 100 pages in a minute, which would leave the next file's sign-in refused (RL_DEFAULT). */
+const signedOut = (page: Page) => page.route('**/api/auth/user', (route) => route.fulfill({ status: 401, json: { message: 'Not authenticated' } }));
 const violations = async (page: Page) => (await new AxeBuilder({ page }).analyze()).violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(' ')}`);
 
 for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   test(`Help on the landing page opens every article without an account at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
+    await signedOut(page);
     // Nothing about a person or a project is asked for; the shell itself checks the session.
     const asked: string[] = [];
     page.on('request', (request) => { const { pathname } = new URL(request.url()); if (pathname.startsWith('/api/')) asked.push(pathname); });
@@ -42,6 +46,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
   test(`old help addresses arrive, and Back leaves them at ${width} px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height });
+    await signedOut(page);
     for (const [from, to] of [
       ['/guides', '/knowledge'], ['/guides/', '/knowledge'], ['/guides/visitor-reveal', '/knowledge/exhibition/visitor-reveal'],
       ['/guides/crew-drawing', '/knowledge/exhibition/crew-drawing'], ['/guides/second-medium', '/knowledge/exhibition/second-medium'],
