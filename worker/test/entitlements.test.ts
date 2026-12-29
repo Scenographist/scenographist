@@ -411,24 +411,33 @@ describe("a counted limit", () => {
     expect([never.write, never.undo].map((f) => f.mock.calls.length)).toEqual([0, 0]);
   });
 
-  it("starts a run of several whole or not at all, when two arrive together", async () => {
+  it("never goes over when runs of several arrive together, and each run says exactly what it started", async () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     set("concept", "jobs.open", 3);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const run = () => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", {
-      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt: "Oak" })) }));
-    const all = await Promise.all([run(), run(), run()]);
-    expect(all.map((r) => r.status).sort()).toEqual([202, 429, 429]);
-    const { jobs } = (await all.find((r) => r.status === 202)!.json()) as { jobs: { id: string; objectId: string }[] };
-    expect(jobs.map((j) => j.objectId)).toEqual(["deck", "statue"]);
-    for (const res of all.filter((r) => r.status === 429)) expect(await refusal(res)).toMatchObject({ reason: "plan_limit", entitlement: "jobs.open", limit: 3, used: 2 });
-    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(2);
-    expect(sent.map((m) => m.jobId)).toEqual(jobs.map((j) => j.id));
-    expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 2 * price * 1_000_000, spent: 0 });
+    const run = (prompt: string) => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", {
+      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt })), prices: Array(2).fill({ credits: price, provider: "tripo" }) }));
+    const started: string[] = [];
+    for (const res of await Promise.all(["Oak", "Ash", "Elm"].map(run))) {
+      if (res.status === 429) { expect(await refusal(res)).toMatchObject({ reason: "plan_limit", entitlement: "jobs.open", limit: 3 }); continue; }
+      expect(res.status).toBe(202);
+      const { jobs, notStarted } = (await res.json()) as { jobs: { id: string }[]; notStarted: { reason: string }[] };
+      expect(jobs.length + notStarted.length).toBe(2);
+      for (const { reason } of notStarted) expect(reason).toMatch(/^(Jobs queued or running: you have reached the limit of the Concept plan\.|The run stopped before this one\.)$/);
+      started.push(...jobs.map((j) => j.id));
+    }
+    expect(started.length).toBeGreaterThanOrEqual(2);
+    expect(started.length).toBeLessThanOrEqual(3);
+    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(started.length);
+    expect(sent.map((m) => m.jobId).sort()).toEqual(started.sort());
+    expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: started.length * price * 1_000_000, spent: 0 });
+    // A run that does not fit is refused before its first job.
+    expect(await refusal(await run("Yew"))).toMatchObject({ status: 429, reason: "plan_limit", entitlement: "jobs.open" });
+    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(started.length);
   });
 
-  it("says that the scene changed when only the jobs of a command were refused, and records nothing as done", async () => {
+  it("names the job of a command that found no place left, and keeps what was done", async () => {
     set("concept", "jobs.open", 2);
     // Another request takes one place after the first check and before the jobs are written.
     await env.DB.prepare(`CREATE TRIGGER take_a_place AFTER INSERT ON scene_commands BEGIN
@@ -438,11 +447,11 @@ describe("a counted limit", () => {
     const regenerate = { tool: "regenerate", input: { id: "deck", quality: "draft" } };
     const apply = (calls: unknown[]) => requestAs(user, `/api/scenes/${scene}/commands/apply`, json("POST", { instruction: "Again", calls }));
     const twice = await apply([regenerate, { ...regenerate, input: { id: "statue", quality: "draft" } }, { tool: "move", input: { id: "statue", position: { x: 5, y: 1.5, z: 0 } } }]);
-    const body = (await twice.json()) as { error: string; details: PlanRefusal };
-    expect(body, JSON.stringify(body)).toHaveProperty("details.entitlement");
-    expect([twice.status, body.details.entitlement, body.error]).toEqual([429, "jobs.open", expect.stringMatching(/^The scene was changed, but no object was generated\. /)]);
-    expect([await count("scene_commands"), await count("generation_jobs WHERE status = 'queued' AND id <> 'job-other'")]).toEqual([0, 0]);
-    expect(sent).toEqual([]);
+    const body = (await twice.json()) as { jobs: string[]; notStarted: unknown[] };
+    expect([twice.status, body.jobs.length, body.notStarted]).toEqual([201, 1, [
+      { index: 1, objectId: "statue", objectName: "statue", reason: "Jobs queued or running: you have reached the limit of the Concept plan." }]]);
+    expect([await count("scene_commands"), await count("generation_jobs WHERE status = 'queued' AND id <> 'job-other'")]).toEqual([1, 1]);
+    expect(sent.map((m) => m.jobId)).toEqual(body.jobs);
     const now = (await (await requestAs(user, `/api/scenes/${scene}`)).json()) as { objects: { id: string; position: { x: number } }[] };
     expect(now.objects.find((o) => o.id === "statue")!.position.x).toBe(5);
   });
@@ -486,7 +495,7 @@ describe("the plan as it is now", () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const res = await requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
+    const res = await requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak", prices: [{ credits: price, provider: "tripo" }] }));
     expect(res.status, await res.clone().text()).toBe(202);
     return price * 1_000_000;
   };
@@ -585,13 +594,13 @@ describe("the plan as it is now", () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
+    const dress = (prompt: string) => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt, prices: [{ credits: price, provider: "tripo" }] }));
     set("concept", "spending.credits", price);
-    expect((await dress()).status).toBe(202);
-    expect(await refusal(await dress())).toMatchObject({ status: 429, reason: "spend_ceiling" });
+    expect((await dress("Oak")).status).toBe(202);
+    expect(await refusal(await dress("Ash"))).toMatchObject({ status: 429, reason: "spend_ceiling" });
     spendCeiling.approved = { accountCredits: price, totalCredits: 1000, days: 30 };
     set("concept", "spending.credits", "unlimited");
-    expect(await refusal(await dress())).toMatchObject({ status: 429, reason: "spend_ceiling" });
+    expect(await refusal(await dress("Ash"))).toMatchObject({ status: 429, reason: "spend_ceiling" });
   });
 });
 

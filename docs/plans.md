@@ -42,7 +42,7 @@ may start. That rule was already enforced, so it is the one decided entry.
 | --- | --- | --- |
 | `project.modes`, `project.count` | A project or a new scene with its own project is made | In the insert |
 | `generation.kinds`, `generation.quality` | Images, breakdowns, written edits, and every Studio job | When a queued job starts |
-| `jobs.open` | Any job is queued. A run of several starts whole or not at all | In the insert |
+| `jobs.open` | Any job is queued. A run of several is refused before its first job when it does not fit. If another request takes a place in between, the answer names what did not start | In the insert |
 | `jobs.running` | A queued job starts. Over the limit it waits | In the claim |
 | `spending.credits` | Credits are reserved. It can only lower the ceiling for everyone | |
 | `credits.monthly` | A paid invoice arrives ([credit-lifecycle.md](credit-lifecycle.md)) | |

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
+import { brief, byEnter, chooseProject, listParts, openSceneButton, sheet as sheetOf, toReview } from "./new-scene";
 import { briefDestinationKnown } from "./brief-destination";
 import type { Breakdown } from "../../shared/breakdown";
 import type { Scene } from "../../shared/scene";
@@ -48,24 +49,19 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
   await expect(evidence.getByRole("listitem").filter({ hasText: "2.20 m" })).toContainText("confirmed");
 
   // Unknown scale: sizes with no unit are refused before anything is written.
-  const sheet = page.getByRole("dialog", { name: "New scene" });
+  const sheet = sheetOf(page);
   const open = async () => {
     await page.getByTestId("button-new-scene-header").press("Enter");
     // The button is a link whose page opens the sheet on a timer, so the sheet can arrive after the key press.
-    await expect(sheet.getByText("More options").or(sheet.getByRole("combobox", { name: "Project", exact: true })).first()).toBeVisible();
-    if (await sheet.getByText("More options").isVisible()) {
-      await sheet.getByText("More options").press("Enter");
-      await sheet.getByRole("button", { name: "Write a brief instead" }).press("Enter");
-    }
+    await chooseProject(page, id, byEnter);
   };
   const posts: string[] = [];
   page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/breakdowns")) posts.push(new URL(r.url()).pathname); });
   await open();
-  await sheet.getByRole("combobox", { name: "Project", exact: true }).selectOption(id);
-  const text = sheet.getByRole("textbox", { name: /brief/i }).first();
-  await text.fill("Opening | set | 1 | 2.2 x 0.2 x 2.4 | birch plywood");
-  await sheet.getByRole("button", { name: "Parse explicit dimensions" }).press("Enter");
-  await expect(sheet.getByRole("alert")).toContainText("Missing dimensions stay unresolved");
+  await (await brief(page, byEnter)).fill("Opening | set | 1 | 2.2 x 0.2 x 2.4 | birch plywood");
+  await toReview(page, byEnter);
+  await expect(sheet.getByTestId("review-line")).toContainText("Missing dimensions stay unresolved");
+  await expect(sheet.getByRole("button", { name: "Read the listed sizes · free" })).toHaveCount(0);
   expect(posts).toEqual([]);
 
   // Cancel: closing the sheet here leaves the project as it was.
@@ -76,15 +72,14 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
 
   // Replay 1: the draft is saved but its reply is lost. Retry returns that draft, not a second one.
   await open();
-  await sheet.getByRole("combobox", { name: "Project", exact: true }).selectOption(id);
-  await text.fill("Opening | set | 1 | 2.2 m x 0.2 m x 2.4 m | birch plywood");
+  await (await brief(page, byEnter)).fill("Opening | set | 1 | 2.2 m x 0.2 m x 2.4 m | birch plywood");
   let first = "";
   await page.route("**/api/breakdowns/deterministic", async (route) => {
     if (first) return route.continue();
     first = (await (await route.fetch()).json() as Breakdown).id;
     await route.abort("failed");
   });
-  await sheet.getByRole("button", { name: "Parse explicit dimensions" }).press("Enter");
+  await listParts(page, "listed", byEnter);
   const again = page.waitForResponse((r) => r.url().endsWith("/api/breakdowns/deterministic") && r.ok());
   const retry = sheet.getByRole("button", { name: "Retry original draft" });
   // Shown at once, but disabled until the first request has settled; `press` does not wait for that.
@@ -100,8 +95,7 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
     confirmed = await (await route.fetch()).text();
     await route.abort("failed");
   });
-  await sheet.getByRole("button", { name: "Review confirmation" }).press("Enter");
-  const draft = sheet.getByRole("button", { name: /Draft blockout/ });
+  const draft = openSceneButton(page);
   await draft.press("Enter");
   await expect.poll(() => confirmed).not.toBe("");
   await expect(draft).toBeEnabled();

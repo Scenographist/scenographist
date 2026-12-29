@@ -69,6 +69,8 @@ export interface Estimate {
     quality: Quality;
     credits: number;
     minutes: number;
+    /** Dress all does not make this again: an equal request is being made, has a result, or its outcome is unknown. */
+    already?: true;
   }[];
   totalCredits: number;
   totalMinutes: number;

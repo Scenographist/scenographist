@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
+import { keepTypedBrief, readKeptBrief } from "@/lib/kept-brief";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
 import { CommandPalette } from "@/components/command-palette";
@@ -346,6 +347,19 @@ it("restores the kept brief on opening, and an untouched empty brief never drops
   localStorage.clear();
 });
 
+it("an empty brief takes up the words kept from the New scene sheet, with their pictures", async () => {
+  localStorage.clear();
+  serve([]);
+  renderDashboard();
+  const box = await openBrief();
+  const key = "users/account-a/2026-01-01/plan.png";
+  act(() => { keepTypedBrief("account-a", { brief: "Typed in the sheet.", discipline: "stage", references: [{ key, name: "Reference 1", ref: { kind: "asset", key } }], projectId: "", newName: null, open: true, savedAt: "2026-12-27T10:00:00.000Z" }); });
+  await waitFor(() => expect(box.value).toBe("Typed in the sheet."));
+  expect(screen.getByRole("list", { name: "References" }).textContent).toContain("Reference 1");
+  expect(readKeptBrief("account-a")).toMatchObject({ brief: "Typed in the sheet.", references: [{ key }] });
+  localStorage.clear();
+});
+
 it("keeps a resumed draft's details, size and project while the person works elsewhere", async () => {
   localStorage.clear();
   serve([]);
@@ -530,7 +544,7 @@ it("opens the brief with F, lets f and n be typed there, and starts with ⌘⏎ 
   key("f");
   const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
   await waitFor(() => expect(document.activeElement).toBe(brief));
-  expect(screen.getByTestId("brief-keys").textContent).toBe("F to open · ⌘⏎ to start");
+  expect(screen.getByTestId("brief-keys").textContent).toBe("F to open · ⌘⏎ to review");
   key("x", brief);
   key("n", brief);
   key("f", brief);
@@ -571,14 +585,14 @@ it("registers N, B, F, X and R with labels and opens the New scene sheet without
       "x|Dashboard: clear filters",
       "r|Dashboard: retry loading scenes or projects",
       "p|Dashboard: choose the brief's project",
-      "|Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
+      "|Dashboard: review the brief (⌘ / Ctrl+Enter in the brief)",
     ]),
   );
   fireEvent.change(await openBrief(), { target: { value: "A bare black-box stage for a two-hander with one table and two chairs." } });
   fireEvent.click(screen.getByTestId("button-start-breakdown"));
   expect(await screen.findByRole("dialog")).toBeTruthy();
   const after = Array.from(document.querySelectorAll('[aria-label="Registered"] li')).map((li) => li.textContent);
-  expect(after).toContain("mod+enter|Draft blockout");
+  expect(after).toContain("mod+enter|Open the scene");
   // Letter keys are off while the sheet is open over the dashboard.
   key("f");
   expect(document.activeElement).not.toBe(screen.getByTestId("input-brief"));
@@ -607,7 +621,7 @@ function serveNoProject(calls: string[], projects: { id: string; title: string }
   );
 }
 
-it("does not start or create a project from a first-run brief that is too short", async () => {
+it("opens the free review of a first-run brief that is too short to be read, and creates nothing", async () => {
   const calls: string[] = [];
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
@@ -617,16 +631,17 @@ it("does not start or create a project from a first-run brief that is too short"
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
   expect((screen.getByTestId("input-new-project-name") as HTMLInputElement).value).toBe("Two chairs.");
   const field = screen.getByTestId("input-brief"), start = screen.getByTestId("button-start-breakdown") as HTMLButtonElement;
-  expect(start.disabled).toBe(true);
-  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Too short to break down: 2 words, and at least 12 are needed. Your text is kept.");
-  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  // The boundary: 11 words are refused, 12 can start.
-  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
-  expect(start.disabled).toBe(true);
-  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
+  // Length holds up the paid reading only, and the review says so there.
   expect(start.disabled).toBe(false);
   expect(screen.queryByTestId("brief-start-reason")).toBeNull();
+  fireEvent.change(field, { target: { value: "  " } });
+  expect(start.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  const review = within(await screen.findByRole("dialog"));
+  expect(await review.findByRole("button", { name: "Read the brief · 1 credits" })).toHaveProperty("disabled", true);
+  expect(review.getByText("Too short to break down: 11 words, and at least 12 are needed.")).toBeTruthy();
+  expect(review.getByRole("button", { name: "List the parts yourself · free" })).toHaveProperty("disabled", false);
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
 });
 
@@ -639,7 +654,12 @@ it("creates the first project once, just before the breakdown is sent", async ()
   fireEvent.change(screen.getByTestId("input-brief"), {
     target: { value: "A bare black-box stage for a two-hander with one table and two chairs." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Create project and start" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review brief · free" }));
+  const read = await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  await waitFor(() => expect(read).toHaveProperty("disabled", false));
+  // The review alone made nothing.
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+  fireEvent.click(read);
   await waitFor(() => expect(calls).toContain("POST /api/breakdowns"));
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/projects", "POST /api/breakdowns"]);
   const sent = (vi.mocked(fetch).mock.calls.find(([u, i]) => u === "/api/breakdowns" && i?.method === "POST")![1]!.body) as string;
@@ -694,7 +714,7 @@ it("keeps typing open while projects load, blocks click and ⌘↵ alike, then s
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(startButton().disabled).toBe(true);
   expect(screen.getByTestId("brief-start-reason").textContent).toBe(
-    "Start is unavailable until the project list loads and a project is chosen. Your text is kept.",
+    "The review opens once the project list loads and a project is chosen. Your text is kept.",
   );
   expect(brief.getAttribute("aria-describedby")).toBe("brief-start-reason");
   fireEvent.click(startButton());
@@ -727,9 +747,9 @@ it("picks no project after a load failure, and Retry or R reloads in place witho
   expect(within(destination()).getByRole("alert").textContent).toContain("Couldn't load projects");
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(screen.queryByTestId("input-new-project-name")).toBeNull();
-  expect(startButton().textContent).toContain("Start breakdown");
+  expect(startButton().textContent).toContain("Review brief · free");
   expect(startButton().disabled).toBe(true);
-  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Start needs a project. Retry, then choose one. Your text is kept.");
+  expect(screen.getByTestId("brief-start-reason").textContent).toBe("The review needs a project. Retry, then choose one. Your text is kept.");
   fireEvent.click(startButton());
   fireEvent.keyDown(brief, { key: "Enter", metaKey: true });
   expect(opened).toHaveLength(0);
@@ -760,10 +780,10 @@ it("names a new project only after the list is confirmed empty, and needs a name
   expect(destination().textContent).toContain("No projects yet · confirmed");
   fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms" } });
   expect(name.value).toBe("Harbour light exhibition, three rooms");
-  expect(startButton().textContent).toContain("Create project and start");
+  expect(startButton().textContent).toContain("Review brief · free");
   fireEvent.change(name, { target: { value: "  " } });
   expect(startButton().disabled).toBe(true);
-  expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project before starting.");
+  expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project first.");
   fireEvent.change(name, { target: { value: "Harbour light" } });
   fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way, with a low bench in each room" } });
   expect(name.value).toBe("Harbour light"); // an edited name no longer follows the brief
