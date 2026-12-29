@@ -1,7 +1,9 @@
 # Offline request-to-proposal workflow (#553)
 
 `worker/services/offlineWorkflow.ts` turns a designer's request into a checked
-proposal without a model or a network call. No route or screen uses it yet.
+proposal without a model or a network call. No route or screen uses the workflow yet.
+Its sentence rules (`requestGrammar.ts`) also answer the command rail, through
+`ruleProposal.ts`: see [takes-and-command-rail.md](takes-and-command-rail.md).
 
 1. **Context.** Evidence is narrowed to the project and purpose before the
    adapter sees it, ids included.
@@ -39,7 +41,7 @@ accepted operations separately. `modelQuality` is always `not-evaluated`.
 
 ## Adapters
 
-- `rulesAdapter` 5 reads the sentence forms below (`worker/services/requestGrammar.ts`). It is rules, not AI.
+- `rulesAdapter` 6 reads the sentence forms below (`worker/services/requestGrammar.ts`). It is rules, not AI.
 - `recordedAdapter` replays `evals/workflow/recorded.json`. Those steps are
   hand-written, including the hostile ones; none is model output.
 
@@ -57,6 +59,7 @@ accepted operations separately. `modelQuality` is always `not-evaluated`.
 | `put the plinth and the bench 5 m apart, centre to centre` | Slides the first unlocked one along the line between them |
 | `turn the plinth to 45 degrees`; `rotate it by 10 degrees clockwise` | Heading |
 | `finish the plinth in brass` | Material |
+| `widen by 20 cm`, `turn by 90 degrees clockwise`, with an object picked | The same change to that object |
 
 Everyday wordings of these are rewritten to the forms above first: `can you make the
 plinth 1.2 m wide?`, `the plinth should be 1.2 m wide`, `take 20 cm off the width of
@@ -95,10 +98,11 @@ negated request. Removing an object is never proposed here.
 | 28 held out | 17 | 7 | 3 | 0 |
 
 Version 4 adds sizes in pairs and moves measured from another object. Version 5 adds the everyday
-wordings. The counts on both splits are the same as version 3, because these families
-use neither.
+wordings. Version 6 reads a change that names nothing as the picked object, and of two objects with one name
+measures the picked one from the other. The counts on both
+splits are the same as version 3, because these families use none of them.
 
-In one held-out family, versions 3 to 5 ask a question that was not needed. Version 2
+In one held-out family, versions 3 to 6 ask a question that was not needed. Version 2
 had 18 right edits there. The version 3 rules came from a reviewer's examples. They
 were not adjusted after this second held-out run, and nobody looked at which family changed.
 
