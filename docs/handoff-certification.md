@@ -92,7 +92,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
 | #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named; `portable-usdz` for a USDZ |
-| #560 | FBX and binary USD copies from a provider are held when they need another file | Part | They cannot be read here. The package names them as unchecked (`exports`). |
+| #560 | FBX and binary USD copies from a provider are held when they need another file | Accepted difference | They cannot be read here. On 29 December 2026 the owner chose that the export goes out and names them as unchecked, and is not stopped (`exports`). |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -172,7 +172,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 has an accepted difference and waits for an independent reading. #560 waits for an owner decision.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 and #560 each have an accepted difference and wait for an independent reading.
 
 #373, #379 and #568 are closed too. #568 was closed with its unrun cases named: Unity, Unreal, a calibrated screen and measured light.
 
