@@ -528,7 +528,7 @@ it("adds and deletes breakdown rows through the saved draft and numbers every so
   expect(screen.getByRole("button", { name: "Delete element 1" })).toHaveProperty("disabled", true);
 });
 
-it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Draft blockout (#6)", async () => {
+it("shows the server's plain refusal when the confirmed blockout's scene was deleted, and keeps focus on Open the scene (#6)", async () => {
   const draft = { ...failed, id: "deleted-scene-fixture", status: "draft", discipline: "film", rows: [draftRow("Flats")] };
   const refusal = "This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.";
   const confirms: string[] = [];
@@ -545,8 +545,7 @@ it("shows the server's plain refusal when the confirmed blockout's scene was del
   act(() => openNewScene({ projectId: "deleted-scene-fixture", brief: failed.brief, startBreakdown: true }));
   await readBrief();
   await screen.findByLabelText("Element 1");
-  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
-  const button = await screen.findByRole("button", { name: /Draft blockout/ });
+  const button = await screen.findByRole("button", { name: "Open the scene · free" });
   button.focus();
   fireEvent.click(button);
   const alert = await screen.findByRole("alert");
@@ -555,10 +554,11 @@ it("shows the server's plain refusal when the confirmed blockout's scene was del
   expect(confirms).toHaveLength(1); // one confirm; nothing rebuilds
   await waitFor(() => expect(button).toHaveProperty("disabled", false));
   expect(document.activeElement).toBe(button);
-  expect(screen.getByRole("button", { name: "Back to breakdown" })).toBeTruthy();
+  // The list is still there to work on: it is the same step.
+  expect(screen.getByLabelText("Element 1")).toHaveProperty("value", "Flats");
 });
 
-it("summarises unit types, discipline, dimensions and the header on Confirm", async () => {
+it("summarises unit types, discipline, dimensions and the header beside the parts", async () => {
   const draft = { ...failed, id: "confirm-fixture", status: "draft", discipline: "film",
     fixedDimensions: { width: 24, depth: 18, height: 12 },
     header: { period: "1920s", mood: "Smoky", palette: ["#112233", "#445566"], performerCount: 4 },
@@ -572,7 +572,6 @@ it("summarises unit types, discipline, dimensions and the header on Confirm", as
   act(() => openNewScene({ projectId: "confirm-fixture", brief: failed.brief, startBreakdown: true }));
   await readBrief();
   await screen.findByLabelText("Element 1");
-  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
   const summary = await screen.findByRole("list", { name: "Blockout summary" });
   expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
     "6 set · 1 light · 1 people", "film", "fixed 24.0 m × 18.0 m × 12.0 m",

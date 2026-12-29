@@ -32,7 +32,7 @@ moves to Handed off without waiting for its next edit.
   project is created only when the sheet first sends something.
   `N` focuses the brief; `⌘/Ctrl+Enter` in the brief opens the review. That key is
   handled in the field rather than the shortcut registry, because the New
-  scene sheet registers `mod+enter` (Draft blockout) while it is open. The
+  scene sheet registers `mod+enter` (Open the scene) while it is open. The
   review lists the brief checks that did not pass (length, place, something
   physical, scale). They are keyword hints; under 12 words only its paid
   button is off, and nothing else.
