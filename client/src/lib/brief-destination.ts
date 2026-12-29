@@ -9,7 +9,7 @@ export type BriefDestination =
   /** The list resolved, but the project the user chose is not in it. */
   | { state: "reselect" }
   | { state: "chosen"; projectId: string; title: string; explicit: boolean }
-  /** Confirmed empty list: the brief starts in a new project of this name. */
+  /** Confirmed empty list, or a new project was named: the brief starts in a new project of this name. */
   | { state: "new"; name: string };
 
 export interface ProjectList {
@@ -24,8 +24,8 @@ export const suggestedProjectName = (brief: string) => brief.trim().slice(0, 50)
 
 /**
  * The Brief's destination. `chosenId` is the user's explicit pick (empty when
- * they have not picked); `newName` is their edited new-project name, or null to
- * follow the brief.
+ * they have not picked); `newName` is the new project they named, here or in
+ * New scene, or null to follow the brief.
  */
 export function briefDestination(list: ProjectList, chosenId: string, newName: string | null, brief: string): BriefDestination {
   const projects = list.data;
@@ -41,7 +41,7 @@ export function briefDestination(list: ProjectList, chosenId: string, newName: s
     // one is never swapped for another project silently.
     return chosen ? { state: "chosen", projectId: chosen.id, title: chosen.title, explicit: true } : { state: "reselect" };
   }
-  if (projects.length) return { state: "chosen", projectId: projects[0].id, title: projects[0].title, explicit: false };
+  if (projects.length && newName === null) return { state: "chosen", projectId: projects[0].id, title: projects[0].title, explicit: false };
   return { state: "new", name: newName ?? suggestedProjectName(brief) };
 }
 

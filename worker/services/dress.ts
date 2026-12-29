@@ -128,16 +128,14 @@ export async function dressObject(
 }
 
 /**
- * The provider a new candidate for this object would use: the latest job's
- * provider when it has one, else the quality mapping. The rail prices with it.
+ * The price of a new candidate for this object: with the latest job's provider
+ * and picture when it has one, else the quality mapping. The rail shows it.
  */
-export async function candidateProvider(env: Env, userId: string, sceneId: string, objectId: string, quality: Quality) {
-  const [latest] = await objectJobs(env, userId, sceneId, objectId);
-  return (latest?.kind === "object" && latest.provider ? latest.provider : providerFor(quality)) as ProviderId;
-}
 export async function candidatePrice(env: Env, userId: string, sceneId: string, objectId: string, quality: Quality) {
-  const provider = await candidateProvider(env, userId, sceneId, objectId, quality);
-  return { credits: priceFor("object", provider, quality).credits, provider };
+  const [latest] = await objectJobs(env, userId, sceneId, objectId);
+  const again = latest?.kind === "object" ? latest : null;
+  const provider = (again?.provider ?? providerFor(quality)) as ProviderId, reference = !!again?.fromReference;
+  return { credits: priceFor("object", provider, quality, reference).credits, provider, reference };
 }
 
 /** A new candidate: from the latest request when there is one, else a first dress. */

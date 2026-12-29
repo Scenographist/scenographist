@@ -22,6 +22,9 @@ const settle = (body: object = {}, who = admin) =>
   requestAs(who, "/api/admin/credits/settle", json("POST", { userId: person.id, jobId: JOB, outcome: "not-run", evidence: EVIDENCE, ...body }));
 const row = () => env.DB.prepare("SELECT settled_microcredits AS settled, incurred_microcredits AS incurred FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(person.id, JOB).first();
 const audit = async () => (await env.DB.prepare("SELECT actor_user_id AS actor, target, reason, outcome FROM admin_audit WHERE action = 'admin.settle-credits'").all()).results;
+interface Listed { userId: string; jobId: string; reference: string; [field: string]: unknown }
+const held = async (cursor = "") =>
+  (await (await requestAs(admin, `/api/admin/credits/held${cursor && `?cursor=${cursor}`}`)).json()) as { count: number; nextCursor: string | null; items: Listed[] };
 const OPEN = { settled: null, incurred: 0 };
 
 beforeEach(async () => {
@@ -36,11 +39,13 @@ it.each([
   ["not-run", 0, 0], ["made-not-delivered", 0, CAP], ["delivered", CAP, CAP],
 ] as const)("settles %s once, with its audit row", async (outcome, settled, incurred) => {
   await hold();
+  const { reference } = (await held()).items[0];
+  expect(reference).toMatch(/^([0-9a-f]{8}-){2}[0-9a-f]{8}$/);
   const res = await settle({ outcome });
   expect([res.status, await res.json()]).toEqual([200, { settled: { userId: person.id, jobId: JOB, outcome, charged: settled, released: CAP - settled } }]);
   expect(await row()).toEqual({ settled, incurred });
   expect(await workspaceCreditBalance(env.DB, person.id)).toEqual({ available: CAP * 10 - settled, reserved: 0, spent: settled });
-  expect(await audit()).toEqual([{ actor: admin.id, target: `${person.id} ${JOB}`, reason: `${outcome}: ${EVIDENCE}`, outcome: "success" }]);
+  expect(await audit()).toEqual([{ actor: admin.id, target: `${person.id} ${reference} ${JOB}`, reason: `${outcome}: ${EVIDENCE}`, outcome: "success" }]);
   expect((await settle({ outcome: "delivered" }, second)).status).toBe(409);
   expect(await row()).toEqual({ settled, incurred });
   expect(await recoverySection(env)).toMatchObject({ data: { heldCredits: { count: 0 } } });
@@ -110,4 +115,36 @@ it("lets exactly one win when two admins and the request itself settle at once",
   const before = await row();
   await settleWorkspaceCredits(env.DB, person.id, JOB, "another-event", 0);
   expect(await row()).toEqual(before);
+});
+
+it("reaches every held request, page by page and oldest first, with the true total", async () => {
+  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?1, 1), (?2, 1)").bind(person.id, second.id).run();
+  const now = Math.floor(Date.now() / 1000);
+  // Three share each second, over two accounts, and the two oldest are from before times were recorded.
+  const rows = Array.from({ length: 125 }, (_, i) => ({ user: i % 2 ? person.id : second.id, job: `image:${String(i).padStart(4, "0")}`, at: i < 2 ? null : now - 90_000 + Math.floor(i / 3) }));
+  await env.DB.batch(rows.map((r) => env.DB.prepare(
+    "INSERT INTO workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at) VALUES (?, ?, 'generation.image', '3:x', 1, ?)").bind(r.user, r.job, r.at)));
+  const pages = [await held()];
+  // One of the page that was read is settled before the next is asked for.
+  expect((await settle({ userId: pages[0].items[3].userId, jobId: pages[0].items[3].jobId })).status).toBe(200);
+  while (pages.at(-1)!.nextCursor) pages.push(await held(pages.at(-1)!.nextCursor!));
+  expect(pages.map((p) => [p.count, p.items.length])).toEqual([[125, 50], [124, 50], [124, 25]]);
+  const expected = [...rows].sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || (a.user < b.user ? -1 : a.user > b.user ? 1 : 0) || (a.job < b.job ? -1 : 1));
+  expect(pages.flatMap((p) => p.items.map((i) => i.jobId))).toEqual(expected.map((r) => r.job));
+  expect((await requestAs(admin, "/api/admin/credits/held?cursor=none")).status).toBe(400);
+});
+
+it("names a request itself, whatever id was chosen for it, on the page and in the audit history", async () => {
+  // Shaped like a secret, so admins see it as [redacted].
+  const ids = ["image:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", "image:b1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"];
+  for (const id of ids) await hold(person, id);
+  await hold(second, ids[0]);
+  const { items } = await held();
+  expect(new Set(items.map((i) => i.reference)).size).toBe(3);
+  expect(items[0]).toMatchObject({ capability: "generation.image", provider: "workersai", providerJobId: null, status: null, waits: null, since: expect.any(String) });
+  const chosen = items.find((i) => i.jobId === ids[1])!;
+  expect((await settle({ jobId: ids[1] })).status).toBe(200);
+  const { entries } = (await (await requestAs(admin, "/api/admin/audit?action=admin.settle-credits")).json()) as { entries: { target: string }[] };
+  expect(entries[0].target).toBe(`${person.id} ${chosen.reference} image:[redacted]`);
+  expect((await held()).items.map((i) => i.reference)).not.toContain(chosen.reference);
 });

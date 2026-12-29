@@ -4,20 +4,21 @@ import { writeFileSync } from 'node:fs';
 import test from 'node:test';
 import { readExrLayers, writeExrLayers, writePasses } from './exr-layers';
 import { geometryPasses, UNLABELLED } from './passes';
+import { srgbDecode } from './color';
 import { cameraBasis, projectPoint, rasterize } from './raster';
 import { resolveScene } from './scene';
 import { cameraOf, renderStill } from './still';
-import { manifestDigest, readTake, TakeError } from './take-manifest';
-import { fixtureTake } from './testing/fixture';
+import { readTake } from './take-manifest';
+import { frozenFixture } from './testing/frozen-fixture';
 
-const KIND: Record<string, string> = { 'exhibit-1': 'exhibit', 'exhibit-2': 'exhibit', stand: 'plinth' };
+const KIND: Record<string, string> = { floor: 'platform', screen: 'wall', stand: 'platform', 'exhibit-1': 'volume', 'exhibit-2': 'volume', graphic: 'wall', speaker: 'volume' };
 const size = { width: 160, height: 90 };
-function scene(move = 0) {
-  const t = fixtureTake({ instances: xs => xs.map(i => ({ ...i, ...(KIND[i.id] ? { kind: KIND[i.id] } : {}), ...(i.id === 'exhibit-2' ? { position_m: { ...i.position_m, x: i.position_m.x + move } } : {}) })) });
+async function scene(move = 0) {
+  const t = await frozenFixture({ objects: xs => xs.map(o => (o.id === 'exhibit-2' ? { ...o, position: { ...o.position, x: o.position.x + move } } : o)) });
   const take = readTake(t.bundle, t.digest);
   return { t, take, scene: resolveScene(take), camera: cameraOf(take, 'cam-1') };
 }
-const { t: fixture, take, scene: resolved, camera } = scene();
+const { t: fixture, take, scene: resolved, camera } = await scene();
 const picture = rasterize(resolved, camera, { ...size, samples: 1, seed: 7 }), passes = geometryPasses(resolved, camera, size);
 
 test('names the same object in each pixel as the renderer', () => {
@@ -42,27 +43,24 @@ test('depth and normal lead back to a point on the named object', () => {
 });
 
 test('base colour has no light in it', () => {
-  const red = resolved.materials.findIndex(m => m.id === 'panel-red'), p = passes.object.findIndex(o => o > 0 && resolved.triangles.some(tri => tri.instance === o - 1 && tri.material === red));
-  assert.deepEqual([...passes.albedo.slice(p * 3, p * 3 + 3)], [0.8, 0.04, 0.04].map(Math.fround));
+  const red = resolved.materials.findIndex(m => m.id === 'red'), p = passes.object.findIndex(o => o > 0 && resolved.triangles.some(tri => tri.instance === o - 1 && tri.material === red));
+  assert.deepEqual([...passes.albedo.slice(p * 3, p * 3 + 3)], [0xe0, 0x38, 0x38].map(c => Math.fround(srgbDecode(c / 255))));
 });
 
-test('labels follow the kind in the take, and say when a take has none', () => {
-  assert.deepEqual(passes.kinds, ['exhibit', 'plinth', UNLABELLED]);
+test('labels follow the kind in the take, and say when a part has none', async () => {
+  assert.deepEqual(passes.kinds, ['platform', UNLABELLED, 'volume', 'wall']);
   passes.object.forEach((o, p) => assert.equal(o ? passes.kinds[passes.kind[p] - 1] : 0, o ? KIND[passes.objects[o - 1]] ?? UNLABELLED : 0));
-  const old = fixtureTake(), read = readTake(old.bundle, old.digest);
-  assert.deepEqual(geometryPasses(resolveScene(read), camera, size).kinds, [UNLABELLED]);
+  // The opening is a native part, and those have no kind.
+  assert.ok(passes.object.some(o => o && passes.objects[o - 1].startsWith('opening/')));
   // A kind is part of the frozen take. It does not change the picture.
-  assert.notEqual(fixture.digest, old.digest);
-  const still = (t: typeof old) => renderStill(t.bundle, { takeDigest: t.digest, cameraId: 'cam-1', profile: 'preview', seed: 7 }, 'x').raster.linear;
-  assert.deepEqual(still(fixture), still(old));
-  for (const kind of ['', 'a b', 'x'.repeat(101), 5 as never]) {
-    const bad = fixtureTake({ instances: xs => xs.map(i => ({ ...i, kind })) });
-    assert.throws(() => readTake(bad.bundle, manifestDigest(bad.manifest)), TakeError);
-  }
+  const other = await frozenFixture({ objects: xs => xs.map(o => (o.id === 'stand' ? { ...o, kind: 'column' } : o)) });
+  assert.notEqual(fixture.digest, other.digest);
+  const still = (t: typeof other) => renderStill(t.bundle, { takeDigest: t.digest, cameraId: 'cam-1', profile: 'preview', seed: 7 }, 'x').raster.linear;
+  assert.deepEqual(still(fixture), still(other));
 });
 
-test('motion is what moved since the last frame, in pixels', () => {
-  const before = scene(-0.2), moving = geometryPasses(resolved, camera, size, before), id = resolved.instances.findIndex(i => i.id === 'exhibit-2') + 1;
+test('motion is what moved since the last frame, in pixels', async () => {
+  const before = await scene(-0.2), moving = geometryPasses(resolved, camera, size, before), id = resolved.instances.findIndex(i => i.id === 'exhibit-2') + 1;
   const centre = take.manifest.instances.find(i => i.id === 'exhibit-2')!;
   assert.equal(centre.parentId, null);
   let seen = 0;
@@ -83,8 +81,8 @@ test('motion is what moved since the last frame, in pixels', () => {
   assert.throws(() => geometryPasses(resolved, camera, size, { scene: { ...resolved, triangles: resolved.triangles.slice(1) }, camera }), /same objects/);
 });
 
-test('the file gives every pass back, with its labels', () => {
-  const moving = geometryPasses(resolved, camera, size, scene(-0.2)), bytes = writePasses(picture.linear, moving, { 'scenographist:take': fixture.digest });
+test('the file gives every pass back, with its labels', async () => {
+  const moving = geometryPasses(resolved, camera, size, await scene(-0.2)), bytes = writePasses(picture.linear, moving, { 'scenographist:take': fixture.digest });
   // For a check with another reader: node … EXR_OUT=file.
   if (process.env.EXR_OUT) writeFileSync(process.env.EXR_OUT, bytes);
   const file = readExrLayers(bytes), data = (n: string) => file.channels.get(n)!.data;

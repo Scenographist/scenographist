@@ -136,6 +136,10 @@ test('a lamp gives the light its lumens and beam say', async () => {
     const a = (degrees * Math.PI) / 180;
     assert.ok(Math.abs((soft(3 * Math.tan(a))[0] - 0.08) / direct / (share * Math.cos(a) ** 3) - 1) < 0.06, `${degrees}°`);
   }
+  // The light estimate has the same beam: a point facing up at each angle, 3 m below the lamp.
+  const softTake = await compiled(world, { fixtures: [lamp({ fieldAngle: 40 })] }), reach = (degrees: number) => 3 * Math.tan((degrees * Math.PI) / 180);
+  const { points } = directLight(softTake.bundle, { takeDigest: softTake.digest, points: [0, 10, 20].map(d => ({ id: `${d}`, position_m: [reach(d), 0, 0] as V, normal: [0, 1, 0] as V })) });
+  for (const [i, degrees, share] of [[1, 10, 0.5], [2, 20, 0.1]]) assert.ok(Math.abs(points[i].lux / points[0].lux / (share * Math.cos((degrees * Math.PI) / 180) ** 3) - 1) < 1e-6, `estimate at ${degrees}°`);
   const red = (await centre(lamp({ colour: '#ff0000' })))(0);
   near(red[0], 0.08 + lux / Math.PI); near(red[1], 0.08);
 });
@@ -154,7 +158,10 @@ test('what the picture leaves out is listed with it', async () => {
   const { meta } = renderFrame(read, mine, 0, 'test-engine');
   assert.equal(meta.take.takeDigest, take.digest);
   assert.deepEqual(meta.notShown!.map(n => n.id), ['steel', 'self', 'shaped', 'unknown']);
-  assert.throws(() => directLight(take.bundle, { takeDigest: take.digest, points: [{ id: 'p', position_m: [0, 0, 0], normal: [0, 1, 0] }] }), /has a beam/);
+  // The estimate leaves out the same things. Under the lamp, 3 m down, it gives the lumens spread over the cone.
+  const estimate = directLight(take.bundle, { takeDigest: take.digest, points: [{ id: 'p', position_m: [0, 0, 0], normal: [0, 1, 0] }] });
+  assert.ok(Math.abs(estimate.points[0].lux / (1000 / (2 * Math.PI * (1 - Math.cos(Math.PI / 18))) / 9) - 1) < 1e-9);
+  assert.deepEqual([estimate.points[0].lights.map(l => l.id), estimate.notShown], [['shaped'], metadata.notShown]);
 });
 
 test('changed or missing bytes, and settings that cannot be used, are refused', async () => {

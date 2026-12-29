@@ -44,7 +44,7 @@ function serve(route: Route) {
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
-      calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      calls.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
       const answer = (await route(url, init)) ?? estimate(url, init);
       if (answer) return answer;
       if (url === "/api/dress/options")
@@ -341,4 +341,26 @@ it("Choose sends the scene revision being compared, and shows a refusal without 
   expect((await screen.findByRole("alert")).textContent).toContain("The scene changed since you compared these results.");
   expect(calls.find((c) => c.url.endsWith("/choose"))!.body).toEqual({ baseRevision: 2 });
   expect(choose.closest("figure")!.className).not.toContain("border-primary");
+});
+
+it("asks for the price of a picture apart, so that a missing one leaves the others known", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/candidates"))
+      return Response.json([job("text", "Bar counter", { status: "failed", error: "Timed out" }), job("picture", "Bar counter", { status: "failed", error: "Timed out", fromReference: true })]);
+    if (url.startsWith("/api/assets")) return Response.json({ key: "users/u/ref.png" });
+    if (url.endsWith("/estimate") && String(init!.body).includes('"reference":true')) return Response.json({ error: "No price" }, { status: 400 });
+    return undefined;
+  });
+  const { container } = wrap(<DressControls scene={scene} object={object("Bar counter")} />);
+  // The strip shows both; only the one from a picture has no price.
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Retry/ }).map((b) => b.textContent)).toEqual(expect.arrayContaining(["Retry · 5 credits", "Retry · price unavailable"])));
+  const draft = screen.getByRole("button", { name: "draft" }) as HTMLButtonElement;
+  expect(draft.disabled).toBe(false);
+  fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File(["png"], "ref.png", { type: "image/png" })] } });
+  await screen.findByText("Reference image set");
+  await waitFor(() => expect(screen.getAllByText("Price unavailable")).toHaveLength(2));
+  expect(draft.disabled).toBe(true);
+  // The text job keeps its price beside it.
+  expect(await screen.findAllByRole("button", { name: "Retry · 5 credits" })).not.toHaveLength(0);
+  expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/dress"))).toBe(false);
 });

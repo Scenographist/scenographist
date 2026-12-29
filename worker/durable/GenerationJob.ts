@@ -27,7 +27,7 @@ import {
 } from "../lib/job-reconciliation";
 import { assertProvider } from "../services/providers";
 import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolicy";
-import { priceFor } from "../services/pricing";
+import { priceFor, startsFromPicture } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
 import {
@@ -298,10 +298,10 @@ export class GenerationJob implements DurableObject {
     }
 
     const live = await this.env.DB.prepare(
-      "SELECT status,cost_credits FROM generation_jobs WHERE id = ? AND user_id = ?",
+      "SELECT status,cost_credits,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
     )
       .bind(job.jobId, job.userId)
-      .first<{ status: string; cost_credits: number | null }>();
+      .first<{ status: string; cost_credits: number | null; request_json: string | null }>();
     if (live?.status === "succeeded") return this.finishDelivery(job);
     if (!live || (live.status !== "queued" && live.status !== "running")) {
       await this.stopRemote(job);
@@ -358,7 +358,7 @@ export class GenerationJob implements DurableObject {
       assertProvider(job.provider);
       if (
         job.quality &&
-        priceFor(job.kind, job.provider, job.quality).credits !==
+        priceFor(job.kind, job.provider, job.quality, startsFromPicture(live.request_json)).credits !==
           live.cost_credits
       )
         throw new Error("Recorded quote changed");
@@ -555,7 +555,7 @@ export class GenerationJob implements DurableObject {
       taskId: "",
       stage: "submitting",
     };
-    const refusal = await sendRefusal(this.env, pending.userId, pending.jobId, row);
+    const refusal = await sendRefusal(this.env, pending.userId, pending.jobId, { ...row, reference: startsFromPicture(row.request_json) });
     if (refusal) {
       const ended = await refuseQueuedJob(this.env, context, refusal);
       await this.endJob();

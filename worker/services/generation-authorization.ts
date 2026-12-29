@@ -48,7 +48,7 @@ export function requireCapability(env: Env, id: string, provider: string) {
  * Run `work` once under a confirmed, reserved price. No usable output charges
  * nothing, but once the model answered, the price still counts towards the
  * spend ceiling: otherwise failing the save on purpose would make images
- * without limit. If the Worker stops midway, the model call fails without an
+ * without limit. A clear refusal by the model counts for nothing. If the Worker stops midway, the model call fails without an
  * answer, or nobody can tell whether the reply was saved, the credits stay reserved until an admin checks (admin/credits.ts):
  * an unresolved charge must not look settled or run again.
  */
@@ -108,7 +108,7 @@ export async function runConfirmedImage<T>(
       return;
     }
     try {
-      const settled = await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual, c.get("imageCall") ? credits * MICRO : 0);
+      const settled = await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual, c.get("imageCall") === "answered" ? credits * MICRO : 0);
       // An admin settled it first (admin/credits.ts). Their record stands; say so, since it may be wrong now.
       if (settled !== "settled") console.error("Image credits were already settled by review; compare with the provider's records");
     } catch {

@@ -42,3 +42,9 @@ export const holdCredits = (userId: string, jobId: string) => localD1([
   `INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, created_at) VALUES ('${userId}', 'signup_grant', 10000000, 'e2e:${userId}', unixepoch())`,
   `INSERT INTO workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at) VALUES ('${userId}', '${jobId}', 'generation.image', '3:e2e', 3000000, unixepoch() - 3600)`,
 ].join('; '));
+const JUST_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ')";
+/** The same for a job that ended a moment ago, which the hourly sweep still settles. */
+export const holdEndedJob = (userId: string, jobId: string) => localD1([
+  `INSERT INTO generation_jobs (id, user_id, kind, status, prompt, provider, provider_job_id, error, started_at, finished_at, created_at, updated_at) VALUES ('${jobId}', '${userId}', 'object', 'failed', 'e2e', 'tripo', 'e2e-provider-task', 'Synthetic', ${JUST_NOW}, ${JUST_NOW}, ${JUST_NOW}, ${JUST_NOW})`,
+  `INSERT INTO workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at) VALUES ('${userId}', '${jobId}', 'generation.object.tripo', '5:e2e', 5000000, unixepoch() - 1800)`,
+].join('; '));
