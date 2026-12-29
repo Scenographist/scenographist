@@ -91,7 +91,8 @@ test(`a ${project.id} is made by hand, exported and reopened with AI and payment
   await expect(page).toHaveURL(/\/(dashboard|projects)/);
   const api = context.request;
   const capabilities = (await (await api.get('/api/capabilities')).json()).capabilities as { id: string; state: string }[];
-  const paid = capabilities.filter(c => /^(billing|generation|analysis|inference|render)\./.test(c.id));
+  // Simple written changes are read by fixed rules, with no model and no charge, so they stay on.
+  const paid = capabilities.filter(c => /^(billing|generation|analysis|inference|render)\./.test(c.id) && c.id !== 'analysis.commands');
   expect(paid.length).toBeGreaterThan(10);
   expect(paid.filter(c => !['unconfigured', 'disabled'].includes(c.state))).toEqual([]);
 
@@ -120,11 +121,11 @@ test(`a ${project.id} is made by hand, exported and reopened with AI and payment
   expect(latest).toMatchObject({ discipline: project.discipline, bounds: project.bounds, objects: [] });
   mark('firstSceneMs');
 
-  // What is off says so before anything is typed into it.
+  // What needs a model is off before anything is typed. Simple written changes are not.
   const advanced = page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true });
   if (await advanced.getAttribute('aria-pressed') !== 'true') await act(advanced);
-  await expect(page.getByText('Editing by written command is not set up here yet.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dress this blockout' })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Command', exact: true })).toBeEnabled();
 
   // 3. Place, name and measure every object. The first reply of a save is lost.
   const tab = async (name: 'Outliner' | 'Viewport' | 'Inspector') => { if (phone) await act(page.getByRole('button', { name, exact: true })); };
