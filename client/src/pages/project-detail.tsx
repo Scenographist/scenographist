@@ -1167,8 +1167,8 @@ export default function ProjectDetail() {
                         onSelect={() => openNewScene({ projectId: project.id, brief: "", sketch: true })}>
                         <PenTool className="h-4 w-4" />
                         <span>
-                          Sketch a reference
-                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the sketch board.</span>
+                          Draw a reference
+                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the drawing board.</span>
                         </span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
