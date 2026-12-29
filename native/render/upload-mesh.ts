@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { applyMatrix, glbJson, glbParts, IDENTITY, multiply, trs } from '../../shared/glb-parts';
 import { decodeTextureJpeg } from './jpeg';
+import { decodeMeshopt, meshoptBytes, type MeshoptView } from './meshopt';
 import { decodeTexturePng } from './png';
 import type { MeshFile, TextureFile, TextureWrap } from './take-manifest';
 
@@ -22,7 +23,11 @@ const MAX_TRIANGLES = 1_000_000;
 /** The index of a surface without a material. */
 const NO_MATERIAL = -1;
 /** What a file may require and still be drawn. Any other required extension is refused. */
-const READ = new Set(['KHR_mesh_quantization', 'KHR_texture_transform', 'KHR_materials_unlit']);
+const READ = new Set(['KHR_mesh_quantization', 'KHR_texture_transform', 'KHR_materials_unlit', 'EXT_meshopt_compression', 'KHR_meshopt_compression']);
+/** Two names of one form. The second also allows the newer coding, and the data says which it is. */
+const MESHOPT = ['EXT_meshopt_compression', 'KHR_meshopt_compression'];
+/** All compressed data of one file, once unpacked. */
+const MAX_UNPACKED_BYTES = 256 * 1024 * 1024;
 const COLOUR_ONLY = /^KHR_(materials_|lights_punctual$)/;
 const WRAPS: Record<number, TextureWrap> = { 10497: 'repeat', 33071: 'clamp', 33648: 'mirror' };
 /** The two image forms that glTF itself allows. */
@@ -54,24 +59,39 @@ export function readUpload(bytes: Uint8Array): Upload {
   if (unread) throw new Error(`it needs ${unread}`);
   glbParts(document); // Refuses a node that repeats, shears or cannot be placed.
   if (json.buffers?.some(b => b.uri !== undefined)) throw new Error('its data is not in its binary part');
-  const slice = (index: number | undefined) => {
-    const v = index === undefined ? undefined : json.bufferViews?.[index];
-    if (!v || v.buffer !== 0 || bin + (v.byteOffset ?? 0) + v.byteLength > bytes.byteLength) throw new Error('its data is incomplete');
-    if (v.extensions && Object.keys(v.extensions).length) throw new Error('its shape is compressed');
-    return { at: bin + (v.byteOffset ?? 0), length: v.byteLength, stride: v.byteStride };
+  const place = (v: { buffer: number; byteOffset?: number; byteLength: number } | undefined) => {
+    const from = v?.byteOffset ?? 0;
+    if (!v || v.buffer !== 0 || !(from >= 0) || !(v.byteLength > 0) || bin + from + v.byteLength > bytes.byteLength) throw new Error('its data is incomplete');
+    return bytes.subarray(bin + from, bin + from + v.byteLength);
+  };
+  const unpacked = new Map<number, Uint8Array>();
+  // Each view must unpack to the length it states, so this bounds the whole file before any of it is unpacked.
+  if ((json.bufferViews ?? []).reduce((sum, v) => sum + (v.extensions ? v.byteLength : 0), 0) > MAX_UNPACKED_BYTES) throw new Error('its shape is too large once unpacked');
+  const slice = (index: number | undefined): { data: Uint8Array; stride?: number } => {
+    const v = index === undefined ? undefined : json.bufferViews?.[index], [name, ...more] = Object.keys(v?.extensions ?? {});
+    if (!v || name === undefined) return { data: place(v), stride: v?.byteStride };
+    if (more.length || !MESHOPT.includes(name)) throw new Error('its shape is compressed');
+    // The view itself names a buffer that may be missing from the file. The extension says where the data is.
+    const packed = v.extensions![name] as MeshoptView & { buffer: number; byteOffset?: number; byteLength: number };
+    let data = unpacked.get(index!);
+    if (!data) {
+      if (meshoptBytes(packed) !== v.byteLength) throw new Error('its data is incomplete');
+      unpacked.set(index!, data = decodeMeshopt(place(packed), packed));
+    }
+    return { data, stride: v.byteStride ?? (packed.mode === 'ATTRIBUTES' ? packed.byteStride : undefined) };
   };
   const values = (index: number, type: string): number[] => {
     const a = json.accessors?.[index];
     if (!a || a.type !== type || a.sparse !== undefined) throw new Error('its numbers are stored in a form that is not read');
     const [size, get, top] = ({
-      5120: [1, view.getInt8, 127], 5121: [1, view.getUint8, 255], 5122: [2, view.getInt16, 32767], 5123: [2, view.getUint16, 65535], 5125: [4, view.getUint32, 1], 5126: [4, view.getFloat32, 1],
-    } as Record<number, [number, (at: number, little?: boolean) => number, number]>)[a.componentType] ?? [0, null, 1];
+      5120: [1, 'getInt8', 127], 5121: [1, 'getUint8', 255], 5122: [2, 'getInt16', 32767], 5123: [2, 'getUint16', 65535], 5125: [4, 'getUint32', 1], 5126: [4, 'getFloat32', 1],
+    } as Record<number, [number, 'getInt8' | 'getUint8' | 'getInt16' | 'getUint16' | 'getUint32' | 'getFloat32', number]>)[a.componentType] ?? [0, null, 1];
     if (!get) throw new Error('its numbers are stored in a form that is not read');
-    const from = slice(a.bufferView), wide = WIDTH[type], stride = from.stride ?? wide * size, start = a.byteOffset ?? 0;
-    if (!Number.isInteger(a.count) || a.count < 1 || start + (a.count - 1) * stride + wide * size > from.length) throw new Error('its data is incomplete');
+    const from = slice(a.bufferView), wide = WIDTH[type], stride = from.stride ?? wide * size, start = a.byteOffset ?? 0, data = new DataView(from.data.buffer, from.data.byteOffset, from.data.byteLength);
+    if (!Number.isInteger(a.count) || a.count < 1 || start + (a.count - 1) * stride + wide * size > data.byteLength) throw new Error('its data is incomplete');
     const out = new Array<number>(a.count * wide);
     for (let i = 0; i < a.count; i++) for (let k = 0; k < wide; k++) {
-      const v = get.call(view, from.at + start + i * stride + k * size, true);
+      const v = data[get](start + i * stride + k * size, true);
       out[i * wide + k] = a.normalized && a.componentType !== 5126 ? Math.max(-1, v / top) : v;
     }
     return out;
@@ -97,7 +117,7 @@ export function readUpload(bytes: Uint8Array): Upload {
       const move = (ref.extensions?.KHR_texture_transform ?? {}) as { offset?: number[]; scale?: number[]; rotation?: number; texCoord?: number };
       if (other || move.rotation) throw new Error('a colour texture is placed in a way that is not read');
       if (!textures.has(t.source!)) {
-        const at = slice(image.bufferView), data = bytes.subarray(at.at, at.at + at.length);
+        const { data } = slice(image.bufferView);
         let decoded: TextureFile;
         try { decoded = decode(data); } catch (e) { throw new Error(`a colour texture cannot be read (${(e as Error).message})`); }
         textures.set(t.source!, { ...decoded, sha256: createHash('sha256').update(data).digest('hex') });
