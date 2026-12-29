@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { MockControlPlane, sha256 } from '../agent/testing/mock-control-plane';
 import { enrolledAgent } from '../agent/testing/harness';
 import { inspectPng } from './png';
-import { fixtureTake } from './testing/fixture';
+import { frozenFixture } from './testing/frozen-fixture';
 import { LocalReleaseGate } from './release';
 import type { StillMetadata } from './still';
 
@@ -20,10 +20,10 @@ describe('#391 still through the #388 agent', () => {
     mock.upload = async (identity, a, name, bytes) => { await upload(identity, a, name, bytes); captured.set(name, Uint8Array.from(bytes)); };
     mock.faults.lostCompleteReplies = 1;
     const { agent } = await enrolledAgent({ mock, agent: { sleep: async () => {} } });
-    const take = fixtureTake();
+    const take = await frozenFixture();
     mock.enqueue({
       jobId: 'still-a', recipe: { id: 'render.still', version: '1' }, inputs: [mock.addBlob('take', take.bundle)],
-      params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile: 'final', seed: 7 },
+      params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 7, profile: 'final', seed: 7 },
       outputs: [{ name: 'still', maxBytes: 8 * 1024 * 1024, mediaType: 'image/png' }, { name: 'still-meta', maxBytes: 64 * 1024, mediaType: 'application/json' }],
       limits: { wallClockMs: 20_000, scratchBytes: 48 * 1024 * 1024, inputBytes: 4 * 1024 * 1024 },
     });
@@ -39,7 +39,7 @@ describe('#391 still through the #388 agent', () => {
     assert.equal(meta.output.sha256, final.outputs[0].sha256);
     assert.deepEqual([inspectPng(png).width, inspectPng(png).height], [1280, 720]);
     assert.match(meta.renderer.engineDigest, /^[0-9a-f]{64}$/);
-    assert.deepEqual([meta.take.takeId, meta.take.takeDigest, meta.camera.id, meta.camera.revision], ['take-a', take.digest, 'cam-1', 3]);
+    assert.deepEqual([meta.take.takeId, meta.take.takeDigest, meta.camera.id, meta.camera.revision], ['take-a', take.digest, 'cam-1', 7]);
     // The node's output passes the release gate and opens from its take.
     const gate = new LocalReleaseGate();
     const out = await gate.release({ takeId: 'take-a', takeDigest: take.digest, image: png, metadata: meta });
@@ -49,7 +49,7 @@ describe('#391 still through the #388 agent', () => {
   it('a take whose bytes do not match the pinned digest fails before rendering', async () => {
     const mock = new MockControlPlane();
     const { agent } = await enrolledAgent({ mock, agent: { sleep: async () => {} } });
-    const a = fixtureTake(), b = fixtureTake({ take: 'B' });
+    const a = await frozenFixture(), b = await frozenFixture({ take: 'B' });
     mock.enqueue({
       jobId: 'still-wrong', recipe: { id: 'render.still', version: '1' }, inputs: [mock.addBlob('take', b.bundle)],
       params: { takeDigest: a.digest, cameraId: 'cam-1', profile: 'preview', seed: 7 },
@@ -58,7 +58,7 @@ describe('#391 still through the #388 agent', () => {
     });
     await agent.run(1);
     assert.equal(mock.finals[0].status, 'failed');
-    assert.match(mock.finals[0].reason!, /does not match the frozen take/);
+    assert.match(mock.finals[0].reason!, /does not match the pinned/);
     assert.equal(mock.uploads.length, 0);
   });
 });
