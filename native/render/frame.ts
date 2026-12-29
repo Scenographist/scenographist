@@ -1,7 +1,7 @@
 /**
  * One frame of a shot (#392): render every shutter sample at its project
  * tick, average in scene-linear, and write a half-float EXR master. Metadata
- * pins frame index, take (A1) digest, plan digest, renderer, byte count and
+ * pins frame index, take digest, plan digest, renderer, byte count and
  * checksum, plus landmark pixels for receiver checks.
  */
 import { createHash } from 'node:crypto';
@@ -31,7 +31,7 @@ export interface FrameMeta {
   output: { mediaType: 'image/x-exr'; bytes: number; sha256: string };
   /** Per visible instance: an interior pixel (its 5×5 neighbourhood is the same instance) nearest its centroid. */
   landmarks: Record<string, Landmark>;
-  /** From a compiled take only: what this frame leaves out. */
+  /** What this frame leaves out. */
   notShown?: { id: string; reason: string }[];
 }
 
@@ -67,7 +67,7 @@ export function renderFrame(take: VerifiedTake, plan: ShotPlan, index: number, e
   let first: RasterResult | null = null, ids: string[] = [];
   for (const s of time.samples) {
     const now = takeAt(take, plan.trace, s), scene = resolveScene(now);
-    for (const n of now.notShown ?? []) left.set(`${n.id}\n${n.reason}`, n);
+    for (const n of now.notShown) left.set(`${n.id}\n${n.reason}`, n);
     const r = rasterize(scene, lens(now), { width, height, samples, seed });
     for (let i = 0; i < sum.length; i++) sum[i] += r.linear[i];
     if (!first) { first = r; ids = scene.instances.map(x => x.id); }

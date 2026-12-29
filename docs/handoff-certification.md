@@ -67,7 +67,9 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | Frames of a compiled take follow its score | Checked | `native/render/testing/score-frames-suite.ts`, run by `kernel-corpus.test.ts` |
-| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG and JPEG textures (`upload-mesh-suite.ts`, `jpeg-suite.ts`). Compressed models are still stand-ins. The tests of the agent, the cloud rehearsal, the CPU recipes, the geometry passes, the layout check and the finish start from a compiled take (`testing/frozen-fixture.ts`). The still, shot, delivery and backend tests still start from the synthetic take. |
+| #445 | The synthetic take is removed from `native/render` | Checked | The compiled take is the only scene input (`take-manifest.ts`), and every recipe's test starts from one (`testing/fixture.ts`) |
+| #445 | Models with compressed geometry, and WebP or KTX2 textures, are drawn | Open | They are refused as stand-ins, with the reason. Models with PNG and JPEG textures are drawn (`upload-mesh-suite.ts`, `jpeg-suite.ts`). |
+| #446 | The twelve kernels cover a real take | Open | A lamp's beam, and repeated or mirrored textures, are not in the kernel contract. The CPU renderer draws them. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 

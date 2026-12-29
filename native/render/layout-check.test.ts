@@ -9,7 +9,7 @@ import { rasterize } from './raster';
 import { resolveScene } from './scene';
 import { cameraOf } from './still';
 import { readTake } from './take-manifest';
-import { frozenFixture } from './testing/frozen-fixture';
+import { frozenFixture } from './testing/fixture';
 
 const W = 320, H = 180;
 async function view(cam: string, moved?: string) {

@@ -15,7 +15,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { engineDigest } from '../render/engine';
 import { renderStill } from '../render/still';
-import { frozenFixture } from '../render/testing/frozen-fixture';
+import { frozenFixture } from '../render/testing/fixture';
 import { validateConfig, type AgentConfig } from './config';
 import { preflight } from './execute';
 import { limitedGroup, needsEnforcedLimits, probeLimits } from './limits';

@@ -4,12 +4,10 @@
  * only: no GPU, no simulated GPU, no model.
  */
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { fleetAssignmentSchema } from '../../shared/fleet';
 import { deviceNameKind } from '../../shared/device-class';
-import { packGlb, unitCube } from '../../shared/export/box-glb';
 import { renderMask, type Camera, type TargetBox } from '../../shared/reconstruction/fit';
 import { packMasks } from '../../shared/reconstruction/integration';
 import { readWavInfo, readWavSamples } from '../../shared/sound/wav';
@@ -20,7 +18,7 @@ import { measureTake } from '../compute/measure';
 import { length, scale, sub, type Vec3 } from '../render/math';
 import type { Triangle } from '../render/scene';
 import { outputBackendRecord, selectBackend } from '../render/backend';
-import { frozenFixture, KEY_LIGHT } from '../render/testing/frozen-fixture';
+import { boxModel, frozenFixture, KEY_LIGHT, stored } from '../render/testing/fixture';
 import { deviceClassOf } from './http-client';
 import { probeIsolation } from './isolation';
 import { RECIPES } from './recipes';
@@ -51,12 +49,7 @@ test('geometry: size, area and volume match the authored dimensions, for scene o
 
 test('geometry: an open surface has an area and no volume', async () => {
   // A 1 m cube without one of its 12 triangles, as an uploaded model.
-  const { positions, indices } = unitCube(), corners = Buffer.from(Float32Array.from(positions).buffer), order = Buffer.from(Uint32Array.from(indices.slice(3)).buffer);
-  const bytes = packGlb({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
-    accessors: [{ bufferView: 0, componentType: 5126, count: positions.length / 3, type: 'VEC3', min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }, { bufferView: 1, componentType: 5125, count: order.length / 4, type: 'SCALAR' }],
-    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: corners.length }, { buffer: 0, byteOffset: corners.length, byteLength: order.length }], buffers: [{ byteLength: corners.length + order.length }] }, Buffer.concat([corners, order]));
-  const model = { bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
-  const uploaded = await frozenFixture({ model, objects: xs => xs.map(o => (o.id === 'exhibit-1' ? { ...o, fidelity: 'file', files: [{ role: 'asset', sha256: model.sha256 }] } : o)) });
+  const model = boxModel([1, 1, 1], { skip: 1 }), uploaded = await frozenFixture({ model, objects: xs => xs.map(o => (o.id === 'exhibit-1' ? { ...o, ...stored(model) } : o)) });
   const open = measureTake(uploaded.bundle, uploaded.digest).objects.find(o => o.id === 'exhibit-1')!;
   assert.deepEqual([open.volume_m3, open.triangles], [null, 11]);
   near(open.area_m2, 5.5 * 0.49);

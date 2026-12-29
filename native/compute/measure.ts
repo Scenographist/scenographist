@@ -40,6 +40,6 @@ export function measureTake(take: Uint8Array, takeDigest: string) {
   return {
     schema: 'scenographist.geometry-measure/1' as const, evidence: 'cpu-reference' as const, takeDigest, units: 'metres' as const, weld_m: WELD_M,
     objects: scene.instances.flatMap(({ id }, index) => { const own = scene.triangles.filter(t => t.instance === index); return own.length ? [measure(id, own)] : []; }),
-    ...(read.notShown?.length ? { notShown: read.notShown } : {}),
+    ...(read.notShown.length ? { notShown: read.notShown } : {}),
   };
 }

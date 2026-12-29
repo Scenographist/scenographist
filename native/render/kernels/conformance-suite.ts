@@ -8,7 +8,7 @@ import { cameraBasis, rasterize, RENDER_DEFAULTS, sampleOffsets } from '../raste
 import { resolveScene } from '../scene';
 import { cameraOf } from '../still';
 import { readTake } from '../take-manifest';
-import { fixtureTake } from '../testing/fixture';
+import { frozenFixture } from '../testing/fixture';
 import { cases, checkCase, judge, KERNEL, SPEC, type Case, type KernelId } from './conformance';
 import { dispatches, refusal } from './input-rules';
 import * as ref from './reference';
@@ -52,9 +52,11 @@ test('values worked out by hand', () => {
   assert.deepEqual(ref.displayEncode([0, 1, 0.5]), [0, 255, 188]);
 });
 
-test('the kernels in order make the same image as the renderer, bit for bit', () => {
-  const take = fixtureTake({ proxySpeaker: true }), read = readTake(take.bundle, take.digest);
-  const scene = resolveScene(read, { allowProxies: ['speaker-scan'] }), cam = cameraOf(read, 'cam-2', 1);
+test('the kernels in order make the same image as the renderer, bit for bit', async () => {
+  const take = await frozenFixture({ objects: xs => xs.map(o => (o.id === 'speaker' ? { ...o, fidelity: 'proxy' } : o)) }), read = readTake(take.bundle, take.digest);
+  const scene = resolveScene(read, { allowProxies: ['object:speaker'] }), cam = cameraOf(read, 'cam-2');
+  // The kernel has point lights only. A beam is not in the contract yet.
+  for (const l of scene.lights) delete l.beam;
   // The camera moves in until the floor crosses the near plane, so clipping is used too.
   cam.near = 4;
   const [W, H, samples, seed] = [80, 45, 4, 11], { f, r, u } = cameraBasis(cam), t = Math.tan((cam.verticalFovDeg * Math.PI) / 360), { ambient, exposure, background } = RENDER_DEFAULTS;
