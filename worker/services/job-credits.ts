@@ -16,6 +16,7 @@
  * failed tries: nothing is charged, and the price counts towards the ceiling.
  */
 import { z } from "zod";
+import { accountCeiling } from "./entitlements";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
@@ -62,10 +63,11 @@ export function requireStudioPrice(job: Priced) {
 const refused = (status: 402 | 429, reason: string, credits: number) =>
   new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : cannotPay(reason)} Nothing was sent or charged.`, { reason, credits });
 
-function spendLimit(): SpendLimit {
+/** The platform's ceiling, or the plan's when that is lower. */
+async function spendLimit(env: Env, userId: string): Promise<SpendLimit> {
   const ceiling = approvedCeiling()!;
   return {
-    accountMicrocredits: ceiling.accountCredits * MICRO,
+    accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,
     since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   };
@@ -107,7 +109,7 @@ export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
   if (balance.frozen) throw refused(402, "frozen", credits);
   if (balance.debt > 0) throw refused(402, "debt", credits);
   if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);
-  if (await passesSpendLimit(env.DB, userId, credits * MICRO, spendLimit())) throw refused(429, "spend_ceiling", credits);
+  if (await passesSpendLimit(env.DB, userId, credits * MICRO, await spendLimit(env, userId))) throw refused(429, "spend_ceiling", credits);
 }
 
 /** Reserve the price under the job's id. Nothing has been written or sent yet. False when the id already has a reservation. */
@@ -119,7 +121,7 @@ export async function reserveJobCredits(env: Env, userId: string, jobId: string,
     id: capability(job),
     version: `${credits}:${job.quality}${job.reference ? ":reference" : ""}`,
     capMicrocredits: credits * MICRO,
-  }, spendLimit());
+  }, await spendLimit(env, userId));
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
   if (isCannotPay(status)) throw refused(402, status, credits);
   return status === "reserved";

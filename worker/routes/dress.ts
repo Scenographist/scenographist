@@ -34,6 +34,7 @@ import {
   MAX_CANDIDATES,
 } from "../services/jobs";
 import { estimate, CREDIT } from "../services/pricing";
+import { requireJobs } from "../services/entitlements";
 import { filesNamed, requireUsableFiles } from "../services/file-scan";
 import { requireBalance, requireShownPrices, shownPriceSchema } from "../services/job-credits";
 import { confirmationSchema } from "../services/generation-authorization";
@@ -181,11 +182,12 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
       candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
     });
   }
-  // Refuse the whole run before any row: another price than the one shown, a withdrawn file, or a balance or limit that cannot cover it.
+  // Refuse the whole run before any row: another price than the one shown, a plan without room for all of it, a withdrawn file, or a balance or limit that cannot cover it.
   requireShownPrices(run.map((p) => p.price), body.prices);
   const find = await earlierDress(c.env, userId, scene.id);
   const already = run.flatMap((p) => find(p.request) ?? []);
   const fresh = run.filter((p) => !find(p.request));
+  await requireJobs(c.env, userId, fresh.map((p) => p.quote));
   for (const p of fresh) await requireUsableFiles(c.env, userId, filesNamed(p.request), sceneObject(scene, p.objectId));
   await requireBalance(c.env, userId, fresh.map((p) => p.quote));
   const batchId = id("batch");

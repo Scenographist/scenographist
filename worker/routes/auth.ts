@@ -1,3 +1,4 @@
+import { PAID_PLANS } from "../../shared/plans";
 import { Hono, type Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
@@ -52,7 +53,7 @@ const forgotSchema = z
     returnTo: z
       .discriminatedUnion("next", [
         z.object({ next: z.literal("oauth") }).strict(),
-        z.object({ next: z.literal("checkout"), tier: z.enum(["studio", "production"]) }).strict(),
+        z.object({ next: z.literal("checkout"), tier: z.enum(PAID_PLANS) }).strict(),
         z.object({ next: z.literal("page"), path: z.string().refine(isAppPage, "Unknown page") }).strict(),
       ])
       .optional(),

@@ -7,6 +7,7 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
+import { accountPlan, limitOf, requireJobKind } from "./services/entitlements";
 import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
 import { withoutDrawing } from "../shared/drawing/document";
@@ -153,7 +154,7 @@ export async function handleQueueBatch(
 
 /** Equals max_retries for the consumer in wrangler.toml; keep them together. */
 export const MAX_START_ATTEMPTS = 3;
-/** Provider tasks one user may have running at once; the rest stay queued. */
+/** Provider tasks one user may have running at once when the plan sets no number; the rest stay queued. */
 export const RUNNING_CAP = 4;
 /** Delay before a capped message is looked at again. */
 export const CAP_DELAY_SECONDS = 30;
@@ -324,12 +325,17 @@ export async function startJob(
     return "skipped";
   }
 
+  // The plan as it is now, not as it was when the job was queued (#1273).
+  const account = await accountPlan(env.DB, job.userId);
+  requireJobKind(account, { kind, quality: row.quality });
+  const runningCap = limitOf(account.values, "jobs.running") ?? RUNNING_CAP;
+
   const running = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
   )
     .bind(job.userId)
     .first<{ n: number }>();
-  if ((running?.n ?? 0) >= RUNNING_CAP) return "capped";
+  if ((running?.n ?? 0) >= runningCap) return "capped";
 
   const adapter = findAdapter(kind, provider);
   if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
@@ -383,7 +389,7 @@ export async function startJob(
     WHERE id = ? AND user_id = ? AND status = 'queued'
     AND (SELECT COUNT(*) FROM generation_jobs WHERE user_id = ? AND status = 'running') < ?`,
   )
-    .bind(job.jobId, job.userId, job.userId, RUNNING_CAP)
+    .bind(job.jobId, job.userId, job.userId, runningCap)
     .run();
   if (!claimed.meta.changes) {
     const current = await env.DB.prepare(

@@ -46,7 +46,7 @@ it("stops every upload route at the account's limit, and counts nobody else's fi
   for (const [path, method] of [[files, "POST"], ["/api/assets", "POST"], ["/api/worlds/scans/upload?filename=a.ply", "PUT"]]) {
     const res = await send(alice, path, method, bytes(401, 2), on);
     expect(res.status, path).toBe(413);
-    expect(await res.json()).toMatchObject({ details: { reason: "storage_limit", limitBytes: LIMIT } });
+    expect(await res.json()).toMatchObject({ details: { reason: "plan_limit", entitlement: "storage.bytes", limit: LIMIT } });
   }
   expect(await stored(alice)).toBe(600);
   // The same file again stores nothing new, so it is still answered.

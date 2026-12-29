@@ -14,7 +14,7 @@ import {
   registerUser,
   request,
   requestAs,
-  resetDatabase,
+  resetDatabase, setPlanValue,
   type TestUser,
 } from "./helpers";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
@@ -136,6 +136,21 @@ describe("owner routes", () => {
     await requestAs(owner, `/api/review-links/${made.link.id}`, { method: "DELETE" });
     expect((await keyed(body)).status).toBe(409);
     expect(await count()).toBe(4);
+  });
+
+  it("answers the repeat of a request that took the plan's last link, and refuses another one", async () => {
+    const back = setPlanValue("concept", "review-link.count", 1);
+    try {
+      const keyed = (key: string) => { const init = json("POST", { access: "view" }); return requestAs(owner, `/api/scenes/${scene.id}/review-links`, { ...init, headers: { ...init.headers, "Idempotency-Key": key } }); };
+      const answers = await Promise.all([keyed("share-0123456789"), keyed("share-0123456789"), keyed("share-0123456789")]);
+      expect(answers.every((res) => res.ok)).toBe(true);
+      expect(new Set(await Promise.all(answers.map(async (res) => ((await res.json()) as { path: string }).path))).size).toBe(1);
+      const refused = await keyed("share-9876543210");
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(await refused.json()).toMatchObject({ details: { entitlement: "review-link.count" } });
+      expect((await keyed("share-0123456789")).status).toBe(200);
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM review_links").first("n")).toBe(1);
+    } finally { back(); }
   });
 
   it("stores viewpoints in order and serves them to reviewers", async () => {

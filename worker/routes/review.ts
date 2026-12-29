@@ -47,6 +47,7 @@ import type { CameraParams } from "../../shared/lens/film/schema";
 import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
+import { accountPlan, noRoom, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
@@ -465,6 +466,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
+  // The write itself decides whether there is room, so a repeat never meets a limit that its own first try filled.
+  const account = await accountPlan(c.env.DB, userId), free = room(account, "review-link.count");
   const linkId = newId("rvw");
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
@@ -473,7 +476,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
      ON CONFLICT(token_hash) DO NOTHING`,
   )
     .bind(
@@ -488,13 +492,14 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
+      ...free.args,
       await currentSessionId(c),
       userId,
     )
     .run();
-  // No new row: the same request made the link a moment ago, or this person's access ended.
+  // No new row: the same request made the link a moment ago, the plan has no room, or this person's access ended.
   const link = inserted.meta.changes || header !== undefined ? await made() : null;
-  if (!link) throw unauthorized();
+  if (!link) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
   // The token is shown once; only its hash is stored.
   return c.json({ link: toLinkSummary(link), token, path: `/review/${token}` }, 201);
 });
