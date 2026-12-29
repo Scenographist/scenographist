@@ -3,7 +3,7 @@ import { AUTHORING_REQUIREMENTS } from "../../shared/authoring-constraints";
 import type { Scene } from "../../shared/scene";
 import type { SpatialQuantity } from "../../shared/spatial-intent";
 import { workspacePlan, type WorkspaceAction } from "../../shared/workspace-edit";
-import { workspaceHelp } from "../../shared/workspace-repairs";
+import { workspaceHelp, type TriedValue } from "../../shared/workspace-repairs";
 import { primitive } from "./scene-fixtures";
 
 const quantity = (text: string, locale: SpatialQuantity["locale"] = "en"): SpatialQuantity => ({ text, locale, evidence: "designer-supplied" });
@@ -219,9 +219,59 @@ describe("alternatives to a blocked edit", () => {
       expect(workspaceHelp(scene([{ ...box("a", 0, 3), locked: true }, wall], [], 6), offset("5 m"))).toEqual({ state: "locked" });
     });
   });
-  it("does not search the height of a leaning object under requirements", () => {
-    const leaning = scene([{ ...box("a", 0), position: { x: 0, y: 3, z: 0 }, rotation: { x: 0, y: 0, z: 30 } }, box("b", 4)], [apart("clear", "a", "b", 4.1)]);
-    expect(workspaceHelp(leaning, { kind: "resize", axis: "height", mode: "absolute", target: "a", quantity: quantity("30 m") })).toEqual({ state: "not-searched" });
+  describe("a size of a tilted object, whose centre moves along a line", () => {
+    const tilted = (rules: unknown[], others: Scene["objects"] = [], rotation = { x: 0, y: 0, z: 30 }, venue = 24) =>
+      scene([{ ...box("a", 0), position: { x: 0, y: 1, z: 0 }, rotation }, ...others], rules, venue);
+    const size = (axis: "width" | "depth" | "height", value: number): WorkspaceAction => ({ kind: "resize", axis, mode: "absolute", target: "a", quantity: quantity(`${value} m`) });
+    it("offers a height whose centre is far enough away", () => {
+      // The centre rises by cos(30°)/2 = 0.433 m for each metre of height, and b is right above it.
+      const above = { ...box("b", 0), position: { x: 0, y: 6, z: 0 }, size: { width: 0.2, height: 0.2, depth: 0.2 } };
+      const s = tilted([apart("clear", "a", "b", 4)], [above]), [closest] = offered(s, size("height", 5));
+      expect(closest).toBeCloseTo(1 + 1 / (Math.cos(Math.PI / 6) / 2), 2);
+      expect(workspacePlan(s, size("height", closest)).state).toBe("ready");
+      expect(workspacePlan(s, size("height", closest + 0.002)).state).toBe("blocked");
+    });
+    it("says no size fits when only the boundary is in the way", () => {
+      expect(workspaceHelp(tilted([wide("a", 0.1)], [], { x: 0, y: 0, z: 30 }, 0.4), size("depth", 2))).toEqual({ state: "no-room" });
+    });
+    it("agrees with trying every 5 cm in random scenes", () => {
+      let seed = 11;
+      const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647, cm = (from: number, to: number) => Math.round((from + next() * (to - from)) * 20) / 20;
+      const seen: Record<string, number> = {};
+      for (let round = 0; round < 90; round++) {
+        const axis = (["width", "depth", "height"] as const)[round % 3];
+        const others = [{ ...box("b", cm(-3, 3), cm(-2, 2), 0.5), position: { x: cm(-2, 2), y: cm(2.5, 6), z: cm(-1, 1) } }];
+        const rules = [apart("clear", "a", "b", cm(1, 5)), ...(round % 2 ? [wide("a", cm(0.5, 2))] : [])];
+        const s = tilted(rules, others, { x: cm(-40, 40), y: cm(0, 90), z: cm(10, 60) }, cm(3, 9));
+        const passes = (value: number) => workspacePlan(s, size(axis, value)).state === "ready";
+        const grid = Array.from({ length: 200 }, (_, i) => (i + 1) * 5 / 100).filter(passes), asked = cm(0.3, 9), help = workspaceHelp(s, size(axis, asked));
+        if (!help) continue;
+        seen[help.state] = (seen[help.state] ?? 0) + 1;
+        if (help.state === "alternatives") {
+          for (const a of help.alternatives) expect(passes(a.after), JSON.stringify([round, a.after])).toBe(true);
+          if (grid.length) expect(Math.min(...help.alternatives.map(a => Math.abs(a.after - asked))), `round ${round}`).toBeLessThanOrEqual(Math.min(...grid.map(v => Math.abs(v - asked))) + 0.0011);
+        } else if (help.state !== "keep-current") expect(grid, `round ${round}: ${help.state}`).toEqual([]);
+      }
+      expect(seen.alternatives).toBeGreaterThan(15);
+      expect((seen.conflict ?? 0) + (seen["in-the-way"] ?? 0)).toBeGreaterThan(5);
+    });
+  });
+  it("records each value it checked, with the rule, the objects and the measurements", () => {
+    const tried: TriedValue[] = [];
+    workspaceHelp(pair, moveX("2 m"), tried);
+    const rule = { ruleId: "clear", rule: "minimum-centre-distance", requirement: "Keep a and b apart", objectIds: ["a", "b"], required: 3, unit: "m" };
+    expect(tried).toEqual([
+      { value: 2, passes: false, rules: [{ ...rule, actual: 2, status: "violated" }], other: [] },
+      { value: 1, passes: true, rules: [{ ...rule, actual: 3, status: "satisfied" }], other: [] },
+      { value: 7, passes: true, rules: [{ ...rule, actual: 3, status: "satisfied" }], other: [] },
+    ]);
+    // A refusal that is not a requirement is kept apart, and nothing is recorded where nothing was searched.
+    const clash: TriedValue[] = [], locked: TriedValue[] = [], held = structuredClone(pair);
+    workspaceHelp(scene([box("a", 0), box("b", 4)], []), moveX("3.5 m"), clash);
+    expect(clash[0]).toMatchObject({ value: 3.5, passes: false, rules: [], other: [expect.stringContaining("overlap")] });
+    held.objects[0].locked = true;
+    workspaceHelp(held, moveX("2 m"), locked);
+    expect(locked).toEqual([]);
   });
   it("agrees with trying every 5 cm in random crowded scenes", () => {
     let seed = 7;
