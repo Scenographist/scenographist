@@ -79,7 +79,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
   askFirst: MutableRefObject<AskFirst>;
 }) {
   const {
-    mounted, user, navigate, freeRequest, keepFreeRequest, dropFreeRequest, brief, setBrief, keptText, sendBrief, keepWords, lostWords,
+    mounted, user, navigate, freeRequest, keepFreeRequest, dropFreeRequest, brief, setBrief, refilled, openedWith, keepWords, lostWords,
     projectId, setProjectId, destinationId, destinationReady, destinationTouched, destinationRestored, destinationPicks, ensureProject, refreshProjects,
     discipline, setDiscipline, references, setReferences, roomSize, partsSizeRefusal, setTyped,
     typedName, view, setView, busy, setBusy, setError,
@@ -107,8 +107,8 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     proposalDirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null);
   // What an answer that arrives late finds in the form.
-  const now = useRef({ words: false, writing: false });
-  now.current = { words: !!brief.trim() || references.length > 0, writing: view === "write" && !busy };
+  const now = useRef({ words: false, writing: false, brief });
+  now.current = { brief, words: !!brief.trim() || references.length > 0, writing: view === "write" && !busy };
   /** The chosen project is gone (#514): say so and ask again, instead of offering it a second time. */
   const chooseAgain = () => {
     setError(refusal(404, ""));
@@ -122,9 +122,10 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     setTyped({}); // the fields open again with the accepted sizes
     if (!now.current.words) {
       setBrief(written(draft.brief));
-      keptText.current = undefined;
       setDiscipline(draft.discipline);
       setReferences(draft.referenceKeys);
+      // The words of an old list are not the draft's.
+      if (written(draft.brief).trim() || draft.referenceKeys.length) refilled(written(draft.brief));
     }
     setBreakdown(draft);
     setView("parts");
@@ -238,7 +239,6 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
       ask(false);
       return;
     }
-    sendBrief(brief);
     try {
       const res = await apiRequest("POST", "/api/breakdowns", {
         projectId: id,
@@ -301,7 +301,6 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
         }]}};
         keepFreeRequest(request);
       }
-      if (request.input.brief === brief) sendBrief(brief);
       const draft = await createFreeBreakdown(request, undefined, user?.id);
       dropFreeRequest();
       remember(runKey(draft.projectId),draft.id);
@@ -321,10 +320,12 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     } finally { if (mounted.current) setBusy(false); }
   };
   useEffect(() => {
-    if (!projectId || projectId === NEW_PROJECT || now.current.words) return;
-    // A project the sheet chose by itself opens nothing; an entry's project or
-    // the person's choice does.
-    if (!destinationTouched.current || destinationRestored.current) return;
+    if (!projectId || projectId === NEW_PROJECT) return;
+    // Opened with words, or to speak or draw on, those come first.
+    if (now.current.words && (openedWith.words || (openedWith.input && !destinationPicks))) return;
+    // A project the sheet or the kept draft chose by itself opens nothing; an
+    // entry's project or the person's choice does.
+    if ((!openedWith.project && !destinationPicks) || destinationRestored.current) return;
     const id = storedRun(projectId);
     if (!id) return;
     let active = true;
@@ -332,10 +333,10 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
       .then((r) => r.json())
       .then((b: Breakdown) => {
         // Reopening a pending brief run restores its step (#6, #353): it is
-        // never charged twice. Words typed meanwhile stay; the form offers the list.
+        // never charged twice. A list made from other words is offered on the form: the words there stay.
         if (!active) return;
         if (b.status === "confirmed") sessionStorage.removeItem(runKey(projectId));
-        else if (now.current.writing && !now.current.words) openDraft(b);
+        else if (now.current.writing && (!now.current.words || written(b.brief).trim() === now.current.brief.trim())) openDraft(b);
       })
       .catch(() => {});
     return () => {

@@ -103,7 +103,7 @@ export function useBriefSpeech({ brief, setBrief }: SceneForm, shown: boolean) {
   return { briefField, heardField, caret, dictation, speechNote, speak, speechStatus, writeBrief, heard, writeHeard, addHeard, discardHeard, addWords };
 }
 /** The brief itself: Attach, Voice and Draw beside it, and its length. */
-export function BriefField({ form: { brief }, speech, helpId: briefHelpId, picturesDisabled, onAttach, onSketch, onReview }: {
+export function BriefField({ form: { brief, clearBrief }, speech, helpId: briefHelpId, picturesDisabled, onAttach, onSketch, onReview }: {
   form: SceneForm;
   speech: ReturnType<typeof useBriefSpeech>;
   helpId: string;
@@ -125,7 +125,7 @@ export function BriefField({ form: { brief }, speech, helpId: briefHelpId, pictu
     <>
       <div className="flex items-end justify-between gap-2">
         <label htmlFor={`${briefHelpId}-brief`}>Brief</label>
-        <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={!brief} onClick={() => writeBrief("")}>
+        <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={!brief} onClick={() => { dictation.stop(); clearBrief(); }}>
           Clear
         </Button>
       </div>
