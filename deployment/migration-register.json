@@ -97,6 +97,14 @@
       "breaksPrevious": [
         "workspace_credit_reservations has a new or changed trigger, credit_reservation_terms"
       ]
+    },
+    {
+      "number": 78,
+      "name": "0078_account_deletions.sql",
+      "pr": 1515,
+      "summary": "Adds account_deletions: accounts waiting to be deleted, and the record of finished deletions.",
+      "workerFirst": "Every signed-in request, API token and review link fails.",
+      "workerRollback": "Unsafe while an account waits to be deleted: the older Worker gives it full access again and deletes nothing, and its subscription still ends. Before a rollback, wait until GET /api/admin/account-deletions is empty. The table can stay."
     }
   ]
 }

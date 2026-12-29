@@ -24,6 +24,10 @@ const sql = new Map(files.map(f => [f, readFileSync(`migrations/${f}`, "utf8")])
 const CLEARED: Record<string, { by: string; columns: string[] }> = {
   request_errors: { by: "0016", columns: ["job_id", "export_id"] },
 };
+/** Rows a later migration adds to a table that is there already. Exactly these, and nothing else. */
+const ADDED: Record<string, { by: string; rows: number }> = {
+  scheduled_runs: { by: "0078", rows: 1 },
+};
 /** Values that a trigger or a fixed list requires and the column does not say. */
 const NEEDS: Record<string, Row> = {
   users: { google_id: "google-1" },
@@ -33,6 +37,7 @@ const NEEDS: Record<string, Row> = {
   auth_events: { kind: "signin.success.password" },
   telemetry_control: { name: "TELEMETRY" },
   usage_events: { unit: "gpu-millisecond", outcome: "completed", reported_by: "worker", started_ms: 1, ended_ms: 2 },
+  account_deletions: { stage: "deleted", finished_at: "2026-01-01T00:00:00.000Z" },
   plan_overrides: { plan: "studio", created_at: 1, expires_at: 2 },
 };
 
@@ -98,7 +103,8 @@ test("every earlier version upgrades to the same schema and keeps every row", ()
     for (const { name, rows: old } of saved) {
       const cleared = CLEARED[name] && files.slice(from).some(f => f.startsWith(CLEARED[name].by)) ? CLEARED[name].columns : [];
       const now = rows(db, name);
-      assert.equal(now.length, old.length, `${at}: rows of ${name}`);
+      const added = ADDED[name] && files.slice(from).some(f => f.startsWith(ADDED[name].by)) ? ADDED[name].rows : 0;
+      assert.equal(now.length, old.length + added, `${at}: rows of ${name}`);
       old.forEach((row, i) => {
         for (const [column, value] of Object.entries(row))
           assert.deepEqual(now[i][column], cleared.includes(column) ? null : value, `${at}: ${name}.${column}`);
@@ -122,4 +128,14 @@ test("a migration that stops part way leaves the previous version, and then appl
     apply(db, file);
     db.close();
   }
+});
+
+test("an hourly job that a later version adds is watched from then, so it is not late before its first run", () => {
+  const list = /SCHEDULED_TASKS = \[([^\]]+)\]/.exec(readFileSync("worker/services/schedule.ts", "utf8"))![1];
+  const jobs = [...list.matchAll(/"(\w+)"/g)].map(m => m[1]);
+  // These came with the watch itself, and count from its start.
+  const first = ["sweepDeleted", "pruneTelemetry", "recoverExports", "sweepJobCredits", "sweepCredits", "sweepQuarantine", "sweepRevocations"];
+  assert.deepEqual(jobs.slice(0, first.length), first);
+  const start = new Map(rows(fresh, "scheduled_runs").map(r => [r.task, Date.parse(r.watched_since)]));
+  for (const job of jobs.slice(first.length)) assert.ok(Date.now() - start.get(job)! < 60_000, `${job} has no start in a migration`);
 });

@@ -30,7 +30,9 @@ These are facts, not approvals. How long each kind of data may be kept is the ow
 2. **A prompt outlives its scene.** A render request stays, with its prompt, until its project is deleted.
 3. **Failed queue messages carry the prompt.** Cloudflare deletes them after 4 days. Deleting the scene or project
    does not remove them earlier.
-4. **No route deletes an account.** (#1117)
+4. **An account goes only when its owner asked and the waiting period is over** (#1117), with its files. Its credit
+   ledger, reservations, usage readings and the admin record stay, under an opaque id without a name:
+   [account-deletion.md](account-deletion.md). Deletion is not offered until the owner sets that period.
 5. **Ended sign-ins, tokens and codes keep their rows**, as hashes, until the account goes.
 6. **Hosted model prompts may be logged and cached by a gateway** if one is set. Hosted models are off today.
 

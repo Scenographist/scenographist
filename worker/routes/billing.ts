@@ -1,3 +1,4 @@
+import { renewsWhileLeaving } from "../services/account-deletion";
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
 import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
@@ -538,6 +539,8 @@ async function planAccount(
       args: [linked, next.tier, next.status, next.at, next.periodStart, next.periodEnd, next.endsAt,
         lateSince, late ? next.plan ?? user.past_due_tier : null, now(), user.id],
     });
+    // Paid for in a checkout page that was still open when the account was asked to be deleted.
+    if (next.endsAt === 0 && next.status !== "canceled") effects.push(renewsWhileLeaving(user.id));
   } else if (linked !== user.stripe_customer_id) {
     effects.push({
       sql: "UPDATE users SET stripe_customer_id = ?, updated_at = ? WHERE id = ?",
