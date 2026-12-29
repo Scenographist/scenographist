@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #149, #156: a session that ends away from Studio. Back and a reload both lead
@@ -21,10 +22,11 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const)
       rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } })) } })).status()).toBe(200);
 
     await page.goto(`/studio/${scene.id}`);
-    await page.getByRole('button', { name: 'Guided', exact: true }).click();
+    await openObjects(page);
     const chosen = page.getByRole('option', { name: /^Screen/, selected: true });
     await page.getByRole('option', { name: /^Screen/ }).click();
     await page.keyboard.press('Escape');
+    await openObjects(page);
     await expect(chosen).toBeVisible();
     await page.getByRole('button', { name: /Switch workspace$/ }).click();
     await page.getByTestId('link-workspace-connect').click();
@@ -35,6 +37,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const)
     await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}`));
     // What was loaded stays, and the page says the session ended.
     await expect(page.getByTestId('connection-status')).toContainText('Session expired', { timeout: 20_000 });
+    await openObjects(page);
     await expect(chosen).toBeVisible();
 
     // A reload has nothing to show without a session, and names no scene.
@@ -45,6 +48,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const)
 
     await context.addCookies(session);
     await page.reload();
-    await expect(chosen).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('connection-status')).toContainText('Signed in');
+    await expect(page.getByTestId('connection-status')).toContainText('Signed in', { timeout: 30_000 });
+    await openObjects(page);
+    await expect(chosen).toBeVisible();
   });

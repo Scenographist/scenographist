@@ -36,6 +36,47 @@ score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
 
+## The simple Studio on a wide screen
+
+From 1024 px Guided shows the scene, one header and the ask bar. Nothing else lies on
+the scene until it is asked for, except Plan, 3D and Visitor at the top and the next
+action at the bottom left. Visitor is the walk above.
+
+**The object bar.** One selected object has a bar on the scene: its name and status,
+Width, Height, From floor, Place (P), Lock and More. Under 1200 px Place and Lock are in
+Precision only. From floor moves the object; a tilted one has none, because its lowest
+point is not under its centre. Enter or leaving a field saves, Escape keeps the old
+value, and a line says so while a size is typed, or why it cannot be saved. Lock and Place
+pressed while a size saves are kept, and follow it. A lock says why the fields are off.
+Several objects have "Edit together" instead. A part or a World has no size there: its
+fields are in Precision.
+
+**Precision** is one panel beside the scene, opened from the header, with More, with
+Shift+K, with O (at the object list) or with I (at all fields). It has the selection's
+sizes, moves with an arrow step of 10 mm, 50 mm or 0.1 m, and its lock; then one row open
+at a time: what Field left, the object list with the outliner's groups, hide and lock,
+the whole Inspector, and what a visitor sees. Below are Takes, Export, Build sheet, Field
+mode, New scene and Display units, and links that open the full workspace (Advanced)
+already on Dress, Light, Rehearsal, Shoot, Blockout, Console or Scene JSON. A line in
+amber names a model that did not load, or rigging outside the playing area.
+
+- Opening it folds the app's rail, and closing brings the rail back unless the person
+  opened it meanwhile. Menu in the header does both.
+- Close, or Escape, returns the focus to what opened it. Enter on a row of the list goes
+  to Width, and Escape comes back to the row.
+- When 3D is lost it opens at the object list by itself and leaves the focus alone.
+- A CAD part's draft, and the place in a visit that plays, are kept while their row is
+  closed. The panel and the guided path are not open together.
+- The visit's keys, [ and ], and play or pause in Commands open Precision at What a
+  visitor sees when the visit is closed, then act.
+- A size or a name that is typed and not saved goes on, with the focus, when a tablet is
+  turned over 1024 px or 3D is lost. Enter still saves it and Escape still drops it.
+- What is open is kept while the page is, and not stored.
+
+At 1440 × 900 at least 60% of the window is clear scene, also with the object bar. With
+Precision open it is at least 50%: that is a separate number, and the 60% did not change.
+A phone and a tablet keep their sheets and Scene tools.
+
 ## Ask under the scene
 
 From 1024 px, Guided has the ask bar under the scene; C goes to it. A preview is
@@ -45,8 +86,8 @@ can cover it. Undo reverses the applied
 request. A walk hides the bar and keeps what is in it. The pickers and the reason why
 commands are unavailable lie over the scene, so that typing does not resize it. At
 1440 × 900 the bar at rest is one row, and at least 60% of the window stays clear
-scene, also with the size panel open; an open preview takes more. At large text the
-scene keeps a height that has room for the object list, and scrolls under the bar. How requests,
+scene, also with the object bar; an open preview takes more. At large text the
+scene keeps a height that has room for what is on it, and scrolls under the bar. How requests,
 stale previews and Undo work is in `takes-and-command-rail.md`.
 
 ## The path for a second revision (#543)
@@ -94,8 +135,8 @@ left is saved by a swipe, as by Close.
 Guided, Field and Advanced open a scene with what was selected in it last: in this
 tab after a reload, and otherwise from this device, for the last 20 scenes of the
 account. Only object IDs are stored, in the browser; objects that are gone are left
-out. A scene that opens in Guided has it selected in the list with its panel shut,
-because nobody just chose it; choosing it opens the panel.
+out. A scene that opens in Guided on a phone has it selected in the list with its
+sheet shut, because nobody just chose it; choosing it opens the sheet.
 
 ## Large text on a phone (#137)
 
