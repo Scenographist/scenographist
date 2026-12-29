@@ -5,7 +5,8 @@ import type { Scene, SceneObjectInput } from '../../shared/scene';
 // #5 / #137: a Studio edit refused for a revision conflict, in two local
 // sessions on one saved scene, followed through the inspector, outliner,
 // read-only Scene JSON, History and selection; then refusal during the WebGL
-// fallback, and an uncommitted field cancelled with Escape.
+// fallback, and an uncommitted field cancelled with Escape. The refused edit
+// waits in a card until the person saves it or keeps the newer version (#552).
 
 const object = (id: string, x: number): SceneObjectInput => ({
   id, parentId: null, name: id, group: 'set', role: 'platform', kind: 'box', params: {},
@@ -51,7 +52,7 @@ async function sceneJson(page: Page) {
 }
 const target = (scene: Scene) => scene.objects.find((o) => o.id === 'Target')!;
 
-test('a stale session refused for a revision conflict shows the authoritative scene and keeps its selection; its retry is accepted', async ({ page, context }) => {
+test('a stale session refused for a revision conflict shows the authoritative scene, keeps its selection and its edit, and saves it when asked', async ({ page, context }) => {
   const scene = await create(context);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -70,8 +71,8 @@ test('a stale session refused for a revision conflict shows the authoritative sc
 
   // The peer resizes from its stale revision: refused.
   await commit(peer, 'size width', '3');
-  const alert = peer.getByRole('alert').filter({ hasText: 'Edit rolled back · Target' });
-  await expect(alert).toContainText('Scene revision changed; reload and retry');
+  const alert = peer.getByRole('alert').filter({ hasText: 'Not saved · the scene changed' });
+  await expect(alert).toContainText('Resize Target to 3');
   await saved(peer);
   // Authoritative values, not the stale ones and not the refused one.
   await expect(peer.getByLabel('position x', { exact: true })).toHaveValue('2');
@@ -86,8 +87,8 @@ test('a stale session refused for a revision conflict shows the authoritative sc
   await expect(history).toContainText(/move|Moved|position/i);
   await expect(history).not.toContainText(/3\.0 m|width 3/);
 
-  // An allowed retry from the refreshed revision is accepted and reaches the first session.
-  await commit(peer, 'size width', '3');
+  // Saved on the newer revision when asked, without typing it again, and it reaches the first session.
+  await alert.getByRole('button', { name: 'Save my change' }).click();
   await saved(peer);
   await expect(alert).toHaveCount(0);
   authoritative = await server(context, scene);
@@ -120,7 +121,7 @@ test('during the WebGL fallback a refused edit is announced and the inspector sh
   await commit(page, 'size depth', '2');
   await saved(page);
   await commit(peer, 'position z', '3');
-  const alert = peer.getByRole('alert').filter({ hasText: 'Edit rolled back · Target' });
+  const alert = peer.getByRole('alert').filter({ hasText: 'Not saved · the scene changed' });
   await expect(alert).toBeVisible();
   await expect(alert).toBeInViewport();
   await saved(peer);
@@ -128,6 +129,10 @@ test('during the WebGL fallback a refused edit is announced and the inspector sh
   await expect(peer.getByLabel('size depth', { exact: true })).toHaveValue('2');
   const authoritative = await server(context, scene);
   expect((await sceneJson(peer)).revision).toBe(authoritative.revision);
+  // Keeping the newer version drops the edit and sends nothing.
+  await alert.getByRole('button', { name: 'Keep the newer version' }).click();
+  await expect(alert).toHaveCount(0);
+  expect((await server(context, scene)).revision).toBe(authoritative.revision);
   await expect(peer.getByTestId('viewport-context-lost')).toBeVisible();
 });
 
