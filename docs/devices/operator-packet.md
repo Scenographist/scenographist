@@ -359,7 +359,7 @@ Use this traversal on the iPad or Android tablet with a keyboard attached, after
 
 ## 9. Spoken assistive technology
 
-**The owner approved recording on 10 December 2026: text only, no audio or screen recording, for every row below.** Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
+**The owner approved recording on 10 December 2026: text only, no audio or screen recording, for every row below, except the five `settings` rows, which changed later and need approval again.** Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
 - iPhone / iPad: VoiceOver.
 - Android: TalkBack.
 
@@ -369,7 +369,7 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 | --- | --- | --- | --- |
 | `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | Filters sheet, "File type" radio group, 320–390 px | All / Images / Docs / 3D & CAD, radio button, checked when active, one of 4 |
 | `apps-category-all` · `-images` · `-videos` · `-cad` | `apps` | Filters sheet, "App categories" radio group | All / Images / Videos / 3D & CAD, radio button, checked when active, one of 4 |
-| `settings-section-account` · `-appearance` · `-behavior` · `-data` | `settings` | Section chooser (phones), "Settings sections" navigation | Account / Appearance / Behavior / Data Controls, button, current page when active |
+| `settings-section-plan` · `-connections` · `-preferences` · `-data` · `-version` (new rows, not approved yet) | `settings` | "Settings sections" navigation (phones) | Plan and tokens / Connections / Preferences / Files and data / App version, button |
 | `field-chooser` | `fieldDirect` | Field actions › Select | Choose an object, dialog |
 | `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
 | `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |
@@ -462,7 +462,7 @@ A final physical record must contain:
 - a wire reading for each sample;
 - the 60 s and 10 min background records with their manual fields;
 - all six steps;
-- if a screen reader was approved, all 25 announcements.
+- if a screen reader was approved, all 26 announcements.
 
 The validator also rejects:
 - email addresses, credential fields and IP addresses anywhere in the record;
@@ -705,7 +705,7 @@ Nothing physical is recorded yet, so every cell is missing. The cell says what c
 | Background 60 s and 10 min (`largeAsset`) | section 7 | section 7; time an evicted tab | section 7 | section 7 (minimise the window) |
 | Six steps (`venue`, `files`, review link) | section 8 | section 8 | section 8, step 4 with the pen | section 8 |
 | Camera and microphone prompts | `permissions` | `permissions` | `permissions` | `permissions` |
-| 25 spoken rows (`files`, `apps`, `settings`, `fieldDirect`, `venue`) | TalkBack | VoiceOver | VoiceOver or TalkBack | optional (NVDA, Narrator, VoiceOver) |
+| 26 spoken rows (`files`, `apps`, `settings`, `fieldDirect`, `venue`) | TalkBack | VoiceOver | VoiceOver or TalkBack | optional (NVDA, Narrator, VoiceOver) |
 | Field checks (`fieldDirect`) | section 8 | section 8 | section 8 | n/a |
 | Studio pointer checks (`venue`, Blockout) | gizmo cancel, reduced motion; **pending** #303 for two | the same | the same, with the pen | n/a |
 | Journey J-1–J-8 (`journey`) | J-1, J-2, J-4, J-6–J-8 | J-1, J-2, J-4–J-8 | J-3 (keyboard), J-6a | J-3, J-5 (forced colours) |

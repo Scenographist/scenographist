@@ -2,7 +2,7 @@
 // (scripts/receiving/check_usdz.py); the others are altered copies of it.
 import { expect, it } from "vitest";
 import { approvePortable, portableFiles } from "../../tests/fixtures/exports/portable-handoff";
-import { verifyPortableHandoff } from "../../shared/export/portable-handoff";
+import { packageDependencies, verifyPortableHandoff } from "../../shared/export/portable-handoff";
 import { usdzMembers } from "../../shared/export/usdz";
 import { crc32 } from "../lib/zip";
 import nested from "../../tests/fixtures/exports/nested-usdz";
@@ -86,4 +86,22 @@ it("holds any package whose bytes or headers were altered", () => {
   }
   expect(flipped.filter((i) => !inert.has(i))).toEqual([]);
   expect(() => usdzMembers(original.slice(0, -1))).toThrow("invalid USDZ");
+});
+
+it("stops an export whose USDZ copy names a file it does not hold", () => {
+  const needs = (...files: [string, Uint8Array | string][]) => () => packageDependencies("models/chair.usdz", usdz(files));
+  expect(packageDependencies("models/chair.usdz", original)).toEqual([]);
+  expect(needs(["scene.usda", layer("asset a = @./wood.png@")])).toThrow("models/chair.usdz[scene.usda]: it needs ./wood.png, which is not in this USDZ");
+  expect(needs(["scene.usda", layer("asset a = @../wood.png@")])).toThrow("unsafe");
+  expect(needs(["scene.usda", layer("asset a = @https://example.invalid/wood.png@")])).toThrow("unscoped");
+  expect(needs(["scene.usd", layer("asset a = @./wood.png@")])).toThrow("not in this USDZ");
+  expect(needs(["scene.usda", layer("asset a = @0/wood.png@")], ["0/wood.png", png])).not.toThrow();
+  expect(needs(["scene.usda", layer("asset a = @./wood.<UDIM>.png@")], ["wood.1001.png", png])).not.toThrow();
+  expect(needs(["scene.usda", layer("asset a = @./wood.<UDIM>.png@")])).toThrow("not in this USDZ");
+});
+
+it("passes on a USDZ it cannot follow, which the package names as unchecked", () => {
+  expect(packageDependencies("models/chair.usdz", usdz([["scene.usdc", "PXR-USDC"]]))).toEqual([]);
+  expect(packageDependencies("models/chair.usdz", usdz([["scene.usda", layer("asset a = @./wood.png@")]], { align: 1 }))).toEqual([]);
+  expect(packageDependencies("models/chair.usdz", new Uint8Array(20))).toEqual([]);
 });
