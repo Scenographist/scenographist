@@ -62,10 +62,17 @@ test('a few bytes cannot ask for a very large shape', () => {
   empty[0] = 0xa1;
   for (let i = 0; i < blocks; i++) empty.set([0xaa, 0xaa, 0xaa], 1 + i * 3);
   const extension = { buffer: 0, byteOffset: 0, byteLength: empty.length, byteStride: 12, count, mode: 'ATTRIBUTES' }, many = 5;
-  const file = glb({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: Array.from({ length: many }, (_, i) => i) }], nodes: Array.from({ length: many }, (_, mesh) => ({ mesh })), buffers: [{ byteLength: empty.length }, { byteLength: 60_000_000 * many }],
-    bufferViews: Array.from({ length: many }, () => ({ buffer: 1, byteLength: 60_000_000, extensions: { KHR_meshopt_compression: extension } })), accessors: Array.from({ length: many }, (_, bufferView) => ({ bufferView, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [0, 0, 0] })),
+  const file = (unused: object[] = []) => glb({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: Array.from({ length: many }, (_, i) => i) }], nodes: Array.from({ length: many }, (_, mesh) => ({ mesh })), buffers: [{ byteLength: empty.length }, { byteLength: 60_000_000 * many }],
+    bufferViews: [...Array.from({ length: many }, () => ({ buffer: 1, byteLength: 60_000_000, extensions: { KHR_meshopt_compression: extension } })), ...unused], accessors: Array.from({ length: many }, (_, bufferView) => ({ bufferView, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [0, 0, 0] })),
     meshes: Array.from({ length: many }, (_, POSITION) => ({ primitives: [{ attributes: { POSITION } }] })) }, empty);
-  assert.throws(() => readUpload(file), /too large once unpacked/);
+  assert.throws(() => readUpload(file()), /too large once unpacked/);
+  // A view that nothing uses cannot take from the sum, whatever length it states and wherever it stands.
+  for (const byteLength of [-1e12, 'x', null, undefined, 0, 0.5, 1e999]) {
+    const unused = { buffer: 1, byteLength, extensions: { KHR_meshopt_compression: extension } };
+    assert.throws(() => readUpload(file([unused])), /too large once unpacked|incomplete/, String(byteLength));
+    const json = glbJson(file([unused])) as Json; json.bufferViews.unshift(json.bufferViews.pop()); json.accessors.forEach((a: Json) => { a.bufferView++; });
+    assert.throws(() => readUpload(glb(json, empty)), /incomplete/, `${byteLength}, first`);
+  }
 });
 
 /** The file without its pictures, which three.js cannot load outside a browser. */

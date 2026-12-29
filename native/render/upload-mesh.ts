@@ -66,7 +66,12 @@ export function readUpload(bytes: Uint8Array): Upload {
   };
   const unpacked = new Map<number, Uint8Array>();
   // Each view must unpack to the length it states, so this bounds the whole file before any of it is unpacked.
-  if ((json.bufferViews ?? []).reduce((sum, v) => sum + (v.extensions ? v.byteLength : 0), 0) > MAX_UNPACKED_BYTES) throw new Error('its shape is too large once unpacked');
+  let stated = 0;
+  for (const v of json.bufferViews ?? []) if (v.extensions) {
+    // Anything but a whole number above 0, even in a view that nothing uses, could lower the sum.
+    if (!Number.isSafeInteger(v.byteLength) || v.byteLength < 1) throw new Error('its data is incomplete');
+    if ((stated += v.byteLength) > MAX_UNPACKED_BYTES) throw new Error('its shape is too large once unpacked');
+  }
   const slice = (index: number | undefined): { data: Uint8Array; stride?: number } => {
     const v = index === undefined ? undefined : json.bufferViews?.[index], [name, ...more] = Object.keys(v?.extensions ?? {});
     if (!v || name === undefined) return { data: place(v), stride: v?.byteStride };
