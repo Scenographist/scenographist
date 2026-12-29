@@ -131,7 +131,7 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 Setting the secret is an owner step and has not been done in any environment. Nothing calls this endpoint yet: the outside probe and status page are separate work. The runtime smoke above does not use it.
 
-### Sketch and Speak accessibility readback
+### Draw and Voice accessibility readback
 
 Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.
 
@@ -139,7 +139,7 @@ Run the same Chromium check against a served `main` build and the deployed previ
 node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
 ```
 
-Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Voice in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Speak, Sketch, Use sample and Clear on the brief, including tool selection and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
+Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Voice in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Voice, Draw, Use sample and Clear on the brief, including tool selection, the note before the first recording and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
 The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
 
