@@ -122,8 +122,8 @@ test(`a ${project.id} is made by hand, exported and reopened with AI and payment
   mark('firstSceneMs');
 
   // What needs a model is off before anything is typed. Simple written changes are not.
-  const advanced = page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true });
-  if (await advanced.getAttribute('aria-pressed') !== 'true') await act(advanced);
+  const full = page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Full workspace', exact: true });
+  if (await full.getAttribute('aria-pressed') !== 'true') await act(full);
   await expect(page.getByRole('button', { name: 'Dress this blockout' })).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Command', exact: true })).toBeEnabled();
 
