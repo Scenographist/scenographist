@@ -115,7 +115,7 @@ function usdaDeps(path: string, bytes: Uint8Array, limit = MAX_FILES): Dependenc
   if (!source.startsWith("#usda 1.0")) bad(path, "unsupported USD encoding");
   // Value clips name numbered files by a text template, not an asset path, so what it needs cannot be listed here.
   if (/\bstring\s+["']?templateAssetPath["']?\s*=/.test(source)) bad(path, "value clip template cannot be checked here");
-  const tokens = /#[^\r\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|@([^@\r\n]+)@|[@'"]/g;
+  const tokens = /#[^\r\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|@([^@\r\n]+)@|[@'"]/g;
   const found: Dependency[] = [];
   let token: RegExpExecArray | null;
   while ((token = tokens.exec(source))) {
@@ -233,8 +233,11 @@ const pictureType = (bytes: Uint8Array) => {
 const LABELLED: Record<string, string> = { "image/png": "png", "image/jpeg": "jpeg", "image/ktx2": "ktx2", "image/webp": "webp" };
 const EXPORT_REFERENCES = 8192, EXPORT_TEXT = 32 * 1024 * 1024;
 const dataUri = /^data:/i;
-/** Marks which mesh a box stands for. The package says when that mesh is not in it, and no reader has to open it. */
-const sourceMeshLabel = /^\s*(?:custom\s+)?asset\s+scenographist:sourceMesh\s*=\s*@[^@\r\n]*@\s*$/gm;
+/**
+ * Marks which mesh a box stands for. The package says when that mesh is not in it, and no reader has to open it.
+ * It stays on one line: `\s` would read a run of blank lines again from each of them.
+ */
+const sourceMeshLabel = /^[ \t]*(?:custom[ \t]+)?asset[ \t]+scenographist:sourceMesh[ \t]*=[ \t]*@[^@\r\n]*@[ \t]*$/gm;
 
 /**
  * What one file of a real export needs a reader to open (#560), as package

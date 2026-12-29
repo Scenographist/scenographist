@@ -253,7 +253,12 @@ it("closing keeps a typed brief as this device's draft, and asks when another dr
   fireEvent.click(within(screen.getByRole("dialog", { name: "New scene" })).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "New scene" })).toBeNull());
   expect(readKeptBrief("user-sketch")?.brief).toBe("A raked stage.");
+  // Opened again it goes on with that draft; with other words, such as a project's message, it leaves the draft alone.
   act(() => openNewScene());
+  await waitFor(() => expect(brief().value).toBe("A raked stage."));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "New scene" })).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New scene" })).toBeNull());
+  act(() => openNewScene({ brief: "A message." }));
   await screen.findByRole("dialog", { name: "New scene" });
   fireEvent.change(brief(), { target: { value: "Another stage." } });
   fireEvent.click(within(screen.getByRole("dialog", { name: "New scene" })).getByRole("button", { name: "Close" }));
