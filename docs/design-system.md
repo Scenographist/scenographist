@@ -171,7 +171,7 @@ blanket WCAG conformance for every screen or the optional light theme.
 
 The seven-state gallery and Dashboard, Projects, Render queue, Settings, Apps,
 loaded Studio viewport, Export and Live link have screenshot coverage at all
-three sizes. Settings uses stacked navigation on phones; Studio reuses its
+three sizes. Settings is one page of sections, with a list of them on phones; Studio reuses its
 existing tabbed panels below 1024 px. Projects exercises a failed request and
 Retry. The command dialog exercises initial focus and Escape. Apps marks the
 unimplemented integration action unavailable. Existing account/billing demo

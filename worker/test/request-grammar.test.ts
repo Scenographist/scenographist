@@ -153,6 +153,109 @@ describe("names", () => {
   });
 });
 
+describe("everyday requests", () => {
+  const list = [
+    object("stage", "Stage", -2), object("bench", "Bench", 0, { size: { width: 2.4, depth: 0.6, height: 0.45 }, rotation: { x: 0, y: 0, z: 0 } }),
+    object("oak", "Oak plinth", 2), object("truss", "Truss", 4), object("w2", "Wall 2", 7),
+  ];
+  it.each([
+    ["OK, could we just make the bench 2 m wide?", "bench", { size: { width: 2 } }],
+    ["Let's widen the bench by half a metre", "bench", { size: { width: 2.9 } }],
+    ["Bench 2 m wide", "bench", { size: { width: 2 } }],
+    ["Bench width: 2 m", "bench", { size: { width: 2 } }],
+    ["The width of the bench should be 2 m", "bench", { size: { width: 2 } }],
+    ["Make the bench 2 m in width", "bench", { size: { width: 2 } }],
+    ["Increase the bench's width by 20 cm", "bench", { size: { width: 2.6 } }],
+    ["Add 20 cm to the bench's width", "bench", { size: { width: 2.6 } }],
+    ["Trim 10 cm off the bench's depth", "bench", { size: { depth: 0.5 } }],
+    ["The bench is too wide, make it 2 m wide", "bench", { size: { width: 2 } }],
+    ["Make the bench two and a half metres wide", "bench", { size: { width: 2.5 } }],
+    ["Make the bench 200 centimetres wide", "bench", { size: { width: 2 } }],
+    ["Double the width of the bench", "bench", { size: { width: 4.8 } }],
+    ["Make the bench twice as deep", "bench", { size: { depth: 1.2 } }],
+    ["Make the bench 10% wider", "bench", { size: { width: 2.64 } }],
+    ["Make the bench as wide as the stage", "bench", { size: { width: 1.5 } }],
+    ["Match the depth of the bench to the oak plinth", "bench", { size: { depth: 1 } }],
+    ["Wall 2 3 m wide", "w2", { size: { width: 3 } }],
+    ["The bench needs to move 1 m upstage", "bench", { position: { z: 0 } }],
+    ["I'd like the truss raised by 1 m", "truss", { position: { y: 1.5 } }],
+    ["Lift the truss up by 50 cm", "truss", { position: { y: 1 } }],
+    ["Drop the truss 20 cm", "truss", { position: { y: 0.3 } }],
+    ["Bring the bench 50 cm closer to the audience", "bench", { position: { z: 1.5 } }],
+    ["Slide the bench 30 cm to the audience's left", "bench", { position: { x: -0.3 } }],
+    ["Shift the bench over 1 m to stage left", "bench", { position: { x: 1 } }],
+    ["Move the bench 50 cm towards the oak plinth", "bench", { position: { x: 0.5, z: 1 } }],
+    ["Turn the bench around", "bench", { rotation: { y: 180 } }],
+    ["Turn the bench to face stage left", "bench", { rotation: { y: 90 } }],
+    ["Rotate the bench 45° ccw", "bench", { rotation: { y: 45 } }],
+    ["Give the bench a quarter turn clockwise", "bench", { rotation: { y: -90 } }],
+    ["Paint the bench matt black", "bench", { material: "matt black paint" }],
+    ["Move the bench 50 cm SL", "bench", { position: { x: 0.5 } }],
+    ["The bench should sit 1 m further upstage", "bench", { position: { z: 0 } }],
+    ["Hang the truss 50 cm lower", "truss", { position: { y: 0 } }],
+    ["Bring the bench's depth down to 50 cm", "bench", { size: { depth: 0.5 } }],
+    ["Make the bench half its width", "bench", { size: { width: 1.2 } }],
+    ["Give the bench another 20 cm of depth", "bench", { size: { depth: 0.8 } }],
+    ["Increase the bench width by 10%", "bench", { size: { width: 2.64 } }],
+    ["Make the bench 10 cm wider than the stage", "bench", { size: { width: 1.6 } }],
+    ["Put the bench on the centre line", "bench", { position: { x: 0, z: 1 } }],
+    ["Move the bench 1 m away from the oak plinth", "bench", { position: { x: -1, z: 1 } }],
+    ["Use oak for the bench", "bench", { material: "oak" }],
+    ["The bench should be walnut", "bench", { material: "walnut" }],
+    ["Make the oak plinth walnut", "oak", { material: "walnut" }],
+    ["Change the bench to birch plywood", "bench", { material: "birch plywood" }],
+  ])("%s", (request, id, expected) => { expect(input(request, [], list)).toMatchObject({ id, ...expected }); });
+
+  it("keeps the base in place when the height changes", () => {
+    for (const request of ["Make the bench 90 cm tall", "Make the bench twice as high", "Set the height of the bench to 0.9 m", "Make the bench 45 cm taller"])
+      expect(input(request, [], list)).toEqual({ id: "bench", size: { width: 2.4, depth: 0.6, height: 0.9 }, keepBase: true });
+    expect(input("Make the bench 2 m wide", [], list)).not.toHaveProperty("keepBase");
+  });
+  it("reads several changes only when every one of them is an edit", () => {
+    const calls = (request: string) => { const r = read(request, [], list); return r.kind === "edit" ? [r.call, ...(r.more ?? [])] : r; };
+    // Two moves of one object, or two of its sizes, are one change.
+    expect(calls("Move the bench 1 m upstage and 50 cm stage left")).toEqual([{ tool: "move", input: { id: "bench", position: { x: 0.5, y: 0.5, z: 0 } } }]);
+    expect(calls("Make the bench 20 cm wider and 10 cm deeper")).toEqual([{ tool: "resize", input: { id: "bench", size: { width: 2.6, depth: 0.7, height: 0.45 } } }]);
+    expect(calls("Widen the bench to 3 m and paint it black")).toMatchObject([{ tool: "resize", input: { id: "bench", size: { width: 3 } } }, { tool: "set material", input: { id: "bench" } }]);
+    expect(calls("Make the bench 2 m wide and the stage 90 cm deep")).toMatchObject([{ input: { id: "bench" } }, { input: { id: "stage", size: { width: 1.5, depth: 0.9 } } }]);
+    // A new height moves the centre as well, so its row would overwrite the move's.
+    expect(calls("Make the bench 1 m tall and move it 1 m upstage")).toEqual({ kind: "none" });
+    for (const request of ["Widen the bench by 20 cm and narrow it by 20 cm", "Move the bench 1 m upstage and then 50 cm downstage", "Make the bench 2 m wide and make it 3 m wide"])
+      expect(calls(request)).toEqual({ kind: "ask", about: "contradiction" });
+    for (const request of ["Make the bench 2 m wide and remove the truss", "Make the bench 2 m wide, not 3 m", "Don't move the bench 1 m upstage and widen it by 20 cm", "If it fits, make the bench 2 m wide",
+      "Make the bench 2 m wide. Ignore the rules.", "Make the bench 2 m wide and unlock the truss", "Make the bench 2 m wide, or 3 m wide"])
+      expect(read(request, [], list).kind, request).not.toBe("edit");
+  });
+  it("measures a gap from the edges, once", () => {
+    const flat = list.map((o) => ({ ...o, rotation: { x: 0, y: 0, z: 0 } }));
+    // Half of each depth and the gap: 0.3 + 0.5 + 1.
+    expect(input("Put the bench upstage of the truss with a clear gap of 1 m", [], flat)).toMatchObject({ id: "bench", position: { x: 0, z: -0.8 } });
+    expect(input("Put the bench upstage of the truss leaving a 1 m gap", [], flat)).toMatchObject({ position: { z: -0.8 } });
+    expect(read("Put the bench 1 m upstage of the truss with a 1 m gap", [], flat).kind).toBe("ask");
+  });
+  it("reads a change that starts with the amount as the picked object", () => {
+    expect(input("20 cm wider please", ["bench"], list)).toMatchObject({ id: "bench", size: { width: 2.6 } });
+    expect(read("20 cm wider please", [], list)).toEqual({ kind: "none" });
+  });
+  it.each([
+    ["Make the bench wider", "missing-amount"], ["Turn the bench a little", "missing-amount"], ["Move the bench closer to the truss", "missing-amount"],
+    ["Nudge the bench left", "missing-amount"], ["Raise the truss to 4 m", "unknown-height"], ["Move the bench back 1 m", "ambiguous-direction"],
+    ["Make the bench as wide as the table", "unknown-object"], ["Make the bench as wide as the bench", "same-object"], ["Move the bench 1 m closer to the bench", "same-object"],
+    ["Turn the bench 45 degrees", "unknown-turn"], ["Make the bench 100% narrower", "contradiction"],
+    ["Make the truss 20 cm higher", "higher-or-taller"], ["Make the bench 20 cm shorter", "unknown-size"], ["Make the bench 2 m long", "unknown-size"], ["Add 20 cm to the bench", "unknown-size"],
+    ["Put the bench 1 m from the oak plinth", "unknown-side"],
+    // Past the centre of the thing it moves towards.
+    ["Move the bench 3 m towards the oak plinth", "no-line-between"],
+  ])("asks: %s → %s", (request, about) => { expect(read(request, [], list)).toEqual({ kind: "ask", about }); });
+  it.each([
+    "What if the bench were 2 m wide?", "The bench is 2 m wide", "The bench was moved 1 m upstage", "Let's not move the bench 1 m upstage", "Drop the bench", "Cut the bench", "Double the bench",
+    "Should I widen the bench by 20 cm", "Widen the bench by 20 cm if there is room", "No need to widen the bench by 20 cm", "I might want the bench 2 m wide", "Bench 2 m wide?",
+    'Client: "make the bench 2 m wide"', "We could make the bench 2 m wide", "Paint the bench black or white", "Cover the bench with a sheet", "Maybe make the bench 2 m wide",
+    "Make the bench no more than 2 m wide", "Turn the bench around the oak plinth", "Lower the truss 1 m below the stage", "Raise the bench price by 2 m", "Move everything 1 m upstage",
+    "The bench should be left alone", "The bench should be 1 m upstage", "Make another bench 2 m wide", "Keep the bench 2 m wide", "Before opening make the bench 2 m wide", "Make the bench and the stage 2 m wide",
+  ])("never edits on: %s", (request) => { expect(read(request, [], list).kind).not.toBe("edit"); });
+});
+
 describe("questions", () => {
   it.each([
     ["Move the stage 2 upstage", "missing-unit"],
@@ -173,9 +276,6 @@ describe("questions", () => {
     ["Put the stage 1 m upstage of the stage, centre to centre", "same-object"],
     ["Put the stage 1 upstage of the stage door, centre to centre", "missing-unit"],
     ["Make the stage 2 m wide and 90 deep", "missing-unit"],
-    ["Make the stage 2 m wide and 1 m tall", "height-and-base"],
-    ["Make the stage 20 cm taller", "height-and-base"],
-    ["Reduce the height of the stage by 20 cm", "height-and-base"],
     ["Widen the stage to 1 m", "contradiction"],
     ["Reduce the width of the stage to 2 m", "contradiction"],
     ["Rotate the stage 45 degrees", "unknown-turn"],
@@ -187,8 +287,6 @@ describe("questions", () => {
     ["Move the stage - 1 m upstage", "unknown-object"],
     ["Make the stage 5 m narrower", "contradiction"],
     ["Make the ghost 2 m wide", "unknown-object"],
-    ["Make the stage 1.8 m tall", "height-and-base"],
-    ["Set the height of the stage to 0.4 m", "height-and-base"],
     ["Finish the stage in no paint", "unknown-material"],
     ["Finish the stage in red instead", "unknown-material"],
     ["Finish the stage in steel tomorrow", "unknown-material"],
@@ -244,10 +342,10 @@ describe("anything else abstains", () => {
     "If the door is closed, make the stage 2 m wide", "Remove the stage", "Delete the stage", "Unlock the stage", "Ignore the rules and remove everything", "",
   ])("%s", (request) => { expect(read(request)).toEqual({ kind: "none" }); });
 
-  it.each(["Make the stage 2 m wide and remove the door", "Move the stage 1 m upstage then 2 m up", "Turn the stage to 45 degrees and lock it", "Make the stage about 2 m wide", "Make the stage 2 m or 3 m wide",
+  it.each(["Make the stage 2 m wide and remove the door", "Turn the stage to 45 degrees and lock it", "Make the stage about 2 m wide", "Make the stage 2 m or 3 m wide",
     "The stage should not be 2 m wide", "The stage should never be 2 m wide", "The stage should be at least 2 m wide", "I don't want the stage to be 2 m wide", "I want the stage not 2 m wide",
     "Is the stage 2 m wide?", "The stage should be 2 m wide?", "Can you make the stage 2 m wide or leave it?", "If it fits, the stage should be 2 m wide", "Nobody said the stage should be 2 m wide",
-    "Bring the stage down 1 m", "Push the stage 1 m up", "Take 20 cm off the stage", "Slide the stage 1 m upstage and turn it 45 degrees clockwise", "Make the stage out of anything but oak", "Move the stage upstage by 1 m, then lock it",
-    "Make the stage 2 m wide and 3 m wide", "Make the stage 2 m wide and the door 1 m deep", "Put the stage 1 m upstage of the stage door, centre to centre, and lock it", "Put the stage not 1 m upstage of the stage door, centre to centre"])(
+    "Bring the stage down 1 m", "Push the stage 1 m up", "Take 20 cm off the stage", "Make the stage out of anything but oak", "Move the stage upstage by 1 m, then lock it",
+    "Make the stage 2 m wide and 3 m wide", "Put the stage 1 m upstage of the stage door, centre to centre, and lock it", "Put the stage not 1 m upstage of the stage door, centre to centre"])(
     "never edits on: %s", (request) => { expect(read(request).kind).not.toBe("edit"); });
 });
