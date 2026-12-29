@@ -41,8 +41,10 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #373 | Starter parts made, edited and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter`, `client/src/lib/native-geometry.test.ts` |
 | #373 | Bounds, normals, UVs, materials, hashes, bad input | Checked | `client/src/lib/native-geometry.test.ts`, `native-cad-glb.test.ts` beside it |
 | #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
+| #373 | The buttons, the size fields and a written piece share one recipe | Checked | `client/src/lib/native-brief.test.ts`, `native-starter-edit.spec.ts` |
 | #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
 | #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
+| #374 | A take without native parts can be frozen in full, and its contents are listed in words | Checked | `native-frozen-files`, `take-contents.spec.ts` |
 | #374 | Textures, collision and imported meshes in the frozen take, a missing file stops the freeze, a labelled proxy can be chosen | Checked | `native-frozen-files`, `frozen-cells` |
 | #377 | Walk through a hosted door in Godot | Checked | `run_godot.sh`: passed from both sides, stopped at the jamb and the solid wall. 17 planted faults refused. |
 | #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
