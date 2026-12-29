@@ -8,7 +8,7 @@ import { experienceOf } from '../../shared/lens/experience/saved';
 import { PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
 import { apertureVolume, exhibitionBounds, exhibitionTitle, seedExhibition, stopIds } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
-import { objectRow, openObjects, sizePanel, toAdvanced } from './simple-studio';
+import { objectRow, openObjects, simpleStudio, sizePanel, toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 
@@ -47,7 +47,7 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   expect(apertureVolume(width(original))).toBeCloseTo(.300, 12);
 
   await page.goto(`/studio/${scene.id}`);
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await expect(simpleStudio(page)).toBeVisible();
   await expect(page.locator('[data-testid="guided-scene"] canvas')).toHaveCount(1);
   const row = objectRow(page, 'Display aperture');
   await openObjects(page);
@@ -79,7 +79,7 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   expect(experienceOf(revised)?.routes[0].stopIds).toEqual(stopIds);
   expect(revised.settings[PLAYBACK_SETTINGS_KEY]).toEqual(original.settings[PLAYBACK_SETTINGS_KEY]);
   await page.reload();
-  await expect(page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Full workspace', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(width(await read())).toBe(2.2);
   await page.getByRole('button', { name: 'Rehearsal', exact: true }).click();
   const dock = page.getByTestId('rehearsal-dock');

@@ -85,7 +85,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, kept, onE
       <div className={cn("flex items-center gap-1", mobile && "min-h-11")}>
         <h2 className="min-w-0 truncate font-serif text-xl leading-tight">{object.name}</h2>
         <Button ref={button} size="sm" variant="ghost" type="button" title="Rename" aria-label={`Rename ${object.name}`}
-          className={mobile ? "min-h-11 min-w-11 shrink-0 px-2" : "h-6 min-h-6 w-6 shrink-0 p-0"} onClick={() => onEditing(true)}>
+          className={mobile ? "min-h-11 min-w-11 shrink-0 px-2" : "h-6 min-h-6 w-6 shrink-0 p-0 touch:h-11 touch:w-11"} onClick={() => onEditing(true)}>
           <Pencil className="h-3.5 w-3.5" aria-hidden />
         </Button>
       </div>
@@ -94,7 +94,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, kept, onE
     <>
       <h2 className="sr-only">{object.name}</h2>
       <Input ref={field} aria-label="Name" value={draft} readOnly={disabled || undefined} aria-invalid={!!error} aria-describedby={error ? id : undefined}
-        className={mobile ? "h-11" : "mb-1 h-7"}
+        className={mobile ? "h-11 text-base" : "mb-1 h-7 touch:h-11"}
         onChange={(event) => { setDraft(event.target.value); kept.current = event.target.value; setError(""); }}
         onBlur={() => commit(false)}
         onKeyDown={(event) => {
