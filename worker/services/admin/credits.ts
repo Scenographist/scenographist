@@ -5,13 +5,16 @@
  * here knows whether the provider ran. An admin looks it up in the provider's
  * own records and states what they show. There is no answer for "unknown":
  * while the records do not tell, the credits stay reserved and keep counting
- * towards the spend ceiling. Nothing in this file runs on a timer.
+ * towards the spend ceiling. Nothing in this file runs on a timer. A finished
+ * result that could not be put in the scene is the exception: its job returns the
+ * credits after a week (job-credits.ts), and an admin can still settle it before.
  */
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import { now, secureId } from "../../lib/ids";
 import { creditEntry, openCaps } from "../credit-ledger";
 import { creditPolicy } from "../credit-policy";
+import { creditsReturn } from "../job-credits";
 import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 import { conditionalAuditStatement, writeAudit } from "./audit";
 import { ACTOR_AUTHORIZED, actorAuthorized, actorBinds, actorRevoked, type Actor } from "./grants";
@@ -45,12 +48,13 @@ export async function listHeldCredits(env: Env, limit = 100) {
     .all<{ user_id: string; job_id: string; quote_id: string; cap_microcredits: number; created_at: number | null; total: number; not_placed: number }>();
   return {
     count: results[0]?.total ?? 0,
-    items: results.map((r) => ({
+    items: await Promise.all(results.map(async (r) => ({
       userId: r.user_id, jobId: r.job_id, capability: r.quote_id, reserved: r.cap_microcredits,
       since: r.created_at === null ? null : new Date(r.created_at * 1000).toISOString(),
       // Made and stored, but not in the scene: only this kind of finished job has an error.
       notPlaced: r.not_placed === 1,
-    })),
+      ...(r.not_placed === 1 ? await creditsReturn(env, r.user_id, r.job_id) : {}),
+    }))),
   };
 }
 

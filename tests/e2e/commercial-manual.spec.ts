@@ -270,6 +270,8 @@ test(`a ${project.id} is made by hand, exported and reopened with AI and payment
   await takes.getByLabel('Take name').fill(takeName);
   await takes.getByLabel('Take name').press('Enter'); steps++;
   await expect.poll(async () => (await listed()).find(t => t.number === number)?.name).toBe(takeName);
+  // Escape in an open rename field cancels the rename and leaves the panel open.
+  await expect(takes.getByLabel('Take name')).toBeHidden();
   const take = (await listed()).find(t => t.number === number)!;
   expect(take.sceneRevision).toBe(designed.revision);
   // Saving a take marks it as the current one: one revision, nothing else.

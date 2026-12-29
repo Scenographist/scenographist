@@ -203,7 +203,9 @@ knows whether the provider ran, so the credits stay reserved (#547).
 
 - `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
   (at most 100, with the full count). `notPlaced` marks a result that was made
-  and stored but could not be put in the scene.
+  and stored but could not be put in the scene; `returnsAt` is when its credits go
+  back by themselves, and `returnPaused` says that its scene is in Recently deleted,
+  where that time does not count.
 - `POST /api/admin/credits/adjust` `{"userId","credits","operationId","reason"}` adds whole
   credits or takes unused ones back. Refused (503) until the owner approves the most one
   adjustment can move. Never your own account. The same operation id is one adjustment.
@@ -219,7 +221,8 @@ knows whether the provider ran, so the credits stay reserved (#547).
 | `delivered`: it ran, and the person has the result | the full price | yes |
 
 If the records do not answer, settle nothing: there is no outcome for that, and
-nothing releases the credits on its own. `evidence` says what was checked and
+nothing releases the credits on its own, except those of a `notPlaced` result, after
+[7 days of failed tries](credit-lifecycle.md#results-that-cannot-be-put-in-the-scene). `evidence` says what was checked and
 where, under the same rules as a grant `reason`. It is saved in the audit trail
 as `admin.settle-credits`, in the same transaction as the settlement. A
 settlement cannot be changed afterwards. An admin cannot settle their own
