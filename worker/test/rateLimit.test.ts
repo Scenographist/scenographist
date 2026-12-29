@@ -61,9 +61,10 @@ describe("rate limiting", () => {
   });
 
   it("keeps separate buckets for separate addresses", async () => {
+    // Another account for each address: one account has its own limit (account-protection.test.ts).
     const attempt = (ip: string) =>
       request("/api/auth/login", {
-        ...json("POST", { email: "nobody@example.com", password: "guess" }),
+        ...json("POST", { email: `nobody-${ip}@example.com`, password: "guess" }),
         headers: { "Content-Type": "application/json", "cf-connecting-ip": ip },
       });
 

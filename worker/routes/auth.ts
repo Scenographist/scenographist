@@ -9,6 +9,7 @@ import { createSession, destroySession, getSession, SESSION_COOKIE } from "../au
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
+import { beginSignIn, signInSucceeded } from "../services/sign-in-guard";
 import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
@@ -125,6 +126,13 @@ auth.post("/api/auth/login", async (c) => {
   }
   const { email, password } = parsed.data;
 
+  const wait = await beginSignIn(c.env.DB, email);
+  if (wait) {
+    recordAuthEvent(c, "signin.failure.password");
+    c.header("Retry-After", String(wait));
+    throw new ApiError(429, "Too many wrong passwords for this account. Wait a little, then try again.", { reason: "sign_in_wait", retryAfter: wait });
+  }
+
   const row = await c.env.DB.prepare(`SELECT u.*, ${PRIVILEGED_COLUMN} FROM users u WHERE u.email = ?`)
     .bind(email.toLowerCase())
     .first<UserRow & { privileged: number }>();
@@ -156,6 +164,7 @@ auth.post("/api/auth/login", async (c) => {
 
   // A password reset that finished since the row was read must not leave this session behind.
   if (!(await createSession(c, row.id, "password", undefined, row.password_hash))) throw failed(invalid);
+  await signInSucceeded(c.env.DB, email);
   recordAuthEvent(c, "signin.success.password");
   return c.json(redactPrivileged(toSessionUser(row), row.privileged));
 });

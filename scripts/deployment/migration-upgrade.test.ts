@@ -24,9 +24,9 @@ const sql = new Map(files.map(f => [f, readFileSync(`migrations/${f}`, "utf8")])
 const CLEARED: Record<string, { by: string; columns: string[] }> = {
   request_errors: { by: "0016", columns: ["job_id", "export_id"] },
 };
-/** Rows a later migration adds to a table that is there already. Exactly these, and nothing else. */
-const ADDED: Record<string, { by: string; rows: number }> = {
-  scheduled_runs: { by: "0078", rows: 1 },
+/** Later migrations that each add one row to a table that is there already. Exactly these, and nothing else. */
+const ADDED: Record<string, string[]> = {
+  scheduled_runs: ["0078", "0080"],
 };
 /** Values that a trigger or a fixed list requires and the column does not say. */
 const NEEDS: Record<string, Row> = {
@@ -38,6 +38,7 @@ const NEEDS: Record<string, Row> = {
   telemetry_control: { name: "TELEMETRY" },
   usage_events: { unit: "gpu-millisecond", outcome: "completed", reported_by: "worker", started_ms: 1, ended_ms: 2 },
   account_deletions: { stage: "deleted", finished_at: "2026-01-01T00:00:00.000Z" },
+  sign_in_failures: { account_hash: "a".repeat(64) },
   plan_overrides: { plan: "studio", created_at: 1, expires_at: 2 },
 };
 
@@ -103,7 +104,7 @@ test("every earlier version upgrades to the same schema and keeps every row", ()
     for (const { name, rows: old } of saved) {
       const cleared = CLEARED[name] && files.slice(from).some(f => f.startsWith(CLEARED[name].by)) ? CLEARED[name].columns : [];
       const now = rows(db, name);
-      const added = ADDED[name] && files.slice(from).some(f => f.startsWith(ADDED[name].by)) ? ADDED[name].rows : 0;
+      const added = (ADDED[name] ?? []).filter(by => files.slice(from).some(f => f.startsWith(by))).length;
       assert.equal(now.length, old.length + added, `${at}: rows of ${name}`);
       old.forEach((row, i) => {
         for (const [column, value] of Object.entries(row))

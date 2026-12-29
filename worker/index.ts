@@ -42,6 +42,7 @@ import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import { sweepCredits } from "./services/credit-ledger";
+import { pruneSignInFailures } from "./services/sign-in-guard";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
@@ -294,6 +295,7 @@ export default {
     // Recently deleted: what is past its 30 days goes for good.
     ctx.waitUntil(watched(env,"sweepDeleted",() => sweepDeleted(env,controller.scheduledTime)).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
     ctx.waitUntil(watched(env,"sweepAccountDeletions",() => sweepAccountDeletions(env,controller.scheduledTime)).catch(cronFailure("Account deletion sweep failed","sweepAccountDeletions",run)));
+    ctx.waitUntil(watched(env,"pruneSignInFailures",() => pruneSignInFailures(env,controller.scheduledTime)).then(()=>undefined,cronFailure("Sign-in failure retention failed","pruneSignInFailures",run)));
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
