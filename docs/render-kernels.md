@@ -40,7 +40,7 @@ In the shapes, `f:` is float32, `i:` is int32, and `[3]` is three values.
 - The receipt names the device, driver, vendor and device numbers and limits, and the digests of the program, the specification and the fixtures.
 - `evidence` is never "GPU" for a software or virtual device, whatever it calls itself, nor when a number is missing or sub-pixel precision is below 8 bits. The best value is `gpu-reported`: the driver says so. It becomes evidence only with the operator's record of the machine (#391, #415).
 
-**No GPU has been qualified.** On the software device all twelve kernels pass, and the receipt says `software-or-unknown-device`: [receipt](evidence/native-render/kernel-receipt-software.json).
+**No GPU has been qualified.** On a software device all fourteen kernels pass, and the receipt says `software-or-unknown-device`: [receipt of 29 December](evidence/native-render/kernel-receipt-software-2026-12-29.json), and [the earlier one](evidence/native-render/kernel-receipt-software.json) for the first twelve.
 
 On an authorised machine with a GPU, a Vulkan driver and Rust, use the comparison program from #444. It downloads its pinned crates from crates.io, so build it before the machine is cut off:
 

@@ -61,6 +61,19 @@ Coverage includes 6 records that lie on a side shared by two triangles. They are
 
 [The record](evidence/native-render/backend-kernels.json)
 
+### A lamp's beam and texture wrap
+
+On 29 December 2026 two kernels were added, `beam-shape` and `texture-wrap`. Their limits were committed first. Both candidates then ran all fourteen kernels on another software device (llvmpipe, Mesa 25.2.8), and every case passed at the first run.
+
+| Kernel | Records | Scored | Largest difference, as a share of its limit |
+| --- | --- | --- | --- |
+| beam-shape | 1,792 | 1,792 | 29% |
+| texture-wrap | 672 | 672 | 50% |
+
+**Controls.** Three mistakes failed as they should: the angle from `acos`, a linear fall-off, and a remainder that keeps the sign. The fourth, a power that may overflow, still passed, because this device handles infinity. WGSL does not promise that, so the specification still forbids it, and no test here catches it.
+
+[The receipt](evidence/native-render/kernel-receipt-software-2026-12-29.json)
+
 ## What each candidate brings
 
 | Item | A | B | Origin | Stated licence |
