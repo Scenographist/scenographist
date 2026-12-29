@@ -40,7 +40,9 @@ charge.dispute.updated
 charge.dispute.closed
 ```
 
-- **Portal:** `STRIPE_PORTAL_CONFIGURATION` fixes which plan changes the portal allows.
+- **Portal:** `STRIPE_PORTAL_CONFIGURATION` fixes which plan changes the portal allows. Production is not
+  on sale and the server refuses its checkout, so the portal must not offer it either
+  ([billing.md](billing.md#plans-and-what-is-on-sale)).
 - **Live switch:** a live key does nothing until `STRIPE_LIVE` is `"on"`. After that a test key is refused.
 
 ## 3. Test-mode run
@@ -55,7 +57,7 @@ After each step compare `GET /api/billing/credits`, `GET /api/billing/credits/hi
 | Buy credits, and close the page before returning | Credits arrive anyway |
 | Open the return page without paying | Nothing arrives |
 | Declined card, then one that asks for 3-D Secure | Nothing for the first; one grant after the second is approved |
-| Refund half of a purchase | Half of its credits go |
+| Refund half of a purchase, once without tax and once with it | Half of its credits go |
 | Refund credits that were already spent | Debt; new paid work is refused until it is covered |
 | Open a dispute, then lose it | Paid work pauses; then the credits go |
 | Cancel in the portal | The plan stays until its end date |

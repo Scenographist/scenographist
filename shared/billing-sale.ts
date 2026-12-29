@@ -1,4 +1,4 @@
-import { FREE_PLAN, type PlanId } from "./plans";
+import { FREE_PLAN, PLANS, type PaidPlan, type PlanId } from "./plans";
 
 /** The same predicate drives product copy and the server's checkout admission. */
 export function isMonthlyPlanPrice(price: {
@@ -14,4 +14,9 @@ export function isMonthlyPlanPrice(price: {
     && price.lookup_key === tier && price.recurring?.interval === "month"
     && (price.recurring.interval_count ?? 1) === 1
     && (price.recurring.usage_type === undefined || price.recurring.usage_type === "licensed");
+}
+
+/** A paid plan that may be bought today. Checkout, plan buttons and sign-in links all ask here. */
+export function planOnSale(value: unknown): value is PaidPlan {
+  return value !== FREE_PLAN && PLANS.some(plan => plan.open && plan.id === value);
 }

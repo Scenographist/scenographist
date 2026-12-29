@@ -41,7 +41,7 @@ function recordOf(event: StripeEvent): { id: string; amount: number | null } | n
   switch (event.type) {
     case "invoice.paid": return { id: `invoice:${item.id}`, amount: item.amount_paid };
     case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded": return item.mode === "payment" ? { id: `payment:${ref}`, amount: item.amount_subtotal } : null;
+    case "checkout.session.async_payment_succeeded": return item.mode === "payment" ? { id: `payment:${ref}`, amount: item.amount_total } : null;
     case "charge.dispute.created": return null;
     case "charge.dispute.closed": return item.status === "lost" ? { id: `dispute:${item.id}`, amount: item.amount } : null;
     // A rejected refund keeps its own amount, or an empty row when nothing was taken back.

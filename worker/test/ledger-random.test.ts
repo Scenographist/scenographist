@@ -62,7 +62,7 @@ async function play(seed: number, user: TestUser, expiring: boolean) {
     } else {
       brought += 10;
       queue.push(event("checkout.session.completed", { id: `cs_${pi}`, object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: pi, customer: "cus_1",
-        client_reference_id: user.id, amount_subtotal: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" } }));
+        client_reference_id: user.id, amount_subtotal: 1000, amount_total: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" } }));
     }
     if (chance(0.3)) {
       const dispute = { id: `dp_${pi}`, object: "dispute", amount: 1000, payment_intent: pi };

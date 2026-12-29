@@ -89,7 +89,7 @@ describe("the comparison with Stripe", () => {
   let stripe: any[], asked: URL[], errors: ReturnType<typeof vi.spyOn>, n = 0;
   const event = (type: string, object: object, created = NOW - 5 * HOUR) => ({ id: `evt_${++n}`, object: "event", livemode: false, created, type, data: { object } });
   const topUp = (id: string, extra: object = {}) => event("checkout.session.completed", { id: `cs_${id}`, object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: id,
-    customer: "cus_1", client_reference_id: user.id, amount_subtotal: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra });
+    customer: "cus_1", client_reference_id: user.id, amount_subtotal: 1000, amount_total: 1200, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra });
   const refund = (id: string, payment: string, status = "succeeded", created?: number) => event("refund.updated", { id, object: "refund", amount: 500, payment_intent: payment, status }, created);
   const arrive = async (...events: object[]) => { for (const e of events) { stripe.push(e); expect((await sendStripeEvent(e)).status).toBe(200); } };
   const compare = async (days = 2) => compareWithStripe(env.DB, SECRET, days);
@@ -120,7 +120,7 @@ describe("the comparison with Stripe", () => {
   it("names each kind of difference, and corrects none", async () => {
     await arrive(topUp("pi_1"), topUp("pi_2"));
     stripe.push(topUp("pi_missed"), refund("re_missed", "pi_1"));
-    stripe[1].data.object.amount_subtotal = 900;
+    stripe[1].data.object.amount_total = 900;
     const { sql, args } = creditEntry({ userId: user.id, kind: "top_up", microcredits: M, sourceId: "payment:pi_invented", payment: { ref: "pi_invented", amount: 100, currency: "eur" } }, NOW - 6 * HOUR);
     await env.DB.prepare(sql).bind(...args).run();
     const before = await ledger(), report = await compare();
