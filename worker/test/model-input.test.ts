@@ -12,9 +12,10 @@ const app = createApp(undefined, {}, async (_env, request) => {
   sent.push(request);
   return replies.shift() ?? { calls: [] };
 });
+// Words the fixed rules do not read, so the request goes on to the model.
 const propose = async (mentions: string[] = []) => {
   const response = await app.fetch(new Request(`https://example.com/api/scenes/${scene.id}/commands/propose`,
-    { ...json("POST", { instruction: "lower the riser by 1 m", mentions }), headers: { "Content-Type": "application/json", Cookie: user.cookie } }), env);
+    { ...json("POST", { instruction: "make the riser feel closer to the ground", mentions }), headers: { "Content-Type": "application/json", Cookie: user.cookie } }), env);
   return { status: response.status, body: (await response.json()) as { error?: string; details?: unknown; rows?: { kind: string }[] } };
 };
 const ids = Array.from({ length: MAX_SCENE_OBJECTS }, (_, i) => `object-00000000-0000-0000-0000-${`${i}`.padStart(12, "0")}`);
