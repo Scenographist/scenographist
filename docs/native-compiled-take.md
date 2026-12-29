@@ -10,7 +10,7 @@ The bytes are canonical JSON. The compiled form is derived and never edited: it 
 
 | Field | Meaning | Derived from |
 | --- | --- | --- |
-| `contract` | `scenographist.compiled-native-world-take/v1` | constant |
+| `contract` | `scenographist.compiled-native-world-take/v1`, or `/v2` when `scene` is there | constant |
 | `takeDigest` | SHA-256 of the canonical manifest this was derived from | digest of the whole manifest |
 | `frame.units` | `metres` | `frame.units` |
 | `frame.upAxis` | `Y` | `frame.upAxis` |
@@ -84,8 +84,40 @@ The bytes are canonical JSON. The compiled form is derived and never edited: it 
 | `cameraLighting.positions[].rotation` | absolute `{x, y, z}`, degrees | `cameraLighting.positions[].rotation` |
 | `cameraLighting.positions[].visible` | visibility | `cameraLighting.positions[].visible` |
 | `cameraLighting.positions[].support` | rig settings, copied whole | `cameraLighting.positions[].support` |
+| `scene.objects[].id` | scene object ID; sorted by ID | `scene.objects[].id` |
+| `scene.objects[].name` | label | `scene.objects[].name` |
+| `scene.objects[].kind` | object kind | `scene.objects[].kind` |
+| `scene.objects[].parentId` | parent object, or null | `scene.objects[].parentId` |
+| `scene.objects[].position` | absolute `{x, y, z}` of the box centre, metres | `scene.objects[].position` |
+| `scene.objects[].rotation` | absolute `{x, y, z}`, degrees | `scene.objects[].rotation` |
+| `scene.objects[].size` | full extents, metres | `scene.objects[].size` |
+| `scene.objects[].visible` | visibility | `scene.objects[].visible` |
+| `scene.objects[].provenance` | `exact` or `visual only` | `scene.objects[].provenance` |
+| `scene.objects[].params` | the kind's params, copied whole; a storage key becomes `sha256:<digest>`, or null in a proxy | `scene.objects[].params` |
+| `scene.objects[].materialId` | material key in effect, or null; it may name a material that is not in the palette | `scene.objects[].materialId` |
+| `scene.objects[].fidelity` | `authored`: drawn from kind, size and params. `file`: needs `files`. `proxy`: a box the designer chose | `scene.objects[].fidelity` |
+| `scene.objects[].files[].role` | `asset`, or the param that names the file | `scene.objects[].files[].role` |
+| `scene.objects[].files[].sha256` | an entry of `scene.files` | `scene.objects[].files[].sha256` |
+| `scene.files[].sha256` | SHA-256 of the stored bytes; sorted by it | `scene.files[].sha256` |
+| `scene.files[].byteLength` | its length | `scene.files[].byteLength` |
+| `scene.files[].mediaType` | its media type | `scene.files[].mediaType` |
+| `scene.files[].textures[].image` | index in the GLB's `images` | `scene.files[].textures[].image` |
+| `scene.files[].textures[].sha256` | SHA-256 of the image bytes inside the file | `scene.files[].textures[].sha256` |
+| `scene.files[].textures[].byteLength` | its length | `scene.files[].textures[].byteLength` |
+| `scene.files[].textures[].mediaType` | its media type | `scene.files[].textures[].mediaType` |
+| `scene.materials[].id` | palette materials the objects use; sorted by ID | `scene.materials[].id` |
+| `scene.materials[].name` | label | `scene.materials[].name` |
+| `scene.materials[].color` | sRGB hex colour | `scene.materials[].color` |
+| `scene.materials[].roughness` | 0 to 1 | `scene.materials[].roughness` |
+| `scene.materials[].metalness` | 0 to 1 | `scene.materials[].metalness` |
+| `scene.collision[].objectId` | object the shape belongs to; sorted by ID. A wall with doors has several shapes | `scene.collision[].objectId` |
+| `scene.collision[].shape` | `box`, or `wedge` for a ramp | `scene.collision[].shape` |
+| `scene.collision[].position` | centre, metres | `scene.collision[].position` |
+| `scene.collision[].rotation` | degrees | `scene.collision[].rotation` |
+| `scene.collision[].size` | full extents, metres | `scene.collision[].size` |
+| `scene.collision[].visualOnly` | true when the shape is the box of an uploaded or generated mesh | `scene.collision[].visualOnly` |
 
-`cameraLighting` is absent when the take has no cameras or lighting. No field comes from the playback score (#380): this version does not carry scores.
+`cameraLighting` is absent when the take has no cameras or lighting. `scene` is absent when the take has no other objects, and in every take frozen before #374 added it; those stay `v1` with the same bytes. No field comes from the playback score (#380): this version does not carry scores.
 
 ## IDs
 
@@ -100,7 +132,7 @@ When a test reports a different digest, find out what changed in the recipe, the
 ## Limits
 
 - The Q1 takes contain the framed opening only, not the rooms, exhibits, cameras or lights of the three-room fixture.
-- The CPU renderer in `native/render` still reads its own local take format.
+- The still recipe in `native/render` reads this form (see its README), with no other scene input. It draws the objects of `v2` from their kind and size, and uploaded or generated models from `scene.files`. A model it cannot read stays a stand-in. Its tests also use a local synthetic take, for meshes with textures, score tracks and manual cues. Frames cannot follow a score's cues yet.
 - `worldMatrix` uses the runtime's sine and cosine. The bytes repeat within a runtime. Different JavaScript engines have not been compared.
 
 ## Rollback

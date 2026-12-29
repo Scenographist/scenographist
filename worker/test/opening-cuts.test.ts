@@ -1,7 +1,7 @@
 // The 2.00 → 2.20 m aperture reaches every geometry file, not only IFC (#543).
 import { describe, expect, it } from "vitest";
 import type { Scene, SceneObject } from "../../shared/scene";
-import { openingCuts, uncutOpenings } from "../../shared/lens/games/doorways";
+import { closedWindows, openingCuts, uncutOpenings } from "../../shared/lens/games/doorways";
 import { writeCollisionGlb } from "../services/export/collision";
 import { writeDxf } from "../services/export/dxf";
 import { readGlbJson, writeLayoutGlb } from "../services/export/glb";
@@ -45,7 +45,8 @@ function dxfFaces(text: string) {
 function usdFaces(text: string) {
   const points = Array.from(text.match(/point3f\[\] points = \[(.*)\]/)![1].matchAll(/\(([^)]*)\)/g), (m) => m[1].split(",").map(Number));
   const indices = text.match(/faceVertexIndices = \[(.*)\]/)![1].split(",").map(Number);
-  return Array.from({ length: indices.length / 4 }, (_, i) => indices.slice(i * 4, i * 4 + 4).map((k) => points[k]));
+  let at = 0;
+  return text.match(/faceVertexCounts = \[(.*)\]/)![1].split(",").map(Number).map((n) => indices.slice(at, at += n).map((k) => points[k]));
 }
 function glbVolume(glb: Uint8Array, id: string) {
   const json = readGlbJson(glb), view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength), start = 28 + view.getUint32(12, true);
@@ -115,4 +116,45 @@ it("writes a package queued before this profile as it was, and changes nothing w
   }
   expect(await written("glb-engine", "engine/scene.glb", { target: "godot4", engineWriterProfile: 2 })).toEqual(writeLayoutGlb(s, true, true));
   expect(await written("glb-engine", "engine/scene.glb", { target: "godot4", engineWriterProfile: 3 })).toEqual(writeLayoutGlb(s, true, "openings"));
+});
+
+describe("a wall with very many openings", () => {
+  const wall = (over: Partial<SceneObject> = {}) => frame({ size: { width: 200, depth: 0.2, height: 50 }, position: { x: 0, y: 25, z: 0 }, ...over });
+  const at = (i: number, x: number, y: number, width: number, height: number) =>
+    aperture(width, { id: `w${i}`, name: `W${i}`, size: { width, depth: 0.2, height }, position: { x, y, z: 0 } });
+  /** Repeatable numbers from 0 to 1. */
+  const random = (seed: number) => () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+
+  it("writes 499 unaligned windows, the most a scene holds, closed and small", () => {
+    const next = random(7), size = 1.4;
+    // One window in each 6 x 3.3 m bay, so none overlap and the volume is known.
+    const windows = Array.from({ length: 499 }, (_, i) => at(i, -99 + (i % 33) * 6 + 0.6 + next() * 4.7, Math.floor(i / 33) * 3.1 + 0.8 + next() * 1.6, 1, size));
+    const s = scene([wall(), ...windows]), m3 = (200 * 50 - 499 * size) * 0.2;
+    expect(openingCuts(s.objects).doors.size).toBe(499);
+    const glb = writeLayoutGlb(s, true, "openings"), dxf = writeDxf(s, true), usd = writeLayoutUsda(s, false, true);
+    for (const bytes of [glb.byteLength, dxf.length, usd.length]) expect(bytes).toBeLessThan(12e6);
+    // glTF holds 32-bit floats: over 200 m that is good to about a hundredth of a cubic metre here.
+    expect(glbVolume(glb, "frame").volume).toBeCloseTo(m3, 1);
+    expect(solid(dxfFaces(dxf))).toEqual({ volume: expect.closeTo(m3, 2), closed: true });
+    expect(solid(usdFaces(usd))).toEqual({ volume: expect.closeTo(m3 / (200 * 50 * 0.2), 6), closed: true });
+  });
+
+  it("keeps a lattice of more than 10,000 pieces whole and names it", () => {
+    const bars = Array.from({ length: 300 }, (_, i) => i < 150 ? at(i, -99 + i * 1.3, 25, 0.5, 49) : at(i, 0, 0.7 + (i - 150) * 0.32, 199, 0.1));
+    const s = scene([wall(), ...bars]);
+    expect(openingCuts(s.objects).walls.size).toBe(0);
+    expect(writeDxf(s, true)).toBe(writeDxf(s));
+    expect(planPackage(s, "bim", { "dxf-bim": true }).warnings.some((w) => w.startsWith("W0, W1, W2, W3, W4 and 295 more: not cut out") && w.includes("10,000 pieces"))).toBe(true);
+  });
+
+  it("does not call a window closed when it lies in a door's hole", async () => {
+    const door = aperture(2, { id: "door", name: "Door", params: { type: "door" }, size: { width: 2, depth: 0.1, height: 1.8 }, position: { x: 4, y: 0.9, z: -3 } });
+    const inside = aperture(1, { id: "inside", size: { width: 1, depth: 0.1, height: 1 } });
+    const across = aperture(1, { id: "across", size: { width: 1, depth: 0.1, height: 1 }, position: { x: 5, y: 1, z: -3 } });
+    expect(Array.from(closedWindows([frame(), door, inside, across]))).toEqual([["across", "frame"]]);
+    const extra = { target: "godot4", profile: 3 }, s = scene([frame(), door, inside]);
+    expect(planPackage(s, "engine", { "engine-collision": extra, "engine-manifest": extra }).warnings.some((w) => w.includes("closed in collision.glb"))).toBe(false);
+    const manifest = JSON.parse(String(await contributor("engine-manifest")!.write("engine/manifest.json", s, extra, {} as ExportContext)));
+    expect(manifest.objects.find((o: { id: string }) => o.id === "frame").collision).not.toHaveProperty("closedOpenings");
+  });
 });

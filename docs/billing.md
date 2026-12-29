@@ -1,5 +1,36 @@
 # Billing: Stripe webhooks and the unconfigured state
 
+## Plans and what is on sale
+
+`shared/plans.ts` holds the plans' names, order, words and whether each can be chosen. The landing page,
+Settings and `/settings/plans` read it. A line may only say what the app does today. Prices come from
+Stripe; the client holds none.
+
+Production is not open. `planOnSale` (`shared/billing-sale.ts`) keeps it out of the buttons and sign-in
+links, and `POST /api/stripe/checkout` refuses its price with 400, also for a checkout started before the
+plan was closed. People who already have Production keep it, the billing portal and their webhook updates.
+
+Two ways to Production are outside this code. The owner closes them in Stripe:
+
+- Take Production out of the plans a customer may switch to in the billing portal's settings.
+- Expire open Production checkout pages, or wait: a page already open can be paid for up to an hour.
+
+Right after the release, also look for checkouts it left unfinished. The app allows one unresolved checkout
+per account, so a Production one also blocks Studio (409):
+
+1. In the R2 bucket, list `billing-checkouts/` and open the records whose `priceId` is the Production price.
+2. If `session` is filled in, expire that session in Stripe, unless it is already paid. After that the
+   account can buy Studio once the record's `expiresAt` has passed.
+3. If `session` is null, Stripe's reply was lost and the record never clears by itself. Find the account's
+   Checkout session in Stripe by its `userId` metadata and expire it if it is open. Delete the record only
+   when Stripe shows no open or paid session for that account; otherwise a second payment is possible.
+
+**Owner's decision, 26 December 2026:** trial price for Studio is $29 a month with 500 tokens. Extra tokens:
+100 for $6, 500 for $30, 1,000 for $60. Production waits until teams exist. Nothing charges until payments
+are fully tested in Stripe test mode. What each paid action costs, the spending limit and tax are not decided.
+No plan gives tokens yet, so no screen shows these amounts. `POST /api/projects` refuses a project level
+above the account's plan, but the level changes no tool yet.
+
 ## Webhook replay and ordering (#132)
 
 `POST /api/stripe/webhook` verifies the `Stripe-Signature` header (any of the
@@ -81,7 +112,7 @@ nullable column). Rolling back the Worker leaves both unused.
 ## When Stripe is not configured
 
 Without `STRIPE_SECRET_KEY`, `/api/stripe/products`, checkout and the portal
-answer 503. The landing page, Settings and the post-sign-in checkout runner then
+answer 503. The landing page, Settings, Plans and the post-sign-in checkout runner then
 say "Payment is unavailable: billing is not set up yet. Nothing was charged." (`BILLING_UNAVAILABLE_MESSAGE`, `client/src/lib/plan-checkout.ts`). Settings paid-plan
 buttons stay disabled. Landing links still lead through sign-in, preserving
 #123's plan-intent flow; the post-sign-in runner refuses to start checkout when

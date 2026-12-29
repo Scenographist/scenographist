@@ -1,6 +1,6 @@
 // The exporters under test and the receipt helpers (SCENO-INT-40, #620). Plain
-// JavaScript with its own .d.mts: tsconfig.intelligence.json has no Worker
-// types, and a .d.mts beside a shared module would retype it for every user.
+// JavaScript with its own .d.mts, because a .d.mts beside a shared module would
+// retype it for every user.
 // Needs tsx.
 export { rigMvr } from '../../shared/export/mvr.ts';
 export { writeDxf } from '../../worker/services/export/dxf.ts';

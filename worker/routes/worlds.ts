@@ -14,7 +14,9 @@ import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
-import { requireAdapter, updateWorldNode } from "../services/adapters";
+import { filesNamed, requireUsableFiles } from "../services/file-scan";
+import { requireAdapter } from "../services/adapters";
+import { assertProviderOpen } from "../services/providers";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
 import type { GenerationRequest } from "../queue";
@@ -25,7 +27,7 @@ import {
   SPLAT_EXTENSIONS, MAX_SPLAT_BYTES,
   type WorldParams,
 } from "../../shared/world";
-import type { Scene, SceneObjectInput } from "../../shared/scene";
+import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "../../shared/scene";
 import { storedPointCount } from "../services/splatHeader";
 import { userRoot, ownsKey } from "../lib/storage-keys";
 
@@ -72,10 +74,11 @@ async function putWorld(
   worldId: string | undefined,
   name: string,
   params: Partial<WorldParams>,
+  newId = newObjectId(),
 ) {
   const existing = worldId ? scene.objects.find((o) => o.id === worldId) : undefined;
   if (worldId && existing?.kind !== "world") throw badRequest(`World not found: ${worldId}`);
-  const objectId = existing?.id ?? newObjectId();
+  const objectId = existing?.id ?? newId;
   const ops = existing
     ? [{ type: "set params" as const, id: objectId, params: { ...existing.params, ...params } }]
     : [{ type: "add" as const, object: worldNode(scene, objectId, name, defaultWorldParams(params)) }];
@@ -88,6 +91,25 @@ async function putWorld(
   return next.objects.find((o) => o.id === objectId)!;
 }
 
+/**
+ * Take back what putWorld wrote, unless the world has since become someone else's.
+ * An edit at the same moment means another try: a world left "queued" has no job.
+ */
+async function undoWorld(env: Env, userId: string, before: Scene, objectId: string, written: Partial<WorldParams>) {
+  const previous = before.objects.find((o) => o.id === objectId);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const scene = await readScene(env, userId, before.id);
+    const node = scene.objects.find((o) => o.id === objectId);
+    if (node?.kind !== "world" || node.params.generationTag !== written.generationTag) return;
+    const params: Record<string, unknown> = { ...node.params };
+    for (const field of Object.keys(written)) params[field] = previous?.params[field];
+    const op = previous ? { type: "set params" as const, id: objectId, params } : { type: "remove" as const, id: objectId };
+    const response = await writeScene(env, userId, scene.id, { baseRevision: scene.revision, ops: [op as SceneOp] }, "worlds", "drawn");
+    if (response.ok) return;
+    if (response.status !== 409) throw new Error(`World undo refused: ${response.status}`);
+  }
+  throw new Error("World undo: the scene kept changing");
+}
 
 const worlds = new Hono<AppEnv>();
 worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
@@ -122,6 +144,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     throw badRequest(`A ${input.source} world needs an uploaded image`);
   if (input.referenceKey && !ownsKey(userId, input.referenceKey))
     throw badRequest("The image must be one of your uploads");
+  assertProviderOpen(PROVIDER, "world");
   // The key first, so a missing key reads "not configured" whatever else is set.
   requireAdapter(c.env, "world", PROVIDER);
   if (input.worldId) {
@@ -147,38 +170,37 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     request: { source: input.source, textPrompt, name },
   };
   quoteJob(c.env, request as GenerationRequest);
+  // Before the scene is changed: a refusal must not leave a world in it.
+  await requireUsableFiles(c.env, userId, filesNamed(request));
   const generationTag = crypto.randomUUID();
-  const node = await putWorld(c.env, userId, scene, input.worldId, name, {
+  const objectId = input.worldId ?? newObjectId();
+  const params: Partial<WorldParams> = {
     source: input.source,
     prompt: input.prompt ?? null,
     quality: input.quality,
     state: "queued",
     error: null,
     generationTag,
+  };
+  let world: SceneObject | undefined;
+  // The scene changes last: the new tag ends a world that is still being made.
+  const job = await insertJob(c.env, {
+    userId,
+    projectId: scene.projectId,
+    sceneId: scene.id,
+    objectId,
+    prompt: input.prompt ?? textPrompt,
+    request: {
+      ...request,
+      objectId,
+      request: { ...request.request, generationTag },
+    } as GenerationRequest,
+    scene: {
+      write: async () => { world = await putWorld(c.env, userId, scene, input.worldId, name, params, objectId); },
+      undo: () => undoWorld(c.env, userId, scene, objectId, params),
+    },
   });
-  try {
-    const job = await insertJob(c.env, {
-      userId,
-      projectId: scene.projectId,
-      sceneId: scene.id,
-      objectId: node.id,
-      prompt: input.prompt ?? textPrompt,
-      request: {
-        ...request,
-        objectId: node.id,
-        request: { ...request.request, generationTag },
-      } as GenerationRequest,
-    });
-    return c.json({ job, world: node }, 202);
-  } catch (error) {
-    await updateWorldNode(c.env, userId, scene.id, node.id, {
-      generationTag,
-      state: "failed",
-      error:
-        error instanceof Error ? error.message : "Could not queue the world",
-    }).catch(() => undefined);
-    throw error;
-  }
+  return c.json({ job, world }, 202);
 });
 
 /** The world's runs, newest first, so a failed run can be retried. */

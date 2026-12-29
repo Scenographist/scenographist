@@ -138,6 +138,49 @@ it("offers Speak and Sketch in Commands opened from More, the way in at large te
   fireEvent.click(await screen.findByRole("button", { name: /^More: / }));
   fireEvent.click(await screen.findByTestId("menu-commands"));
   const commands = await screen.findByRole("dialog", { name: "Commands" });
-  for (const label of ["Speak a brief (New scene)", "Sketch a reference (New scene)"])
+  for (const label of ["Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)"])
     expect(within(commands).getByText(label).closest("[cmdk-item]")?.getAttribute("aria-disabled")).toBe("false");
+}, 30_000);
+
+it("says where speech goes before the first recording, once for each account", async () => {
+  const start = vi.fn();
+  vi.stubGlobal("SpeechRecognition", class { start = start; stop() {} });
+  history.replaceState(null, "", "/voice");
+  render(<App />);
+  const voice = () => screen.findByTestId("button-brief-speak", {}, { timeout: 15_000 });
+  const note = () => screen.queryByRole("alertdialog", { name: "Where your speech goes" });
+  const press = (name: string) => fireEvent.click(within(note()!).getByRole("button", { name }));
+  fireEvent.click(await voice());
+  expect(note()!.textContent).toContain("may send what you say to the company that makes the browser. Scenographist keeps only the words.");
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Start listening"));
+  press("Cancel");
+  await waitFor(() => expect(note()).toBeNull());
+  expect(start).not.toHaveBeenCalled();
+  // Cancelled, it is shown again.
+  fireEvent.click(await voice());
+  press("Start listening");
+  await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  expect((await voice()).textContent).toBe("Stop");
+  fireEvent.click(await voice());
+  // Another account on the same page is told too.
+  act(() => { queryClient.setQueryData(["/api/auth/user"], { id: "user-next", email: "next@example.test", subscriptionTier: "concept" }); });
+  await waitFor(() => expect(screen.queryByTestId("button-brief-speak")).toBeNull());
+  act(() => openNewScene({ brief: "", speak: true }));
+  fireEvent.click(await voice());
+  expect(note()).toBeTruthy();
+  expect(start).toHaveBeenCalledTimes(1);
+}, 30_000);
+
+it("does not start listening when the sheet goes away as the note closes", async () => {
+  const start = vi.fn();
+  vi.stubGlobal("SpeechRecognition", class { start = start; stop() {} });
+  queryClient.setQueryData(["/api/auth/user"], { id: "user-leaves", email: "leaves@example.test", subscriptionTier: "concept" });
+  vi.mocked(fetch).mockImplementation(async (input) => Response.json(String(input).includes("/api/auth/user") ? { id: "user-leaves", email: "leaves@example.test", subscriptionTier: "concept" } : []));
+  history.replaceState(null, "", "/voice");
+  render(<App />);
+  fireEvent.click(await screen.findByTestId("button-brief-speak", {}, { timeout: 15_000 }));
+  const agree = screen.getByRole("button", { name: "Start listening" });
+  act(() => { fireEvent.click(agree); openNewScene({ brief: "" }); });
+  await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+  expect(start).not.toHaveBeenCalled();
 }, 30_000);

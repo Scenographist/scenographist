@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { axesSchema } from './assumed-sizes';
 import { boundsSchema, disciplineSchema, validateScene, type Scene, type SceneObject } from './scene';
 import { layoutBreakdown, normalizeBreakdownRows } from './breakdown';
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from './deterministic-breakdown';
@@ -44,8 +45,18 @@ export const sceneCreationSchema = z.object({
   /** The brief the scene was started from (#362), kept whole with the caller's
    * own creation receipt: never in the scene, its takes, shares or exports. */
   brief: z.string().max(MAX_BRIEF_LENGTH).refine(text => !!text.trim(), 'The brief is empty').optional(),
+  /** The bounds nobody gave: the page filled them in. Kept with the request; the scene is not marked yet. */
+  assumedBounds: axesSchema.optional(),
 }).strict();
 export type SceneCreation = z.infer<typeof sceneCreationSchema>;
+
+/** POST /api/takes/:id/scene: start a separate scene from a take. The take's own
+ * scene does not change, and the new one is in the same project. */
+export const sceneFromTakeSchema = z.object({
+  requestId: z.uuid(),
+  title: z.string().trim().min(1).max(200),
+}).strict();
+export type SceneFromTake = z.infer<typeof sceneFromTakeSchema>;
 
 /** GET /api/scenes/:id/brief: the text the scene was started from, for its owner only. */
 export interface SceneBrief { brief: string | null }

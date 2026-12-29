@@ -16,13 +16,15 @@ npx tsc -p tsconfig.native.json
 ```
 
 **Fixture results are not acceptance.** Everything here runs on the CPU
-reference renderer, against a synthetic take and local adapters.
+reference renderer. The still also runs on real compiled takes (below); the
+other recipes run against a synthetic take and local adapters.
 
 ## Ownership and adapters
 
 | Need | Owner | Status | Here |
 | --- | --- | --- | --- |
-| Immutable take manifest (A1) | S05, #374 | unpublished | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
+| Compiled take, v1 and v2 | #374, #445 | published | `compiled-take.ts`, and `scene-objects.ts` for the objects of v2 |
+| Score tracks and manual cues in a take | #374, #445 | not read from a compiled take yet | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
 | Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks`; tracks still sampled locally (#392) |
@@ -47,6 +49,22 @@ only).
 - Every mesh, material, texture and parent reference resolves.
 
 Missing or corrupt inputs name the affected asset.
+
+**A compiled take (#445).** `encodeCompiledBundle(compiled bytes, files)` packs the file described in
+`docs/native-compiled-take.md` with the meshes it names, and `readTake` reads it. Nothing else is looked up.
+- `takeDigest` in the job is the SHA-256 of the compiled file. The output also names the frozen take it came from, as `frozenTakeDigest`.
+- Each part is its own object, `<instance>/<feature>`, with its own material. A part without one is the grey of its mesh.
+- The camera uses the lens, sensor and all three rotations. A picture whose shape is not the camera's aspect is refused.
+- A light uses its lumens, level, beam and field angles, colour and colour temperature. The candela figure is the planning estimate of `shared/lens/stage/light.ts`, not photometry.
+- Stage lights are bright. `exposure` scales the light before the display transform, and is recorded. There is no automatic exposure.
+- In a `v2` take, walls are drawn with their doors and windows cut out, and platforms, columns, volumes and ramps in their saved shape. Any other kind is a box of its saved size, and is listed in `notShown`.
+- An uploaded or generated model is read from its GLB, checked against its frozen length and SHA-256. It is fitted as Studio fits it: centred, one scale for all axes, resting on the base of its saved box. Parts split from it are drawn in their own boxes, once.
+- A model shows its base colours and its colour textures: 8-bit PNG up to 4096 texels a side, with the wrap the file asks for, and the nearest texel. Every triangle is flat shaded.
+- A model this renderer cannot draw faithfully is a stand-in, `object:<id>`, and `notShown` says why: a JPEG, WebP or KTX2 colour texture, compressed geometry, a skeleton, shape keys, lines or points, or more than a million triangles. So is an object the designer froze as a box. A still refuses a stand-in, unless a preview approves it.
+- **`notShown` lists what the picture leaves out:** a light whose output is not known, a gobo, metal, a model's glow, relief and see-through areas, a scanned world, a cable, and the score's cues.
+- Frames of a take that has a score are refused, and so is `light.direct@1` for a light with a beam.
+
+There are no shadows, reflections or bounced light, for either kind of take.
 
 **Units.** Mesh units are converted to metres once per vertex, in
 `scene.ts`. Instance transforms compose with their parents, and scale
@@ -97,6 +115,30 @@ See `FILM-RECEIVING.md`.
   `renderSequence(..., { foreign: 'exclude' })` sets aside journal records from
   another plan or build (kept in `journal.excluded.jsonl`) and renders those
   frames again. The default still refuses.
+
+## Geometry passes and the layout check (#1164, #1167)
+
+Only the finish recipe below uses these. Stills and shots are unchanged.
+
+- `passes.ts` gives depth, normal, base colour, object, kind and motion for one view, one sample at each pixel's centre. The object pass equals the renderer's own id buffer.
+- `exr-layers.ts` writes the picture and its passes to one ZIP-compressed OpenEXR file, and reads it back. The labels are in the header. The #392 masters keep their own writer and bytes.
+- A take may now record each object's `kind`. Older takes read as before and their objects are labelled `unlabelled`. The product does not write the field yet.
+- `layout-check.ts` looks for each object's outline in a finished picture and says `kept`, `changed` (with what moved, and how far) or `undecided`.
+
+Limits of the layout check: it sees outlines only, not depth, added objects or quality. Its limits were set on two views of one authored scene. There it found every shifted, mirrored and empty picture, but 3 of 8 cases in which one object had moved 15 cm went unseen (in two of them the object moved mostly along the view). **It is not qualified on generated pictures, as there are none.**
+
+## Generative finish `finish.image@1` (#1166)
+
+An image model redraws the reference still at low strength, held to the scene by its depth, normals and object kinds. **No image model is installed, and none has been run.** The recipe is therefore not in the agent's list: an agent does not offer it and refuses it. The tests register it with a fake model.
+
+1. The job names a take, a camera, the model and its adapters (id, revision, digest), the prompt, seed, steps, guidance, strength (at most 0.5) and how strongly each pass holds the picture. Any other field is refused.
+2. The model on the machine must be the one the job names, by digest.
+3. The recipe renders the still and its passes. If the layout check cannot judge that view, it stops before the model runs.
+4. A blank picture, one of another size, or one that does not keep the layout is refused, and nothing is uploaded.
+
+**Outputs.** `finish` (PNG) and `finish-meta` (JSON). Both say "Generative finish, not a physical render". The record holds the digests of the model, adapters, prompt, still and passes, the settings, the layout result, times and memory, and a `binding` digest. The prompt's text stays with the job. `verifyFinish` checks a file against its record. The still's release gate refuses a finish.
+
+**Still needed for a real run:** approved weights (#1188), a GPU, a `FinishBackend` that loads them, and an entry in `RECIPES` with `device: 'gpu'` and `enforcedLimits`. The strength limit and the layout limits have to be set again on real pictures.
 
 ## Tolerances used by the tests
 

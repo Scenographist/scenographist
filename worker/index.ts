@@ -33,9 +33,12 @@ import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
+import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepCredits } from "./services/credit-ledger";
+import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
@@ -44,12 +47,17 @@ import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import briefDraftRoutes from "./routes/briefDrafts";
+import sessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
+import sceneFromTakeRoutes from "./routes/scene-from-take";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
+import live from "./routes/live";
+import requests from "./routes/requests";
+import plans from "./routes/plans";
 import worldRoutes from "./routes/worlds";
 import { createPartRoutes } from "./routes/parts";
 import hostFileRoutes from "./routes/hostFiles";
@@ -93,7 +101,7 @@ export function createApp(
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
-      /^\/api\/(scenes|review)\/[^/]+\/live$/.test(c.req.path) &&
+      /^\/api\/(feed|(scenes|review)\/[^/]+\/live)$/.test(c.req.path) &&
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
@@ -123,6 +131,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requestSize);
   app.use("/api/*", requireShownAccount);
 
   /**
@@ -203,6 +212,7 @@ export function createApp(
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
+  app.route("/", sessionRoutes);
   app.route("/", adminRoutes);
   app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
@@ -226,8 +236,12 @@ export function createApp(
   app.route("/", materialRoutes);
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
+  app.route("/", sceneFromTakeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", live);
+  app.route("/", requests);
+  app.route("/", plans);
   app.route("/", worldRoutes);
   app.route("/", hostFileRoutes);
   app.route("/", clientErrorRoutes);
@@ -262,6 +276,7 @@ const app = createApp(undefined, jobServices);
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
+export { UserFeed } from "./durable/UserFeed";
 
 export default {
   fetch: app.fetch,
@@ -273,6 +288,10 @@ export default {
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
+    // Jobs whose credit settlement was interrupted (#360).
+    ctx.waitUntil(watched(env,"sweepJobCredits",() => sweepJobCredits(env,controller.scheduledTime)).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
+    // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
+    ctx.waitUntil(watched(env,"sweepCredits",() => sweepCredits(env.DB,controller.scheduledTime)).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
     // Private copies of uploads that nothing needs any more (#363).
     ctx.waitUntil(watched(env,"sweepQuarantine",() => sweepQuarantine(env,controller.scheduledTime)).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
     ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));

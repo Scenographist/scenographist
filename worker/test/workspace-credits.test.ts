@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import { registerUser } from './helpers';
+import { fundWallet, registerUser } from './helpers';
 import { reserveWorkspaceCredits, settleWorkspaceCredits, workspaceCreditBalance } from '../services/workspace-credits';
 
 const unit = 1_000_000;
@@ -8,8 +8,7 @@ const quote = { id: 'quote', version: 'rates-v1', capMicrocredits: 5 * unit };
 
 async function wallet(email: string, amount: number) {
   const account = await registerUser(email);
-  await env.DB.prepare('INSERT INTO workspace_credit_wallets(user_id, funded_microcredits) VALUES (?, ?)')
-    .bind(account.id, amount).run();
+  await fundWallet(account.id, amount);
   return account.id;
 }
 

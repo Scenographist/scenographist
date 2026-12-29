@@ -37,6 +37,23 @@ node --import tsx --test native/render/*.test.ts
 - **Review:** `<shot>.review.mp4`. The masters are view-transformed once, then encoded by the local ffmpeg/libx264 as H.264 yuv420p, CRF 10, BT.709 matrix and primaries, sRGB transfer, limited range. **No audio stream.**
 - **Frame jobs:** `render.frame@1` runs on the #388 agent. Frame jobs and retries are separate from the parent shot, which assembles, publishes once (`LocalShotPublications`, a local S05 adapter) and settles once (`MockSettlement`, a local S06 F7 mock, keyed by idempotency key and quote).
 
+## Display proof (#568)
+`proof.ts` records how the masters look through one display transform: the digest of each master, the digest of the transform, and the digest of each 8-bit frame shown. The transform is sRGB / Standard at an exposure from -10 to 10 stops. It is applied to the masters in memory, so highlights above 1 can be looked at without a new render.
+
+- The record is separate from the take, the plan and the sequence manifest. **Another transform makes the proof out of date and nothing else:** no frame is rendered again and no other digest changes.
+- A changed, missing or added master, another take or an altered record is named.
+- It is a software result. It is not evidence of a calibrated screen or of measured light.
+- **Compared with OpenColorIO.** `scripts/receiving/check_display_proof.py` reads the masters with OpenEXR and shows them through a published OCIO configuration, at 0, -2 and +3 stops. A rendered frame gives the same codes. A frame that holds every finite 16-bit float value differs in at most 9 of 196,608 codes, each by one step. Those values lie within 0.001 of a code step from a rounding boundary. The result, with the configuration's digest, is in `docs/receiving/2026-12-29-display-proof.json`. The renderer itself does not load an OCIO configuration.
+
+```bash
+node --import tsx scripts/receiving/display-proof-fixture.ts /tmp/display-proof
+python -I scripts/receiving/check_display_proof.py /tmp/display-proof --self-test
+```
+
+The check needs `opencolorio==2.6.0`, `openexr==3.5.5` and `numpy`, and is not part of CI.
+
+- The colour configuration pinned in the take covers the working space as well as the display, so a take that pins another one is still refused as a whole.
+
 ## Receiver used here
 | Receiver | Version | Role |
 | --- | --- | --- |
@@ -61,7 +78,7 @@ by this repository's reader and by ffmpeg's EXR decoder.
 ## Losses and limits (for #148)
 - **Review encode:** H.264 4:2:0 softens colour at edges. Tolerances are measured at patch centres and interior landmarks only.
 - **EXR features:** uncompressed only; no alpha, no compression variants, no overscan (data window ≠ display window) case.
-- **Colour:** no OCIO configuration file; the pinned configuration is this repository's sRGB/Standard definition. No ACES.
+- **Colour:** the renderer loads no OCIO configuration file; the pinned configuration is this repository's sRGB/Standard definition. No ACES.
 - **Motion blur:** a box filter over 2 shutter samples. Not a production motion-blur model.
 - **Lens:** pinhole only. No depth of field or distortion.
 - **Sound:** none, by design (silent output).

@@ -60,7 +60,8 @@ envelope points, distance model, listener, and the render and signal settings. T
 receipt can therefore be recomputed without this source. Two recalculations in
 Python share no code with either side. The first gave all 279 values the receipt then
 had. The second, at 285, gave the 284 numeric ones within their tolerances; the other
-is a refusal.
+is a refusal. `scripts/intelligence/domain/oracles/recompute.py` now does this in CI for
+all 285, reading nothing but the receipt.
 
 ## Adversarial fixtures
 
@@ -107,7 +108,7 @@ Every receipt lists these areas under `notRun`, and the check refuses a receipt 
 - **browser-audio:** no Web Audio context. Preview scheduling is not measured.
 - **headphone-or-speaker:** software device only (`deviceClass: software`).
 - **room-acoustics:** the product declares room acoustics unmeasured (`ROOM_ACOUSTICS`).
-- **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. A reference biquad response is planned under #620.
+- **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. The reference biquad response is checked under #620 ([audio-interop-oracles.md](audio-interop-oracles.md)), against the textbook curve and not a product filter.
 
 ## Shared envelope
 
@@ -121,7 +122,7 @@ CI replays the receipt, then writes it as two `audio.timing-gain` records of the
 
 ## Limits
 
-- The reference is independent code, not an independent implementation of Web Audio. It shares the stated specification with the product (floor sample positions, inverse distance law, equal-power pan, block-held control), so a wrong specification would pass both.
+- The reference is independent code, not an independent implementation of Web Audio. It shares the stated specification with the product (floor sample positions, inverse distance law, equal-power pan, block-held control), so a wrong specification would pass both. That happened once: until 27 December 2026 both took the pan of a source from the sine of its angle, where Web Audio uses the angle itself. A render in Chromium showed it (`tests/e2e/browser-scatter.spec.ts`), and both now follow Web Audio.
 - The reference accepts only non-negative ticks and samples, and only unit, perpendicular listener axes. It refuses anything else.
 - Tolerances for float64 closed forms (1e-12) are far tighter than audibility. They detect a formula change, not a perceptual difference.
 - No production data, secrets, devices, deployment or spending.

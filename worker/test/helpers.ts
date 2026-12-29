@@ -33,6 +33,10 @@ async function resetAdminTables(): Promise<void> {
   const guards: [table: string, trigger: string][] = [
     ["admin_audit", "admin_audit_no_delete"],
     ["admin_grants", "admin_grants_no_delete"],
+    ["credit_postings", "credit_postings_no_delete"],
+    ["credit_ledger", "credit_ledger_no_delete"],
+    ["workspace_credit_reservations", "credit_reservations_no_delete"],
+    ["credit_disputes", "credit_disputes_no_delete"],
   ];
   await env.DB.batch(
     guards.flatMap(([table, trigger]) => [
@@ -51,6 +55,8 @@ export async function resetDatabase(): Promise<void> {
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
   await env.DB.prepare("DELETE FROM scheduled_runs WHERE task <> '*'").run();
   const tables = [
+    "credit_lots",
+    "workspace_credit_wallets",
     "service_notices",
     "request_rollups",
     "request_errors",
@@ -95,6 +101,25 @@ export async function resetDatabase(): Promise<void> {
   for (const table of tables) {
     await env.DB.prepare(`DELETE FROM ${table}`).run();
   }
+}
+
+/** Bring an account's unreserved, unspent and reserved total to `microcredits` received, through the ledger. */
+export async function fundWallet(userId: string, microcredits: number): Promise<void> {
+  const now = await env.DB.prepare("SELECT funded_microcredits AS n FROM workspace_credit_wallets WHERE user_id = ?").bind(userId).first<number>("n");
+  const change = microcredits - (now ?? 0);
+  if (change)
+    await env.DB.prepare(`INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, actor_user_id, reason, created_at)
+      VALUES (?, 'adjustment', ?, ?, 'test', 'test', unixepoch())`).bind(userId, change, `test:${crypto.randomUUID()}`).run();
+}
+
+/** Make reservations look older: all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
+export async function ageReservations(seconds: number, jobId: string | null = null): Promise<void> {
+  const guards = ["credit_reservation_final", "credit_reservation_agreed"];
+  await env.DB.batch([
+    ...guards.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
+    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?1 WHERE ?2 IS NULL OR job_id = ?2").bind(seconds, jobId),
+    ...guards.map((name) => env.DB.prepare(migrationTrigger(name))),
+  ]);
 }
 
 /** Let the recovery period of everything in Recently deleted pass, and delete it for good. */
@@ -207,6 +232,10 @@ export async function googleSessionFor(user: TestUser, googleSub: string): Promi
     .run();
   return { ...user, cookie: `${SESSION_COOKIE}=${token}` };
 }
+
+/** The admin services' actor for the session `user` holds, as the admin routes build it. */
+export const adminActor = async (user: TestUser, googleSub: string) =>
+  ({ userId: user.id, googleSub, sessionId: await hashToken(user.cookie.split(";")[0].slice(user.cookie.indexOf("=") + 1)) });
 
 /**
  * Make a user a super admin: links the Google identity, inserts an active

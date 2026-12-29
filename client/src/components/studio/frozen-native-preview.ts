@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { parseNativeCells, type NativeCells } from '@shared/native-cells/manifest';
 import { composeNativeWorld } from '@shared/native/composition';
 import type { FrozenNativeManifest } from '@shared/native/frozen-take';
@@ -53,7 +53,10 @@ export function streamFrozenNativeWorld(input: {
     const instancesById = new Map(instances.map(instance => [instance.id, instance]));
     const assets = new Map(manifest.definitions.map(definition => [definition.id, definition.mesh.sha256]));
     const palette = new Map(manifest.materials.map(material => [material.id, material]));
-    const gltf = new GLTFLoader();
+    // Only a take with frozen detail needs the reader, so Studio does not start with it.
+    let gltf: Promise<GLTFLoader> | undefined;
+    const reader = () => gltf ??= import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader())
+      .catch((error: unknown) => { gltf = undefined; throw error; });
     const resources = new NativeCellLoader<StreamResource>(cells, {
       projectId: input.projectId,
       maximumConcurrent: 2,
@@ -64,7 +67,7 @@ export function streamFrozenNativeWorld(input: {
       },
       decode: async bytes => {
         validateGlb(bytes);
-        const result = await gltf.parseAsync(Uint8Array.from(bytes).buffer, '');
+        const result = await (await reader()).parseAsync(Uint8Array.from(bytes).buffer, '');
         return { root: result.scene, dispose: () => disposeObject(result.scene) };
       },
     });

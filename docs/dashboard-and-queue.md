@@ -98,9 +98,24 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. `revision`, `currentTake` and `approvedTake` (`{ id, name, thumbnailUrl }` or `null`) say where the scene stands; `thumbnailUrl` is `null` until the Takes panel has drawn that take. `?project=` keeps the scenes of one project; a project that is not yours answers 404. |
 | `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
+
+## Project page
+
+`/projects/:id` (`client/src/pages/project.tsx`) lists the project's scenes
+first, from `GET /api/dashboard/scenes` filtered by project, then its newest
+files, its conversations, and links to its tasks, estimates and instructions.
+Each part is read alone: one that fails gives its reason and a Retry and hides
+no other. "No scenes in this project" shows only after the list was read.
+
+Messages, outputs, parameters and saved versions are at
+`/projects/:id/conversations`. `?chat=` opens one conversation and
+`?instructions=1` opens the project's title and instructions, once. That dialog
+reads them again when it opens and sends only what was changed. Draw goes there
+after Generate, because the message box reads the text Draw leaves.
+`/tasks?project=` shows one project's tasks.
 
 ## Render queue (#14)
 

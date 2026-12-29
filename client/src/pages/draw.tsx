@@ -41,6 +41,7 @@ import {
 } from "@/components/draw/draw-control-names";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { DRAWING_SIZE, drawingDocument, drawingIn, withDrawing, type DrawAction } from "@shared/drawing/document";
 import { photoSource } from "@/lib/photo-source";
 import type { Project } from "@shared/schema";
 import type { ProjectFile } from "@shared/files";
@@ -54,16 +55,6 @@ interface Point {
   y: number;
 }
 
-interface DrawAction {
-  type: "path" | "line" | "rectangle" | "circle";
-  points: Point[];
-  color: string;
-  strokeWidth: number;
-  endPoint?: Point;
-  /** Eraser strokes remove markup and never paint over the photo beneath it. */
-  erase?: boolean;
-}
-
 const colors = [
   "#000000", "#ffffff", "#ef4444", "#f97316", "#eab308", 
   "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"
@@ -71,11 +62,10 @@ const colors = [
 
 // The sketch is an 800 × 600 document. Only its CSS display size changes: device
 // rotation must not reset the bitmap, crop actions or progressively round points.
-const drawingSize = { width: 800, height: 600 };
-
+const drawingSize = DRAWING_SIZE;
 
 /** Where a photo sits in the 800 × 600 document: whole, centred, never cropped. */
-export function letterbox(width: number, height: number, into = drawingSize) {
+export function letterbox(width: number, height: number, into: { width: number; height: number } = drawingSize) {
   const scale = Math.min(into.width / width, into.height / height);
   const w = width * scale, h = height * scale;
   return { x: (into.width - w) / 2, y: (into.height - h) / 2, width: w, height: h };
@@ -84,6 +74,14 @@ export function letterbox(width: number, height: number, into = drawingSize) {
 export function markupFileName(photoName: string): string {
   const base = photoName.replace(/\.[^.]*$/, "") || "photo";
   return `${base}-markup.png`;
+}
+
+/** The canvas as a PNG with its strokes inside. `kept` is false when they could not go in: then it is only a picture. */
+async function drawingFile(canvas: HTMLCanvasElement, name: string, actions: DrawAction[], over: string | null): Promise<{ file: File; kept: boolean } | null> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) return null;
+  const whole = withDrawing(new Uint8Array(await blob.arrayBuffer()), drawingDocument(actions, over));
+  return { file: new File([whole ?? blob], name, { type: "image/png" }), kept: !!whole };
 }
 
 type SaveState =
@@ -146,10 +144,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
       flat.width = canvas.width; flat.height = canvas.height;
       const ctx = flat.getContext("2d")!;
       ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(canvas, 0, 0);
-      const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, "image/png"));
+      const made = await drawingFile(flat, `sketch-${Date.now()}.png`, actions, null);
       // Discarded while the picture was being made.
       if (!canvasRef.current) return;
-      if (blob) await sketch.onUse(new File([blob], `sketch-${Date.now()}.png`, { type: "image/png" }));
+      if (made) await sketch.onUse(made.file);
       else toast({ title: "The sketch was not added", description: "This browser could not turn the drawing into an image. Try again.", variant: "destructive" });
     } finally {
       usingNow.current = false;
@@ -162,7 +160,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const activeStroke = useRef<{ pointerId: number; action: DrawAction } | null>(null);
   const committedActions = useRef<DrawAction[]>([]);
-  const displaySize = useRef(drawingSize);
+  const displaySize = useRef<{ width: number; height: number }>(drawingSize);
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState("#000000");
   const [strokeWidth, setStrokeWidth] = useState(3);
@@ -171,10 +169,16 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   // A board that is gone holds nothing, however it went.
   useLayoutEffect(() => { onDrawn?.(drawn); return () => onDrawn?.(false); }, [drawn, onDrawn]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
-  const [canvasSize, setCanvasSize] = useState(drawingSize);
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>(drawingSize);
   const [isGenerating, setIsGenerating] = useState(false);
   const [photoState, setPhotoState] = useState<"none" | "loading" | "ready" | "unavailable">(source ? "loading" : "none");
   const [saveState, setSaveState] = useState<SaveState>({ kind: "unsaved" });
+  /** What is under the strokes: the opened photo, the photo an opened drawing was made over, or a blank sheet. */
+  const under = useRef<ProjectFile | null>(null);
+  /** The file that is open. It is read once: reading it again would take back what was drawn since. */
+  const opened = useRef("");
+  const [reopened, setReopened] = useState(false);
+  const [strokesNote, setStrokesNote] = useState("");
   // One save at a time, even if Save and Generate are pressed in the same frame.
   const saving = useRef(false);
   const { toast } = useToast();
@@ -214,22 +218,52 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
 
   useEffect(() => {
     if (!source) return;
-    if (projectsQuery.isError || filesQuery.isError) { setPhotoState("unavailable"); return; }
+    // A failed refresh does not take the open file away: Save and the leave warning stay.
+    if (projectsQuery.isError || filesQuery.isError) { if (!opened.current) setPhotoState("unavailable"); return; }
     if (!projectsQuery.isSuccess || !filesQuery.isSuccess) return;
     if (!project || !photo) { setPhotoState("unavailable"); return; }
+    // It can be missing from one answer and back in the next.
+    if (opened.current === photo.id) { setPhotoState("ready"); return; }
     let live = true;
-    const img = new window.Image();
-    img.onload = () => {
-      if (!live) return;
-      // The photo's project becomes the remembered one, as in Files, so a task
-      // created next defaults to it (D10 step 1).
-      writeLastProject(project.id);
-      photoRef.current = img;
-      setPhotoState("ready");
-      redrawCanvas();
+    const show = (base: ProjectFile | null, ready: () => void) => {
+      const done = (img: HTMLImageElement | null) => {
+        if (!live) return;
+        opened.current = photo.id;
+        // The photo's project becomes the remembered one, as in Files, so a task
+        // created next defaults to it (D10 step 1).
+        writeLastProject(project.id);
+        photoRef.current = img;
+        under.current = base;
+        ready();
+        setPhotoState("ready");
+        redrawCanvas();
+      };
+      if (!base) return done(null);
+      const img = new window.Image();
+      img.onload = () => done(img);
+      img.onerror = () => { if (live) setPhotoState("unavailable"); };
+      img.src = base.url;
     };
-    img.onerror = () => { if (live) setPhotoState("unavailable"); };
-    img.src = photo.url;
+    void (async () => {
+      // A drawing saved from here has its strokes in it (#1231).
+      let drawing: ReturnType<typeof drawingIn> = null;
+      if (photo.contentType === "image/png") {
+        try {
+          const response = await fetch(photo.url, { credentials: "include" });
+          if (response.ok) drawing = drawingIn(new Uint8Array(await response.arrayBuffer()));
+        } catch { /* The picture itself is tried next, and says when it cannot be had. */ }
+      }
+      if (!live) return;
+      if (!drawing || drawing === "unreadable") return show(photo, () => { if (drawing) setStrokesNote("The strokes in this drawing could not be read, so you draw over its picture."); });
+      const { over, actions: strokes } = drawing, base = over ? filesQuery.data?.find((f) => f.id === over && f.contentType.startsWith("image/")) : null;
+      if (base === undefined) return show(photo, () => setStrokesNote("The photo under this drawing is gone, so its earlier strokes cannot be changed. You draw over its picture."));
+      show(base, () => {
+        setActions(strokes);
+        setRedoStack([]);
+        setReopened(true);
+        setSaveState({ kind: "saved", file: photo, actions: strokes });
+      });
+    })();
     return () => { live = false; };
   }, [source, project, photo, projectsQuery.isSuccess, projectsQuery.isError, filesQuery.isSuccess, filesQuery.isError, redrawCanvas]);
 
@@ -324,7 +358,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     // What is drawn now would not be in the sketch that is being added.
     if (usingNow.current) return;
     // A palm/second contact or another device cannot take over a live stroke.
-    if (!e.isPrimary || e.button !== 0 || activeStroke.current || tool === "select") return;
+    if (!e.isPrimary || e.button !== 0 || activeStroke.current || tool === "select" || photoState === "loading") return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const start = pointerPosition(e);
     activeStroke.current = { pointerId: e.pointerId, action: {
@@ -426,9 +460,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     cancelDrawing();
     setSaveState({ kind: "saving" });
     try {
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
-      if (!blob) throw new Error("The markup could not be rendered.");
-      const receipt = await uploadProjectFile(source.projectId, new File([blob], markupFileName(photo.name), { type: "image/png" }));
+      const made = await drawingFile(canvas, reopened ? photo.name : markupFileName(photo.name), snapshot, under.current?.id ?? null);
+      if (!made) throw new Error("The markup could not be rendered.");
+      const receipt = await uploadProjectFile(source.projectId, made.file);
+      setStrokesNote(made.kept ? "" : "Saved as a picture only: its strokes cannot be changed later.");
       setSaveState({ kind: "saved", file: receipt.file, actions: snapshot });
       return receipt.file;
     } catch (error) {
@@ -460,10 +495,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
         sessionStorage.setItem(`project_${source.projectId}_initial_output`, type === "vector" ? "cad" : "image");
       } catch {
         // The markup is saved; only the hand-off to the project's chat failed.
-        toast({ title: "Markup saved", description: "Open the project to generate from it.", variant: "destructive" });
+        toast({ title: "Markup saved", description: "Open the project's conversations to generate from it.", variant: "destructive" });
         return;
       }
-      window.location.href = `/projects/${encodeURIComponent(source.projectId)}`;
+      window.location.href = `/projects/${encodeURIComponent(source.projectId)}/conversations`;
     } finally {
       setIsGenerating(false);
     }
@@ -484,7 +519,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     <div ref={boardRef} className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-lg font-semibold">{source ? "Mark up photo" : "Sketch a reference"}</h1>
+          <h1 className="text-lg font-semibold">{reopened ? "Drawing" : source ? "Mark up photo" : "Draw a reference"}</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
         </div>
         {source && (
@@ -520,6 +555,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
                   <Save className="h-4 w-4" />
                   {saveState.kind === "failed" ? "Retry save" : "Save to project"}
                 </Button>
+                {strokesNote && <p role="status" className="basis-full text-muted-foreground" data-testid="markup-strokes-note">{strokesNote}</p>}
               </>
             )}
           </div>

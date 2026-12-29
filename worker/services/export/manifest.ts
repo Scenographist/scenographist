@@ -3,6 +3,8 @@
  * contributors' loaded extras to the exact file tree, with fidelity per file
  * and inline warnings. Nothing is written here.
  */
+import { fixtureLightWarning } from "../../../shared/lens/stage/light";
+import { cableWarning, equipmentWarning } from "../../../shared/equipment/catalogue";
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
@@ -21,7 +23,7 @@ import { TIMING_WRITER } from "../../../shared/export/timing-files";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
 import { cutsDoors, cutsWindows } from "./collision";
-import { blockedDoors, doorCuts, openingCuts, uncutOpenings } from "../../../shared/lens/games/doorways";
+import { blockedDoors, closedWindows, MAX_WALL_PIECES, uncutOpenings } from "../../../shared/lens/games/doorways";
 import { envelopeWarning } from "../../../shared/lens/stage/envelope";
 import { displayUnitsFor } from "../../../shared/units";
 import { fileStem } from "./paths";
@@ -42,6 +44,15 @@ export async function loadExtras(ctx: ExportContext, kind: PackKind) {
   const extras: Record<string, unknown> = {};
   for (const c of contributorsFor(kind)) extras[c.id] = c.load ? await c.load(ctx) : undefined;
   return extras;
+}
+
+/** Provider copies whose file references the export check cannot follow (#560), or not in every case. */
+export function uncheckedCopies(files: Pick<PlannedFile, "writer">[]): string[] {
+  const count = (writer: string) => files.filter((f) => f.writer === writer).length;
+  const fbx = count("models-fbx"), usdz = count("models-usdz"), out: string[] = [];
+  if (fbx) out.push(`${fbx} FBX ${fbx === 1 ? "copy is" : "copies are"} as the generation provider returned ${fbx === 1 ? "it" : "them"}, and ${fbx === 1 ? "its" : "their"} links to textures are not checked. If a texture is missing, use the GLB of the same object.`);
+  if (usdz) out.push(`${usdz} USDZ ${usdz === 1 ? "copy is" : "copies are"} as the generation provider returned ${usdz === 1 ? "it" : "them"}. Links in binary USD layers are not checked, so open ${usdz === 1 ? "it" : "each one"} before you send the package.`);
+  return out;
 }
 
 export function blockoutWarning(scene: Scene, kind?:PackKind): string | null {
@@ -80,7 +91,7 @@ export function worldPlacementWarnings(scene: Scene, files: PlannedFile[]): stri
 }
 
 const wholeWalls = (list: { name: string }[]) =>
-  `${list.slice(0, 5).map((o) => o.name).join(", ")}${list.length > 5 ? ` and ${list.length - 5} more` : ""}: not cut out, so the wall is written whole there. An opening cuts a wall when the wall is its parent, it lies flat in that wall, a window passes right through it, and some of the wall is left.`;
+  `${list.slice(0, 5).map((o) => o.name).join(", ")}${list.length > 5 ? ` and ${list.length - 5} more` : ""}: not cut out, so the wall is written whole there. An opening cuts a wall when the wall is its parent, it lies flat in that wall, a window passes right through it, and some of the wall is left, in at most ${MAX_WALL_PIECES.toLocaleString("en-GB")} pieces.`;
 
 export function planPackage(
   scene: Scene,
@@ -111,9 +122,9 @@ export function planPackage(
     if (cutsWindows(collision?.profile)) {
       const windows = uncutOpenings(scene.objects).filter((o) => !blocked.includes(o));
       if (windows.length) warnings.push(wholeWalls(windows));
-      const walkable = doorCuts(scene.objects).doors, seen = Array.from(openingCuts(scene.objects).doors.keys()).filter((id) => !walkable.has(id));
-      if (seen.length && files.some((f) => f.writer === "engine-collision"))
-        warnings.push(`${seen.length} ${seen.length === 1 ? "window is" : "windows are"} open in scene.glb and closed in collision.glb, so a player sees through and cannot pass.`);
+      const seen = closedWindows(scene.objects).size;
+      if (seen && files.some((f) => f.writer === "engine-collision"))
+        warnings.push(`${seen} ${seen === 1 ? "window is" : "windows are"} open in scene.glb and closed in collision.glb, so a player sees through and cannot pass.`);
     }
     const settings=gamesSettings(scene);
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
@@ -133,6 +144,12 @@ export function planPackage(
       cutsOpenings(ifc?.profile) ? { ...ifcBodies(scene, ifc), notice: ifcNotice(ifc!) } : undefined));
   }
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
+  const equipment = equipmentWarning(scene);
+  if (equipment) warnings.push(equipment);
+  const lights = fixtureLightWarning(scene.objects);
+  if (lights) warnings.push(lights);
+  const cables = cableWarning(scene);
+  if (cables) warnings.push(cables);
   const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);
   const generated = drawnObjects(scene).filter((o) => o.asset);
@@ -148,13 +165,14 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
+  warnings.push(...uncheckedCopies(files));
   warnings.push(...timedOmissions(scene, files.some((f) => f.writer === TIMING_WRITER)));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
     kind,
     files,
     warnings,
-    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)),
+    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)&&(!t.requiresCables||cables!==null)),
     totalBytes: files.reduce((s, f) => s + f.estimatedBytes, 0),
   };
 }
