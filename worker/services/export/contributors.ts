@@ -91,8 +91,8 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
 type AsyncSpec = {
   path: string;
   when?: (scene: Scene) => boolean;
-  /** options are the package's options (plan scale and paper, #160). */
-  write: (scene: Scene, options?: Record<string, unknown>) => Promise<Uint8Array>;
+  /** options are the package's options (plan scale and paper, #160); day is the one its sheets show. */
+  write: (scene: Scene, options?: Record<string, unknown>, day?: string) => Promise<Uint8Array>;
   fidelity: (scene: Scene) => Fidelity;
 };
 /**
@@ -108,7 +108,7 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
       const sizes: Record<string, number> = {};
       if (!ctx.scene) return { sizes };
       for (const f of files)
-        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene, ctx.options)).byteLength;
+        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene, ctx.options, ctx.day)).byteLength;
       return { sizes };
     },
     plan: (scene, extra) =>
@@ -123,7 +123,7 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
     write: async (path, scene, _extra, ctx) => {
       const file = files.find((f) => f.path === path);
       if (!file) throw new Error(`${id} does not write ${path}`);
-      return file.write(scene, ctx.options);
+      return file.write(scene, ctx.options, ctx.day);
     },
   });
 }
@@ -212,16 +212,16 @@ pureAsync("film-shotlist", ["previs"], [
   {
     path: "previs/shot-list.pdf",
     when: (s) => filmSettings(s).shots.length > 0,
-    write: (s) => shotListPdf(s),
+    write: (s, _o, day) => shotListPdf(s, undefined, day),
     fidelity: visibleMark,
   },
 ]);
 pureAsync("film-plan", ["previs"], [
   {
     path: "previs/plan.pdf",
-    write: (s, o) => {
+    write: (s, o, day) => {
       const sheet = drawingOptions(o);
-      return filmPlanPdf(s, undefined, sheet.scale, sheet.paper);
+      return filmPlanPdf(s, undefined, sheet.scale, sheet.paper, day);
     },
     fidelity: visibleMark,
   },
@@ -247,10 +247,10 @@ const centreLine = (s: Scene) => {
   return typeof v === "number" ? v : 0;
 };
 pureAsync("stage-drawings", ["stage"], [
-  { path: "stage/ground-plan.pdf", write: (s, o) => stagePlanPdf(s, drawingOptions(o)), fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
+  { path: "stage/ground-plan.pdf", write: (s, o, day) => stagePlanPdf(s, { ...drawingOptions(o), date: day }), fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
   {
     path: "stage/section.pdf",
-    write: (s, o) => stageSectionPdf(s, drawingOptions(o)),
+    write: (s, o, day) => stageSectionPdf(s, { ...drawingOptions(o), date: day }),
     // stageSectionPdf states the mark of the objects the centre line cuts.
     fidelity: (s) => {
       const cl = centreLine(s);
@@ -553,8 +553,8 @@ async function packSource(ctx: ExportContext): Promise<PackSource> {
   const take = await ctx.env.DB.prepare('SELECT number, name FROM takes WHERE id = ? AND user_id = ?').bind(takeId, ctx.userId).first<{ number: number; name: string }>();
   return { revision, take: take ? { number: take.number, name: take.name } : { number: null, name: null } };
 }
-async function writeExperiencePack(path: string, scene: Scene, source: PackSource, options?: Record<string, unknown>): Promise<Uint8Array | string> {
-  if (path === 'experience/stand-drawing.pdf') return standDrawingPdf(scene, source, drawingOptions(options));
+async function writeExperiencePack(path: string, scene: Scene, source: PackSource, options?: Record<string, unknown>, day?: string): Promise<Uint8Array | string> {
+  if (path === 'experience/stand-drawing.pdf') return standDrawingPdf(scene, source, { ...drawingOptions(options), date: day });
   if (path === 'experience/graphics-schedule.csv') return graphicsScheduleCsv(scene, source);
   if (path === 'experience/visitor-route.csv') return visitorRouteCsv(scene, source);
   throw new Error(`experience-packs does not write ${path}`);
@@ -566,7 +566,7 @@ registerFileContributor({
     const sizes: Record<string, number> = {};
     if (!ctx.scene || !experienceOf(ctx.scene)) return { sizes };
     const source = await packSource(ctx);
-    for (const f of EXPERIENCE_PACKS) sizes[f.path] = size(await writeExperiencePack(f.path, ctx.scene, source, ctx.options));
+    for (const f of EXPERIENCE_PACKS) sizes[f.path] = size(await writeExperiencePack(f.path, ctx.scene, source, ctx.options, ctx.day));
     return { sizes, source };
   },
   plan(scene, extra) {
@@ -576,7 +576,7 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     // The source comes from the package's frozen options and captured take (ctx.take).
-    return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+    return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options, ctx.day);
   },
 });
 /** The shot list as CSV (#563). Only for a package stamped with the profile: an older one keeps its files. */
@@ -628,8 +628,8 @@ registerFileContributor({
 const ARCH_PATHS = { plan: "bim/plan.pdf", openings: "bim/opening-schedule.csv" } as const;
 const archVisible = (s: Scene) => ({ ...s, objects: s.objects.filter((o) => o.visible) });
 const hasArch = (s: Scene) => s.objects.some((o) => o.visible && (o.kind === "wall" || o.kind === "opening"));
-async function writeArchSheet(path: string, scene: Scene, source: PackSource): Promise<Uint8Array | string> {
-  if (path === ARCH_PATHS.plan) return archPlanPdf(archVisible(scene), null, sourceText(source));
+async function writeArchSheet(path: string, scene: Scene, source: PackSource, day?: string): Promise<Uint8Array | string> {
+  if (path === ARCH_PATHS.plan) return archPlanPdf(archVisible(scene), null, sourceText(source), day);
   if (path === ARCH_PATHS.openings) return openingScheduleCsv(scene, source);
   throw new Error(`arch-sheets does not write ${path}`);
 }
@@ -640,7 +640,7 @@ registerFileContributor({
     const sizes: Record<string, number> = {};
     if (!ctx.scene || !hasArch(ctx.scene)) return { sizes };
     const source = await packSource(ctx);
-    for (const path of Object.values(ARCH_PATHS)) sizes[path] = size(await writeArchSheet(path, ctx.scene, source));
+    for (const path of Object.values(ARCH_PATHS)) sizes[path] = size(await writeArchSheet(path, ctx.scene, source, ctx.day));
     return { sizes };
   },
   plan(scene, extra) {
@@ -654,7 +654,7 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     // As for the experience packs, the source is the package's captured take.
-    return writeArchSheet(path, scene, await packSource({ ...ctx, scene }));
+    return writeArchSheet(path, scene, await packSource({ ...ctx, scene }), ctx.day);
   },
 });
 /**

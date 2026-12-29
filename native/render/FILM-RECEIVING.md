@@ -37,6 +37,14 @@ node --import tsx --test native/render/*.test.ts
 - **Review:** `<shot>.review.mp4`. The masters are view-transformed once, then encoded by the local ffmpeg/libx264 as H.264 yuv420p, CRF 10, BT.709 matrix and primaries, sRGB transfer, limited range. **No audio stream.**
 - **Frame jobs:** `render.frame@1` runs on the #388 agent. Frame jobs and retries are separate from the parent shot, which assembles, publishes once (`LocalShotPublications`, a local S05 adapter) and settles once (`MockSettlement`, a local S06 F7 mock, keyed by idempotency key and quote).
 
+## Display proof (#568)
+`proof.ts` records how the masters look through one display transform: the digest of each master, the digest of the transform, and the digest of each 8-bit frame shown. The transform is sRGB / Standard at an exposure from -10 to 10 stops. It is applied to the masters in memory, so highlights above 1 can be looked at without a new render.
+
+- The record is separate from the take, the plan and the sequence manifest. **Another transform makes the proof out of date and nothing else:** no frame is rendered again and no other digest changes.
+- A changed, missing or added master, another take or an altered record is named.
+- It is a software result. It is not evidence of a calibrated screen or of measured light. No OCIO configuration is used.
+- The colour configuration pinned in the take covers the working space as well as the display, so a take that pins another one is still refused as a whole.
+
 ## Receiver used here
 | Receiver | Version | Role |
 | --- | --- | --- |
