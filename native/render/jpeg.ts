@@ -192,6 +192,7 @@ export function decodeTextureJpeg(bytes: Uint8Array): { width: number; height: n
       if (read.length === 1) read[0].h = read[0].v = 1; // One component is never interleaved.
       if (read.some(c => !c.h || !c.v || c.h > 4 || c.v > 4 || c.tq > 3) || new Set(read.map(c => c.id)).size !== read.length || read.reduce((sum, c) => sum + c.h * c.v, 0) > 10) throw new Error('JPEG frame is not valid');
       hMax = Math.max(...read.map(c => c.h)); vMax = Math.max(...read.map(c => c.v));
+      if (read.some(c => hMax % c.h || vMax % c.v)) throw new Error('its colour sampling is not read');
       components = read.map(c => {
         const stride = Math.ceil(width / 8 / hMax) * c.h;
         return { ...c, wide: Math.ceil(Math.ceil(width * c.h / hMax) / 8), high: Math.ceil(Math.ceil(height * c.v / vMax) / 8), stride, coefficients: new Int16Array(stride * Math.ceil(height / 8 / vMax) * c.v * 64), quant: null, dc: 0 };
@@ -201,8 +202,8 @@ export function decodeTextureJpeg(bytes: Uint8Array): { width: number; height: n
   if (!components.length || components.some(c => !c.quant)) throw new Error('JPEG is cut short or damaged');
 
   const planes = components.map(c => plane(c, width, height, hMax, vMax)), rgb = new Uint8Array(width * height * 3), clamp = (v: number) => v < 0 ? 0 : v > 255 ? 255 : Math.floor(v + 0.5);
-  // Adobe's own mark decides; without it, a file that calls its colours R, G and B holds them as they are.
-  const plain = components.length === 3 && (adobe >= 0 ? adobe === 0 : !jfif && components.map(c => c.id).join() === '82,71,66');
+  // As in browsers, a JFIF mark decides first, then Adobe's. Without either, a file that calls its colours R, G and B holds them as they are.
+  const plain = components.length === 3 && !jfif && (adobe >= 0 ? adobe === 0 : components.map(c => c.id).join() === '82,71,66');
   const rows = planes.map(() => new Float64Array(width));
   for (let y = 0, o = 0; y < height; y++) {
     planes.forEach((p, i) => p(y, rows[i]));
@@ -233,10 +234,15 @@ function plane(c: Component, width: number, height: number, hMax: number, vMax: 
       samples[to + y * across + x] = sum < 0 ? 0 : sum > 255 ? 255 : sum;
     }
   }
-  // Samples sit in the middle of the texels they cover; between two middles the value goes evenly from one to the other.
+  // As libjpeg does, colour stored at half size is smoothed: samples sit in the middle of the texels they cover, and
+  // the value goes evenly from one middle to the next. At any other size, or at most two samples wide, each is repeated.
+  const wider = hMax / c.h, taller = vMax / c.v, smooth = wider <= 2 && taller <= 2 && (wider === 1 || Math.ceil(width / wider) > 2);
   const place = (length: number, factor: number, max: number) => {
     const last = Math.ceil(length * factor / max) - 1;
-    return Array.from({ length }, (_, i) => { const at = (i + 0.5) * factor / max - 0.5, low = Math.floor(at); return [Math.max(0, low), Math.min(last, low + 1), at - low] as const; });
+    return Array.from({ length }, (_, i) => {
+      const at = smooth ? (i + 0.5) * factor / max - 0.5 : Math.floor(i * factor / max), low = Math.floor(at);
+      return [Math.max(0, low), Math.min(last, low + 1), at - low] as const;
+    });
   };
   const xs = place(width, c.h, hMax), ys = place(height, c.v, vMax);
   return (y: number, out: Float64Array) => {

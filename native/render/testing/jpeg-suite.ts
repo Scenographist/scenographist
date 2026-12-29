@@ -11,13 +11,13 @@ const bytes = (b64: string) => Buffer.from(b64, 'base64'), first = bytes(files['
 const edited = (marker: number, change: (b: Buffer, at: number) => void, from = first) => { const b = Buffer.from(from), at = b.indexOf(Buffer.from([0xff, marker])); assert.ok(at > 0); change(b, at); return b; };
 
 test('JPEG textures decode to what an independent decoder gives', () => {
-  assert.equal(Object.keys(files).length, 7);
+  assert.equal(Object.keys(files).length, 11);
   for (const [name, f] of Object.entries(files)) {
     const { width, height, rgb } = decodeTextureJpeg(bytes(f.jpeg)), want = bytes(f.rgb);
     assert.deepEqual([width, height, rgb.length], [f.width, f.height, want.length], name);
     const off = Array.from(rgb, (v, i) => Math.abs(v - want[i]));
-    // Two decoders may round differently at each step; 3 of 255 is the most seen over 168 files.
-    assert.ok(Math.max(...off) <= 3, `${name}: off by ${Math.max(...off)}`);
+    // Two decoders may round differently at each step; 4 of 255 is the most seen over 333 files.
+    assert.ok(Math.max(...off) <= 4, `${name}: off by ${Math.max(...off)}`);
     assert.ok(off.reduce((a, b) => a + b, 0) / off.length < 0.6, name);
     assert.deepEqual(decodeTextureJpeg(bytes(f.jpeg)).rgb, rgb);
   }
@@ -40,6 +40,7 @@ test('a JPEG that is not read faithfully is refused, with the reason', () => {
   assert.throws(() => decodeTextureJpeg(edited(0xc0, (b, at) => { b[at + 4] = 12; })), /8-bit/);
   assert.throws(() => decodeTextureJpeg(edited(0xc0, (b, at) => { b.writeUInt16BE(4097, at + 7); })), /render budget/);
   assert.throws(() => decodeTextureJpeg(edited(0xc0, (b, at) => { b.writeUInt16BE(0, at + 5); })), /render budget/);
+  assert.throws(() => decodeTextureJpeg(edited(0xc0, (b, at) => { b[at + 11] = 0x32; b[at + 14] = 0x21; })), /sampling is not read/);
   assert.throws(() => decodeTextureJpeg(edited(0xd0, (b, at) => { b[at + 1] = 0xd3; })), /damaged/, 'a restart mark out of turn');
   assert.throws(() => decodeTextureJpeg(Buffer.from('not a picture')), /Not a JPEG/);
 });
