@@ -48,9 +48,9 @@ the Studio shell layout, not an Experience file.
 
 ## Shell owner suggestion (not applied)
 
-The sidebar links to `/help` (`client/src/components/app-sidebar.tsx`), but no
-`/help` route exists, and there is no help registry. Shared shell, onboarding
-routes and the command registry are out of scope for this change. If the shell
+`/help` shows the articles in `content/help` (`docs/help-articles.md`), not
+these topics. Shared shell, onboarding routes and the command registry are out
+of scope for this change. If the shell
 owner wants Experience topics searchable from Commands or a Help page, the
 content module is the only dependency:
 

@@ -69,7 +69,7 @@ it("names what Advanced changed: the selection's values, the rest as a count", (
   const before = scene.objects;
   const longer = before.map((o) => o.id === "Vitrine 4" ? object("Vitrine 4", { size: { width: 3.2, height: 1.1, depth: 0.6 } }) : o);
   expect(describeEdits(before, before, ["Vitrine 4"])).toEqual([]);
-  expect(describeEdits(before, longer, ["Vitrine 4"])).toEqual(["Length 1.20 m → 3.20 m"]);
+  expect(describeEdits(before, longer, ["Vitrine 4"])).toEqual(["Width 1.20 m → 3.20 m"]);
   expect(describeEdits(before, longer, [])).toEqual(["1 object edited"]);
   expect(describeEdits(before, [...longer.filter((o) => o.id !== "Bench"), object("New")], ["Hidden"])).toEqual(["1 object edited", "1 object added", "1 object removed"]);
   expect(describeEdits(before, before.map((o) => ({ ...o, material: "oak" })), ["Bench"])).toEqual(["Bench edited", "2 other objects edited"]);
@@ -80,6 +80,6 @@ it("names what Advanced changed: the selection's values, the rest as a count", (
   cleanup();
   // Two edits, or somebody else's: one Undo is one edit of yours, and the note says no more.
   render(<GuidedReturnNotice scene={scene} selected={["Bench"]} tool="select" canUndo onDismiss={() => {}}
-    back={{ sceneId: "scene", edits: ["Length 1.80 m → 2.40 m", "Depth 0.60 m → 0.90 m"], objects: "" }} />);
-  expect(screen.getByRole("status").textContent).toContain("Changed while in Advanced: Length 1.80 m → 2.40 m, Depth 0.60 m → 0.90 m · Undo reverts your last edit");
+    back={{ sceneId: "scene", edits: ["Width 1.80 m → 2.40 m", "Depth 0.60 m → 0.90 m"], objects: "" }} />);
+  expect(screen.getByRole("status").textContent).toContain("Changed while in Advanced: Width 1.80 m → 2.40 m, Depth 0.60 m → 0.90 m · Undo reverts your last edit");
 });

@@ -13,10 +13,10 @@ export const OUTPUT = 'docs/accessibility-by-page.md';
 export const SWEEP = 'tests/e2e/page-accessibility.spec.ts';
 export const APP = 'client/src/App.tsx';
 
-/** Routes in the app's router, and the two it matches before the session. */
+/** Routes in the app's router, and the ones it matches before the session. */
 export function routes(app) {
   const matched = [...app.matchAll(/\/\^\\\/(\w+)\\\/\(\[\^\/\]\+\)/g)].map((m) => `/${m[1]}/:token`);
-  return [...new Set([...app.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]).concat(matched, app.includes('guides') ? ['/guides'] : []))].sort();
+  return [...new Set([...app.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]).concat(matched, app.includes('<KnowledgePage') ? ['/knowledge'] : []))].sort();
 }
 
 const WHO = { visitor: 'Anyone', owner: 'Signed in', reviewer: 'Holder of a review link', operator: 'Super admin' };

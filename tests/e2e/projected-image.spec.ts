@@ -3,6 +3,7 @@ import type { Scene, SceneOp } from '../../shared/scene';
 import { placeEquipment } from '../../shared/equipment/catalogue';
 import '../../shared/registrations';
 import { fixtureOwner } from './fixture-auth';
+import { toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 1000 } });
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
@@ -24,7 +25,8 @@ test('projected images land on a screen and are blocked by what stands in the be
   const ops: SceneOp[] = [projector('left', 'Left projector', -1), projector('right', 'Right projector', 1), { ...surface, name: 'Screen', size: { width: 6, height: 2.25, depth: 0.02 }, position: { x: 0, y: 3, z: -3 } }, block].map((object) => ({ type: 'add', object }));
   await payload(await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops } }));
   await page.goto(`/studio/${scene.id}`);
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await toAdvanced(page);
   await page.getByText('Screen', { exact: true }).first().click();
   const settings = page.getByTestId('projection_surface-inspector');
   await expect(settings.getByText('Covered twice or more, estimate')).toBeVisible();
