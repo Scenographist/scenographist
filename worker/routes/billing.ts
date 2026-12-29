@@ -1,4 +1,5 @@
-import { heldReservations, workspaceCreditBalance } from "../services/workspace-credits";
+import { heldReservations } from "../services/workspace-credits";
+import { creditAccount, creditHistory } from "../services/credit-ledger";
 import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus } from "../../shared/billing-status";
@@ -38,10 +39,19 @@ function checkoutSecret(env: AppEnv["Bindings"]) {
 
 billing.get("/api/billing/credits", async c => {
   c.header("Cache-Control", "private, no-store");
-  const balance = await workspaceCreditBalance(c.env.DB, c.get("userId"));
+  const balance = await creditAccount(c.env.DB, c.get("userId"));
   return c.json(balance
     ? { status: "funded", unit: "microcredits", ...balance, held: await heldReservations(c.env.DB, c.get("userId")) }
     : { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
+});
+
+/** Every grant, charge, refund and expiry, newest first (#1078). */
+billing.get("/api/billing/credits/history", async c => {
+  c.header("Cache-Control", "private, no-store");
+  const raw = c.req.query("before");
+  const before = raw === undefined ? undefined : Number(raw);
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw badRequest("Invalid cursor");
+  return c.json(await creditHistory(c.env.DB, c.get("userId"), before));
 });
 
 /** The recorded plan, and whether a payment still waits for the webhook, the same on every device. */

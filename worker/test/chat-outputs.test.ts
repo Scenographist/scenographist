@@ -8,12 +8,12 @@ import { deleteWithOutputs } from "../services/chat-outputs";
 import { sweepDeleted } from "../services/deletions";
 import { priceTable, spendCeiling } from "../services/pricing";
 import { workspaceCreditBalance } from "../services/workspace-credits";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { fundWallet, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
 // Synthetic: no price is approved, and an image needs one, a confirmation and credits (#838).
 const PRICE = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 }, FUNDS = 100_000_000;
-const fund = (who: TestUser) => env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(who.id, FUNDS).run();
+const fund = (who: TestUser) => fundWallet(who.id, FUNDS);
 
 let user: TestUser, other: TestUser;
 afterEach(() => { priceTable.splice(priceTable.indexOf(PRICE), 1); spendCeiling.approved = null; });

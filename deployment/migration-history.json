@@ -172,6 +172,10 @@
     {
       "name": "0072_generation_plans.sql",
       "sha256": "21157a03cc2cf5aaa418d518c3e1213c2983164e0f358ea6d4ca8337523e567e"
+    },
+    {
+      "name": "0073_credit_ledger.sql",
+      "sha256": "b448db0f2844a537d1f155cba42e7f19056a250ee14dec9fde14130ae03a9c81"
     }
   ],
   "durableObjects": [

@@ -4,7 +4,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { adminActor, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { adminActor, ageReservations, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { settleHeldCredits } from "../services/admin/credits";
 import { recoverySection } from "../services/recovery/consistency";
 import { reserveWorkspaceCredits, settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
@@ -14,9 +14,9 @@ let admin: TestUser, second: TestUser, person: TestUser;
 const HOUR = 3600;
 
 const hold = async (user = person, job = JOB, quoteId = "generation.image", age = HOUR) => {
-  await env.DB.prepare("INSERT OR IGNORE INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(user.id, CAP * 10).run();
+  await fundWallet(user.id, CAP * 10);
   expect(await reserveWorkspaceCredits(env.DB, user.id, job, { id: quoteId, version: "3:x", capMicrocredits: CAP })).toBe("reserved");
-  await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ? WHERE user_id = ? AND job_id = ?").bind(age, user.id, job).run();
+  await ageReservations(age, job);
 };
 const settle = (body: object = {}, who = admin) =>
   requestAs(who, "/api/admin/credits/settle", json("POST", { userId: person.id, jobId: JOB, outcome: "not-run", evidence: EVIDENCE, ...body }));

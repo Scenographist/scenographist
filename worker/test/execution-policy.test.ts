@@ -7,7 +7,7 @@
  */
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { fundWallet, json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../queue";
 import { allAdapters } from "../services/adapters";
@@ -144,7 +144,7 @@ it("control: with the policy off, the same submissions call a model or queue a j
   priceTable.push({ kind: "image", provider: "workersai", quality: "draft", credits: 1, minutes: 1 });
   spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 };
   restore.push(() => { priceTable.pop(); spendCeiling.approved = null; });
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 2000000)").bind(user.id).run();
+  await fundWallet(user.id, 2000000);
   const send = await submissions(true);
   for (const name of ["generate image", "chat message"] as const) {
     calls = [];
