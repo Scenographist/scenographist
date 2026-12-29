@@ -33,6 +33,7 @@ interface PackageRow {
   status: string;
   cancelled_at?: string | null;
   take_source?: string | null;
+  created_at: string;
 }
 interface FileRow {
   id: string;
@@ -116,6 +117,7 @@ export async function handleExportMessage(
       scene,
       // Every file of the package states the take as it was captured (#488).
       take: parseTakeSource(pkg.take_source),
+      day: pkg.created_at.slice(0, 10),
       kind: pkg.kind as PackKind,
       original,
     };
