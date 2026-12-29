@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { briefField, projectPicker } from './new-scene';
 
 // Speaking and sketching a brief are part of New scene (they were the Voice and Draw pages).
 // Speech is a local fixture: no microphone, no upload, no provider call. Synthetic data only.
@@ -57,7 +58,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   // The old address opens New scene on the brief, with Speak in reach.
   await page.goto('/voice');
   await expect(page).toHaveURL(/\/dashboard$/);
-  const brief = page.getByRole('textbox', { name: 'Design brief or script page' });
+  const brief = briefField(page);
   const speak = page.getByTestId('button-brief-speak'), status = page.getByTestId('brief-speech');
   await expect(speak).toBeFocused();
   await brief.fill('A bare black-box stage.');
@@ -74,6 +75,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await expect(note).toHaveCount(0);await expect(speak).toBeFocused();
   await speak.click();
   await expect(start).toBeFocused();
+  // It handles Esc only once it is the top layer; Radix sets this style in the same step.
+  await expect.poll(() => note.evaluate((el) => el.style.pointerEvents)).toBe('auto');
   await page.keyboard.press('Escape');
   await expect(note).toHaveCount(0);await expect(speak).toBeFocused();
   await expect(status).toHaveText('');expect(await starts()).toBe(0);
@@ -147,7 +150,7 @@ for (const mode of ['refuse', 'none'] as const) test(`a microphone that is ${mod
   await fixtureOwner(context, `brief-inputs-${mode}`);
   await speech(page, mode);
   await page.goto('/voice');
-  const brief = page.getByRole('textbox', { name: 'Design brief or script page' }), speak = page.getByTestId('button-brief-speak');
+  const brief = briefField(page), speak = page.getByTestId('button-brief-speak');
   await speak.click();
   // Without speech in the browser the note would be untrue, so the answer comes on the first press.
   if (mode === 'none') await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -164,7 +167,7 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await fixtureOwner(context, 'brief-inputs-typed');
   await speech(page, 'grant');
   await page.goto('/voice');
-  const brief = page.getByRole('textbox', { name: 'Design brief or script page' });
+  const brief = briefField(page);
   const speak = page.getByTestId('button-brief-speak'), status = page.getByTestId('brief-speech');
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   const stops = () => page.evaluate(() => (window as any).stops ?? 0);
@@ -174,7 +177,7 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(speak).toBeFocused();
   await settled(sheet);
   expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  for (const name of ['Voice', 'Draw', 'Use sample', 'Clear']) {
+  for (const name of ['Attach', 'Voice', 'Draw', 'Clear']) {
     const box = (await sheet.getByRole('button', { name, exact: true }).boundingBox())!;
     expect([name, box.x >= 0, box.x + box.width <= 320]).toEqual([name, true, true]);
   }
@@ -279,13 +282,12 @@ test('Speak, run from Commands, starts in the project last worked in, and a choi
   await expect(page.getByTestId('button-more')).toBeVisible();
   await find(page, 'speak a brief');
   await page.getByRole('option', { name: /Voice: speak a brief \(New scene\)/ }).click();
-  const sheet = page.getByRole('dialog', { name: 'New scene' });
   await expect(page.getByTestId('button-brief-speak')).toBeFocused();
-  const destination = sheet.getByRole('combobox', { name: 'Project' });
+  const destination = projectPicker(page);
   await expect(destination).toHaveValue(project.id);
   // A choice made here stands, also the new project over the default.
-  await destination.selectOption({ label: 'Create a new project' });
-  await expect(destination.locator('option:checked')).toHaveText('Create a new project');
+  await destination.selectOption('new');
+  await expect(destination).toHaveValue('new');
   await destination.selectOption(project.id);
   await expect(destination).toHaveValue(project.id);
   // That the two commands are off over an open New scene is in app-shell-nav.test.tsx:

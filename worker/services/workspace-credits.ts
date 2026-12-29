@@ -1,3 +1,5 @@
+import { creditAccount, expireCredits, openCaps } from './credit-ledger';
+
 /** Proposed F7 accounting boundary. Units are integer millionths of one credit. */
 export interface WorkspaceCreditQuote {
   id: string;
@@ -13,7 +15,7 @@ interface Reservation {
   settled_microcredits: number | null;
 }
 
-export type ReservationStatus = 'reserved' | 'unchanged' | 'finalized' | 'insufficient' | 'ceiling' | 'unfunded' | 'conflict';
+export type ReservationStatus = 'reserved' | 'unchanged' | 'finalized' | 'insufficient' | 'ceiling' | 'unfunded' | 'debt' | 'frozen' | 'conflict';
 export type SettlementStatus = 'settled' | 'unchanged' | 'missing' | 'conflict';
 
 /** Most that may be reserved or spent since `since` (Unix seconds), by this account and by everyone. */
@@ -22,6 +24,15 @@ export interface SpendLimit {
   totalMicrocredits: number;
   since: number;
 }
+
+/** The account cannot pay, whatever the price or the spend limits. */
+export const isCannotPay = (status: string): status is 'unfunded' | 'insufficient' | 'debt' | 'frozen' =>
+  status === 'unfunded' || status === 'insufficient' || status === 'debt' || status === 'frozen';
+
+export const cannotPay = (reason: string) =>
+  reason === 'frozen' ? 'A payment on this account is disputed, so new paid work is paused.'
+    : reason === 'debt' ? 'A refunded payment had already been spent. New credits cover that first.'
+      : 'There are not enough credits for this.';
 
 function reservation(db: D1Database, userId: string, jobId: string) {
   return db.prepare(`
@@ -56,29 +67,32 @@ export async function reserveWorkspaceCredits(
   const limitBinds = limit
     ? [limit.since, quote.capMicrocredits, limit.accountMicrocredits, limit.since, quote.capMicrocredits, limit.totalMicrocredits]
     : [];
-  const [inserted, saved, funded] = await db.batch<Reservation & { enough: number }>([
+  // The wallet keeps running totals, so this reads only what is reserved now.
+  const available = `w.funded_microcredits - w.spent_microcredits - ${openCaps('w.user_id')}`;
+  const disputed = "EXISTS (SELECT 1 FROM credit_disputes d WHERE d.user_id = w.user_id AND d.status = 'open')";
+  const [, inserted, saved, funded] = await db.batch<Reservation & { enough: number; debt: number; disputed: number }>([
+    expireCredits(db, userId) as D1PreparedStatement,
     db.prepare(`
       INSERT INTO workspace_credit_reservations
         (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at)
       SELECT w.user_id, ?, ?, ?, ?, ?
       FROM workspace_credit_wallets w
-      WHERE w.user_id = ? AND w.funded_microcredits - COALESCE((
-        SELECT SUM(COALESCE(r.settled_microcredits, r.cap_microcredits))
-        FROM workspace_credit_reservations r WHERE r.user_id = w.user_id
-      ), 0) >= ? ${withinLimit}
+      WHERE w.user_id = ? AND ${available} >= ? AND w.debt_microcredits = 0 AND NOT ${disputed} ${withinLimit}
       ON CONFLICT(user_id, job_id) DO NOTHING
     `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, Math.floor(Date.now() / 1000), userId, quote.capMicrocredits, ...limitBinds),
     reservation(db, userId, jobId),
-    db.prepare(`
-      SELECT w.funded_microcredits - COALESCE((
-        SELECT SUM(COALESCE(r.settled_microcredits, r.cap_microcredits))
-        FROM workspace_credit_reservations r WHERE r.user_id = w.user_id
-      ), 0) >= ? AS enough FROM workspace_credit_wallets w WHERE w.user_id = ?
-    `).bind(quote.capMicrocredits, userId),
+    db.prepare(`SELECT ${available} >= ? AS enough, w.debt_microcredits AS debt, ${disputed} AS disputed
+      FROM workspace_credit_wallets w WHERE w.user_id = ?`).bind(quote.capMicrocredits, userId),
   ]);
-  if (inserted.meta.changes === 1) return 'reserved';
+  if (inserted.meta.changes > 0) return 'reserved';
   const row = saved.results[0];
-  if (!row) return !funded.results.length ? 'unfunded' : funded.results[0].enough ? 'ceiling' : 'insufficient';
+  const wallet = funded.results[0];
+  if (!row) {
+    if (!wallet) return 'unfunded';
+    if (wallet.disputed) return 'frozen';
+    if (wallet.debt > 0) return 'debt';
+    return wallet.enough ? 'ceiling' : 'insufficient';
+  }
   if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits) return 'conflict';
   return row.settlement_event_id === null ? 'unchanged' : 'finalized';
 }
@@ -108,7 +122,7 @@ export async function settleWorkspaceCredits(
     `).bind(eventId, actualMicrocredits, incurred, userId, jobId, actualMicrocredits, userId, eventId),
     reservation(db, userId, jobId),
   ]);
-  if (updated.meta.changes === 1) return 'settled';
+  if (updated.meta.changes > 0) return 'settled';
   const row = saved.results[0];
   if (!row) return 'missing';
   return row.settlement_event_id === eventId && row.settled_microcredits === actualMicrocredits ? 'unchanged' : 'conflict';
@@ -164,7 +178,7 @@ export async function reconcileWorkspaceJob(
       userId, jobId, evidence.finishedAt, ...operation),
     reservation(db, userId, jobId),
   ]);
-  if (updated.meta.changes === 1) return "settled";
+  if (updated.meta.changes > 0) return "settled";
   const row = saved.results[0];
   if (!row) return "missing";
   if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits) return "conflict";
@@ -174,15 +188,8 @@ export async function reconcileWorkspaceJob(
 }
 
 export async function workspaceCreditBalance(db: D1Database, userId: string) {
-  return db.prepare(`
-    SELECT funded_microcredits - COALESCE(SUM(COALESCE(settled_microcredits, cap_microcredits)), 0) AS available,
-           COALESCE(SUM(CASE WHEN settlement_event_id IS NULL THEN cap_microcredits ELSE 0 END), 0) AS reserved,
-           COALESCE(SUM(settled_microcredits), 0) AS spent
-    FROM workspace_credit_wallets
-    LEFT JOIN workspace_credit_reservations USING (user_id)
-    WHERE user_id = ?
-    GROUP BY user_id
-  `).bind(userId).first<{ available: number; reserved: number; spent: number }>();
+  const account = await creditAccount(db, userId);
+  return account && { available: account.available, reserved: account.reserved, spent: account.spent };
 }
 
 /** After this long an unsettled reservation is no longer a request in progress. */

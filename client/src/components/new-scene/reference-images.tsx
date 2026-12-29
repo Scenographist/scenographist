@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { shownAccount } from "@/lib/shown-account";
 import { serverReason } from "@/lib/request-reason";
 import { uploadFailure } from "@/lib/upload-failure";
@@ -7,6 +7,8 @@ import type { SceneForm } from "./new-scene-sheet";
 /** The brief's reference images: chosen files and sketches are uploaded the same way. */
 export function useReferenceImages({ user, references, setReferences, setError }: SceneForm) {
   const [uploading, setUploading] = useState(false);
+  /** The file field: Attach, beside the brief, opens it. */
+  const picker = useRef<HTMLInputElement>(null);
   const upload = async (files: File[], wanted = () => true) => {
     if (files.length + references.length > 6) {
       setError("Choose up to six reference images");
@@ -46,12 +48,12 @@ export function useReferenceImages({ user, references, setReferences, setError }
       setUploading(false);
     }
   };
-  return { references, setReferences, uploading, upload };
+  return { references, setReferences, uploading, upload, picker };
 }
-export function ReferenceImages({ references, setReferences, uploading, upload }: ReturnType<typeof useReferenceImages>) {
+export function ReferenceImages({ references, setReferences, uploading, upload, picker }: ReturnType<typeof useReferenceImages>) {
   return (
     <div
-      className="border border-dashed p-4"
+      className="border border-dashed p-3 text-muted-foreground"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -61,17 +63,19 @@ export function ReferenceImages({ references, setReferences, uploading, upload }
       <label>
         Reference images · {references.length}/6
         <input
-          className="block my-2"
+          ref={picker}
+          className="hidden"
           type="file"
           multiple
           accept={REFERENCE_IMAGE_TYPES.join(",")}
           disabled={uploading || references.length >= 6}
-          onChange={(e) => void upload(Array.from(e.target.files ?? []))}
+          // Emptied, so the same file can be chosen again after a failed upload.
+          onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ""; void upload(files); }}
         />
       </label>
       {uploading && <p role="status">Uploading images…</p>}
       {references.map((key, i) => (
-        <div key={key} className="flex items-center gap-3">
+        <div key={key} className="flex items-center gap-3 mt-2 text-foreground">
           <img
             alt={`Reference ${i + 1}`}
             className="h-12 w-12 object-cover"
@@ -79,7 +83,8 @@ export function ReferenceImages({ references, setReferences, uploading, upload }
           />
           <span>Reference {i + 1}</span>
           <button
-            className="underline"
+            type="button"
+            className="underline min-h-11 min-w-11 sm:min-h-6"
             onClick={() =>
               setReferences((keys) => keys.filter((k) => k !== key))
             }
