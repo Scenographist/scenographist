@@ -43,9 +43,9 @@ opened any other way keeps the project and start it was opened with. It leaves t
 are sent again or it is dismissed; another scene never takes its place.
 
 `brief` (#362) is optional: the text the scene was started from, at most 20,000
-characters, kept whole. The New scene sheet sends it with Create empty scene. It
-lives in the owner's creation receipt and nowhere else, so there is no migration,
-and the scene, its takes, review links and exports do not carry it.
+characters, kept whole. The New scene form sends it with Start blank, never with the free
+sample. It lives in the owner's creation receipt and nowhere else, so there is no
+migration, and the scene, its takes, review links and exports do not carry it.
 `GET /api/scenes/:id/brief` answers `{ brief }` to the scene's owner only: the
 receipt's text, or the brief of the breakdown the scene was confirmed from, or
 null. Studio shows it behind Brief in the top bar, and below 900 px behind Scene
@@ -64,9 +64,35 @@ until its project is deleted.
 so a retry must send the same list. The page does not send it yet, and the scene
 gets no mark from it yet (`docs/scene-foundation.md`, Assumed sizes).
 
-The sheet proposes a scene name the destination does not already hold (#353).
-It waits for the scene list to do so unless a name is typed, and says when the
-list could not be read.
+A scene is named by the name typed for it, else by the start of its brief, else
+by a proposed name the destination does not already hold (#353). Only a proposed
+name waits for the scene list, and the form says when the list could not be read.
+
+### The New scene form
+
+Projects, Scenes and Studio open one form (#353): project, kind of scene, room
+size, brief, templates, the free sample and **Start blank**. Everything except the
+project can stay empty.
+
+- **Destination.** While the project list loads, or after it failed, no button can
+  create. A project that turns out to be deleted is asked for again.
+- **Size.** Each of the three sizes may stay empty. Start blank then uses the
+  project's venue size for that axis, else 24, 18 or 12 m, and says so before the
+  press. The request holds three sizes and does not say which were assumed. A
+  refused request gives a size back as empty when an empty field gives the same.
+  A size that is not a length in bounds holds every button up.
+- **Templates** (`client/src/components/new-scene/templates.ts`) fill the size and
+  the kind only. Typing a size ends the template. A new project's category follows
+  the kind when the person changes it.
+- **Enter creates nothing.** Only the buttons do. Opened for a start, or from
+  Commands, the form moves focus to that button.
+- **A typed brief is not lost or replaced here.** The free sample sends none of it:
+  the words stay as the draft kept on this device, and when another draft is kept
+  there the sample is refused with the reason. Sample text and the recipe fill an
+  empty brief only. A refused request, or an old parts list, never takes the place
+  of typed words. An unfinished parts list is offered first in the review
+  too: another one takes its place only after **Start another list**, which says
+  so. Closing the sheet still drops words typed only in it.
 
 ### The free sample
 
@@ -75,8 +101,9 @@ The sheet offers one sample, **Harbour light exhibition** (`harbour-light`, #362
 (1.80 m) and Opening B (2.00 m) between them, one visitor route, one stop per room
 and three silent light cues. It is stored as ordinary objects, an experience plan
 and a playback score, so Plan, Rehearse, Takes, Export and Review read it like any
-other scene. It needs a scene of at least 18 × 8 × 3 m and is refused with those
-sizes in a smaller one, before anything is written.
+other scene. It needs a scene of at least 18 × 8 × 3 m. The form raises a smaller
+size, such as a template's, to that and says so beside the button; the server
+refuses a smaller scene with those sizes, before anything is written.
 
 Its content has a version, `HARBOUR_LIGHT_VERSION`, which the first-time designer
 study records. Change any value and give it a new version.

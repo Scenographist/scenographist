@@ -329,7 +329,7 @@ function ObjectCueForm({ scene, score, stop, at, commit }: { scene: Scene; score
   );
   return (
     <fieldset className="space-y-2 border p-2"><legend>Change an object</legend>
-      <p className="text-xs text-muted-foreground">When a visitor walks into {stop.zoneName}, from the playhead on. Play it by walking the scene in Guided.</p>
+      <p className="text-xs text-muted-foreground">When a visitor walks into {stop.zoneName}, from the playhead on. Play it by walking the scene in the simple Studio.</p>
       <div className="flex flex-wrap gap-2">
         <label>Object<select className="ml-1 h-11 max-w-full rounded border bg-background px-2" value={objectId} onChange={(e) => setObjectId(e.target.value)}>{objects.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
         <label>What it does<select className="ml-1 h-11 rounded border bg-background px-2" value={does} onChange={(e) => setDoes(e.target.value as typeof does)}>

@@ -12,6 +12,8 @@
  */
 import { createHash } from 'node:crypto';
 import { SOURCE_FRAME } from '../../shared/export/take-publication';
+import type { TrackValue } from '../../shared/playback/engine';
+import type { Score } from '../../shared/playback/score';
 import { canonicalJson } from './canonical';
 import { COLOR_CONFIG_DIGEST } from './color';
 import { COMPILED_BUNDLE, readCompiledTake, type CompiledBundle } from './compiled-take';
@@ -95,7 +97,9 @@ export const encodeBundle = (b: TakeBundle) => Buffer.from(canonicalJson(b));
 
 export interface VerifiedTake { manifest: TakeManifest; digest: string; files: Map<string, Uint8Array>; meshes: Map<string, MeshFile>; textures: Map<string, TextureFile>;
   /** From a compiled take only: the frozen take it was derived from, and what the renderer leaves out. */
-  frozenTakeDigest?: string; hasScore?: boolean; notShown?: { id: string; reason: string }[] }
+  frozenTakeDigest?: string; notShown?: { id: string; reason: string }[];
+  /** From a compiled take with a score: the score, and the whole scene as its tracks have it. */
+  playback?: { score: Score; at: (values: readonly TrackValue[]) => VerifiedTake } }
 
 const finite = (...n: unknown[]) => n.every(Number.isFinite), notNegative = (n: unknown[]) => n.every(x => Number.isFinite(x) && (x as number) >= 0);
 const point = (p: Xyz) => finite(p?.x, p?.y, p?.z);

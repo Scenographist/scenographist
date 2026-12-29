@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
+import { brief, chooseProject, reviewParts, readBrief, sheet } from './new-scene';
 import { briefDestinationKnown } from './brief-destination';
 
 // #6 request lifecycle through the normal Dashboard entry. The e2e Worker has no
@@ -50,7 +51,7 @@ async function recordCreates(page: Page, context: BrowserContext, fallThrough = 
   });
   return state;
 }
-async function briefFromDashboard(page: Page, brief: string, projectId?: string) {
+async function briefFromDashboard(page: Page, text: string, projectId?: string) {
   await page.goto('/dashboard');
   // #514: Start waits for the project list; with no projects it names a new one.
   await briefDestinationKnown(page);
@@ -61,10 +62,9 @@ async function briefFromDashboard(page: Page, brief: string, projectId?: string)
     await project.selectOption(projectId);
     await expect(project).toHaveValue(projectId);
   }
-  await page.getByRole('textbox', { name: 'Brief' }).fill(brief);
+  await page.getByRole('textbox', { name: 'Brief' }).fill(text);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  await readBrief(page);
 }
 
 test('a pending breakdown survives backing out: the response lands once and reopening its project restores that draft', async ({ page, context }) => {
@@ -75,7 +75,7 @@ test('a pending breakdown survives backing out: the response lands once and reop
   creates.hold = new Promise<void>((resolve) => (release = resolve));
   await briefFromDashboard(page, fixture.brief);
   await expect.poll(() => creates.posts).toBe(1);
-  const dialog = page.getByRole('dialog', { name: 'New scene' });
+  const dialog = sheet(page);
   await expect(dialog).toContainText('Working');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -86,8 +86,7 @@ test('a pending breakdown survives backing out: the response lands once and reop
   await page.getByRole('link', { name: 'New scene' }).first().click();
   await expect(dialog).toBeVisible();
   // #353: the destination is changed from the creation view.
-  await dialog.getByRole('button', { name: 'Change' }).click();
-  await page.getByRole('combobox', { name: 'Project' }).selectOption(creates.projects[0]);
+  await chooseProject(page, creates.projects[0]);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   expect(creates.posts).toBe(1);
   const stored = await (await context.request.get(`/api/breakdowns/${creates.ids[0]}`)).json() as { projectId: string; status: string; sceneId: string | null };
@@ -114,12 +113,8 @@ test('a pending breakdown keeps its project when the user moves to another proje
 
   await page.getByRole('link', { name: 'New scene' }).first().click();
   // #353: change the destination in the creation view, then open the brief.
-  const dialog = page.getByRole('dialog', { name: 'New scene' });
-  await dialog.getByRole('button', { name: 'Change' }).click();
-  await page.getByRole('combobox', { name: 'Project' }).selectOption(other.id);
-  await dialog.getByText('More options').click();
-  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
-  await expect(page.getByRole('textbox', { name: 'Brief' }).last()).toBeVisible();
+  await chooseProject(page, other.id);
+  await expect(await brief(page)).toBeVisible();
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveCount(0);
   const stored = await (await context.request.get(`/api/breakdowns/${creates.ids[0]}`)).json() as { projectId: string };
   expect(stored.projectId).toBe(creates.projects[0]);
@@ -142,15 +137,15 @@ test('without the AI binding nothing is stored; a fresh script-page paste then d
   await page.getByRole('button', { name: 'Edit brief and retry' }).click();
   // A realistic script page (9,000 characters, under the 20,000 limit), pasted as text.
   const script = (`${fixture.brief}\n\n${'INT. REHEARSAL ROOM, DAY. The cast walks the blocking again while the stage manager calls cues. '.repeat(100)}`).slice(0, 9000);
-  const brief = page.getByRole('textbox', { name: 'Brief' }).last();
-  await brief.fill('');
-  await brief.focus();
+  const field = await brief(page);
+  await field.fill('');
+  await field.focus();
   await page.keyboard.insertText(script);
-  await page.getByRole('button', { name: 'Start breakdown', exact: true }).click();
+  await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   expect(creates.posts).toBe(2);
   expect(creates.projects[1]).toBe(creates.projects[0]);
-  await page.getByRole('button', { name: 'Review confirmation' }).click();
+  await reviewParts(page);
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];

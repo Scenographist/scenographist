@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
-import { objectRow, openObjects, openRow, sizePanel } from './simple-studio';
+import { objectRow, openObjects, openRow, simpleStudio, sizePanel } from './simple-studio';
 
 // The simple Studio on a wide screen: a clear scene, the object bar and Precision. Synthetic scenes only.
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
@@ -40,7 +40,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }, 
   await page.setViewportSize(size);
   const { precision, panel } = await open(page, context, `fit-${size.width}`), scene = page.getByTestId('guided-scene');
   const shot = (name: string) => page.screenshot().then((body) => info.attach(`${name}-${size.width}`, { body, contentType: 'image/png' }));
-  const header = page.getByRole('region', { name: 'Guided Studio' }).locator('header'), views = page.getByRole('group', { name: 'View' });
+  const header = simpleStudio(page).locator('header'), views = page.getByRole('group', { name: 'View' });
   const fits = async (state: string) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state}: no sideways scroll`).toBe(true);
     expect((await header.boundingBox())!.height, `${state}: one row`).toBeLessThanOrEqual(49);
@@ -216,7 +216,7 @@ test('part view opens from the scene and has its way out', async ({ page, contex
 
 test("3D lost: Precision opens at the list by itself, without taking the focus, and the object can be edited", async ({ page, context }) => {
   const { read, panel } = await open(page, context, 'lost');
-  const share = page.getByRole('region', { name: 'Guided Studio' }).getByRole('button', { name: 'Share', exact: true });
+  const share = simpleStudio(page).getByRole('button', { name: 'Share', exact: true });
   await share.focus();
   await page.getByTestId('guided-scene').locator('canvas').evaluate((canvas: HTMLCanvasElement) => (canvas.getContext('webgl2') ?? canvas.getContext('webgl'))!.getExtension('WEBGL_lose_context')!.loseContext());
   await expect(objectRow(page, 'Case')).toBeVisible();
