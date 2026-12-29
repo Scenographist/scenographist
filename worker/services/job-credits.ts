@@ -21,14 +21,16 @@ import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { liveJob } from "../db/deleted";
 import { requiresReconciliation } from "../lib/job-reconciliation";
+import { creditAccount } from "./credit-ledger";
 import { approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
+  cannotPay,
+  isCannotPay,
   passesSpendLimit,
   reconcileWorkspaceJob,
   reserveWorkspaceCredits,
   settleWorkspaceCredits,
-  workspaceCreditBalance,
   type SpendLimit,
   type TerminalEvidence,
 } from "./workspace-credits";
@@ -58,7 +60,7 @@ export function requireStudioPrice(job: Priced) {
 }
 
 const refused = (status: 402 | 429, reason: string, credits: number) =>
-  new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : "There are not enough credits for this."} Nothing was sent or charged.`, { reason, credits });
+  new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : cannotPay(reason)} Nothing was sent or charged.`, { reason, credits });
 
 function spendLimit(): SpendLimit {
   const ceiling = approvedCeiling()!;
@@ -100,8 +102,10 @@ export function requireShownPrices(current: ShownPrice[], shown: ShownPrice[] | 
 export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
   const credits = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!).credits, 0);
   if (!credits) return;
-  const balance = await workspaceCreditBalance(env.DB, userId);
+  const balance = await creditAccount(env.DB, userId);
   if (!balance) throw refused(402, "unfunded", credits);
+  if (balance.frozen) throw refused(402, "frozen", credits);
+  if (balance.debt > 0) throw refused(402, "debt", credits);
   if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);
   if (await passesSpendLimit(env.DB, userId, credits * MICRO, spendLimit())) throw refused(429, "spend_ceiling", credits);
 }
@@ -117,7 +121,7 @@ export async function reserveJobCredits(env: Env, userId: string, jobId: string,
     capMicrocredits: credits * MICRO,
   }, spendLimit());
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
-  if (status === "unfunded" || status === "insufficient") throw refused(402, status, credits);
+  if (isCannotPay(status)) throw refused(402, status, credits);
   return status === "reserved";
 }
 

@@ -12,6 +12,10 @@
     {"name": "build_pieces", "holds": "Build sheets and their source text", "readers": ["owner"], "goesWith": ["scenes", "users"], "deletedIn": []},
     {"name": "cad_operations", "holds": "Receipts of CAD edits", "readers": ["owner"], "goesWith": ["scenes"], "deletedIn": []},
     {"name": "chat_messages", "holds": "What a person and the assistant wrote, attachments and outputs", "readers": ["owner"], "goesWith": ["project_chats", "projects", "users"], "deletedIn": []},
+    {"name": "credit_disputes", "holds": "Payment disputes and how the bank decided them", "readers": ["owner (whether one is open)"], "goesWith": [], "deletedIn": [], "note": "A database trigger refuses to delete one. It stays after its account is deleted."},
+    {"name": "credit_ledger", "holds": "Every credit movement of an account, under its opaque id", "readers": ["owner", "super admin (mismatches)"], "goesWith": [], "deletedIn": [], "note": "Append-only by a database trigger. It stays after its account is deleted."},
+    {"name": "credit_lots", "holds": "Each amount of credits received, what is left of it and when it expires", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."},
+    {"name": "credit_postings", "holds": "Which amount each credit movement added to or took from", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Append-only by a database trigger. It stays after its account is deleted."},
     {"name": "export_dispatches", "holds": "Packages waiting to be queued", "readers": ["the Worker only"], "goesWith": ["export_packages", "users"], "deletedIn": []},
     {"name": "export_files", "holds": "Files of a package, with status", "readers": ["owner"], "goesWith": ["export_packages"], "deletedIn": []},
     {"name": "export_packages", "holds": "Packages, with a snapshot of the scene", "readers": ["owner", "super admin (counts and status)"], "goesWith": ["scenes", "users"], "deletedIn": []},
@@ -59,8 +63,8 @@
     {"name": "tasks", "holds": "Tasks: title, description, points and dates", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/routes/tasks.ts"]},
     {"name": "telemetry_control", "holds": "One switch for telemetry", "readers": ["super admin"], "goesWith": [], "deletedIn": []},
     {"name": "users", "holds": "Accounts: email, name, password hash and plan", "readers": ["owner", "super admin"], "goesWith": [], "deletedIn": [], "note": "No route deletes an account yet (#1117)."},
-    {"name": "workspace_credit_reservations", "holds": "Credits held and spent per job", "readers": ["owner"], "goesWith": ["workspace_credit_wallets"], "deletedIn": []},
-    {"name": "workspace_credit_wallets", "holds": "Credit balance", "readers": ["owner"], "goesWith": ["users"], "deletedIn": []}
+    {"name": "workspace_credit_reservations", "holds": "Credits held and spent per job", "readers": ["owner", "super admin"], "goesWith": [], "deletedIn": [], "note": "A database trigger refuses to delete one. It stays after its account is deleted."},
+    {"name": "workspace_credit_wallets", "holds": "Credit balance", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."}
   ],
   "files": [
     {"name": "users/<date>", "holds": "Images made in a chat, and images added to a message", "readers": ["owner"], "removedIn": ["worker/services/chat-outputs.ts"], "note": "An image made in a chat goes with the chat, or with the project when that goes for good, unless a scene, take, render request or another chat uses it. An added image is never removed, and neither is removed with the account (#1373, #1117)."},

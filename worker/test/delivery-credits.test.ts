@@ -5,13 +5,14 @@
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { expireDeleted, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, expireDeleted, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { makeGlb } from "./fixtures/parts-glb";
 import { proposeCadPart } from "../../shared/cad-part";
 import type { CadApplyReceipt } from "../../shared/native-cad/saved";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
+import { reconcileCredits } from "../services/credit-ledger";
 import { returnJobCredits, sweepJobCredits } from "../services/job-credits";
 import { priceTable, spendCeiling, studioJobs, type PriceRow } from "../services/pricing";
 import { writeScene } from "../services/scene";
@@ -35,7 +36,7 @@ const free = { available: FUNDED, reserved: 0, spent: 0 };
 const held = (price: number) => ({ available: FUNDED - price, reserved: price, spent: 0 });
 const paid = (price: number) => ({ available: FUNDED - price, reserved: 0, spent: price });
 const balance = () => workspaceCreditBalance(env.DB, user.id);
-const fund = (amount: number) => env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?1, ?2) ON CONFLICT(user_id) DO UPDATE SET funded_microcredits = ?2").bind(user.id, amount).run();
+const fund = (amount: number) => fundWallet(user.id, amount);
 const incurred = (id: string) => env.DB.prepare("SELECT incurred_microcredits AS n FROM workspace_credit_reservations WHERE job_id = ?").bind(id).first<number>("n");
 const count = async (table: string) => (await env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>("n"))!;
 const row = (id: string) => env.DB.prepare("SELECT status, error, r2_key, output_keys FROM generation_jobs WHERE id = ?").bind(id).first<{ status: string; error: string | null; r2_key: string | null; output_keys: string }>();
@@ -514,13 +515,13 @@ describe("a result reported as not in the scene", () => {
     // Its files are not removed: what happens with it is for an admin to settle.
     expect(await files(id)).not.toEqual([]);
     const admin = await makeSuperAdmin(await registerUser("delivery-admin@example.test"), "sub-admin");
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
+    await ageReservations(7200);
     const list = await (await requestAs(admin, "/api/admin/credits/held")).json();
     expect(list).toMatchObject({ count: 1, items: [{ jobId: id, reserved: WORLD, notPlaced: true }] });
   });
 
   const admin = async () => {
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
+    await ageReservations(7200);
     const who = await makeSuperAdmin(await registerUser("return-admin@example.test"), "sub-return");
     return {
       item: async () => ((await (await requestAs(who, "/api/admin/credits/held")).json()) as { items: { returnsAt?: string | null; returnPaused?: boolean }[] }).items[0],
@@ -547,6 +548,9 @@ describe("a result reported as not in the scene", () => {
     await hourly(id);
     expect([await balance(), await incurred(id), (await object(worldId)).params.state, await item()]).toEqual([free, WORLD, "failed", undefined]);
     expect(await runInDurableObject(stub(id), async (_i, state) => [...(await state.storage.list()).keys()])).toEqual([]);
+    // The ledger has one row for it, a release, and agrees with the totals.
+    expect((await env.DB.prepare("SELECT kind, microcredits FROM credit_ledger WHERE job_id = ?").bind(id).all()).results).toEqual([{ kind: "release", microcredits: 0 }]);
+    expect((await reconcileCredits(env.DB)).differences).toEqual([]);
   });
 
   it("gives the credits back for a World that was replaced, and leaves the new one alone", async () => {

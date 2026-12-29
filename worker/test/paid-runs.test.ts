@@ -4,7 +4,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
+import { json, registerUser, requestAs, requestWithBearer, resetDatabase, fundWallet, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { overrideProvider } from "../services/providers";
 import { registerAdapter } from "../services/adapters";
@@ -18,8 +18,7 @@ let user: TestUser, sceneId: string;
 const undo: (() => unknown)[] = [];
 const settings = env as unknown as Record<string, string | undefined>;
 
-const fund = (credits: number) =>
-  env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?1, ?2) ON CONFLICT(user_id) DO UPDATE SET funded_microcredits = ?2").bind(user.id, credits * MICRO).run();
+const fund = (credits: number) => fundWallet(user.id, credits * MICRO);
 const reserved = async () => ((await workspaceCreditBalance(env.DB, user.id))?.reserved ?? 0) / MICRO;
 const jobs = async () => (await env.DB.prepare("SELECT object_id FROM generation_jobs ORDER BY created_at, rowid").all<{ object_id: string }>()).results.map((r) => r.object_id);
 const count = (table: string) => env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>("n");
@@ -68,6 +67,15 @@ describe("Dress all", () => {
       spendCeiling.approved = { ...limit, days: 30 };
       expect(await dressAll()).toMatchObject({ status: 429, body: { details: { reason: "spend_ceiling" } } });
     }
+    expect([await jobs(), await count("workspace_credit_reservations")]).toEqual([[], 0]);
+  });
+
+  it("starts nothing while a payment is disputed, or a refunded one was already spent", async () => {
+    await env.DB.prepare("INSERT INTO credit_disputes (id, user_id, payment_ref, status, opened_at) VALUES ('dp_1', ?, 'pi_1', 'open', 1)").bind(user.id).run();
+    expect(await dressAll()).toMatchObject({ status: 402, body: { error: expect.stringContaining("disputed"), details: { reason: "frozen" } } });
+    await env.DB.prepare("UPDATE credit_disputes SET status = 'won', closed_at = 2").run();
+    await env.DB.prepare("UPDATE workspace_credit_wallets SET debt_microcredits = 1").run();
+    expect(await dressAll()).toMatchObject({ status: 402, body: { error: expect.stringContaining("refunded"), details: { reason: "debt" } } });
     expect([await jobs(), await count("workspace_credit_reservations")]).toEqual([[], 0]);
   });
 
