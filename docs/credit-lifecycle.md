@@ -46,7 +46,9 @@ it is **settled**, and it is settled once.
 | Step | Image | Studio job (object, world, split) |
 | --- | --- | --- |
 | Reserve | Under the confirmed operation id, before anything is saved | Under the job's id, before its row is written |
-| Refused: no price, no limit, no funds, over the limit | Nothing saved, sent or charged | The same. A run of several objects is refused as a whole when the balance cannot cover it |
+| Refused: no price, no limit, no funds, over the limit | Nothing saved, sent or charged | The same. A run of several objects (Dress all, Retry failed, Apply, an approved proposal) is refused as a whole when its price is not the one shown, or the balance or the limit cannot cover it |
+| A run fails half way all the same | – | The answer names what started, and what did not with its reason. Sending the run again starts only the rest |
+| The same request again: a lost answer, a reload, or several at once | The first result, or that it is not known yet | The first job. Its id comes from the operation, so there is one reservation. For Dress all the operation is the request itself: the same object, size, prompt, quality and provider is not paid again while a result is being made, is there, or is unknown. A World request carries an operation id too, and the same World is not made twice while an equal request runs. Regenerate makes another on purpose |
 | Row not written, or another request already made the same retry | – | Settled at zero |
 | Submit | Once per operation id | Only with an open reservation; one delivery wins |
 | Already queued without an approved price or a reservation, for example by an earlier release or replayed from the dead-letter queue | – | Refused before any provider call and never retried: the job ends as failed with the reason. A reservation it did hold is settled at zero |
@@ -66,6 +68,13 @@ it is **settled**, and it is settled once.
 | Cancelled before it is sent, or the provider refused it | – | Settled at zero |
 | Cancelled after the provider accepted it | – | **Held** |
 | No final answer: lost response, interruption, timeout, or a key, price, clearance or policy that changed | **Held** | **Held** |
+
+## The price a person confirms
+
+Every paid Studio request carries `prices`, one `{ credits, provider }` for each paid item in
+order, as the page showed them. Without them, or when one is not the current price and provider,
+nothing starts: 409 with `details.reason` `confirmation_required` or `price_changed`, and
+`details.prices` with what holds now. A retry repeats the job's own provider and quality.
 
 ## Held credits
 

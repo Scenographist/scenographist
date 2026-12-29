@@ -17,6 +17,8 @@ import {
   listProposals,
   rejectProposal,
 } from "../services/mcp/proposals";
+import { countRequest } from "../middleware/rateLimit";
+import { shownPriceSchema } from "../services/job-credits";
 import { ownedScene } from "../services/scene";
 import { liveProject, liveScene } from "../db/deleted";
 import { liveLinkState } from "../services/mcp/linkState";
@@ -40,7 +42,11 @@ const createTokenSchema = z
   })
   .strict();
 const approveSchema = z
-  .object({ rows: z.array(z.number().int().min(0)).min(1).max(50).optional() })
+  .object({
+    rows: z.array(z.number().int().min(0)).min(1).max(50).optional(),
+    /** What the app showed for each paid row, in order. */
+    prices: z.array(shownPriceSchema).max(50).optional(),
+  })
   .strict();
 
 interface TokenRow {
@@ -208,7 +214,10 @@ tokens.get("/api/live-links/proposals", async (c) => {
 
 tokens.post("/api/live-links/proposals/:id/approve", async (c) => {
   const body = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, approveSchema);
-  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), body.rows), 201);
+  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), {
+    ...body,
+    admit: () => countRequest(c, "RL_GENERATION"),
+  }), 201);
 });
 
 tokens.post("/api/live-links/proposals/:id/reject", async (c) => {
