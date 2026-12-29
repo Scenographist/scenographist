@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { closeSizes, objectRow, openObjects, pickObject, sizePanel, toAdvanced } from './simple-studio';
+import { closeSizes, objectRow, openObjects, pickObject, simpleStudio, sizePanel, toAdvanced } from './simple-studio';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 
 // #543 findings F12, F13, F17, F18 and F19 in Guided and Field. A browser with
@@ -108,19 +108,16 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await page.waitForTimeout(500);
       expect(await read(context, scene)).toMatchObject({ revision: peer });
 
-      // I ("Studio panel: Inspector") opens every field in Precision on a wide screen, with the focus on its row, and
-      // Advanced on a phone. In Advanced it takes focus to the Inspector; Tab reaches Name from there and the
-      // single-key shortcuts still work.
+      // I ("Studio panel: Inspector") opens every field in Precision, or in a phone's Scene tools, with the focus on its
+      // row. In Advanced it takes focus to the Inspector; Tab reaches Name from there and the single-key shortcuts still work.
       await saved(page);
       await page.locator('body').press('i');
-      if (!phone) {
-        await expect(page.getByRole('button', { name: /^All fields/ })).toBeFocused();
-        await expect(name).toHaveValue('Peer name');
-        await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
-        await toAdvanced(page);
-        await page.locator('body').press('i');
-      }
-      await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^All fields/ })).toBeFocused();
+      await expect(name).toHaveValue('Peer name');
+      await expect(simpleStudio(page)).toBeVisible();
+      await toAdvanced(page);
+      await page.locator('body').press('i');
+      await expect(simpleStudio(page)).toHaveCount(0);
       const inspector = page.getByRole('complementary').filter({ has: name });
       await expect(inspector).toBeFocused();
       await expect(name).toHaveValue('Peer name');
@@ -291,7 +288,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
 
       // Advanced Blockout has two views of the scene and still one notice.
       await toAdvanced(page);
-      await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+      await expect(simpleStudio(page)).toHaveCount(0);
       await page.waitForTimeout(500);
       await expect(notice).toHaveCount(1);
       await expect(notice.locator('p')).toHaveCount(1);

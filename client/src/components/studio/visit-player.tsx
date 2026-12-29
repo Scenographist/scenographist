@@ -138,14 +138,14 @@ export const VisitPlayer = forwardRef<VisitHandle, {
   live.current = { toggle, step, show: () => { if (hidden) onShow?.(); } };
   useImperativeHandle(ref, () => ({ step: (delta) => live.current.step(delta) }), []);
   const away = hidden && !onShow, can = useCallback(() => ready && !away, [ready, away]);
-  useShortcut({ id: "studio-guided-visit", label: "Guided: play or pause the visit, with captions", key: "", run: useCallback(() => { live.current.show(); live.current.toggle(); }, []), enabled: can });
-  useShortcut({ id: "studio-guided-cue-previous", label: "Guided: previous cue caption", key: "[", run: useCallback(() => { live.current.show(); live.current.step(-1); }, []), enabled: can });
-  useShortcut({ id: "studio-guided-cue-next", label: "Guided: next cue caption", key: "]", run: useCallback(() => { live.current.show(); live.current.step(1); }, []), enabled: can });
+  useShortcut({ id: "studio-guided-visit", label: "Studio: play or pause the visit, with captions", key: "", run: useCallback(() => { live.current.show(); live.current.toggle(); }, []), enabled: can });
+  useShortcut({ id: "studio-guided-cue-previous", label: "Studio: previous cue caption", key: "[", run: useCallback(() => { live.current.show(); live.current.step(-1); }, []), enabled: can });
+  useShortcut({ id: "studio-guided-cue-next", label: "Studio: next cue caption", key: "]", run: useCallback(() => { live.current.show(); live.current.step(1); }, []), enabled: can });
   const previous = shown.step > 0, next = shown.step < steps.length - 1;
   useEffect(() => onEdges?.({ previous, next }), [previous, next]);
   if (!visit) return null;
 
-  const touch = mobile ? "min-h-11" : undefined;
+  const touch = mobile ? "min-h-11" : "touch:min-h-11";
   const held = shown.held ? caption(shown.held)?.label : null;
   const now = shown.ids.map(caption).filter((c): c is CueCaption => !!c);
   const objects = Array.from(new Map(now.flatMap((c) => c.objects).map((o) => [o.id, o])).values());
@@ -168,7 +168,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
         <Button size="sm" variant="outline" type="button" className={cn("shrink-0", touch)} disabled={!ready} onClick={toggle}>
           {held ? "Go" : shown.playing ? "Pause visit" : ready && shown.tick >= duration ? "Play again" : "Play visit"}
         </Button>
-        <input type="range" aria-label="Place in the visit" className={cn("min-w-0 accent-primary", mobile ? "h-11 flex-1" : "order-last basis-full")} disabled={!ready}
+        <input type="range" aria-label="Place in the visit" className={cn("min-w-0 accent-primary", mobile ? "h-11 flex-1" : "order-last basis-full touch:h-11")} disabled={!ready}
           min={0} max={Math.max(1, Math.ceil(duration / TICKS_PER_SECOND))} step={1}
           value={shown.tick >= duration ? Math.ceil(duration / TICKS_PER_SECOND) : Math.floor(shown.tick / TICKS_PER_SECOND)}
           aria-valuetext={`${minutes(shown.tick)} of ${minutes(duration)}`}
@@ -194,7 +194,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       </div>
       {visit.skipped.length > 0 && (
         <details className="text-muted-foreground" data-testid="guided-visit-skipped">
-          <summary className={cn("cursor-pointer", mobile && "flex min-h-11 items-center")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
+          <summary className={cn("cursor-pointer", mobile ? "flex min-h-11 items-center" : "touch:min-h-11")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
           <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? s.id}: {s.why}</li>)}</ul>
         </details>
       )}
