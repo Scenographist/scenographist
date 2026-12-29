@@ -214,6 +214,21 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await dialog.getByRole('button', { name: `Open package ${made.id}`, exact: true }).click();
     await expect(section.getByTestId('receipt-recipient')).toHaveText('Synthetic rigging house');
     await expect(section.getByRole('list', { name: 'Recorded checks' })).toContainText('geometry passed');
+    // Other rights for the same recipient and purpose: the check made before no longer holds.
+    await expect(section.getByTestId('receipt-rights')).toHaveText('Not stated');
+    await section.getByText('Issue another receipt', { exact: true }).click();
+    const issue = section.getByRole('form', { name: 'Issue a receipt' });
+    for (const [label, value] of [['Recipient', 'Synthetic rigging house'], ['Purpose', 'Load check'], ['Rights to the media used, for every file (optional)', 'Synthetic licence, one venue'], ['Rights end on (optional)', '2099-06-30']])
+      await issue.getByLabel(label, { exact: true }).fill(value);
+    await issue.getByRole('button', { name: 'Issue receipt', exact: true }).press('Enter');
+    await expect(section.getByTestId('receipt-rights')).toHaveText('Synthetic licence, one venue · until 2099-06-30 · as stated, not checked');
+    await section.scrollIntoViewIfNeeded();
+    await info.attach(`export-rights-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await section.getByRole('combobox', { name: 'Show' }).selectOption('1');
+    await expect(section.getByRole('list', { name: 'Recorded checks' })).toContainText('No longer holds: receipt 2 states other rights for');
+    await expect(dialog.getByTestId('delivery-validated')).toHaveAttribute('data-state', 'not-yet');
+    await section.getByRole('list', { name: 'Recorded checks' }).scrollIntoViewIfNeeded();
+    await info.attach(`export-lapsed-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
     expect(await dialog.evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
   });
 }

@@ -1,5 +1,5 @@
 /// <reference path="../intelligence/node-sqlite.d.ts" />
-/** Migration 0049 on a database that already has wallets, reservations and charges (#1195). Synthetic rows. */
+/** Migration 0073 on a database that already has wallets, reservations and charges (#1195). Synthetic rows. */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -39,7 +39,7 @@ const PREVIOUS = {
 
 test("the credit ledger migration keeps every balance, hold and charge", () => {
   const db = new DatabaseSync(":memory:");
-  const at = files.findIndex((name) => name.startsWith("0049_"));
+  const at = files.findIndex((name) => name.startsWith("0073_"));
   for (const name of files.slice(0, at)) db.exec(sql(name));
   const run = (text: string) => db.exec(text);
   run(`INSERT INTO users (id, email) VALUES ('funded', 'a@example.test'), ('empty', 'b@example.test'), ('none', 'c@example.test');
@@ -82,7 +82,7 @@ test("the credit ledger migration keeps every balance, hold and charge", () => {
 test("a wallet with less than was charged stops the migration and changes nothing", () => {
   // The query docs/migration-register.md gives to run first.
   const check = /```sql\n([\s\S]*?)```/.exec(readFileSync("docs/migration-register.md", "utf8"))![1];
-  const at = files.findIndex((name) => name.startsWith("0049_"));
+  const at = files.findIndex((name) => name.startsWith("0073_"));
   for (const [funded, stops] of [[19, true], [0, true], [20, false]] as const) {
     const db = new DatabaseSync(":memory:");
     for (const name of files.slice(0, at)) db.exec(sql(name));

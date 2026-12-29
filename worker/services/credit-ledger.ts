@@ -2,7 +2,7 @@
  * The credit ledger (#1077, #1078, #1195, #1198, #1199).
  *
  * `credit_ledger` holds one row per event and is never changed. Triggers in
- * migration 0049 keep lots, postings and the wallet's totals in step with it, so
+ * migration 0073 keep lots, postings and the wallet's totals in step with it, so
  * writing the ledger row is all a caller does. Settling a reservation writes its
  * row by itself. Amounts are millionths of a credit (microcredits); money is
  * kept beside them in the currency's smallest unit and never converted.

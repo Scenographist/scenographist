@@ -52,17 +52,18 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
 | 0048 | #943, reservation time | No credit can be reserved | Safe |
-| 0049 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
-| 0052 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
-| 0053 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
-| 0054 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
-| 0055 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
-| 0056 | #1521, account protection | **Password sign-in, the token list and assistant proposals fail** | Token spending limits and the waits after wrong passwords stop working |
+| 0073 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
+| 0076 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
+| 0077 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
+| 0078 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
+| 0079 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
+| 0080 | #1521, account protection | **Password sign-in, the token list and assistant proposals fail** | Token spending limits and the waits after wrong passwords stop working |
 
-0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. 0050 and 0051 belong to #1497 and #1498. The next free number is 0057.
+0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
+were handed out before 0072 merged. None of them was used, and they stay empty. 0074 and 0075
+belong to #1497 and #1498. The next free number is 0057.
 
-**Before 0049.** It stops, and changes nothing, when an account was charged more than its
+**Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
 return no rows:
 
