@@ -6,11 +6,13 @@
 import type { Scene, SceneObject } from "@shared/scene";
 
 export type StudioWorkspace = "guided" | "advanced";
+/** What the two are called on the screen; what is stored and what links say stays as it was. */
+export const WORKSPACE_NAMES: Record<StudioWorkspace, string> = { guided: "Simple", advanced: "Full workspace" };
 
 /** Browser-local; written only when the person chooses a workspace. */
 export const STUDIO_WORKSPACE_KEY = "scenographist.studio-workspace";
 
-/** Guided became Studio's default for accounts created from this day (#5). */
+/** Guided became Studio's default for accounts created from this day (#5). Older ones had only Advanced. */
 export const GUIDED_DEFAULT_SINCE = Date.UTC(2026, 11, 19);
 
 /** Query parameter that opens one visit in a named workspace:
@@ -36,21 +38,32 @@ export function requestedStudioWorkspace(search: string | URLSearchParams | null
  *    choice: it is stored and the parameter leaves the URL.
  * 2. A stored choice, Guided or Advanced, written only when the person
  *    switches and never rewritten by Studio itself.
- * 3. With neither, an account created before Guided existed has only ever had
- *    Advanced: that implicit preference is kept, on every browser, rather than
- *    reset to Guided. New users (and an unknown account age) start in Guided. */
+ * 3. With neither, Guided: also for an account from before it existed, by the
+ *    owner's decision. `movedToSimple` says which those are. */
 export function readStudioWorkspace(
   storage: Pick<Storage, "getItem"> | undefined = safeStorage(),
-  accountCreatedAt?: string | Date | null,
+  // Its age decided once. Going back to that is the one line under this one.
+  _accountCreatedAt?: string | Date | null,
   requested: StudioWorkspace | null = null,
 ): StudioWorkspace {
   if (requested) return requested;
-  const fallback: StudioWorkspace = createdBefore(accountCreatedAt, GUIDED_DEFAULT_SINCE) ? "advanced" : "guided";
+  const fallback: StudioWorkspace = "guided";
   try {
     const value = storage?.getItem(STUDIO_WORKSPACE_KEY);
     return value === "advanced" || value === "guided" ? value : fallback;
   } catch {
     return fallback;
+  }
+}
+
+/** Somebody who has only known Advanced and never chose: Studio shows them the way there. */
+export function movedToSimple(accountCreatedAt: string | Date | null | undefined, storage: Pick<Storage, "getItem"> | undefined = safeStorage()) {
+  if (!createdBefore(accountCreatedAt, GUIDED_DEFAULT_SINCE)) return false;
+  try {
+    const value = storage?.getItem(STUDIO_WORKSPACE_KEY);
+    return value !== "advanced" && value !== "guided";
+  } catch {
+    return true;
   }
 }
 
@@ -112,15 +125,3 @@ export function nudge(object: Pick<SceneObject, "position">, direction: "left" |
   if (direction === "back") return { x, y, z: round(z - step) };
   return { x, y, z: round(z + step) };
 }
-
-/** Everything that left a phone's default view, listed once with where it went. A wide screen has Precision for it. */
-export const deferredControls: { name: string; where: "Advanced" | "At Render" | "At Dress" }[] = [
-  { name: "Second view and outliner", where: "Advanced" },
-  { name: "Object groups, including empty ones", where: "Advanced" },
-  { name: "Modes and transform tools", where: "Advanced" },
-  { name: "Performance, fps and tris", where: "Advanced" },
-  { name: "Scene JSON, console and history", where: "Advanced" },
-  { name: "Display units and build sheet", where: "Advanced" },
-  { name: "Image options", where: "At Render" },
-  { name: "Dressing, uses credits", where: "At Dress" },
-];
