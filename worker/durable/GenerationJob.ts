@@ -30,10 +30,18 @@ import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolic
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
-import { sendRefusal, settleJobCredits } from "../services/job-credits";
+import {
+  canReturnCredits,
+  returnJobCredits,
+  returnTime,
+  sendRefusal,
+  settleJobCredits,
+  type FailedPlacing,
+} from "../services/job-credits";
 import { refuseQueuedJob } from "../services/jobs";
 import { ResultUnwanted, SceneRemoved, SceneUnavailable } from "../services/scene";
 import { ApiError } from "../lib/errors";
+import { liveJob } from "../db/deleted";
 import { userRoot } from "../lib/storage-keys";
 import {
   abandonExportPackage,
@@ -49,7 +57,7 @@ import {
   type TaskState,
 } from "../services/adapters";
 
-export interface JobState extends TaskState {
+export interface JobState extends TaskState, FailedPlacing {
   jobId: string;
   userId: string;
   kind: string;
@@ -67,6 +75,8 @@ export interface JobState extends TaskState {
   finishing?: Delivery;
   /** Failed tries to deliver the result. At MAX_REDELIVERIES the person was told. */
   redeliveries?: number;
+  /** The last try was made. The next alarm returns the credits, unless that try did arrive. */
+  returning?: boolean;
 }
 interface Delivery {
   stored: StoredOutputs;
@@ -117,6 +127,7 @@ const MAX_REDELIVERIES = 5;
 /** Between looks at a scene in Recently deleted, which can be restored for 30 days. */
 const DELETED_SCENE_DELAY = 60 * 60_000;
 const NOT_PLACED = "This was made, but it could not be put in the scene.";
+const RETURNED = "This was made, but it could not be put in the scene for 7 days. It was removed, and its credits were returned.";
 
 export interface StoredOutputs {
   /** Every stored key, in the order the provider returned the files. */
@@ -824,7 +835,8 @@ export class GenerationJob implements DurableObject {
    * A scene that does not answer means another try, and one in Recently deleted
    * is waited for until it is restored or gone. A result that cannot be
    * placed fails the job, and its files go: nobody pays for it or keeps it. But
-   * once the person was told, the job and its files stay as they were told.
+   * once the person was told, the job and its files stay as they were told, until
+   * a week of failed tries has passed and the credits go back.
    *
    * A release before `finishing` existed can leave a job without it. That job
    * did succeed, so it is never failed here: a kind with nothing to deliver is
@@ -833,6 +845,11 @@ export class GenerationJob implements DurableObject {
   private async finishDelivery(job: JobState, first = false): Promise<void> {
     const adapter = findAdapter(job.kind, job.provider);
     const told = job.redeliveries === MAX_REDELIVERIES;
+    if (job.returning) {
+      if (await this.returnUnplaced(job)) return;
+      // It arrived after all, its scene was deleted, or an admin settled it.
+      job.returning = false;
+    }
     try {
       let delivery = job.finishing ?? null;
       if (!first && adapter?.finish)
@@ -841,6 +858,7 @@ export class GenerationJob implements DurableObject {
       if (told) await this.setNotPlaced(job, null);
     } catch (error) {
       console.error(`Job ${job.jobId} delivery failed`);
+      await this.countFailedPlacing(job);
       if (!told && error instanceof SceneRemoved && (await this.sceneExists(job))) {
         await this.state.storage.setAlarm(Date.now() + DELETED_SCENE_DELAY);
         return;
@@ -900,14 +918,71 @@ export class GenerationJob implements DurableObject {
     return { stored, result: { status: "succeeded" } };
   }
 
+  /** Time the scene spends in Recently deleted is not counted: it can still be restored. */
+  private async countFailedPlacing(job: JobState): Promise<void> {
+    const row = await this.env.DB.prepare(`SELECT ${liveJob("g")} AS live FROM generation_jobs g WHERE g.id = ? AND g.user_id = ?`)
+      .bind(job.jobId, job.userId)
+      .first<{ live: number }>()
+      .catch(() => null);
+    // The database did not answer, so where the scene is is not known.
+    if (!row) return;
+    const time = Date.now();
+    if (!row.live) job.waitingSince ??= time;
+    else {
+      if (job.notPlacedSince !== undefined && job.waitingSince !== undefined) job.notPlacedSince += time - job.waitingSince;
+      job.waitingSince = undefined;
+      job.notPlacedSince ??= time;
+    }
+    await this.state.storage.put(STATE_KEY, job);
+  }
+
+  /** Give the credits back and remove the files. False when that may not be done any more. */
+  private async returnUnplaced(job: JobState): Promise<boolean> {
+    try {
+      const row = await this.env.DB.prepare("SELECT r2_key, output_keys, thumbnail_key FROM generation_jobs WHERE id = ? AND user_id = ?")
+        .bind(job.jobId, job.userId)
+        .first<{ r2_key: string | null; output_keys: string; thumbnail_key: string | null }>();
+      if (!row) return false;
+      // Kept before the row forgets them, so an interruption still removes them.
+      // Files the row still names are never removed.
+      const keys = [row.r2_key, row.thumbnail_key, ...(JSON.parse(row.output_keys) as string[])].filter((key): key is string => !!key);
+      const owed = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
+      await this.state.storage.put(UNADMITTED_KEY, {
+        jobId: job.jobId, userId: job.userId, keys: [...new Set([...(owed?.keys ?? []), ...keys])], attempts: 0,
+      } satisfies UnadmittedOutputs);
+      if (!(await returnJobCredits(this.env, job.userId, job.jobId, RETURNED))) return false;
+    } catch {
+      // The answer may be lost. The next alarm finds the job failed, or asks again.
+      console.error(`Return of the credits of job ${job.jobId} deferred`);
+      await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return true;
+    }
+    console.error(`Job ${job.jobId} could not be put in the scene for 7 days; its credits were returned`);
+    await this.endJob();
+    await this.notify(job, "failed", 100, RETURNED);
+    await findAdapter(job.kind, job.provider)
+      ?.failed?.(this.env, job, RETURNED)
+      .catch(() => console.error(`Job ${job.jobId} scene update failed`));
+    await this.discardUnadmitted();
+    return true;
+  }
+
   /**
    * Try again, or keep the record (readable on /status) and say why on the row,
    * which stays succeeded. The credit sweep arms the alarm again each hour, so
-   * a later try can still deliver; the person is told once.
+   * a later try can still deliver; the person is told once. After a week of
+   * failed tries the credits go back, one ENQUEUE_DELAY after the last try, so
+   * that a write whose answer was lost has arrived or never will.
    */
   private async redeliverLater(job: JobState): Promise<void> {
     const redeliveries = (job.redeliveries ?? 0) + 1;
-    if (redeliveries > MAX_REDELIVERIES) return;
+    if (redeliveries > MAX_REDELIVERIES) {
+      const at = returnTime(job);
+      if (at === null || Date.now() < at || !(await canReturnCredits(this.env, job.userId, job.jobId))) return;
+      await this.state.storage.put(STATE_KEY, { ...job, returning: true });
+      await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return;
+    }
     // Giving up without the reason on the row would read as delivered.
     const told = redeliveries === MAX_REDELIVERIES && await this.setNotPlaced(job, NOT_PLACED).then(() => true, () => false);
     if (!told) {

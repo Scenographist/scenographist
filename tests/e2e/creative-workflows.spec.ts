@@ -3,9 +3,9 @@ import { expect, test } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
 
 for (const width of [1440, 390]) {
-  test(`public workflow guides are readable without an account at ${width}px`, async ({ page }, info) => {
+  test(`the public exhibition guide is readable without an account at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    await page.goto("/guides");
+    await page.goto("/knowledge");
     await expect(page.getByRole("heading", { name: "Revise an exhibition" })).toBeVisible();
     for (const chapter of ["Plan the first reveal", "Show the crew what changed", "Carry the reveal into another medium"]) {
       const link = page.getByRole("link", { name: chapter });
