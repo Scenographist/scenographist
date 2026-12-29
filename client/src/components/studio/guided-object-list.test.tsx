@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { PLAYBACK_SETTINGS_KEY, emptyScore } from "@shared/playback/score";
 import { useShortcuts } from "@/lib/shortcuts";
 import { GuidedObjectList } from "./guided-object-list";
-import { GuidedStudio } from "./guided-studio";
+import { Guided, guidedTools } from "./guided-studio.fixture";
 import { exhibitionPlan } from "../../../../tests/fixtures/experience/second-revision";
 import { experienceOf, experienceOp } from "@shared/lens/experience/saved";
 import { clearGap, cueCaptions, objectsByRoom, roomLine, footprint, outlineExtent } from "./object-list-model";
@@ -76,48 +76,49 @@ function renderGuided(selected: string[] = [], settings: Scene["settings"] = {},
     setSelected: vi.fn(), onEdit: (ops: SceneOp[]) => edits.push(ops), disabled: false, assetUrl: (key: string) => key,
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} },
     connection: "live", view: "plan" as const, onViewChange: vi.fn(), onCamera: vi.fn(), onWorkspace: vi.fn(), onNext: vi.fn(),
-    tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
-    placeKeyAvailable: true, guidedRef: { current: null }, edited,
+    tools: guidedTools(),
+    placeKeyAvailable: true, guidedRef: { current: null }, edited, precision: { at: "objects" as const },
   };
-  const view = render(<GuidedStudio {...props} />);
+  const view = render(<Guided {...props} />);
   return { ...view, props, edits, selections };
 }
 
-it("lists objects as one keyboard stop: arrows select, Enter opens the inspector, Esc returns to the row", () => {
+it("lists objects as one keyboard stop: arrows select, Enter goes to the sizes, Esc returns to the row", () => {
   const { selections, rerender, props } = renderGuided(["Bench 1"]);
   const list = screen.getByRole("listbox", { name: "Scene objects" });
-  const rows = screen.getAllByRole("option");
+  const rows = within(list).getAllByRole("option");
   expect(rows.map((row) => row.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
   expect(rows[0].getAttribute("aria-selected")).toBe("true");
   expect(list.textContent).toContain("selected");
   fireEvent.keyDown(rows[0], { key: "ArrowDown" });
   expect(selections.at(-1)).toEqual(["Bench 2", false]);
   expect(screen.getByTestId("guided-announcer").textContent).toBe("Bench 2, 1.8 m, 2 of 3.");
-  rerender(<GuidedStudio {...props} selected={["Bench 2"]} />);
+  rerender(<Guided {...props} selected={["Bench 2"]} />);
   const bench = screen.getByRole("option", { name: "Bench 2" });
   expect(bench.getAttribute("tabindex")).toBe("0");
   expect(screen.getByTestId("guided-list-status").textContent).toBe("Bench 2 selected · 2 of 3");
   bench.focus();
   fireEvent.keyDown(bench, { key: "Enter" });
-  const panel = screen.getByRole("complementary", { name: "Bench 2 size and position" });
-  const length = screen.getByLabelText("Length") as HTMLInputElement;
+  const length = screen.getByLabelText("Width") as HTMLInputElement;
+  expect(document.activeElement).toBe(length);
   fireEvent.change(length, { target: { value: "2.4" } });
   fireEvent.blur(length);
   // Sent is not applied: nothing says so until the server has saved it.
   const sent = scene(benches.map((o) => o.id === "Bench 2" ? { ...o, size: { ...o.size, width: 2.4 } } : o));
-  rerender(<GuidedStudio {...props} selected={["Bench 2"]} scene={sent} history={{ ...props.history, pending: true }} />);
+  rerender(<Guided {...props} selected={["Bench 2"]} scene={sent} history={{ ...props.history, pending: true }} />);
   expect(screen.queryByTestId("guided-applied")).toBeNull();
   expect(screen.getByTestId("guided-announcer").textContent).toBe("");
-  rerender(<GuidedStudio {...props} selected={["Bench 2"]} scene={{ ...sent, revision: 8 }} />);
-  expect(screen.getByTestId("guided-applied").textContent).toContain("Length 2.40 m applied · was 1.80 m at revision 7");
-  expect(screen.getByTestId("guided-announcer").textContent).toBe("Length 2.40 m applied.");
+  rerender(<Guided {...props} selected={["Bench 2"]} scene={{ ...sent, revision: 8 }} />);
+  expect(screen.getByTestId("guided-applied").textContent).toContain("Width 2.40 m applied · was 1.80 m at revision 7");
+  expect(screen.getByTestId("guided-announcer").textContent).toBe("Width 2.40 m applied.");
   vi.useFakeTimers();
   try {
-    fireEvent.keyDown(panel, { key: "Escape" });
+    fireEvent.keyDown(length, { key: "Escape" });
     vi.runAllTimers();
   } finally { vi.useRealTimers(); }
-  expect(screen.queryByRole("complementary", { name: "Bench 2 size and position" })).toBeNull();
-  expect(screen.getByTestId("guided-announcer").textContent).toBe("Inspector closed. Bench 2, selected.");
+  // Its sizes are beside the list in Precision, which stays open.
+  expect(screen.getByRole("region", { name: "Bench 2 size and position" })).toBeTruthy();
+  expect(screen.getByTestId("guided-announcer").textContent).toBe("Bench 2, selected.");
   expect(document.activeElement).toBe(screen.getByRole("option", { name: "Bench 2" }));
   // Restart 3D view hands focus to the selected row too.
   expect(viewports.at(-1)?.restartFocus?.()).toBe(true);
@@ -136,7 +137,7 @@ it("says edited and selected in words, and shift-click adds to the selection", (
   fireEvent.keyDown(screen.getByRole("option", { name: "Bench 1" }), { key: " " });
   expect(selections.at(-1)).toEqual(["Bench 1", true]);
   fireEvent.change(screen.getByLabelText("Find objects by name"), { target: { value: "open" } });
-  expect(screen.getAllByRole("option").map((row) => row.getAttribute("aria-label"))).toEqual(["Opening B"]);
+  expect(within(screen.getByRole("listbox", { name: "Scene objects" })).getAllByRole("option").map((row) => row.getAttribute("aria-label"))).toEqual(["Opening B"]);
 });
 
 it("keeps non-drag alternatives in one Options disclosure: Measure to… and cue captions", () => {

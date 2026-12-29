@@ -51,11 +51,11 @@ export function FirstStepsStrip({ said: place = null, steps, mobile, empty, canU
   const wide = useMedia("(min-width: 768px)");
   const text: Record<FirstStep, [what: string, tool: string]> = {
     open: ["Open the scene", "Scenes"],
-    edit: empty ? ["Place a platform", "The green button below"] : ["Make one edit", mobile ? "Pick an object, then Adjust" : "Pick an object in the list, then change its Length"],
+    edit: empty ? ["Place a platform", "The green button below"] : ["Make one edit", mobile ? "Pick an object, then Adjust" : "Pick an object in the scene, then change its Width"],
     undo: !canUndo ? ["Make another edit, then undo it", "Undo is for this visit"] : ["Undo it", mobile ? "Undo" : "Undo · ⌘Z"],
-    saved: ["Saved as you go", mobile ? "Under the scene's name" : "At the end of the title row"],
+    saved: ["Saved as you go", mobile ? "Under the scene's name" : "In the title row"],
     reopen: ["Leave, and open it again", wide ? "Scenes, then Resume" : "Back, then Resume"],
-    export: ["Open Export to hand it off", mobile ? "Scene tools" : "Scene tools · ⌘⇧E"],
+    export: ["Open Export to hand it off", mobile ? "Scene tools" : "Precision · ⌘⇧E"],
   };
   const next = currentStep(steps), count = `${steps.done.length} of ${FIRST_STEPS.length}`;
   // Its own live line: the workspace's says what the edit did, and must not be spoken over.

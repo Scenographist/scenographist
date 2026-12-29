@@ -1,0 +1,102 @@
+{
+  "reader": "OpenColorIO",
+  "version": "2.6.0",
+  "masterReader": "OpenEXR 3.5.5",
+  "configuration": {
+    "name": "cg-config-v2.1.0_aces-v1.3_ocio-v2.3",
+    "sha256": "2057766cf0839c28d6b54a4d709712cffb7c60dfabfc5ac174614c1347023c54",
+    "working": "Linear Rec.709 (sRGB)",
+    "display": "sRGB - Display",
+    "view": "Un-tone-mapped"
+  },
+  "rendererColorConfigSha256": "83ee8e0698f535e0407797ff73dd5d6ff77ebff7a330374e3aeea74686725fbf",
+  "tolerance": "one 8-bit code",
+  "proofs": [
+    {
+      "exposureStops": 0,
+      "transformSha256": "15d5d349db84768e9dadd4f4abc34cc833ff3c9533c5baa606ca9fbf90bb6318",
+      "frames": [
+        {
+          "index": 0,
+          "masterSha256": "29b3772b12aac3021686dd0bc9e0b0b0ca8ffb77c1934155551a0555e9930a8c",
+          "displaySha256": "8f919bf3f93b5dc3a5fe7f413e54239d926b8d6e54a227b9fd3c714f51333681",
+          "values": 196608,
+          "largestCodeDifference": 1,
+          "valuesOneCodeApart": 9,
+          "valuesFurtherApart": 0
+        },
+        {
+          "index": 1,
+          "masterSha256": "aa4daef1769cd703004c5549a91a6fb7af2dd965765f982c116fdef8d542f8f8",
+          "displaySha256": "1566d296490ae094fe388db22fb53407078ab3b6904899bda920d231d5585426",
+          "values": 172800,
+          "largestCodeDifference": 0,
+          "valuesOneCodeApart": 0,
+          "valuesFurtherApart": 0
+        }
+      ]
+    },
+    {
+      "exposureStops": -2,
+      "transformSha256": "9d922742a0ed9db674f7888617b4380381e4055ee57966312fef0cab47d1afa2",
+      "frames": [
+        {
+          "index": 0,
+          "masterSha256": "29b3772b12aac3021686dd0bc9e0b0b0ca8ffb77c1934155551a0555e9930a8c",
+          "displaySha256": "8561d491d550a47f2c89a2332d20bbb43ff0a81dad300fc83ee765a0c26a4857",
+          "values": 196608,
+          "largestCodeDifference": 1,
+          "valuesOneCodeApart": 9,
+          "valuesFurtherApart": 0
+        },
+        {
+          "index": 1,
+          "masterSha256": "aa4daef1769cd703004c5549a91a6fb7af2dd965765f982c116fdef8d542f8f8",
+          "displaySha256": "1279c3017ac85f1b71c579b538804c90cf13384579b85e4c4d84b4f57009b1ba",
+          "values": 172800,
+          "largestCodeDifference": 0,
+          "valuesOneCodeApart": 0,
+          "valuesFurtherApart": 0
+        }
+      ]
+    },
+    {
+      "exposureStops": 3,
+      "transformSha256": "84da9be2293f41469a9f3a58a2b07bc099c31ccd6bdd12b39fa42b6aaa3fa844",
+      "frames": [
+        {
+          "index": 0,
+          "masterSha256": "29b3772b12aac3021686dd0bc9e0b0b0ca8ffb77c1934155551a0555e9930a8c",
+          "displaySha256": "95baef7e9b3ec225e8eb19200e05475bee7b80f6c9ddd03d5f1b38cd2e419e6c",
+          "values": 196608,
+          "largestCodeDifference": 1,
+          "valuesOneCodeApart": 6,
+          "valuesFurtherApart": 0
+        },
+        {
+          "index": 1,
+          "masterSha256": "aa4daef1769cd703004c5549a91a6fb7af2dd965765f982c116fdef8d542f8f8",
+          "displaySha256": "f11297ad4a50d4f0e1d40e01c3e9fabf94231e33a57693eaece6185efc3907fa",
+          "values": 172800,
+          "largestCodeDifference": 0,
+          "valuesOneCodeApart": 0,
+          "valuesFurtherApart": 0
+        }
+      ]
+    }
+  ],
+  "code128": {
+    "asData": 0.5019608,
+    "asColour": 0.2158605
+  },
+  "negativeControls": [
+    "exposure one third of a stop off",
+    "tone-mapped view",
+    "another display curve",
+    "display curve applied twice",
+    "no display curve",
+    "red and blue swapped"
+  ],
+  "notShown": "A calibrated screen, a viewing room and measured light. This compares numbers.",
+  "status": "pass"
+}

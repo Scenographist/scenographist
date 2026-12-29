@@ -1,0 +1,4 @@
+# The public guides moved into Help (/knowledge). client/src/App.tsx has the same
+# rules for steps inside the app.
+/guides /knowledge 301
+/guides/:chapter /knowledge/exhibition/:chapter 301

@@ -25,7 +25,7 @@ export const KERNELS = [
   { id: 'coverage', cpu: 'edge functions, inclusive (b ≥ 0) at each sample offset', parity: 'GPU top-left fill rule differs on shared edges: bounded by the edge-band comparison metric' },
   { id: 'depth-test', cpu: 'stores 1/z, keeps strictly greater', parity: 'compare float32 stored depth; equal depth retains the earlier draw' },
   { id: 'perspective-correct-interpolation', cpu: 'k_i = b_i·w_i / Σ b·w for uv and world position', parity: 'hardware interpolation is perspective-correct by default' },
-  { id: 'texture-nearest', cpu: 'floor(u·W), floor(v·H), clamped; texels decoded sRGB→linear once', parity: 'sampler must be nearest + clamp, no mipmaps' },
+  { id: 'texture-nearest', cpu: 'floor(u·W), floor(v·H), clamped; texels decoded sRGB→linear once', parity: 'sampler must be nearest, no mipmaps, and clamp unless the material binding names a wrap' },
   { id: 'lambert-point-lights', cpu: 'albedo·(ambient 0.08 + Σ I·cos/d²/π)·exposure, two-sided normal, unlit bypass', parity: 'per-pixel, not per-vertex' },
   { id: 'proxy-hatch', cpu: 'checker overlay on proxy instances (preview only)', parity: 'screen-space, 6 px period' },
   { id: 'sample-accumulate', cpu: 'n×n stratified offsets jittered by mulberry32(seed), arithmetic mean in linear', parity: 'same offsets must be supplied; no hardware MSAA' },
@@ -103,7 +103,7 @@ export function projectWithMatrix(m: number[], width: number, height: number, p:
 
 /** #391 task 59: material bindings in one deterministic order (sorted id), with the source each pixel colour comes from. */
 export function materialBindings(scene: ResolvedScene) {
-  return scene.materials.map((m, slot) => ({ slot, id: m.id, version: m.version, source: m.texture ? 'texture×base' as const : 'base-constant' as const, lighting: m.unlit ? 'unlit' as const : 'lambert' as const }));
+  return scene.materials.map((m, slot) => ({ slot, id: m.id, version: m.version, source: m.texture ? 'texture×base' as const : 'base-constant' as const, lighting: m.unlit ? 'unlit' as const : 'lambert' as const, ...(m.texture?.wrap ? { wrap: m.texture.wrap } : {}) }));
 }
 
 /**
