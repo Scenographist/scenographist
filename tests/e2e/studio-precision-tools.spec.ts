@@ -74,6 +74,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) t
   const area = (await sheet.boundingBox())!;
   expect(area.x).toBeGreaterThanOrEqual(0);
   // Each price can be read, also on a phone.
+  expect(await sheet.evaluate((el) => el.querySelector('table')!.getBoundingClientRect().right - (el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)))).toBeLessThanOrEqual(0);
   for (const cell of await sheet.locator('tbody tr td:last-child').all()) { const at = (await cell.boundingBox())!; expect(at.x + at.width).toBeLessThanOrEqual(area.x + area.width); }
   await sheet.getByLabel('Bench 2 quality').selectOption('final');
   await expect(sheet.getByRole('button', { name: 'Start · 44 credits' })).toBeEnabled();

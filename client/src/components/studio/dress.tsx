@@ -701,7 +701,7 @@ export function DressAllSheet({
                     <td>
                       <select
                         aria-label={`${o.name} provider`}
-                        className="bg-background border"
+                        className="bg-background border max-sm:w-[5.5rem]"
                         value={r.provider}
                         onChange={(e) => set({ provider: e.target.value })}
                       >
