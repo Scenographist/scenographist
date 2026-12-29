@@ -22,7 +22,8 @@ A token that may spend can have two limits of its own, chosen when it is made: `
 `spendLimitDay`, in credits. A day is a UTC day. Without them it works as before.
 
 - Only what the token confirms itself counts, at the price of the whole proposal. What the person approves
-  in the app does not.
+  in the app does not. The part that did not start waits as a new proposal, and counts only when the token
+  confirms that one.
 - A connected app gets refusals as an MCP tool error: HTTP 200 with `isError`, and in
   `structuredContent.details` the `status` 403 and `violations.reason`. `token_spend_limit`: past the limit; the proposal
   keeps waiting for the person. `token_ended`: the token was revoked, has expired or may not spend.

@@ -595,7 +595,7 @@ describe("paid tools are two-step", () => {
       const { token: secret, id } = await makeToken(user, "other", { allowSpending: true });
       const proposalId = (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
       await env.DB.prepare(`UPDATE api_tokens SET ${change} WHERE id = ?`).bind(id).run();
-      await expect(applyProposal(env, user.id, proposalId, undefined, id), change).rejects.toMatchObject({ status: 403, details: { reason: "token_ended" } });
+      await expect(applyProposal(env, user.id, proposalId, { tokenId: id }), change).rejects.toMatchObject({ status: 403, details: { reason: "token_ended" } });
       expect((await getProposal(env, user.id, proposalId)).status).toBe("pending");
     }
     expect(await count("generation_jobs")).toBe(0);

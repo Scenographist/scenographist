@@ -15,21 +15,24 @@
  * is a finished result that could not be put in the scene for RETURN_AFTER_MS of
  * failed tries: nothing is charged, and the price counts towards the ceiling.
  */
+import { z } from "zod";
 import { accountCeiling } from "./entitlements";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { liveJob } from "../db/deleted";
 import { requiresReconciliation } from "../lib/job-reconciliation";
+import { creditAccount } from "./credit-ledger";
 import { PRICE_LIST_VERSION, approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   cannotPay,
   isCannotPay,
+  passesSpendLimit,
   reconcileWorkspaceJob,
   reserveWorkspaceCredits,
   settleWorkspaceCredits,
-  workspaceCreditBalance,
+  type SpendLimit,
   type TerminalEvidence,
 } from "./workspace-credits";
 
@@ -60,35 +63,76 @@ export function requireStudioPrice(job: Priced) {
 const refused = (status: 402 | 429, reason: string, credits: number) =>
   new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : cannotPay(reason)} Nothing was sent or charged.`, { reason, credits });
 
-/** Refuse a whole run before its first job when the balance cannot cover it. */
+/** The platform's ceiling, or the plan's when that is lower. */
+async function spendLimit(env: Env, userId: string): Promise<SpendLimit> {
+  const ceiling = approvedCeiling()!;
+  return {
+    accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
+    totalMicrocredits: ceiling.totalCredits * MICRO,
+    since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
+  };
+}
+
+/** One price a person saw and agreed to. A quality and a provider decide the model. */
+export const shownPriceSchema = z
+  .object({ credits: z.number().int().positive(), provider: z.string().min(1).max(100) })
+  .strict();
+export type ShownPrice = z.infer<typeof shownPriceSchema>;
+
+/**
+ * Refuse, before anything starts, when the price or provider is not the one the
+ * person saw. `current` and `shown` list the paid items in the same order. The
+ * refusal carries what holds now, so that it can be shown and confirmed.
+ */
+export function requireShownPrices(current: ShownPrice[], shown: ShownPrice[] | undefined) {
+  if (!current.length || (!shown && !studioJobs.charge)) return;
+  const same = shown?.length === current.length &&
+    current.every((now, i) => shown[i].credits === now.credits && shown[i].provider === now.provider);
+  if (same) return;
+  const credits = current.reduce((sum, p) => sum + p.credits, 0);
+  const now = `${credits} credits with ${[...new Set(current.map((p) => p.provider))].join(" and ")}`;
+  throw new ApiError(409, shown
+    ? `The price or its provider changed. It is now ${now}. Check it and confirm again. Nothing was sent or charged.`
+    : `Confirm the price first: ${now}. Nothing was sent or charged.`,
+  { reason: shown ? "price_changed" : "confirmation_required", credits, prices: current });
+}
+
+/**
+ * Refuse a whole run before its first job when the balance or a spend ceiling
+ * cannot cover it.
+ */
 export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
   const credits = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!).credits, 0);
   if (!credits) return;
-  const balance = await workspaceCreditBalance(env.DB, userId);
+  const balance = await creditAccount(env.DB, userId);
   if (!balance) throw refused(402, "unfunded", credits);
+  if (balance.frozen) throw refused(402, "frozen", credits);
+  if (balance.debt > 0) throw refused(402, "debt", credits);
   if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);
+  if (await passesSpendLimit(env.DB, userId, credits * MICRO, await spendLimit(env, userId))) throw refused(429, "spend_ceiling", credits);
 }
 
-/** Reserve the price under the job's id. Nothing has been written or sent yet. */
-export async function reserveJobCredits(env: Env, userId: string, jobId: string, job: Priced) {
-  if (!charged(job)) return;
+/** Reserve the price under the job's id. Nothing has been written or sent yet. False when the id already has a reservation. */
+export async function reserveJobCredits(env: Env, userId: string, jobId: string, job: Priced): Promise<boolean> {
+  if (!charged(job)) return true;
   requireStudioPrice(job);
-  const ceiling = approvedCeiling()!;
   const { credits } = priceFor(job.kind, job.provider, job.quality!);
   const status = await reserveWorkspaceCredits(env.DB, userId, jobId, {
     id: capability(job),
     version: `${credits}:${job.quality}`,
     capMicrocredits: credits * MICRO,
     rateVersion: PRICE_LIST_VERSION,
-  }, {
-    accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
-    totalMicrocredits: ceiling.totalCredits * MICRO,
-    since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
-  });
+  }, await spendLimit(env, userId));
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
   if (isCannotPay(status)) throw refused(402, status, credits);
-  // Job ids are new for every job, so anything else means the id was used before.
-  if (status !== "reserved") throw new ApiError(409, "This job already has a reservation. Nothing was sent.");
+  return status === "reserved";
+}
+
+/** Whether a reservation without a job is over: it was given back, or its request stopped before the job was written. */
+export async function unusedReservation(env: Env, userId: string, jobId: string): Promise<boolean> {
+  return !!(await env.DB.prepare(
+    "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND (settlement_event_id IS NOT NULL OR created_at <= ?)",
+  ).bind(userId, jobId, Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS).first());
 }
 
 /** The job's row was never written, so nothing can have been sent for it. */

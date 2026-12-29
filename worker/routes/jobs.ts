@@ -12,16 +12,19 @@ import { liveJob } from "../db/deleted";
 import { tableColumns } from "../lib/schema-probe";
 import { ApiError, notFound } from "../lib/errors";
 import { JOB_STATUSES } from "../../shared/dress";
-import { cancelJob, DEFAULT_CANCEL_REASON } from "../services/jobs";
+import { cancelJob, DEFAULT_CANCEL_REASON, itemReason, type Confirm, type planRetries } from "../services/jobs";
+import { shownPriceSchema } from "../services/job-credits";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { userRoot } from "../lib/storage-keys";
 
 /** #9's retryJob: new row from request_json, superseded_by on the old row, one queue message. */
-export type RetryJob = (env: Env, userId: string, jobId: string) => Promise<{ id: string }>;
+export type RetryJob = (env: Env, userId: string, jobId: string, confirm?: Confirm) => Promise<{ id: string }>;
 /** #9's estimate for re-running a stored job, in its credit unit; null when unpriced. */
 export type EstimateRetry = (env: Env, row: JobRow) => Promise<number | null>;
 export interface JobServices {
   retry?: RetryJob;
+  /** Checks a whole run of retries before the first one. */
+  plan?: typeof planRetries;
   estimate?: EstimateRetry;
 }
 export interface JobRow {
@@ -57,6 +60,15 @@ const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
 /** Retried by the queue: failed, and interrupted (#159); never blocked or cancelled. */
 const RETRYABLE = new Set<string>(["failed", "interrupted"]);
 const cancelSchema = z.object({ reason: z.string().trim().min(1).max(200).optional() }).strict();
+/** The jobs a person confirmed, each with the price shown. Without `jobs`, every failed job of the scene. */
+const confirmedJobs = z.array(z.object({ id: z.string().min(1).max(100), price: shownPriceSchema.nullable() }).strict()).min(1).max(5000).optional();
+const retrySchema = z
+  .object({
+    jobs: confirmedJobs,
+    /** The rest of a run over several scenes: checked with these, and sent in requests of their own. */
+    later: confirmedJobs,
+  })
+  .strict();
 const filterSchema = z
   .object({
     scene: z.string().max(100).optional(),
@@ -204,6 +216,8 @@ export function createJobRoutes(services: JobServices = {}) {
     const userId = c.get("userId"),
       sceneId = c.req.param("sceneId");
     await ownedScene(c.env.DB, sceneId, userId);
+    const run = retrySchema.safeParse((await c.req.json().catch(() => ({}))) ?? {});
+    if (!run.success) throw new ApiError(400, "Invalid retry request", run.error.flatten());
     if (!services.retry || !(await columns(c.env)).grouped)
       throw new ApiError(503, "Retry is unavailable until per-object jobs (#9) are deployed");
     const { results } = await c.env.DB.prepare(
@@ -211,18 +225,31 @@ export function createJobRoutes(services: JobServices = {}) {
     )
       .bind(userId, sceneId)
       .all<{ id: string }>();
+    const failed = results.map((r) => r.id),
+      asked = run.data.jobs?.map((j) => j.id),
+      ids = asked ? failed.filter((id) => asked.includes(id)) : failed;
     // A job #9 refuses (no stored request, already retried, still running, a
     // file that may no longer be used) is reported and skipped, so one old job does not stop the rest.
+    const plan = services.plan ? await services.plan(c.env, userId, ids, run.data) : { ready: ids.map((id) => ({ id, price: null })), skipped: [] };
     const retried: string[] = [],
       created: string[] = [],
-      skipped: { id: string; reason: string }[] = [];
-    for (const row of results) {
+      skipped = [...(asked ?? []).filter((id) => !ids.includes(id)).map((id) => ({ id, reason: "This job was already retried, or no longer needs it." })), ...plan.skipped];
+    let stopped: unknown;
+    for (const { id, price } of plan.ready) {
+      if (stopped) {
+        skipped.push({ id, reason: "The run stopped before this one." });
+        continue;
+      }
       try {
-        created.push((await services.retry(c.env, userId, row.id)).id);
-        retried.push(row.id);
+        created.push((await services.retry(c.env, userId, id, price ? { prices: [price] } : undefined)).id);
+        retried.push(id);
       } catch (e) {
-        if (e instanceof ApiError && (e.status === 409 || e.status === 422)) skipped.push({ id: row.id, reason: e.message });
-        else throw e;
+        if (!(e instanceof ApiError && (e.status === 409 || e.status === 422))) {
+          // Nothing has started yet, so the refusal alone is the whole answer.
+          if (!created.length) throw e;
+          stopped = e;
+        }
+        skipped.push({ id, reason: itemReason(e) });
       }
     }
     return c.json({ retried, jobs: created, skipped });

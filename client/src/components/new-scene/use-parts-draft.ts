@@ -4,19 +4,22 @@ import { useDebouncedCallback } from "@/hooks/use-debounce";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { useShortcut } from "@/lib/shortcuts";
 import { apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { errorStatus, serverReason } from "@/lib/request-reason";
+import { toast } from "@/hooks/use-toast";
 import { keptBriefUsed } from "@/lib/kept-brief";
 import { shownAccount } from "@/lib/shown-account";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
 import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { deterministicBreakdown } from "@shared/deterministic-breakdown";
 import { breakdownSummary, type Breakdown, type BreakdownRow } from "@shared/breakdown";
-import { NO_BRIEF_TEXT, type SceneCreation } from "@shared/scene-creation";
+import { briefLongEnough } from "@shared/brief-policy";
+import { NO_BRIEF_TEXT } from "@shared/scene-creation";
 import type { Scene } from "@shared/scene";
 import type { User } from "@shared/schema";
-import { briefReady, checkBrief } from "./brief-check";
 import { NEW_PROJECT, refusal } from "./use-scene-creation";
-import type { NewSceneInput, SceneForm } from "./new-scene-sheet";
+import { assumedAxes, type PartRow } from "./size-source";
+import type { AskFirst } from "./leave-question";
+import type { SceneForm } from "./new-scene-sheet";
 const breakdownTypes = ["set", "prop", "light", "people"] as const;
 /** GET /api/breakdowns/price: one model call, priced from the #9 table. */
 export interface BreakdownPrice {
@@ -42,7 +45,10 @@ export function failedBreakdownId(message: string): string | null {
 /** The readable part of an API error ("502: {json}" → its error text). */
 export const errorText = serverReason;
 /** A breakdown's brief as the person wrote it: nothing where a placeholder stands in for none. */
-const written = (brief: string) => brief === NO_BRIEF_TEXT ? "" : brief;
+export const written = (brief: string) => brief === NO_BRIEF_TEXT ? "" : brief;
+/** Where this tab keeps the last run of a project. */
+const runKey = (id: string) => `breakdown-draft:${id}`;
+const storedRun = (projectId: string) => { try { return sessionStorage.getItem(runKey(projectId)); } catch { return null; } };
 /** The answer when the destination was deleted elsewhere, or is no longer the caller's. */
 const projectGone = (reason: string) => reason === "Project not found";
 /** The free draft request that has no answer yet, stored so the same one is sent again. */
@@ -61,25 +67,31 @@ export function useFreeRequest(user: User | null | undefined) {
     dropFreeRequest: () => { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); },
   };
 }
+/** A list already started for the chosen project: from these same words, from others, or still being read. */
+export type StartedList = "same" | "other" | "reading";
 export type PartsDraft = ReturnType<typeof usePartsDraft>;
 /** The parts draft: its price, its start (assisted or free), its edits and saves, and its confirmation. */
-export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, beforeClose, pendingCreation }: {
-  initial: NewSceneInput;
+export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose, askFirst }: {
   onClose: () => void;
   isCurrent: () => boolean;
   beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
-  pendingCreation: SceneCreation | null;
+  askFirst: MutableRefObject<AskFirst>;
 }) {
   const {
-    mounted, user, navigate, freeRequest, keepFreeRequest, dropFreeRequest, brief, setBrief, keptText, sendBrief, setMode, modeRef,
-    projectId, setProjectId, destinationTouched, destinationRestored, defaulted, destinationPicks, ensureProject, refreshProjects,
-    discipline, setDiscipline, references, setReferences, fixed, fixedSize, sizeRefusal, setTyped,
-    step, setStep, busy, setBusy, setError, setPrecheck,
+    mounted, user, navigate, freeRequest, keepFreeRequest, dropFreeRequest, brief, setBrief, keptText, sendBrief, keepWords, lostWords,
+    projectId, setProjectId, destinationId, destinationReady, destinationTouched, destinationRestored, destinationPicks, ensureProject, refreshProjects,
+    discipline, setDiscipline, references, setReferences, roomSize, partsSizeRefusal, setTyped,
+    typedName, view, setView, busy, setBusy, setError,
   } = form;
   const [breakdown, setBreakdown] = useState<Breakdown | null>(null),
     [saving, setSaving] = useState(false),
+    // A model is being asked. The other ways of being busy leave the list on screen.
+    [reading, setReading] = useState(false),
     [hover, setHover] = useState<number | null>(null),
-    [closeRefused, setCloseRefused] = useState(false);
+    // The last save was turned away: its edits are only here.
+    [unsaved, setUnsaved] = useState(false),
+    // Counted, so that a second Close refused with the same words is still an event.
+    [closeRefused, setCloseRefused] = useState(0);
   const latest = useRef(breakdown);
   latest.current = breakdown;
   const {query:assistance,available:assistanceAvailable,reason:assistanceReason}=useAssistanceAvailability();
@@ -90,16 +102,29 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
   const price = priceQuery.data;
   const priceReady = !!price && !priceQuery.isError && !priceQuery.isFetching;
   const dirty = useRef(false),
-    savingPromise = useRef<Promise<boolean> | null>(null),
-    started = useRef(false);
-  useEffect(() => { if (pendingCreation) started.current = true; }, [pendingCreation]);
-  const storageKey = `breakdown-draft:${projectId}`;
+    savingPromise = useRef<Promise<boolean> | null>(null);
+  // What an answer that arrives late finds in the form.
+  const now = useRef({ words: false, writing: false });
+  now.current = { words: !!brief.trim() || references.length > 0, writing: view === "write" && !busy };
   /** The chosen project is gone (#514): say so and ask again, instead of offering it a second time. */
   const chooseAgain = () => {
     setError(refusal(404, ""));
+    destinationTouched.current = true;
     setProjectId("");
-    setStep(0);
+    setView("write");
     refreshProjects();
+  };
+  /** Show a stored parts draft. Its own brief fills only an empty form: typed words stay in theirs. */
+  const openDraft = (draft: Breakdown) => {
+    setTyped({}); // the fields open again with the accepted sizes
+    if (!now.current.words) {
+      setBrief(written(draft.brief));
+      keptText.current = undefined;
+      setDiscipline(draft.discipline);
+      setReferences(draft.referenceKeys);
+    }
+    setBreakdown(draft);
+    setView("parts");
   };
   // A create that lands after the sheet was closed or moved on is still a
   // quoted run of its project: record it so choosing that project restores it
@@ -139,9 +164,12 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
           setBreakdown(next);
         }
         setError("");
+        setUnsaved(false);
+        setCloseRefused(0);
         return true;
       } catch (e) {
         dirty.current = true;
+        setUnsaved(true);
         setError(e instanceof Error ? errorText(e.message) : "Could not save edits");
         return false;
       } finally {
@@ -152,15 +180,30 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
     savingPromise.current = task;
     return task;
   }, []);
+  // The parts list on screen, whose size fields hold what is typed until they are left.
+  const table = useRef<HTMLDivElement>(null);
+  /** Take the size being typed, as leaving its field does. One that cannot be read stops the way on and gets the focus. */
+  const takeSizes = useCallback(() => {
+    const fields = Array.from(table.current?.querySelectorAll("input") ?? []);
+    fields.find((field) => field === document.activeElement)?.blur();
+    const unread = fields.find((field) => field.validity.customError);
+    unread?.focus();
+    return !unread;
+  }, []);
   useEffect(() => {
     const close = async () => {
+      takeSizes();
       const saved = await saveNow();
-      setCloseRefused(!saved);
+      if (!saved) setCloseRefused((times) => times + 1);
       return saved;
     };
     beforeClose.current = close;
-    return () => { if (beforeClose.current === close) beforeClose.current = null; };
-  }, [beforeClose, saveNow]);
+    return () => {
+      if (beforeClose.current === close) beforeClose.current = null;
+      // Another opening can take this sheet's place before the delayed save has run.
+      if (dirty.current) void saveNow();
+    };
+  }, [beforeClose, takeSizes, saveNow]);
   const debounceSave = useDebouncedCallback(
     useCallback(() => {
       void saveNow();
@@ -173,34 +216,20 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
     dirty.current = true;
     debounceSave();
   }
-  const start = useCallback(async () => {
-    // Checked locally before any priced call: nothing is sent or charged.
-    if (!briefReady(brief)) {
-      setPrecheck(checkBrief(brief));
-      setStep(0);
-      return;
-    }
-    setPrecheck(null);
-    if (sizeRefusal) { setError(sizeRefusal); setStep(0); return; }
-    if (!assistanceAvailable) {setError(assistanceReason);setStep(0);return;}
-    if (!priceReady) {
-      setError("Breakdown price unavailable. Retry the price before starting.");
-      return;
-    }
-    if (!projectId) {
-      setError(projectId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
-      return;
-    }
-    setBusy(true);
+  const ask = (asking: boolean) => { setBusy(asking); setReading(asking); };
+  /** The one paid call. Only the button that shows its price starts it. */
+  const start = async () => {
+    if (busy || !briefLongEnough(brief) || partsSizeRefusal || !assistanceAvailable || !priceReady || !destinationReady) return;
+    ask(true);
     setError("");
-    setStep(1);
+    setView("parts");
     let id: string;
     try {
       id = await ensureProject();
     } catch (e) {
       setError(e instanceof Error ? serverReason(e.message) : "Could not create the project");
-      setStep(0);
-      setBusy(false);
+      setView("review");
+      ask(false);
       return;
     }
     sendBrief(brief);
@@ -210,18 +239,18 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
         brief,
         discipline,
         referenceKeys: references,
-        ...(fixed ? { fixedDimensions: fixedSize } : {}),
+        ...(roomSize ? { fixedDimensions: roomSize } : {}),
       }, shownAccount(user?.id));
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
-      remember(`breakdown-draft:${id}`, b.id);
+      remember(runKey(id), b.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
       if (projectGone(errorText(message))) { chooseAgain(); return; }
       setError(errorText(message));
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
-      if (failedId) remember(`breakdown-draft:${id}`, failedId);
+      if (failedId) remember(runKey(id), failedId);
       if (failedId && isCurrent()) {
         await apiRequest("GET", `/api/breakdowns/${failedId}`)
           .then((r) => r.json())
@@ -229,12 +258,12 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
           .catch(() => undefined);
       }
     } finally {
-      setBusy(false);
+      ask(false);
     }
-  }, [projectId, ensureProject, brief, discipline, references, fixed, fixedSize.width, fixedSize.depth, fixedSize.height, sizeRefusal, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
+  };
   const retry = useCallback(async () => {
     if (!latest.current || !priceReady || !assistanceAvailable) return;
-    setBusy(true);
+    ask(true);
     setError("");
     try {
       const res = await apiRequest("POST", `/api/breakdowns/${latest.current.id}/retry`, {});
@@ -247,38 +276,36 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
         .then((b: Breakdown) => setBreakdown(b))
         .catch(() => undefined);
     } finally {
-      setBusy(false);
+      ask(false);
     }
   }, [priceReady, assistanceAvailable]);
   const startFree = async (method: "manual" | "deterministic") => {
-    if (busy) return;
-    // The user has chosen free authoring. A late availability/quote reply
-    // must never revive the earlier assisted-entry intent over this draft.
-    started.current = true;
+    if (busy || (!freeRequest && partsSizeRefusal)) return;
     setError(""); setBusy(true);
     try {
       let request = freeRequest;
       if (!request) {
-        if (!projectId) throw new Error("Choose a project for the draft");
-        if (sizeRefusal) throw new Error(sizeRefusal);
+        if (!destinationId) throw new Error("Choose a project for the draft");
         if (method === "deterministic") deterministicBreakdown(brief); // Refuse missing scale before a project write.
         const id = await ensureProject();
         const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
-          ...(fixed ? {fixedDimensions: fixedSize} : {}) };
+          ...(roomSize ? {fixedDimensions: roomSize} : {}) };
         request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
           element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
         }]}};
         keepFreeRequest(request);
       }
       if (request.input.brief === brief) sendBrief(brief);
-      else keptText.current = undefined; // An earlier draft, not this text.
       const draft = await createFreeBreakdown(request, undefined, user?.id);
       dropFreeRequest();
-      remember(`breakdown-draft:${draft.projectId}`,draft.id);
+      remember(runKey(draft.projectId),draft.id);
       if (!mounted.current || !isCurrent()) return;
-      if (draft.status === "confirmed" && draft.sceneId) { navigate(`/studio/${draft.sceneId}`); onClose(); return; }
-      setBrief(written(draft.brief)); setDiscipline(draft.discipline);
-      setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
+      if (draft.status === "confirmed" && draft.sceneId) {
+        const open = () => { navigate(`/studio/${draft.sceneId}`); onClose(); };
+        if (!askFirst.current("open", open)) open();
+        return;
+      }
+      openDraft(draft); setProjectId(draft.projectId);
     } catch (error) {
       if (error instanceof FreeDraftError && !error.uncertain) dropFreeRequest();
       if (mounted.current && isCurrent()) {
@@ -288,46 +315,56 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
     } finally { if (mounted.current) setBusy(false); }
   };
   useEffect(() => {
-    if (!initial.startBreakdown || started.current || freeRequest) return;
-    // A short supplied brief fails the precheck at once, without a quote.
-    if (briefReady(brief) && (assistance.isError || (assistance.isSuccess && !assistanceAvailable))) {
-      started.current = true; setStep(0); return;
-    }
-    if ((priceReady && assistanceAvailable) || !briefReady(brief)) {
-      started.current = true;
-      void start();
-    }
-  }, [initial.startBreakdown, start, priceReady, brief, freeRequest, assistance.isError, assistance.isSuccess, assistanceAvailable]);
-  useEffect(() => {
-    if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
-    // The creation view's own default destination never pulls the user into a
-    // brief run; an entry's project or the user's choice does.
-    if (modeRef.current === "create" && (!destinationTouched.current || destinationRestored.current)) return;
-    if (defaulted.current === projectId) return;
-    const id = sessionStorage.getItem(storageKey);
+    if (!projectId || projectId === NEW_PROJECT || now.current.words) return;
+    // A project the sheet chose by itself opens nothing; an entry's project or
+    // the person's choice does.
+    if (!destinationTouched.current || destinationRestored.current) return;
+    const id = storedRun(projectId);
     if (!id) return;
     let active = true;
     apiRequest("GET", `/api/breakdowns/${id}`)
       .then((r) => r.json())
       .then((b: Breakdown) => {
-        if (active && b.status !== "confirmed") {
-          // Reopening a pending brief run restores its step (#6, #353),
-          // even from the creation view: it is never charged twice.
-          setTyped({}); // the fields open again with the accepted sizes
-          setMode("brief");
-          setBreakdown(b);
-          setBrief(written(b.brief));
-          keptText.current = undefined;
-          setDiscipline(b.discipline);
-          setReferences(b.referenceKeys);
-          setStep(1);
-        }
+        // Reopening a pending brief run restores its step (#6, #353): it is
+        // never charged twice. Words typed meanwhile stay; the form offers the list.
+        if (!active) return;
+        if (b.status === "confirmed") sessionStorage.removeItem(runKey(projectId));
+        else if (now.current.writing && !now.current.words) openDraft(b);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [projectId, storageKey, initial.startBreakdown, destinationPicks]);
+  }, [projectId, destinationPicks]);
+  // The chosen project's list that is not on screen: the one opened here, or the one this tab last stored.
+  const unfinishedId = breakdown?.projectId === projectId ? breakdown.id : projectId && projectId !== NEW_PROJECT ? storedRun(projectId) : null;
+  // The review reads a stored one, to know whose words it was made from.
+  const storedList = useQuery<Breakdown>({ queryKey: [`/api/breakdowns/${unfinishedId}`], enabled: view === "review" && !!unfinishedId && breakdown?.id !== unfinishedId, staleTime: 0 });
+  const list = breakdown?.id === unfinishedId ? breakdown : storedList.data;
+  /**
+   * What the review must not put out of reach: the tab keeps one list for each
+   * project. A failed run holds no rows to lose, and a list that is a scene or
+   * is gone cannot be opened. One that could not be read counts as other words.
+   */
+  const startedList: StartedList | null = !unfinishedId || list?.status === "failed" || list?.status === "confirmed" || (!list && errorStatus(storedList.error) === 404) ? null
+    : list ? written(list.brief).trim() === brief.trim() ? "same" : "other"
+    : storedList.isFetching ? "reading" : "other";
+  const openUnfinished = async () => {
+    if (busy || !unfinishedId) return;
+    setError("");
+    if (breakdown?.id === unfinishedId) { setView("parts"); return; }
+    setBusy(true);
+    try {
+      const draft = (await (await apiRequest("GET", `/api/breakdowns/${unfinishedId}`)).json()) as Breakdown;
+      if (!mounted.current || !isCurrent()) return;
+      if (draft.status !== "confirmed") { openDraft(draft); return; }
+      sessionStorage.removeItem(runKey(projectId));
+      setError("That parts list is a scene already. Find it in its project.");
+    } catch (e) {
+      if (errorStatus(e) === 404) sessionStorage.removeItem(runKey(projectId));
+      if (mounted.current) setError(e instanceof Error ? serverReason(e.message) : "Could not open the parts list");
+    } finally { if (mounted.current) setBusy(false); }
+  };
   useEffect(() => {
     if (breakdown?.status !== "working") return;
     const timer = setInterval(() => {
@@ -338,13 +375,30 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
     }, 1200);
     return () => clearInterval(timer);
   }, [breakdown?.id, breakdown?.status]);
-  const confirm = useCallback(async () => {
-    if (!latest.current || busy) return;
-    if (!(await saveNow())) return;
-    if (dirty.current && !(await saveNow())) return;
+  // One way on at a time, whether by key, button or Commands: a second press can come before the list is seen to be busy.
+  const opening = useRef(false);
+  /** Another way out of the list, once every size and edit in it is saved. */
+  const leave = async (go: () => void) => {
+    if (busy || opening.current || !takeSizes()) return;
+    opening.current = true;
     setBusy(true);
-    setError("");
+    const saved = await saveNow();
+    opening.current = false;
+    setBusy(false);
+    if (saved) go();
+  };
+  const openScene = useCallback(async (agreed: boolean) => {
+    if (!latest.current || busy || opening.current || !takeSizes()) return;
+    // Words this list was not made from stay as this device's draft.
+    const lost = brief.trim() === written(latest.current.brief).trim() ? "" : keepWords();
+    if (lost) { setError(lostWords(lost)); return; }
+    if (!agreed && askFirst.current("open", () => void openScene(true))) return;
+    opening.current = true;
+    // From here the list cannot be edited, so that nothing typed over it is left behind.
+    setBusy(true);
     try {
+      if (!(await saveNow()) || (dirty.current && !(await saveNow()))) return;
+      setError("");
       const res = await apiRequest(
         "POST",
         `/api/breakdowns/${latest.current.id}/confirm`,
@@ -353,9 +407,13 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
         { expectedUpdatedAt: latest.current.updatedAt },
       );
       const scene = (await res.json()) as Scene;
+      // The server names the scene itself; a name typed here is given to it afterwards.
+      const name = typedName?.trim();
+      if (name && name !== scene.title) await apiRequest("PATCH", `/api/scenes/${scene.id}`, { title: name })
+        .catch(() => toast({ title: "The scene kept its first name", description: `It is called “${scene.title}”. Use Rename to call it “${name}”.` }));
       keptBriefUsed(user?.id, latest.current?.brief, latest.current?.referenceKeys);
       if (!mounted.current || !isCurrent()) return;
-      sessionStorage.removeItem(storageKey);
+      sessionStorage.removeItem(runKey(latest.current.projectId));
       beginFirstSteps(user?.id, scene.id);
       navigate(`/studio/${scene.id}`);
       onClose();
@@ -363,27 +421,19 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
       // The server's own sentence, e.g. the 409 for a blockout whose scene was
       // deleted ("… It is not rebuilt; start a new breakdown from the brief."),
       // not the raw "409: {json}" body.
-      setError(e instanceof Error ? errorText(e.message) : "Confirmation refused");
-      refusedConfirm.current = true;
+      setError(e instanceof Error ? errorText(e.message) : "The scene could not be opened");
     } finally {
+      opening.current = false;
       setBusy(false);
     }
-  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent, user?.id]);
-  // Disabling Draft blockout while it saved dropped focus to the page; after a
-  // refusal, put it back on the control the designer used, beside the alert.
-  const confirmButton = useRef<HTMLButtonElement>(null), refusedConfirm = useRef(false);
-  useEffect(() => {
-    if (busy || !refusedConfirm.current) return;
-    refusedConfirm.current = false;
-    const at = document.activeElement;
-    if (!at || at === document.body) confirmButton.current?.focus();
-  }, [busy]);
+  }, [busy, takeSizes, saveNow, brief, keepWords, typedName, navigate, onClose, isCurrent, user?.id]);
+  const confirm = useCallback(() => openScene(false), [openScene]);
   useShortcut({
     id: "breakdown-confirm",
-    label: "Draft blockout",
+    label: "Open the scene",
     key: "mod+enter",
     run: confirm,
-    enabled: () => step === 2 && !busy && breakdown?.status === "draft",
+    enabled: () => view === "parts" && !busy && breakdown?.status === "draft",
   });
   let summary;
   try {
@@ -393,18 +443,20 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
   } catch {
     summary = null;
   }
+  // A row keeps its key when another is deleted, so text still in its fields stays with its part. Never sent.
+  const keys = useRef<number[]>([]), nextKey = useRef(0);
+  const rowKey = (index: number) => keys.current[index] ??= nextKey.current++;
   const addRow = () => {
     if (!breakdown) return;
-    change({
-      ...breakdown,
-      rows: [
-        ...breakdown.rows,
-        { element: "New element", type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true },
-      ],
-    });
+    const size = { width: 1, depth: 1, height: 1 };
+    // Nobody gave the new box its size. Only a draft that records such marks can hold one.
+    const marked = breakdown.rows.some((row: PartRow) => row.assumedSize);
+    const row: PartRow = { element: "New element", type: "set", quantity: 1, size, material: "", sourcePhrase: null, source: null, assumed: true, ...(marked ? { assumedSize: size } : {}) };
+    change({ ...breakdown, rows: [...breakdown.rows, row] });
   };
   const deleteRow = (index: number) => {
     if (!breakdown || breakdown.rows.length <= 1) return;
+    keys.current.splice(index, 1);
     setHover(null);
     change({ ...breakdown, rows: breakdown.rows.filter((_, i) => i !== index) });
   };
@@ -413,17 +465,22 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
         .map((t) => [t, breakdown.rows.filter((r) => r.type === t).reduce((n, r) => n + (Number.isFinite(r.quantity) ? r.quantity : 0), 0)] as const)
         .filter(([, n]) => n > 0)
     : [];
-  const editRow = (index: number, patch: Partial<BreakdownRow>) => {
+  const editRow = (index: number, patch: Partial<PartRow>) => {
     if (!breakdown) return;
     change({
       ...breakdown,
-      rows: breakdown.rows.map((row, i) =>
-        i === index ? { ...row, ...patch } : row,
-      ),
+      rows: breakdown.rows.map((row, i) => {
+        if (i !== index) return row;
+        const next: PartRow = { ...row, ...patch };
+        // A new size ends its mark, for good: typing the old number again is then the person's own choice.
+        if (next.assumedSize) next.assumedSize = Object.fromEntries(assumedAxes(next).map((axis) => [axis, next.size[axis]]));
+        return next;
+      }),
     });
   };
   return {
-    breakdown, saving, hover, setHover, closeRefused, summary, typeCounts, change, addRow, deleteRow, editRow,
-    price, priceQuery, priceReady, assistanceAvailable, assistanceReason, saveNow, start, retry, startFree, confirm, confirmButton,
+    breakdown, saving, unsaved, reading, hover, setHover, closeRefused, discardEdits: () => { dirty.current = false; }, summary, typeCounts, change, rowKey, addRow, deleteRow, editRow,
+    price, priceQuery, priceReady, assistanceAvailable, assistanceReason, assistanceRead: !assistance.isPending || assistance.fetchStatus === "paused", start, retry, startFree, table, leave, confirm,
+    unfinished: !!unfinishedId, startedList, openUnfinished,
   };
 }

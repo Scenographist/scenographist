@@ -54,7 +54,7 @@ const lockStructure = { type: "set scene setting", key: "blockout", value: { str
 async function deliver(message = sent.at(-1)!) {
   await handleGenerationBatch({ messages: [{ id: message.jobId, timestamp: new Date(), body: message, attempts: 1, ack() {}, retry() {} }] } as unknown as MessageBatch<GenerationMessage>, env);
 }
-const ask = (body: object = {}) => requestAs(user, `/api/scenes/${sceneId}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", ...body }));
+const ask = (body: object = {}) => requestAs(user, `/api/scenes/${sceneId}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", prices: [{ credits: 13, provider: "worldlabs" }], ...body }));
 /** A World the provider has accepted. */
 async function world(body: object = {}) {
   const res = await ask(body);
@@ -208,8 +208,10 @@ describe("a refused World request", () => {
   it("changes nothing in the scene, and the World that is being made is finished and charged", async () => {
     const { id, worldId } = await world(), before = await scene();
     await fund(WORLD);
-    const answers = await Promise.all([ask({ worldId }), ask({ worldId, prompt: "a harbour" }), ask()]);
+    const answers = await Promise.all([ask({ worldId, prompt: "a desert" }), ask({ worldId, prompt: "a harbour" }), ask()]);
     expect(answers.map((r) => r.status)).toEqual([402, 402, 402]);
+    // The same request again is no new one: it finds the World that is being made.
+    expect(((await (await ask({ worldId })).json()) as { job: { id: string } }).job.id).toBe(id);
     expect([await scene(), await count("generation_jobs"), await count("workspace_credit_reservations")]).toEqual([before, 1, 1]);
     await alarm(id);
     expect((await object(worldId)).params).toMatchObject({ state: "succeeded", prompt: "a city at dusk" });

@@ -216,17 +216,16 @@ export const GENERATION_LIMITS = ["jobs.open", "jobs.day", "jobs.period"] as con
 const KEEP_USE = 400 * 86_400;
 
 /**
- * Count the generations of one run, in the batch that saves its jobs. They are saved
- * together, so the first job stands for all. A generation counts when it is accepted,
- * and stays counted if it fails or is cancelled.
+ * Count one generation, in the batch that saves its job. It counts when it is
+ * accepted, and stays counted if it fails or is cancelled.
  */
-export function countGenerations(db: D1Database, account: AccountPlan, firstJobId: string, jobs: number): D1PreparedStatement[] {
+export function countGeneration(db: D1Database, account: AccountPlan, jobId: string): D1PreparedStatement[] {
   return [
     ...COUNTED_KEYS.map((key) => db.prepare(
       `INSERT INTO usage_counters (user_id, entitlement, period, used)
-       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?)
-       ON CONFLICT (user_id, entitlement, period) DO UPDATE SET used = used + excluded.used`,
-    ).bind(account.userId, key, account.periods[COUNTED[key]].start, jobs, firstJobId, account.userId)),
+       SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?)
+       ON CONFLICT (user_id, entitlement, period) DO UPDATE SET used = used + 1`,
+    ).bind(account.userId, key, account.periods[COUNTED[key]].start, jobId, account.userId)),
     db.prepare("DELETE FROM usage_counters WHERE user_id = ? AND period < ?").bind(account.userId, account.periods.day.start - KEEP_USE),
   ];
 }

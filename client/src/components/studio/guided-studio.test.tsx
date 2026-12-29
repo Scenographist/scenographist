@@ -195,6 +195,9 @@ it("has Ask in a sheet on a phone: it stays as it was while closed, and says tha
   show({ askWaiting: true });
   expect([seen(), field.isConnected, field.value]).toEqual([false, true, "lower the bench"]);
   expect(announced()).toBe("A proposal waits under Ask. Nothing has changed yet.");
+  // A question or examples: nothing there can be applied, so it is not called a proposal.
+  show({ askWaiting: "answer" });
+  expect(announced()).toBe("An answer waits under Ask. Nothing has changed yet.");
   fireEvent.click(screen.getByRole("button", { name: "Ask · 1 waiting" }));
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Ask for a change" }));
   // One sheet at a time, also from the page's C key; a pick on the scene opens nothing over Ask.
