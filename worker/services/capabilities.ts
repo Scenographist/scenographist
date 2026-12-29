@@ -5,12 +5,16 @@
  * sources that already decide whether a request may run: the provider
  * register (providers.ts), the adapter registry and its required settings
  * (adapters.ts), the price table (pricing.ts) and the Stripe/sign-in settings.
- * Nothing here gates a request; the routes keep their own checks, so cost
- * preview, refusals and retries behave exactly as before.
+ * Images and 3D from a prompt are gated by this inventory
+ * (generation-authorization.ts). Every other route keeps its own checks.
  *
  * States, evaluated in this order:
  * - disabled (runtime_not_permitted): the first-party execution policy (#372)
  *   refuses the provider here. Checked first, since it overrides the rest.
+ * - disabled (no_machine): it runs only on a machine Scenographist operates,
+ *   and none is ready here (#1143). Expected until machines are approved, so
+ *   it is not "unconfigured". Checked before the reasons below, so stills name
+ *   the machine first and "not offered yet" once one is ready.
  * - disabled: switched off on purpose (terms not cleared or blocked, not
  *   offered yet, or no approved price). Each of these is a refusal a route
  *   already enforces, so "disabled" never describes something that would run.
@@ -30,28 +34,33 @@
 import { unusableCheckoutSettings, usableWebhookSecret } from "./stripe";
 import type { Env } from "../env";
 import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
-import { providerEntry, isProviderId, type ProviderId } from "./providers";
-import { priceTable } from "./pricing";
+import { providerEntry, providerEnded, isProviderId, type ProviderId } from "./providers";
+import { approvedCeiling, priceTable, studioJobs } from "./pricing";
 import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
 import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
+import { COMMAND_MODEL } from "./sceneCommands";
+import { machineReady } from "./fleet/registry";
 
 export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
 
 export type CapabilityState = "available" | "disabled" | "unconfigured" | "unavailable";
-export type CapabilityArea = "billing" | "generation" | "analysis" | "sign-in";
+export type CapabilityArea = "billing" | "generation" | "analysis" | "first-party" | "sign-in";
 export type CapabilityReason =
   | "ok"
   | "terms_blocked"
   | "terms_unconfirmed"
   | "not_offered"
   | "price_missing"
+  | "ceiling_missing"
   | "setting_missing"
   | "binding_missing"
   | "model_retired"
   | "model_not_allowed"
   | "runtime_not_permitted"
+  | "no_machine"
+  | "provider_ended"
   | "provider_failing";
 
 export interface Capability {
@@ -64,6 +73,8 @@ export interface Capability {
   message: string;
   /** When the current state began, where known (ISO); null otherwise. */
   since: string | null;
+  /** The approved price of one run. Only on an available capability that asks for confirmation. */
+  credits?: number;
 }
 export interface CapabilityDetail extends Capability {
   provider: ProviderId | "stripe" | "google" | "x" | null;
@@ -96,34 +107,47 @@ const KIND_LABEL: Record<string, string> = {
   segmentation: "Split into parts",
   image_layout: "Image to layout",
 };
-/** Kinds the route refuses without an approved price row (imageLayout.ts, parts.ts). */
-const PRICE_REQUIRED = new Set(["image_layout", "segmentation"]);
+/** Kinds the route refuses without an approved price row (imageLayout.ts, parts.ts, generation.ts). */
+const PRICE_REQUIRED = new Set(["image_layout", "segmentation", "prompt"]);
 
-const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
+/** Kinds with a provisional price, off until studioJobs is approved (pricing.ts, jobs.ts). */
+const PRICED_JOBS = new Set(["object", "world"]);
+
+const MACHINE = "A render machine";
+
+const MESSAGE: Record<CapabilityReason, (label: string, manual?: string) => string> = {
   ok: (l) => `${l} is available.`,
   terms_blocked: (l) => `${l} is switched off.`,
   terms_unconfirmed: (l) => `${l} is not offered yet.`,
   not_offered: (l) => `${l} is not offered yet.`,
   price_missing: (l) => `${l} is not offered yet.`,
+  ceiling_missing: (l) => `${l} is not offered yet.`,
   setting_missing: (l) => `${l} is not set up here yet.`,
   binding_missing: (l) => `${l} is not set up here yet.`,
   // Only analysis capabilities carry these three; each names the manual path.
-  model_retired: (l) => `${l} is not offered yet. You can still write it by hand.`,
-  model_not_allowed: (l) => `${l} is not offered yet. You can still write it by hand.`,
-  runtime_not_permitted: (l) => `${l} does not run here. You can still write it by hand.`,
+  model_retired: (l, manual = "write it by hand") => `${l} is not offered yet. You can still ${manual}.`,
+  model_not_allowed: (l, manual = "write it by hand") => `${l} is not offered yet. You can still ${manual}.`,
+  runtime_not_permitted: (l, manual = "write it by hand") => `${l} does not run here. You can still ${manual}.`,
+  no_machine: (l, manual) => l === MACHINE ? "No render machine is ready here." : `${l} needs a machine we run, and none is ready here.${manual ? ` You can still ${manual}.` : ""}`,
+  provider_ended: (l, manual) => `${l} has ended.${manual ? ` You can still ${manual}.` : ""}`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 
 type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "missing"> & {
   /** Product decision that keeps it off, with the date it was recorded. */
-  off?: { reason: "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing"; since: string | null };
+  off?: { reason: "provider_ended" | "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing" | "ceiling_missing"; since: string | null };
   bindings?: string[];
   /** Model the binding would be asked for (assistanceModels.ts); checked once the binding is present. */
   model?: { id: string; role: AssistanceRole };
+  /** Runs only on a machine Scenographist operates. */
+  machine?: true;
+  /** What the person can do instead, after "You can still". */
+  manual?: string;
 };
 
-function providerOff(id: ProviderId): Spec["off"] {
+function providerOff(id: ProviderId, at: number): Spec["off"] {
   const entry = providerEntry(id);
+  if (providerEnded(id, at)) return { reason: "provider_ended", since: entry.endsOn! };
   if (entry.termsStatus === "blocked") return { reason: "terms_blocked", since: entry.checkedOn };
   if (entry.termsStatus !== "confirmed" && !entry.shipped)
     return { reason: "terms_unconfirmed", since: entry.checkedOn };
@@ -136,7 +160,7 @@ function adapterRequires(a: ProviderAdapter): string[] {
   );
 }
 
-function specs(): Spec[] {
+function specs(at: number): Spec[] {
   const list: Spec[] = [
     { id: "billing.checkout", area: "billing", label: "Payment", provider: "stripe", requires: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"] },
     { id: "billing.webhook", area: "billing", label: "Subscription sync", provider: "stripe", requires: ["STRIPE_WEBHOOK_SECRET"] },
@@ -146,7 +170,7 @@ function specs(): Spec[] {
     const hosts = adaptersForKind(kind).sort((x, y) => x.provider.localeCompare(y.provider));
     for (const a of hosts) {
       const off =
-        providerOff(a.provider) ??
+        providerOff(a.provider, at) ??
         (PRICE_REQUIRED.has(kind) && !priceTable.some((r) => r.kind === kind && r.provider === a.provider)
           ? { reason: "price_missing" as const, since: null }
           : undefined);
@@ -158,10 +182,23 @@ function specs(): Spec[] {
         provider: a.provider,
         requires: adapterRequires(a),
         off,
+        ...(kind === "world" ? { manual: "add a scan of your own" } : {}),
       });
     }
   }
+  const image = priceTable.find((r) => r.kind === "image" && r.provider === "workersai");
+  const imagePrice = image && Number.isSafeInteger(image.credits) && image.credits > 0 ? image.credits : undefined;
   list.push(
+    {
+      id: "generation.image",
+      area: "generation",
+      label: "Image generation from a message",
+      provider: "workersai",
+      requires: ["AI"],
+      bindings: ["AI"],
+      off: providerOff("workersai", at) ?? (!imagePrice ? { reason: "price_missing", since: null } : approvedCeiling() ? undefined : { reason: "ceiling_missing", since: null }),
+      credits: imagePrice,
+    },
     {
       id: "generation.video",
       area: "generation",
@@ -178,7 +215,7 @@ function specs(): Spec[] {
       requires: ["AI"],
       bindings: ["AI"],
       model: { id: BREAKDOWN_MODEL, role: "structured-text" },
-      off: providerOff("workersai"),
+      off: providerOff("workersai", at),
     },
     {
       id: "analysis.reference-images",
@@ -188,8 +225,24 @@ function specs(): Spec[] {
       requires: ["AI"],
       bindings: ["AI"],
       model: { id: BREAKDOWN_VISION_MODEL, role: "vision" },
-      off: providerOff("workersai-vision"),
+      off: providerOff("workersai-vision", at),
     },
+    {
+      id: "analysis.commands",
+      area: "analysis",
+      label: "Editing by written command",
+      provider: "workersai",
+      requires: ["AI"],
+      bindings: ["AI"],
+      model: { id: COMMAND_MODEL, role: "structured-text" },
+      off: providerOff("workersai", at),
+      manual: "change objects directly",
+    },
+    // Nothing takes a request for the next three yet (#391, #1112), with or without a machine.
+    { id: "inference.first-party", area: "first-party", label: "Running our own models", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
+    { id: "render.still", area: "first-party", label: "Rendering a still", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null }, manual: "frame the shot in the manual preview" },
+    { id: "render.sequence", area: "first-party", label: "Rendering a sequence", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
+    { id: "render.machine", area: "first-party", label: MACHINE, provider: null, requires: [], machine: true },
     { id: "sign-in.google", area: "sign-in", label: "Google sign-in", provider: "google", requires: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
     { id: "sign-in.x", area: "sign-in", label: "X sign-in", provider: "x", requires: ["X_CLIENT_ID", "X_CLIENT_SECRET"] },
     {
@@ -230,9 +283,10 @@ export function evaluateCapabilities(
   env: Env,
   runs: ProviderRun[] = [],
   at: Date = new Date(),
+  machine = false,
 ): CapabilityInventory<CapabilityDetail> {
   const failing = failingProviders(runs, at.getTime());
-  const capabilities = specs().map((s): CapabilityDetail => {
+  const capabilities = specs(at.getTime()).map((s): CapabilityDetail => {
     const missing = s.id === "billing.checkout" ? unusableCheckoutSettings(env)
       : s.id === "billing.webhook" ? s.requires.filter(() => !usableWebhookSecret(env.STRIPE_WEBHOOK_SECRET))
       : s.requires.filter((n) => !present(env, n));
@@ -240,16 +294,22 @@ export function evaluateCapabilities(
     let decision: ReturnType<typeof assistanceModelDecision>;
     const refused = !!s.provider && isProviderId(s.provider) && executionRefused(env, s.provider);
     if (refused) [state, reason] = ["disabled", "runtime_not_permitted"];
+    else if (s.machine && !machine) [state, reason] = ["disabled", "no_machine"];
     else if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
     else if (missing.length)
       [state, reason] = ["unconfigured", missing.some((n) => s.bindings?.includes(n)) ? "binding_missing" : "setting_missing"];
+    // The same order as quoteJob: a missing key is named first.
+    else if (PRICED_JOBS.has(s.id.split(".")[1]) && s.area === "generation" && !studioJobs.approved)
+      [state, reason] = ["disabled", "price_missing"];
+    else if (PRICED_JOBS.has(s.id.split(".")[1]) && s.area === "generation" && studioJobs.charge && !approvedCeiling())
+      [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
-    const { off: _off, bindings: _b, model: _m, ...rest } = s;
-    return { ...rest, state, reason, since, missing, message: refused && s.area === "generation" ? `${s.label} does not run here.` : MESSAGE[reason](s.label) };
+    const { off: _off, bindings: _b, model: _m, machine: _h, manual, credits, ...rest } = s;
+    return { ...rest, ...(credits && state === "available" ? { credits } : {}), state, reason, since, missing, message: refused && s.area === "generation" ? `${s.label} does not run here.` : MESSAGE[reason](s.label, manual) };
   });
   return {
     contract: CAPABILITY_CONTRACT,
@@ -263,7 +323,7 @@ export function evaluateCapabilities(
 export function publicInventory(inv: CapabilityInventory<CapabilityDetail>): CapabilityInventory {
   return {
     ...inv,
-    capabilities: inv.capabilities.map(({ id, area, label, state, reason, message, since }) => ({
+    capabilities: inv.capabilities.map(({ id, area, label, state, reason, message, since, credits }) => ({
       id,
       area,
       label,
@@ -271,6 +331,7 @@ export function publicInventory(inv: CapabilityInventory<CapabilityDetail>): Cap
       reason,
       message,
       since,
+      ...(credits ? { credits } : {}),
     })),
   };
 }
@@ -289,7 +350,8 @@ export async function recentProviderRuns(env: Env, at: Date = new Date()): Promi
 }
 
 export async function capabilityInventory(env: Env, at: Date = new Date()) {
-  return evaluateCapabilities(env, await recentProviderRuns(env, at), at);
+  const [runs, machine] = await Promise.all([recentProviderRuns(env, at), machineReady(env, at.getTime())]);
+  return evaluateCapabilities(env, runs, at, machine);
 }
 
 /* ---------------------------------------------------------------------------

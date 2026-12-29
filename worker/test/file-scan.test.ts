@@ -176,6 +176,58 @@ describe("an upload that belongs to no project", () => {
   });
 });
 
+describe("a file stored while scanning was off", () => {
+  const before = async () => (await (await upload(scanning({ FILE_SCANNING: "off" }))).json()) as { url: string };
+
+  it("is checked when it is added again, and only once", async () => {
+    const { url } = await before();
+    expect(scan).not.toHaveBeenCalled();
+    for (let i = 0; i < 2; i++) expect((await upload()).status).toBe(200);
+    expect(scan).toHaveBeenCalledOnce();
+    expect((await call(url, "GET")).status).toBe(200);
+    expect((await env.BUCKET.list({ prefix: "quarantine/" })).objects).toEqual([]);
+  });
+
+  it("is in the file index after the check, if an earlier try stopped before it", async () => {
+    await before();
+    await env.DB.prepare("DELETE FROM project_files").run();
+    expect((await upload()).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM project_files").first("n")).toBe(1);
+  });
+
+  it.each([["fails the check", answer({ ...clean, clean: false }), 422, 404], ["cannot be checked", answer("down", 500), 503, 200]])(
+    "that %s", async (_name, reply, status, read) => {
+      const { url } = await before();
+      scan.mockImplementation(reply);
+      expect((await upload()).status).toBe(status);
+      expect((await call(url, "GET")).status).toBe(read);
+    });
+});
+
+it.each([["project", () => files], ["no project", () => "/api/assets"]])("does not wait for ever for a scanner that never answers (%s)", async (_name, path) => {
+  let stopped = false;
+  const real = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => real(run, ms === 20_000 ? 5 : ms)) as typeof setTimeout);
+  const hung = scanning({ FILE_SCANNER: { fetch: (_url: string, init: RequestInit) => new Promise((_, no) => init.signal!.addEventListener("abort", () => { stopped = true; no(new Error("stopped")); })) } });
+  try { expect((await call(path(), "POST", PDF, hung)).status).toBe(503); } finally { vi.restoreAllMocks(); }
+  expect([stopped, await readable()]).toEqual([true, 0]);
+});
+
+it("sends the scanner every byte of a file that is also something else", async () => {
+  // Passes our own check of the first bytes; only the scanner can see the rest.
+  const both = new TextEncoder().encode("%PDF-1.4 synthetic<script>synthetic</script>");
+  scan.mockImplementation(async (req) => Response.json({ ...clean, clean: !(await req.text()).includes("<script>") }));
+  expect((await call(files, "POST", both)).status).toBe(422);
+  expect((await call("/api/assets", "POST", both)).status).toBe(422);
+  expect(await readable()).toBe(0);
+});
+
+it("does not keep a Drive file the scanner calls another type", async () => {
+  scan.mockImplementation(answer({ ...clean, detectedMediaType: "text/html" }));
+  await expect(projectFileSink(on, user.id).put({ ownerId: user.id, projectId, bytes: PDF, contentType: TYPE, name: "a.pdf" } as never)).rejects.toMatchObject({ status: 422 });
+  expect(await readable()).toBe(0);
+});
+
 it("stops serving, reusing and re-adding a project file whose check is withdrawn", async () => {
   const saved = (await (await upload()).json()) as { id: string; url: string };
   const other = ((await (await requestAs(user, "/api/projects", json("POST", { title: "B", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;

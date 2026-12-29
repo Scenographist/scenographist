@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Candidate } from "@shared/xr/ar-flow";
 import { observationPrefix, readArObservations } from "@/lib/ar-observations";
 import { vec, type Vec3 } from "@shared/xr/space";
@@ -141,6 +141,94 @@ describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => 
     fireEvent.click(button("Calibrate"));
     expect(screen.getByRole("alert").textContent).toBe("Floor up direction is 26.6° from vertical (limit 10°); find a level floor area · site units m, shown in metres");
     expect(document.activeElement).toBe(button("Calibrate"));
+  });
+
+  describe("placed over the camera", () => {
+    const SITE = { A: vec(2, 0, 3), B: vec(8, 0, 3), N: vec(3, 0, 3) };
+    /** The session's space is the site here, so a pointed position is a site position. */
+    const open = async (overlay = true, candidates = CANDS) => {
+      const at = { point: SITE.A as Vec3, normal: vec(0, 1, 0) as Vec3 }, shown: unknown[] = [], xr = new MockXr();
+      const session = new MockSession(["local-floor"]);
+      if (overlay) Object.assign(session, { domOverlayState: { type: "screen" } });
+      xr.requestSession = async () => session;
+      const openDevice = vi.fn(async () => ({ point: () => at.point, floorNormal: () => at.normal, show: (_: Vec3[], take: unknown) => { shown.push(take); } }));
+      render(<ArCalibrationPanel takeId="take-a" candidates={candidates} sensors={sensors()} xr={xr} openDevice={openDevice} pointingM={0.002} />);
+      await act(async () => { fireEvent.click(button("Open AR")); });
+      return { at, session, openDevice, shown };
+    };
+    const use = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: /Intended use/ }), { target: { value } });
+    const mark = (at: { point: Vec3 }, first: Vec3, second: Vec3) => {
+      at.point = first; fireEvent.click(button("Mark Stage-left pin"));
+      at.point = second; fireEvent.click(button("Mark Stage-right pin"));
+    };
+    const align = () => { pick("Stage-left pin"); pick("Stage-right pin"); use("visual-review"); fireEvent.click(button("Calibrate")); fireEvent.click(button("Use this alignment")); };
+    const record = async () => {
+      let blob!: Blob;
+      URL.createObjectURL = (b) => { blob = b as Blob; return "blob:record"; };
+      URL.revokeObjectURL = () => undefined;
+      fireEvent.click(button("Download record"));
+      return JSON.parse(await new Promise<string>((done) => { const r = new FileReader(); r.onload = () => done(r.result as string); r.readAsText(blob); }));
+    };
+
+    it("ends AR when the controls can't be shown over the camera", async () => {
+      const { session, openDevice } = await open(false);
+      expect(session.ended).toBe(true);
+      expect(openDevice).not.toHaveBeenCalled();
+      expect(text("ar-plan")).toContain("can't show the controls over the camera");
+    });
+
+    it("drops the placement and its checks when the intended use changes", async () => {
+      const { at, shown } = await open();
+      align();
+      mark(at, SITE.A, SITE.B);
+      at.point = vec(3.05, 0, 3); fireEvent.click(button("Check Centre pin"));
+      expect(text("ar-confidence")).toContain("within the 0.1 m tolerance");
+      use("setting-out");
+      expect(text("ar-confidence")).toContain("Accuracy unknown");
+      expect(screen.queryByRole("button", { name: "Download record" })).toBeNull();
+      expect(shown.at(-1)).toBeNull();
+      mark(at, SITE.A, SITE.B);
+      at.point = vec(3.05, 0, 3); fireEvent.click(button("Check Centre pin"));
+      expect(text("ar-confidence")).toContain("outside the 0.01 m tolerance");
+    });
+
+    const typed = (id: string, site: Vec3) => CANDS.map((c) => c.id === id ? { ...c, site } : c);
+    it.each([["further apart", vec(8.5, 0, 3), "6.500 m apart in the survey"], ["higher", vec(8, 0.4, 3), "0.400 m in the survey"]])("refuses a survey whose marks are %s than in the take", async (_, site, said) => {
+      await open(true, typed("B", site));
+      pick("Stage-left pin"); pick("Stage-right pin"); use("visual-review"); fireEvent.click(button("Calibrate"));
+      expect(text("ar-error")).toContain(said);
+      expect(screen.queryByRole("button", { name: "Use this alignment" })).toBeNull();
+    });
+    it("won't check with a mark surveyed away from its place in the take", async () => {
+      const { at } = await open(true, typed("N", vec(4, 0, 3)));
+      align(); mark(at, SITE.A, SITE.B);
+      expect(text("ar-check-problem")).toContain("Centre pin is surveyed 1.000 m from its place");
+      expect(screen.queryByRole("button", { name: "Check Centre pin" })).toBeNull();
+    });
+    it("shows a small difference between survey and take, and asks again for a tighter use", async () => {
+      const { at } = await open(true, typed("B", vec(8, 0.05, 3)));
+      align(); mark(at, SITE.A, vec(8, 0.05, 3));
+      expect(text("ar-place")).toContain("0 mm in height. Between them the survey and the take differ by 0 mm, and by 50 mm in height");
+      use("setting-out"); mark(at, SITE.A, vec(8, 0.05, 3));
+      expect(text("ar-error")).toContain("0.050 m in the survey");
+    });
+
+    it("refuses a mark at the wrong height, and records height and floor tilt as read", async () => {
+      const { at } = await open();
+      at.normal = vec(Math.sin(8 * Math.PI / 180), Math.cos(8 * Math.PI / 180), 0);
+      align();
+      mark(at, SITE.A, vec(8, 0.75, 3));
+      expect(text("ar-error")).toContain("differ in height by 0.75 m");
+      mark(at, SITE.A, vec(8, 0.04, 3));
+      expect(text("ar-place")).toContain("to 40 mm in height");
+      at.point = SITE.N; fireEvent.click(button("Check Centre pin"));
+      const saved = await record();
+      expect(saved.floorTiltDeg).toBeCloseTo(8, 6);
+      expect(saved.marks.heightErrorM).toBeCloseTo(0.04, 9);
+      expect(saved).toMatchObject({ marks: { pointingM: 0.002 }, surveyFit: { distanceErrorM: 0, heightErrorM: 0 } });
+      expect(saved.initialSurveyErrorM).toBeCloseTo(0.02, 9);
+      expect(saved.initialHeightErrorM).toBeCloseTo(0.02, 9);
+    });
   });
 
   it("selecting another take starts clean, without the previous calibration", async () => {

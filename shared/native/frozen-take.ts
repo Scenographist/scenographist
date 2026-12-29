@@ -4,11 +4,14 @@ import { TICKS_PER_SECOND } from '../playback/ticks';
 import type { SceneMaterial } from '../scene';
 import { normalizeFrozenCameraLighting } from './camera-lighting';
 import { composeNativeWorld, type NativeComposition } from './composition';
+import { normalizeFrozenScene } from './frozen-scene';
 import { nativeArtifacts } from './glb';
 import { canonicalNativeJson, nativeDigest, NATIVE_EVALUATOR, type Vec3 } from './recipe';
 
 export const NATIVE_TAKE_CONTRACT = 'scenographist.native-world-take/v1';
 export const COMPILED_NATIVE_TAKE = 'scenographist.compiled-native-world-take/v1';
+/** The same projection with the scene's other objects and their files (#374). */
+export const COMPILED_NATIVE_TAKE_V2 = 'scenographist.compiled-native-world-take/v2';
 export interface NativeTakeSource {
   projectId: string;
   sceneId: string;
@@ -40,7 +43,7 @@ export async function buildFrozenNativeTake(
   source: NativeTakeSource,
   raw: unknown,
   materials: SceneMaterial[],
-  options: { cameraLighting?: unknown; score?: unknown } = {},
+  options: { cameraLighting?: unknown; score?: unknown; scene?: unknown } = {},
 ) {
   const score = options.score == null ? undefined : parseFrozenScore(options.score);
   const { world } = composeNativeWorld(raw);
@@ -79,6 +82,7 @@ export async function buildFrozenNativeTake(
     };
   }
   const cameraLighting = normalizeFrozenCameraLighting(options.cameraLighting);
+  const scene = normalizeFrozenScene(options.scene);
   const manifest = {
     contract: NATIVE_TAKE_CONTRACT,
     scope: 'native-composition' as const,
@@ -90,6 +94,7 @@ export async function buildFrozenNativeTake(
     definitions,
     ...(cameraLighting ? { cameraLighting } : {}),
     ...(scoreFile && { score: scoreFile }),
+    ...(scene && { scene }),
   };
   const bytes = encode(manifest);
   return { manifest, bytes, digest: await nativeDigest(bytes), files, score };
@@ -129,11 +134,16 @@ export async function compileFrozenNativeTake(
   manifest: FrozenNativeManifest,
   expectedDigest: string,
   read: (sha256: string) => Promise<Uint8Array | null>,
+  intact: (file: { sha256: string; byteLength: number }) => Promise<boolean> = async file => {
+    const bytes = await read(file.sha256);
+    return !!bytes && bytes.byteLength === file.byteLength && await nativeDigest(bytes) === file.sha256;
+  },
 ) {
   const score = manifest.score ? await readFrozenNativeScore(manifest, read) : undefined;
   const sealed = await buildFrozenNativeTake(manifest.source, manifest.composition, manifest.materials, {
     cameraLighting: manifest.cameraLighting,
     score,
+    scene: manifest.scene,
   });
   if (sealed.digest !== expectedDigest || await nativeDigest(encode(manifest)) !== expectedDigest) {
     throw new Error('Native take manifest does not match its frozen digest or evaluator');
@@ -144,6 +154,9 @@ export async function compileFrozenNativeTake(
     if (!stored || stored.byteLength !== expected.byteLength || await nativeDigest(stored) !== hash) {
       throw new Error(`Frozen input is missing or corrupt: ${hash}`);
     }
+  }
+  for (const file of sealed.manifest.scene?.files ?? []) {
+    if (!await intact(file)) throw new Error(`Frozen input is missing or corrupt: ${file.sha256}`);
   }
   const opened = composeNativeWorld(sealed.manifest.composition);
   const definitions = new Map(sealed.manifest.definitions.map(definition => [definition.id, definition]));
@@ -175,7 +188,7 @@ export async function compileFrozenNativeTake(
     };
   });
   const compiled = {
-    contract: COMPILED_NATIVE_TAKE,
+    contract: sealed.manifest.scene ? COMPILED_NATIVE_TAKE_V2 : COMPILED_NATIVE_TAKE,
     takeDigest: expectedDigest,
     frame: SOURCE_FRAME,
     source: manifest.source,
@@ -184,6 +197,7 @@ export async function compileFrozenNativeTake(
     ...(sealed.manifest.cameraLighting ? { cameraLighting: sealed.manifest.cameraLighting } : {}),
     instances,
     ...(sealed.manifest.score && { score: sealed.manifest.score }),
+    ...(sealed.manifest.scene && { scene: sealed.manifest.scene }),
   };
   const bytes = encode(compiled);
   return { compiled, bytes, digest: await nativeDigest(bytes) };

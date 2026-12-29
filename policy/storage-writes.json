@@ -13,12 +13,15 @@
     { "file": "worker/services/fleet/attempt-log.ts", "writes": 1, "source": "app", "what": "log of one fleet attempt (local fixture only): IDs, fixed event names and numbers after schema validation" },
     { "file": "worker/routes/briefDrafts.ts", "writes": 3, "source": "app", "what": "brief draft JSON after schema validation" },
     { "file": "worker/routes/project-estimates.ts", "writes": 1, "source": "app", "what": "project estimate version JSON after schema validation, content-addressed" },
+    { "file": "worker/services/estimate-decisions.ts", "writes": 1, "source": "app", "what": "decision on an estimate version, JSON after schema validation, written once per number" },
     { "file": "worker/services/billing-checkout.ts", "writes": 2, "source": "app", "what": "checkout attempt record" },
     { "file": "worker/services/cad-design.ts", "writes": 1, "source": "app", "what": "mesh built from a validated recipe" },
+    { "file": "worker/services/native-take-files.ts", "writes": 1, "source": "app", "what": "copies of the files a frozen take needs, stored once a project by SHA-256" },
     { "file": "worker/services/native-takes.ts", "writes": 3, "source": "app", "what": "frozen take files, content-addressed" },
     { "file": "worker/routes/export-receipts.ts", "writes": 2, "source": "app", "what": "package receipt and its revocation, JSON after schema validation, written once per number" },
     { "file": "worker/services/export/limitations.ts", "writes": 1, "source": "app", "what": "limitations of a finished package, JSON after schema validation, written once" },
     { "file": "worker/services/export/handler.ts", "writes": 1, "source": "app", "what": "export package files" },
-    { "file": "worker/services/take-publish.ts", "writes": 2, "source": "app", "what": "published take files" }
+    { "file": "worker/services/take-publish.ts", "writes": 2, "source": "app", "what": "published take files" },
+    { "file": "worker/services/worldAssetCopy.ts", "writes": 1, "source": "app", "what": "receipt of one World API file copied or refused, JSON; the file itself is written by worker/lib/providerAsset.ts" }
   ]
 }
