@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
-import { toolsButton } from './simple-studio';
+import { studioActions, toolsButton } from './simple-studio';
 
 // Text at twice the usual size on a phone (#137, WCAG 1.4.4). Synthetic scene only.
 test.use({ storageState: { cookies: [], origins: [] }, hasTouch: true });
@@ -35,7 +35,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
   const seeded = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [box('a', 'Bench 1', 0), box('b', 'Bench under the north window', -3), box('c', 'Case C', 3), ...Array.from({ length: 6 }, (_, i) => box(`d${i}`, `Stool ${i + 1}`, (i % 3) * 3 - 3, i < 3 ? 2 : -2))] } });
   expect(seeded.status(), await seeded.text()).toBe(200);
   const shot = (name: string) => page.screenshot().then((body) => info.attach(`${name}-${size.width}`, { body, contentType: 'image/png' }));
-  const top = page.getByRole('banner').first(), actions = page.getByRole('navigation', { name: 'Guided actions' });
+  const top = page.getByRole('banner').first(), actions = studioActions(page);
   const show = page.getByRole('button', { name: 'Show plan, 3D', exact: true }), view = page.getByTestId('guided-scene'), rows = page.getByRole('option');
   const undo = page.getByRole('button', { name: 'Undo scene edit' });
 
@@ -133,12 +133,13 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
   const tools = page.getByRole('button', { name: 'Scene tools', exact: true });
   await tools.tap();
   expect(await fits()).toBe(true);
-  await page.getByRole('button', { name: /^Open Advanced/ }).tap();
-  await expect(page.getByRole('button', { name: 'Guided', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Guided', exact: true }).tap();
+  await page.getByRole('button', { name: /^Full workspace/ }).tap();
+  await expect(page.getByRole('button', { name: 'Simple', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Simple', exact: true }).tap();
   await expect(tools).toBeFocused();
 
   // A walk is in the scene.
+  await tools.tap();
   await page.getByRole('button', { name: 'Walk the stage', exact: true }).tap();
   await expect(view).toBeVisible();
   const pads = page.getByTestId('scene-walk').getByRole('button');

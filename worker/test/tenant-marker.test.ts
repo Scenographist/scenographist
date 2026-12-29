@@ -22,7 +22,7 @@ import { priceTable, spendCeiling } from "../services/pricing";
 import { PACK_KINDS } from "../services/export/registry";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
-import { TEST_ORIGIN, json, registerUser, resetDatabase, type TestUser } from "./helpers";
+import { TEST_ORIGIN, json, registerUser, resetDatabase, type TestUser, fundWallet } from "./helpers";
 
 const SETTINGS = {
   MESHY_API_KEY: "synthetic", TRIPO_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic",
@@ -108,7 +108,7 @@ async function work(user: TestUser, mark: string): Promise<Seen> {
 
   // Every path that reads this user's words or files into a model.
   // A message makes an image, which needs a synthetic price and balance (#838).
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 10000000) ON CONFLICT DO NOTHING").bind(user.id).run();
+  await fundWallet(user.id, 10000000);
   for (const n of [1, 2]) await post(`/api/chats/${chat.id}/messages`, { content: `${mark} message ${n}`, confirm: { credits: 1, operationId: crypto.randomUUID() } }, 201);
   await post("/api/generate", { prompt: mark, projectId: project, mode: "Image", confirm: { credits: 1, operationId: crypto.randomUUID() } }, 200);
   await post("/api/iterate", { projectId: project, basePrompt: mark, changes: `${mark} taller`, mode: "Image", confirm: { credits: 1, operationId: crypto.randomUUID() } }, 200);

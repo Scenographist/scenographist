@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:test";
 import app from "../index";
-import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
+import { fundWallet, resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
 import { priceTable, spendCeiling } from "../services/pricing";
 
 beforeEach(resetDatabase);
@@ -106,7 +106,7 @@ describe("image iteration", () => {
   beforeEach(() => { priceTable.push(price); spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 }; });
   afterEach(() => { priceTable.splice(priceTable.indexOf(price), 1); spendCeiling.approved = null; vi.restoreAllMocks(); });
   const iterate = async (user: TestUser, projectId: string) => {
-    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 10000000)").bind(user.id).run();
+    await fundWallet(user.id, 10000000);
     return requestAs(user, "/api/iterate", json("POST", { projectId, basePrompt: "A low stage", changes: "Add two columns",
       confirm: { credits: price.credits, operationId: crypto.randomUUID() } }));
   };

@@ -185,7 +185,7 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       };
       await roundTrip();
       await expect(entry).toBeFocused();
-      await page.getByRole('button', { name: 'Guided', exact: true }).press('Enter');
+      await page.getByRole('button', { name: 'Simple', exact: true }).press('Enter');
       await expect(page.getByTestId('guided-scene')).toBeVisible();
       await roundTrip();
       await expect(simpleEntry(page)).toBeFocused();

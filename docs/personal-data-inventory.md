@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (137)
+## Columns that can hold personal data (143)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -45,6 +45,12 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `chat_messages` | `content` | free text typed by a person | retention to be decided |
 | `chat_messages` | `attachments` | reference to a stored or uploaded file | retention to be decided |
 | `chat_messages` | `outputs` | structured data that can contain text a person typed | retention to be decided |
+| `credit_disputes` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_ledger` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_ledger` | `actor_user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_ledger` | `reason` | free text typed by a person | retention to be decided |
+| `credit_lots` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_postings` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `export_dispatches` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `export_dispatches` | `last_error` | error or detail text that can repeat what a person typed | retention to be decided |
 | `export_files` | `path` | reference to a stored or uploaded file | retention to be decided |
@@ -153,7 +159,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (59)
+## Every table (63)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -167,6 +173,10 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `build_pieces` | `migrations/0010_build_sheet.sql` | 4 | `id`, `scene_id`, `object_id`, `template`, `source_kind`, `fidelity`, `job_id`, `status`, `created_at`, `updated_at` |
 | `cad_operations` | `migrations/0030_cad_operations.sql` | 0 | `scene_id`, `operation_id`, `object_id`, `scene_revision`, `request_digest`, `receipt` |
 | `chat_messages` | `migrations/0001_initial_schema.sql` | 4 | `id`, `chat_id`, `project_id`, `role`, `created_at` |
+| `credit_disputes` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `payment_ref`, `status`, `opened_at`, `closed_at` |
+| `credit_ledger` | `migrations/0073_credit_ledger.sql` | 3 | `seq`, `kind`, `microcredits`, `source_id`, `lot_id`, `job_id`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
+| `credit_lots` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `origin`, `granted_microcredits`, `remaining_microcredits`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
+| `credit_postings` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `ledger_seq`, `lot_id`, `microcredits` |
 | `export_dispatches` | `migrations/0025_export_dispatch.sql` | 2 | `package_id`, `request_id`, `state`, `total`, `sent`, `attempts`, `created_at`, `updated_at` |
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source` |
@@ -214,5 +224,5 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `migrations/0001_initial_schema.sql` | 5 | `id`, `project_id`, `sprint_id`, `status`, `priority`, `due_date`, `story_points`, `created_at`, `updated_at` |
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at` |
-| `workspace_credit_reservations` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
-| `workspace_credit_wallets` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `funded_microcredits` |
+| `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
+| `workspace_credit_wallets` | `migrations/0073_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |
