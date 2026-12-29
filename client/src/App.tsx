@@ -27,6 +27,7 @@ import RecentlyDeleted from "@/pages/recently-deleted";
 import { ItemDialogs } from "@/components/lists/item-dialogs";
 import AppsPage from "@/pages/apps";
 import SettingsPage from "@/pages/settings";
+import PlansPage from "@/pages/plans";
 import { photoSource } from "@/lib/photo-source";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
@@ -142,6 +143,7 @@ function Router() {
         <Route path="/apps" component={AppsPage} />
         <Route path="/files"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening files…</p>}><FilesPage /></Suspense></Route>
         <Route path="/settings" component={SettingsPage} />
+        <Route path="/settings/plans" component={PlansPage} />
         <Route path="/help/:article?">{({ article }) =>
           <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage article={article} /></Suspense>}
         </Route>

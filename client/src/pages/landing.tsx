@@ -4,17 +4,16 @@ import {
   FOOTER_LINKS,
   HERO,
   HERO_INTERVAL_MS,
-  PLAN_TIERS,
   POINTS,
   SHOWCASE,
   SHOWCASE_HEADING,
-  type PlanTier,
   type ShowcaseItem,
 } from "./landing-content";
 
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { HELP_URL } from "@shared/help-article";
-import { planPriceText, productForTier, type StripeProduct } from "@/lib/plan-checkout";
+import { planPriceText, type StripeProduct } from "@/lib/plan-checkout";
+import { PLANS, type PlanTier } from "@shared/plans";
 
 export interface PlanCard {
   tier: PlanTier;
@@ -22,7 +21,9 @@ export interface PlanCard {
   highlighted: boolean;
   /** Formatted monthly price or "Free", or null when Stripe has no usable monthly price. */
   price: string | null;
-  description: string | null;
+  description: string;
+  /** False while the plan cannot be chosen, whatever Stripe lists. */
+  open: boolean;
 }
 
 /**
@@ -31,12 +32,16 @@ export interface PlanCard {
  * card reads "Price unavailable" rather than showing a made-up figure.
  */
 export function plansFromProducts(products: StripeProduct[]): PlanCard[] {
-  return PLAN_TIERS.map(({ tier, name, highlighted }) => {
-    const product = productForTier(products, tier);
+  return PLANS.map(({ id, name, description, open }) => ({
+    tier: id,
+    name,
+    highlighted: id === "studio",
     // Only a price checkout can sell: flat monthly, with the tier as lookup key.
-    const price = planPriceText(products, tier);
-    return { tier, name, highlighted, price, description: product?.description ?? null };
-  });
+    price: planPriceText(products, id),
+    // The app's own words: a description kept in Stripe can promise what the app does not do.
+    description,
+    open,
+  }));
 }
 
 function prefersReducedMotion(): boolean {
@@ -184,8 +189,8 @@ function Plans() {
               ) : (
                 <div className="text-[13px] text-muted-foreground">Price unavailable</div>
               )}
-              {plan.description && <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{plan.description}</p>}
-              {plan.price || plan.tier === "concept" ? (
+              <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{plan.description}</p>
+              {plan.open && (plan.price || plan.tier === "concept") ? (
                 <a
                   href={plan.tier === "concept" ? "/login" : `/login?next=checkout&tier=${plan.tier}`}
                   className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${
@@ -197,7 +202,7 @@ function Plans() {
                   {plan.highlighted ? `Start ${plan.name} →` : `Choose ${plan.name}`}
                 </a>
               ) : (
-                <p className="m-0 mt-auto text-[12.5px] text-muted-foreground">Cannot be bought right now</p>
+                <p className="m-0 mt-auto text-[12.5px] text-muted-foreground">{plan.open ? "Cannot be bought right now" : "Not open yet"}</p>
               )}
             </div>
           ),

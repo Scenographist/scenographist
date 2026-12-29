@@ -27,6 +27,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Connect | `/apps` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Files | `/files` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Settings | `/settings` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Plans | `/settings/plans` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Help | `/help/:article?` | Signed in | `help-links.spec.ts` | **none recorded** |
 | Tasks | `/tasks` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene, speaking | `/voice` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
