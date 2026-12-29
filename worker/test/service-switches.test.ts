@@ -2,7 +2,7 @@
 import { SELF, createExecutionContext, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../env";
-import { SWITCH_PLANS } from "../../shared/service-switch";
+import { PLAN_IDS } from "../../shared/plans";
 import { createApp, jobServices } from "../index";
 import { assertGeneration, pausedBy, readSwitches } from "../services/switches";
 import { edit, primitive } from "./scene-fixtures";
@@ -198,7 +198,7 @@ describe("pause switches", () => {
 
   it("knows the plans that accounts can have", async () => {
     const { sql } = (await env.DB.prepare("SELECT sql FROM sqlite_master WHERE name = 'users'").first<{ sql: string }>())!;
-    for (const plan of SWITCH_PLANS) expect(sql).toContain(`'${plan}'`);
+    for (const plan of PLAN_IDS) expect(sql).toContain(`'${plan}'`);
     expect(pausedBy([], "checkout")).toBeUndefined();
   });
 });

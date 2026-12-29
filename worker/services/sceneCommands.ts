@@ -9,6 +9,7 @@
  */
 import { assertGeneration } from "./switches";
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
+import { requireEntitlement, requireJobs } from "./entitlements";
 import { z } from "zod";
 import { historyPage } from "../db/history";
 import type { Env } from "../env";
@@ -501,6 +502,7 @@ export async function proposeCommand(
   const rules = proposeByRules(scene, input);
   if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
     return { revision: scene.revision, ...rules };
+  await requireEntitlement(env, userId, "generation.kinds", "commands");
   const ask = async (full: ReadonlySet<string>) => {
     const request = {
       instruction: input.instruction,
@@ -732,16 +734,18 @@ export async function applyCommand(
   const ops = carryMounted(scene, orderedOps(rows));
   const regenerate = operations.filter((r) => !r.op);
   const quality = (r: OperationRow) => (r.call.input.quality as Quality) ?? "draft";
-  // Refuse before any write: a provider that is not configured or is paused, another price
-  // than the one shown, too little left for all of it, or too many requests.
+  // Refuse before any write: a provider that is not configured or is paused, another price than
+  // the one shown, a plan or balance with too little left for all of it, or too many requests.
   const check = async () => {
     for (const r of regenerate) {
       dressableObject(scene, r.objectId);
       quoteJob(env, { kind: "object", provider: r.provider, quality: quality(r), referenceKey: r.reference } as never);
     }
     if (regenerate.length) await assertGeneration(env, userId, ...regenerate.map((r) => r.provider!));
+    const jobs = regenerate.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference }));
+    await requireJobs(env, userId, jobs);
     requireShownPrices(regenerate.map((r) => ({ credits: r.credits, provider: r.provider! })), input.prices);
-    await requireBalance(env, userId, regenerate.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference })));
+    await requireBalance(env, userId, jobs);
     // An interrupted delivery was already counted before it wrote its batch.
     if (regenerate.length && !resumed) await admit?.();
   };
@@ -793,8 +797,8 @@ export async function applyCommand(
       confirm: { prices: [{ credits: r.credits, provider: r.provider! }] },
     });
     progress.started = true;
-    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
-      .bind(job.costCredits ?? 0, commandId)
+    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ? AND user_id = ?")
+      .bind(job.costCredits ?? 0, commandId, userId)
       .run()
       .catch(() => console.error(`Command ${commandId} does not show the price of ${job.id}`));
     return job;

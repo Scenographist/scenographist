@@ -16,7 +16,8 @@ import { buildOverview, findIncident } from "../services/admin/overview";
 import { NOTICE_AREA_MAX, NOTICE_BODY_MAX, NOTICE_SEVERITIES } from "../../shared/service-notice";
 import { readSwitches, setSwitch, switchProblem } from "../services/switches";
 import { isProviderId } from "../services/providers";
-import { SWITCHES, SWITCH_PLANS, SWITCH_REASON_MAX } from "../../shared/service-switch";
+import { PLAN_IDS } from "../../shared/plans";
+import { SWITCHES, SWITCH_REASON_MAX } from "../../shared/service-switch";
 import { endNotice, listNotices, postNotice } from "../services/admin/notices";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
@@ -232,7 +233,7 @@ admin.post("/api/admin/notices/:id/end", async (c) =>
 const switchSchema = z
   .object({
     name: z.string().refine((n) => Object.hasOwn(SWITCHES, n) || (n.startsWith("generation.") && isProviderId(n.slice(11))), "Unknown switch"),
-    scope: z.string().refine((s) => s === "all" || SWITCH_PLANS.some((p) => s === `plan:${p}`) || /^account:[A-Za-z0-9_-]{1,64}$/.test(s), "Choose everyone, a plan or an account id"),
+    scope: z.string().refine((s) => s === "all" || PLAN_IDS.some((p) => s === `plan:${p}`) || /^account:[A-Za-z0-9_-]{1,64}$/.test(s), "Choose everyone, a plan or an account id"),
     /** null removes the switch, so the next wider one applies. */
     paused: z.boolean().nullable(),
     reason: noticeText("The reason", SWITCH_REASON_MAX).nullish(),

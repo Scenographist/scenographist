@@ -31,6 +31,7 @@ import buildSheetRoutes from "./routes/buildsheet";
 import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
+import accountRoutes from "./routes/account";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
 import { requestSize } from "./middleware/bodyLimit";
@@ -221,6 +222,7 @@ export function createApp(
   app.route("/", createPartRoutes());
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
+  app.route("/", accountRoutes);
   app.route("/", authRoutes);
   app.route("/", sessionRoutes);
   app.route("/", adminRoutes);

@@ -5,6 +5,7 @@
  * inserting rows, so every test exercises the actual auth path — including the
  * session cookie it issues.
  */
+import { planMatrix, type EntitlementKey, type PlanId, type PlanValue } from "../../shared/plans";
 import { env } from "cloudflare:test";
 import app from "../index";
 import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
@@ -219,7 +220,7 @@ export async function registerUser(
 /** Set a user's subscription tier directly, standing in for a Stripe webhook. */
 export async function setTier(
   userId: string,
-  tier: "concept" | "studio" | "production",
+  tier: PlanId,
 ): Promise<void> {
   await env.DB.prepare("UPDATE users SET subscription_tier = ? WHERE id = ?")
     .bind(tier, userId)
@@ -265,4 +266,11 @@ export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise
     .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
     .run();
   return session;
+}
+
+/** Give a plan a made-up value for one test file. Returns a function that restores it. */
+export function setPlanValue<K extends EntitlementKey>(plan: PlanId, key: K, value: PlanValue<K>): () => void {
+  const values = planMatrix[plan] as Record<EntitlementKey, unknown>, before = values[key];
+  values[key] = value;
+  return () => { values[key] = before; };
 }

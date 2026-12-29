@@ -12,6 +12,7 @@
  * The reservation is also the replay record: the same operation id never
  * runs twice, and reusing it for a different request is refused.
  */
+import { accountCeiling, requireEntitlement } from "./entitlements";
 import { z } from "zod";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Context } from "hono";
@@ -70,6 +71,7 @@ export async function runConfirmedImage<T>(
   if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");
   const ceiling = approvedCeiling();
   if (!ceiling) throw capabilityRefused("This has no approved spend limit. Nothing was sent or charged.", capability, "ceiling_missing");
+  await requireEntitlement(env, userId, "generation.kinds", "image");
   const price = { capability, credits };
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
   if (confirm.credits !== credits)
@@ -81,7 +83,7 @@ export async function runConfirmedImage<T>(
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
     capMicrocredits: credits * MICRO,
   }, {
-    accountMicrocredits: ceiling.accountCredits * MICRO,
+    accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,
     since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   });
