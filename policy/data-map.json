@@ -32,6 +32,8 @@
     {"name": "fleet_revoked_keys", "holds": "Keys that must never be accepted again", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Kept on purpose."},
     {"name": "fleet_sweep_events", "holds": "What the lease sweep did", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Never removed."},
     {"name": "generation_jobs", "holds": "Render requests with their prompt, status and result keys", "readers": ["owner", "super admin (counts and status)"], "goesWith": ["projects", "users"], "deletedIn": [], "note": "When its scene goes for good the row stays, with the prompt, until the project goes."},
+    {"name": "generation_plan_steps", "holds": "Where each step of a plan stands, and which results it gave", "readers": ["owner"], "goesWith": ["generation_plans", "users"], "deletedIn": []},
+    {"name": "generation_plans", "holds": "The stored plan of a request: its steps, their inputs and their order", "readers": ["owner"], "goesWith": ["projects", "scenes", "users"], "deletedIn": []},
     {"name": "mcp_proposals", "holds": "Paid changes a connected assistant proposed", "readers": ["owner", "connected assistant"], "goesWith": ["api_tokens", "scenes", "users"], "deletedIn": []},
     {"name": "oauth_audit", "holds": "Outcomes of connecting an assistant, without tokens", "readers": ["the Worker only"], "goesWith": ["users"], "deletedIn": []},
     {"name": "oauth_clients", "holds": "Known assistant clients", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Never removed."},
