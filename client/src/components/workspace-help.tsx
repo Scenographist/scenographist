@@ -21,6 +21,11 @@ export const WORKSPACE_TOOLS=[
   ['Render queue','A submitted job','Job status, failure reason and permitted retry/cancel','No job is started by opening Queue. Execution needs its configured capability and approved versioned quote.'],
   ['Review and Export','A saved take or frozen revision','Review link or a one-way handoff package','Link access, expiry and revocation apply. File validation is not receiving-tool interoperability.'],
 ] as const;
+/** The first of the exhibition chapters; the page leads to the others. */
+export const EXHIBITION_GUIDE='/knowledge/exhibition/visitor-reveal';
+/** The two scenes Help can start; search at /help finds them by these names too. */
+export const FREE_SAMPLE_START={name:'Open the free sample',about:`${FREE_SAMPLES[SAMPLE].label}: ${FREE_SAMPLES[SAMPLE].summary}. Free.`,open:()=>openNewScene({start:SAMPLE})};
+export const THREE_ROOM_START={name:'Open the three-room recipe',about:'Written rooms with their sizes, to read and review before you draft a blockout. Free.',open:()=>openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF})};
 /** The same help in the dialog and at /help. */
 export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
   return <>
@@ -28,14 +33,14 @@ export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
           <h2 className="font-serif text-xl">{FREE_SAMPLES[SAMPLE].label} · free sample</h2>
           <p className="text-sm">New scene opens with the sample's button ready. Choose the project, then press Open the free sample. The scene is your own copy: {FREE_SAMPLES[SAMPLE].summary}, with a measured opening between each pair of rooms. Its sizes are authored for the sample, not surveyed.</p>
           <p className="text-sm">In Studio widen Opening B to 2.20 m, then undo it. Rehearse plays the sample's three silent light cues. Experience / Exhibition planning holds its route. Save a take before sharing or handing off its frozen revision.</p>
-          <Button onClick={()=>{onLeave?.();openNewScene({start:SAMPLE});}}>Open the free sample</Button>
-          <Link href="/guides" className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
+          <Button onClick={()=>{onLeave?.();FREE_SAMPLE_START.open();}}>{FREE_SAMPLE_START.name}</Button>
+          <Link href={EXHIBITION_GUIDE} className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
           <p className="text-xs text-muted-foreground">Synthetic inputs only. No generation, upload or credits are requested by opening this sample.</p>
         </section>
         <section className="space-y-2" aria-label="Three-room recipe">
           <h2 className="font-serif text-xl">Three-room recipe · explicit dimensions</h2>
           <p className="text-sm">Open the recipe, choose its project, press Review brief, then Read the listed sizes. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry. Optional photos are references, not extracted measurements. Free · 0 credits.</p>
-          <Button variant="outline" onClick={()=>{onLeave?.();openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open the three-room recipe</Button>
+          <Button variant="outline" onClick={()=>{onLeave?.();THREE_ROOM_START.open();}}>{THREE_ROOM_START.name}</Button>
         </section>
         <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>
           <dt className="font-semibold">{name}</dt><dd>Inputs: {inputs}. Outputs: {outputs}. {availability}</dd>
