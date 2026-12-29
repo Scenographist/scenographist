@@ -22,7 +22,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | One second later is 24 frames and 48,000 samples | Checked | Frame 24 to 48, sample 48,000 to 96,000, exactly. |
 | Take A unchanged after B | Checked | The browser test reads A's snapshot digest again at the end. A's four packages, made after B, name A's digest. |
 | Four packages tied to the right revision | Checked | Eight packages read. 26 planted faults refused, one of them a package from the other revision. |
-| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
+| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. A package finished after midnight has the same files: its drawings show the day it was asked for. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
 | Guided and Advanced share one scene and history | Checked | `full-second-revision.spec.ts` uses both. |
 | The same on deployed Cloudflare | Open | A deployed release and a run against it. |
 | Review of B, and a late approval on A | Checked | `second-revision.spec.ts`: a reviewer asks for changes on B, and a later approval on A does not clear them. |
