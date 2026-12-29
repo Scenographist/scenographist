@@ -65,7 +65,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
 | #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
-| #445 | The synthetic take is removed from `native/render` | Open | Compiled takes hold native geometry only: no rooms, exhibits, textures or proxies. Frames cannot follow a score yet. |
+| #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Open | The renderer does not read uploaded meshes or their textures from a compiled take yet, and frames cannot follow a score. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
