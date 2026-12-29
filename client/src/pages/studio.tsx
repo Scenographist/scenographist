@@ -3,7 +3,7 @@ import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
 import { useLowWindow } from "@/hooks/use-screen-keyboard";
 import { useAuth } from "@/hooks/use-auth";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
@@ -50,14 +50,15 @@ import { registerFromImagePanel } from "@/components/studio/from-image";
 import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
-import { ExportDialog } from "@/components/export/ExportDialog";
+import type { ExportDialog as ExportDialogPart } from "@/components/export/ExportDialog";
+import { onDemand } from "@/components/on-demand";
 import { focusFirstOf } from "@/lib/return-focus";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import type { CameraPose } from "@/components/studio/viewport";
-import { BuildSheet } from "@/components/build-sheet/BuildSheet";
+import type { BuildSheet as BuildSheetPart } from "@/components/build-sheet/BuildSheet";
 import {
   Sheet,
   SheetContent,
@@ -111,6 +112,12 @@ import { useRailFold } from "@/components/app-sidebar";
 import { movedToSimple, readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
+
+const ExportDialog = onDemand<ComponentProps<typeof ExportDialogPart>>({
+  part: "Export", load: async () => (await import("@/components/export/ExportDialog")).ExportDialog,
+  dialog: { open: (props) => props.open, close: (props) => props.onOpenChange(false) },
+});
+const BuildSheet = onDemand<ComponentProps<typeof BuildSheetPart>>({ part: "The build sheet", load: async () => (await import("@/components/build-sheet/BuildSheet")).BuildSheet });
 // #22: the From image entry point lives in Blockout mode.
 registerFromImagePanel();
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
@@ -149,6 +156,8 @@ export default function Studio() {
     [explode, setExplode] = useState(0),
     [shareOpen, setShareOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
+    // What Export hands to Share: a take, or null for the scene as it is now.
+    [shareFrom, setShareFrom] = useState<string | null>(),
     // null: closed; objectId null: open on the "No piece selected" state.
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
@@ -1310,9 +1319,16 @@ export default function Studio() {
       <ShareSheet
         key={`share-${scene.id}`}
         open={shareOpen}
-        onOpenChange={open => { setShareOpen(open); if (!open) setCommentObjectId(undefined); }}
+        onOpenChange={open => { setShareOpen(open); if (!open) { setCommentObjectId(undefined); setShareFrom(undefined); } }}
         projectId={scene.projectId}
         sceneId={scene.id}
+        live={scene}
+        saving={query}
+        startOn={shareFrom}
+        onExport={(takeId) => {
+          if (takeId) exportTakeNext(client, scene.id, takeId);
+          openExport();
+        }}
         showReview
         focusReview={linkedReview}
         commentObjectId={fieldMode ? commentObjectId : undefined}
@@ -1323,6 +1339,10 @@ export default function Studio() {
         scene={scene}
         open={exportOpen}
         onOpenChange={setExportOpen}
+        onShare={(takeId) => {
+          setShareFrom(takeId);
+          openShare();
+        }}
       />
       <Sheet
         open={!!buildSheetFor}

@@ -69,12 +69,24 @@ Scene operations accept both score versions under `playback-score`. The native f
   - numeric envelope points;
   - trigger switch (manual or zone entry);
   - loop;
+  - frame rate;
   - undo and redo;
   - cue sheet.
 
   A rejected edit keeps the last valid score and moves focus to the field. Re-committing an unchanged field is not an edit.
 - **One clock** drives play and pause. Scrubbing seeks without dispatching cues. The *G* key fires Go unless focus is in a text field.
 - **Review pins** are `{takeId, cueId, tick}` and reopen only in their own frozen take. A missing cue falls back to the pinned tick, with a notice. The review service is a `ReviewBoundary` port; the tests use a double.
+
+### Changing the frame rate (#380)
+
+*Frame rate* offers 23.976, 24, 25, 29.97, 30, 48, 50, 59.94 and 60. The person chooses what stays the same, and reads the effect before anything changes:
+
+- **Keep the times:** a cue at 2 s stays at 2 s, and the score keeps its length. A time that no longer starts on a frame stays exactly where it is and is named, with the frame before it.
+- **Keep the frame numbers:** a cue on frame 50 stays on frame 50. The length, loop, fades and moves all change with the rate.
+
+Every rate offered lands on whole ticks. A time that has to be rounded to a tick is counted on the screen. *Undo* brings the earlier score back exactly, and a saved take keeps the rate it was saved with. A time, point or loop end between two frames is not moved by leaving its field; only retyping it is an edit.
+
+`changeFrameRate` in `shared/playback/frame-rate.ts` is pure. It works on version 1 of the score.
 
 ## Continuity rules pinned by tests (`worker/test/playback-continuity.test.ts`)
 

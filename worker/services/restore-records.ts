@@ -24,6 +24,20 @@ async function readNewest(db: D1Database, userId: string): Promise<string | null
 }
 
 /**
+ * Tell each coordinator the revision its restored scene reopens at (#548), before the
+ * scene gets it. A later restore then opens above this one. It only ever raises a number,
+ * so an interrupted restore leaves one that is too high, which is safe.
+ */
+export async function raiseIssuedRevisions(env: Pick<Env, "SCENE_GRAPH">, revisions: Record<string, number>): Promise<void> {
+  for (const [id, revision] of Object.entries(revisions)) {
+    const res = await env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(id))
+      .fetch("https://scene/raise-issued-revision", { method: "POST", body: JSON.stringify({ revision }) });
+    const kept = res.ok ? ((await res.json()) as { revision: number }).revision : null;
+    if (kept !== revision) throw new Error(`The coordinator of scene ${id} is at ${kept}, not ${revision}`);
+  }
+}
+
+/**
  * Ask the live objects for what a restore needs (#548). A database export can
  * miss their latest writes, so it is no substitute. Read only, and no route
  * calls it. Any failure is thrown: a partial answer must not look complete.

@@ -30,6 +30,10 @@ export interface RestoredState {
   unfinishedExports: string[];
   /** Admin grants that still work, by id. */
   adminGrants: string[];
+  /** Files with a safety check that is not withdrawn, by digest. */
+  fileChecks: string[];
+  /** Changes a connected tool proposed that a person could still approve. */
+  proposals: string[];
   sessions: number;
   /** Password recovery links, used or not (#844). */
   recoveryLinks: number;
@@ -49,6 +53,8 @@ export interface CurrentCounters {
   neverDispatched: readonly string[];
   /** Admin grants the withdrawal record says were revoked: `adminGrants` from `fromRecords`. */
   revokedAdminGrants: readonly string[];
+  /** Files whose safety check was withdrawn, by digest: `revokedChecks` from `fromRecords`. */
+  revokedChecks: readonly string[];
 }
 
 export interface Statement { sql: string; params: (string | number)[] }
@@ -67,6 +73,7 @@ export interface ReopenPlan {
   grants: string[];
   /** Must be revoked before opening. The plan does not do it: the database wants a named operator for that. */
   revokedAdminGrants: string[];
+  revokedChecks: string[];
   /** Jobs whose outcome at the provider must be looked up by a person. */
   unresolvedJobs: string[];
 }
@@ -117,6 +124,11 @@ export function planReopen(
   const tasks = keep("tasks", restored.tasks, restore.deletedTasks);
 
   // What the backup listed is what was reviewed: anything else in the copy goes too.
+  // A file whose safety check was withdrawn stays unusable. If the backup knows of no check to withdraw, the file goes.
+  for (const digest of new Set(current.revokedChecks)) {
+    run("UPDATE project_media_versions SET state = 'revoked', lease_until = NULL WHERE project_id = ? AND revision = ? AND state <> 'revoked'", restore.projectId, digest);
+    if (!restored.fileChecks.includes(digest)) for (const key of keepMedia) if (key.endsWith(`/projects/${restore.projectId}/files/${digest}`)) keepMedia.delete(key);
+  }
   const media: Record<string, string> = {};
   const deleteMedia: string[] = [];
   for (const [key, digest] of Object.entries(restored.media)) {
@@ -155,6 +167,10 @@ export function planReopen(
       RESTORED_JOB_REASON, at, at, id);
   }
 
+  // One decided since the backup would wait for approval again, and could start the same paid run twice.
+  for (const id of restored.proposals)
+    run("UPDATE mcp_proposals SET status = 'rejected', decided_at = ? WHERE id = ? AND status = 'pending'", at, id);
+
   // Draft versions have the same weakness as scene revisions, and the same cure.
   // The marker is written even if the backup has no draft, so an old tab's
   // version can never match a later draft.
@@ -165,7 +181,7 @@ export function planReopen(
     else briefDraft = { version, discarded: !restored.briefDraft || restored.briefDraft.discarded || current.briefDraftDiscarded };
   }
   if (missing.length) return { state: "held", missing };
-  return { state: "ready", statements, deleteMedia, sceneRevisions, chats, tasks, briefDraft, media, grants, revokedAdminGrants: [...current.revokedAdminGrants], unresolvedJobs };
+  return { state: "ready", statements, deleteMedia, sceneRevisions, chats, tasks, briefDraft, media, grants, revokedAdminGrants: [...current.revokedAdminGrants], revokedChecks: [...current.revokedChecks], unresolvedJobs };
 }
 
 /** Compare the environment, read back after the plan ran, with the plan. Empty means it may open. */
@@ -181,6 +197,8 @@ export function reopenProblems(plan: ReopenPlan, observed: RestoredState): strin
       if (!plan[kind].includes(id) || !observed[kind].includes(id)) problems.push(`${kind.slice(0, -1)} ${id} is not as planned`);
   for (const grant of observed.grants) if (!plan.grants.includes(grant)) problems.push(`${grant} still works`);
   for (const id of observed.adminGrants) if (plan.revokedAdminGrants.includes(id)) problems.push(`admin grant ${id} still works`);
+  for (const id of observed.fileChecks) if (plan.revokedChecks.includes(id)) problems.push(`the withdrawn safety check of file ${id} counts again`);
+  for (const id of observed.proposals) problems.push(`proposal ${id} can still be approved`);
   for (const id of observed.unfinishedJobs) problems.push(`job ${id} can still run`);
   for (const id of observed.unfinishedExports) problems.push(`export ${id} can still run`);
   if (observed.recoveryLinks) problems.push(`${observed.recoveryLinks} password recovery links remain`);

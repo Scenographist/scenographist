@@ -113,7 +113,7 @@ export const exportFiles = (scene: Scene = SCENE): Files => ({
 
 /** Compare the files with the scene. An unreadable file is a failed result, not an exception. */
 export function checkFiles(files: Files, scene: Scene = SCENE): FormatResult[] {
-  const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   return FORMATS.map((format) => {
     const wanted = members(scene, format);
     try {
