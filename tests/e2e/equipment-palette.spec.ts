@@ -1,7 +1,7 @@
 import { expect, test, type APIResponse } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
-import { toAdvanced } from './simple-studio';
+import { simpleStudio, toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
@@ -20,7 +20,7 @@ for (const [discipline, wanted] of [['stage', ['Camera', 'LED wall (curved)', 'P
     const scene = await payload<Scene>(await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Equipment', discipline, bounds: { width: 16, depth: 14, height: 8 } } }), 201);
     const read = () => api.get(`/api/scenes/${scene.id}`).then((reply) => payload<Scene>(reply));
     await page.goto(`/studio/${scene.id}`);
-    await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+    await expect(simpleStudio(page)).toBeVisible();
     await toAdvanced(page);
     const palette = page.getByTestId('equipment-palette');
     await palette.getByText('Production equipment').click();

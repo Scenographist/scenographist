@@ -11,7 +11,7 @@
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
+import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser, fundWallet } from "./helpers";
 import { createScene, getScene, primitive } from "./scene-fixtures";
 import { sceneRequest } from "../services/scene";
 import { sweepDeleted } from "../services/deletions";
@@ -809,7 +809,7 @@ it("runner: restores one account from an isolated copy that holds only that acco
 
 it("runner: does not treat credits as restored; a named person must have checked them", async () => {
   const { run } = await twoAccounts();
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 1000000)").bind(owner.id).run();
+  await fundWallet(owner.id, 1000000);
   const need = [`a person who checked the credits of account ${owner.id}, which this restore does not repair`];
   const before = await everything();
   for (const creditsCheckedBy of [undefined, {}, { [owner.id]: " " }, { someone: "validator" }])

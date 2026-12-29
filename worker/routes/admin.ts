@@ -14,7 +14,8 @@ import { decodeCursor, listAudit } from "../services/admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
-import { HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
+import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
+import { reconcileCredits } from "../services/credit-ledger";
 import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
 import { conditionalAuditStatement, writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
@@ -56,6 +57,14 @@ const settleSchema = z
     jobId: z.string().min(1).max(256),
     outcome: z.enum(Object.keys(HELD_OUTCOMES) as [HeldOutcome, ...HeldOutcome[]]),
     evidence: reason,
+  })
+  .strict();
+const adjustSchema = z
+  .object({
+    userId: z.string().min(1).max(100),
+    credits: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 1_000_000, "Give a whole number of credits other than zero"),
+    operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/, "An operation id is required"),
+    reason,
   })
   .strict();
 const revokeSchema = z.object({ reason }).strict();
@@ -133,6 +142,16 @@ admin.post("/api/admin/credits/settle", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   return c.json({ settled: await settleHeldCredits(c.env, await actorOf(c), parsed.data) });
 });
+
+/** Add credits, or take unused ones back (#1078). Refused until the owner approves a limit. */
+admin.post("/api/admin/credits/adjust", async (c) => {
+  const parsed = adjustSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ adjusted: await adjustCredits(c.env, await actorOf(c), parsed.data) });
+});
+
+/** Differences between the ledger, the balances, the reservations and the jobs (#1199). Changes nothing. */
+admin.get("/api/admin/credits/reconciliation", async (c) => c.json(await reconcileCredits(c.env.DB)));
 
 /** Offboarding (#580): ends sign-ins and connected apps, not the account. */
 admin.post("/api/admin/users/:userId/end-access", async (c) => {

@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { closeSizes, openObjects, pickObject, simpleEntry, sizePanel, toAdvanced, toSimple } from './simple-studio';
+import { closeSizes, openObjects, openTools, pickObject, simpleEntry, simpleStudio, sizePanel, studioActions, toAdvanced, toSimple } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // #5 Guided Studio. A browser with no stored workspace choice is a new user.
@@ -82,7 +82,7 @@ test('a new user opens Orbital Opera in Guided with most of the screen for the s
   await page.setViewportSize({ width: 1440, height: 900 });
   const scene = await orbitalOpera(context, 'guided-desktop');
   await page.goto(`/studio/${scene.id}`);
-  const guided = page.getByRole('region', { name: 'Guided Studio' });
+  const guided = simpleStudio(page);
   await expect(guided.getByRole('heading', { name: 'Orbital Opera, main stage' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Precision', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('listbox', { name: 'Scene objects' })).toHaveCount(0);
@@ -178,7 +178,7 @@ test('switching Guided and Advanced keeps the object, tool, take, edits and undo
   await length.press('Enter');
   await expect.poll(async () => (await bench(context, scene.id)).size.width).toBe(3.2);
   await page.locator('body').press('Shift+G');
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+  await expect(simpleStudio(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Blockout 1', exact: true })).toBeFocused();
   await expect(page.getByRole('treeitem', { selected: true })).toContainText('Bench 2');
   await expect(page.getByRole('button', { name: 'move W', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -206,7 +206,7 @@ test('switching Guided and Advanced keeps the object, tool, take, edits and undo
   await toAdvanced(page);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Blockout 1', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+  await expect(simpleStudio(page)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('scenographist.studio-workspace'))).toBe('advanced');
   // Mode keys from Guided open Advanced in that mode.
   await toSimple(page);
@@ -264,10 +264,10 @@ test('the camera a person moved is kept through Plan and 3D and through Guided a
   // back the one Advanced was left at.
   for (const round of [1, 2]) {
     await page.locator('body').press('Shift+G');
-    await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+    await expect(simpleStudio(page)).toHaveCount(0);
     await page.waitForTimeout(800);
     await toSimple(page);
-    await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+    await expect(simpleStudio(page)).toBeVisible();
     // The note on return is a strip above the scene; without it the scene has its size back.
     await page.getByTestId('guided-return-notice').getByRole('button', { name: 'Dismiss' }).click();
     await same(left, `Guided, Advanced and back keeps the camera (round ${round})`);
@@ -316,7 +316,7 @@ test('Guided on a 390 × 844 phone: the model keeps most of the height, thumb ac
   await page.setViewportSize({ width: 390, height: 844 });
   const scene = await orbitalOpera(context, 'guided-phone');
   await page.goto(`/studio/${scene.id}`);
-  const actions = page.getByRole('navigation', { name: 'Guided actions' });
+  const actions = studioActions(page);
   await expect(actions).toBeVisible();
   const canvas = await page.locator('[data-testid="guided-scene"] canvas').boundingBox();
   expect(canvas!.height / 844, 'model height with sheets closed').toBeGreaterThanOrEqual(0.55);
@@ -385,7 +385,7 @@ test('Guided on a 390 × 844 phone: at least 55% of the screen is scene with not
   await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
   const emptyClear = await unobstructedScene(page);
   expect(emptyClear, 'unobstructed scene, empty').toBeGreaterThanOrEqual(0.55);
-  const actions = page.getByRole('navigation', { name: 'Guided actions' });
+  const actions = studioActions(page);
   const adjust = actions.getByRole('button', { name: 'Adjust' });
   await expect(adjust).toBeDisabled();
   await actions.getByRole('button', { name: /^Place/ }).click();
@@ -412,13 +412,12 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
     await page.setViewportSize(size);
     const scene = await orbitalOpera(context, `guided-targets-${size.width}`);
     await page.goto(`/studio/${scene.id}`);
-    const guided = page.getByRole('region', { name: 'Guided Studio' });
+    const guided = simpleStudio(page);
     await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
     const views = page.getByRole('group', { name: 'View' });
-    const workspaces = page.getByRole('group', { name: 'Studio workspace' });
-    const actions = page.getByRole('navigation', { name: 'Guided actions' });
+    const actions = studioActions(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
-    for (const scope of [views, workspaces, actions]) expect(await reachable(page, scope)).toEqual([]);
+    for (const scope of [views, actions]) expect(await reachable(page, scope)).toEqual([]);
     // The status line fits: state and selection are both readable.
     const selection = page.getByTestId('guided-selection-bar');
     await expect(selection).toBeVisible();
@@ -429,8 +428,45 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
     await views.getByRole('button', { name: '3D' }).click();
     await actions.getByRole('button', { name: 'Scene tools' }).click();
     await expect(page.getByRole('region', { name: 'Scene tools' })).toBeVisible();
+    // The way to every other tool is the last row, in reach of a thumb.
+    const full = page.getByRole('button', { name: /^Full workspace/ });
+    await full.scrollIntoViewIfNeeded();
+    expect((await full.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+    await expect(full).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Escape');
     await test.info().attach(`guided-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
-    await workspaces.getByRole('button', { name: 'Advanced' }).click();
+    await openTools(page);
+    await full.click();
     await expect(guided).toHaveCount(0);
   });
+
+test('an account from before the simple Studio opens in it with the way to the full workspace in view, and its choice is kept', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const scene = await orbitalOpera(context, 'guided-older-account');
+  await page.route('**/api/auth/user', async (route) => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), createdAt: '2026-03-04 10:00:00' } }); });
+  const stored = () => page.evaluate(() => localStorage.getItem('scenographist.studio-workspace'));
+  await page.goto(`/studio/${scene.id}`);
+  const panel = page.getByRole('complementary', { name: 'Precision' }), full = panel.getByRole('button', { name: /^Full workspace/ });
+  await expect(panel).toContainText('Studio opens in this simpler view now.');
+  await expect(full).toBeInViewport({ ratio: 1 });
+  expect(await stored()).toBeNull();
+  // Closed, it is not opened again by the next visit to a scene.
+  await page.getByRole('button', { name: 'Close Precision' }).click();
+  await page.getByRole('link', { name: 'Scenes', exact: true }).first().click();
+  await expect(page).toHaveURL(/dashboard/);
+  await page.goBack();
+  await expect(simpleStudio(page)).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await page.getByRole('button', { name: 'Precision', exact: true }).click();
+  await full.click();
+  await expect(simpleStudio(page)).toHaveCount(0);
+  expect(await stored()).toBe('advanced');
+  await page.reload();
+  await expect(page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Full workspace' })).toHaveAttribute('aria-pressed', 'true');
+  // On a phone nothing opens over the scene.
+  await page.evaluate(() => localStorage.clear());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(studioActions(page)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Scene tools' })).toHaveCount(0);
+});

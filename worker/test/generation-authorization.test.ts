@@ -5,7 +5,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { priceTable, spendCeiling } from "../services/pricing";
 import { recoverySection } from "../services/recovery/consistency";
 import { HELD_AFTER_SECONDS, settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
@@ -26,7 +26,7 @@ const offer = (credits = PRICE) => {
   unprice = () => { priceTable.splice(priceTable.indexOf(row), 1); unprice = () => {}; };
 };
 const fund = (credits: number, id = user.id) =>
-  env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(id, credits * MICRO).run();
+  fundWallet(id, credits * MICRO);
 const balance = () => workspaceCreditBalance(env.DB, user.id);
 const confirm = (credits = PRICE, operationId: string = crypto.randomUUID()) => ({ credits, operationId });
 const routes = {
@@ -344,8 +344,7 @@ describe("an answer of the image service that it did not run", () => {
 describe("the spend ceiling (#547)", () => {
   const listed = async () => ((await (await request("/api/capabilities")).json()) as
     { capabilities: { id: string; state: string; reason: string }[] }).capabilities.find((c) => c.id === "generation.image");
-  const age = (seconds: number) =>
-    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?").bind(seconds).run();
+  const age = ageReservations;
   const DAY = 86_400;
 
   it.each([
@@ -415,7 +414,10 @@ describe("the spend ceiling (#547)", () => {
     await age(DAY + 1);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
     // The Worker stopped midway: nobody knows whether this was charged.
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL").run();
+    await age(31 * DAY);
+    image = async () => { throw new Error("synthetic outage"); };
+    await routes.generate({ confirm: confirm() });
+    image = works;
     await age(400 * DAY);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
   });
@@ -451,11 +453,12 @@ describe("the spend ceiling (#547)", () => {
     await routes.generate({ confirm: confirm() });
     image = works;
     // As an earlier Worker leaves it.
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = NULL").run();
+    await ageReservations(null);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
     expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(200);
-    await env.DB.prepare("DELETE FROM workspace_credit_reservations WHERE user_id = ?").bind(other.id).run();
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = 'synthetic', settled_microcredits = 0, incurred_microcredits = cap_microcredits").run();
+    // The other account's own work leaves the period. The one without a date does not get one.
+    await ageReservations(31 * 86_400);
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = 'synthetic', settled_microcredits = 0, incurred_microcredits = cap_microcredits WHERE settlement_event_id IS NULL").run();
     expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(429);
   });
 
@@ -491,13 +494,15 @@ describe("the spend ceiling (#547)", () => {
 it("shows credits left reserved by an unknown outcome to their owner and, as a count, to an admin", async () => {
   offer(); await fund(100);
   const credits = async (who = user) => ((await (await requestAs(who, "/api/billing/credits")).json()) as { held?: { count: number; items: unknown[] } }).held;
+  image = async () => { throw new Error("No answer"); };
   await routes.generate({ confirm: confirm() });
-  await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL, created_at = created_at - 600").run();
+  await ageReservations(600);
   // Ten minutes: it may still be running.
   expect(await credits()).toEqual({ count: 0, items: [] });
   expect(await recoverySection(env)).toMatchObject({ status: "ok", data: { heldCredits: { count: 0, oldestAt: null } } });
-  await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = 1700000000").run();
-  const since = "2023-11-14T22:13:20.000Z";
+  await ageReservations(30 * 86_400);
+  const at = await env.DB.prepare("SELECT created_at AS at FROM workspace_credit_reservations").first<number>("at");
+  const since = new Date(at! * 1000).toISOString();
   expect(await credits()).toEqual({ count: 1, items: [{ capability: "generation.image", reserved: PRICE * MICRO, since }] });
   const other = await registerUser("other-confirm@example.test");
   await fund(100, other.id);

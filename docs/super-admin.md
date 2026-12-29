@@ -216,6 +216,11 @@ knows whether the provider ran, so the credits stay reserved (#547).
   and stored but could not be put in the scene; `returnsAt` is when its credits go
   back by themselves, and `returnPaused` says that its scene is in Recently deleted,
   where that time does not count.
+- `POST /api/admin/credits/adjust` `{"userId","credits","operationId","reason"}` adds whole
+  credits or takes unused ones back. Refused (503) until the owner approves the most one
+  adjustment can move. Never your own account. The same operation id is one adjustment.
+- `GET /api/admin/credits/reconciliation` lists differences between the credit ledger, the
+  balances, the reservations and the jobs. It changes nothing ([credit-lifecycle.md](credit-lifecycle.md#the-ledger)).
 - `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
   settles one. First find the request in the provider's own records. 409 with
   `details.reason` while it still ends by itself.

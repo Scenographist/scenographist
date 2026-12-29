@@ -5,6 +5,39 @@
 in `worker/services/pricing.ts`. No account has funded credits. This describes
 what the code does once the owner approves those, and what they must still decide.
 
+## The ledger
+
+Every movement of credits is one row in `credit_ledger` (migration 0073). Rows are
+never changed, replaced or deleted; the database refuses it. Writing the row is all the code
+does. Triggers in the same transaction update the rest:
+
+| Table | Holds |
+| --- | --- |
+| `credit_ledger` | What happened: a grant, a top-up, a settlement, a release, an expiry, a refund, a lost dispute, an adjustment. Each names the one event that caused it, and an event counts once for all accounts |
+| `credit_lots` | Each amount received, what is left of it, when it expires, and the payment behind it |
+| `credit_postings` | Which lot each row added to or took from |
+| `workspace_credit_wallets` | Running totals, so a balance or a reservation does not read the history |
+
+- **Order:** a charge uses the credits that expire first, then the oldest. A refund
+  takes from its own payment first.
+- **Expiry:** checked before every reservation and balance, and hourly. Credits that a
+  reservation made before the expiry may still need stay until that job is settled,
+  then expire. Credits that had already expired when it was made do not count for it. A job that runs past the end of the month keeps its credits.
+- **Debt:** credits that were already spent when their payment is taken back. New paid
+  work is refused (402 `debt`) until new credits have covered it.
+- **Disputes:** while one is open in `credit_disputes`, new paid work is refused (402 `frozen`).
+  A dispute changes once, when it is decided; the database refuses anything else.
+- **Deleted accounts:** wallets, reservations and the ledger do not go with the user.
+  They keep the account's opaque id and no name, address or content.
+- **Comparison:** `GET /api/admin/credits/reconciliation`, and once a day in the hourly
+  timer, compares the ledger with the totals, the reservations and the jobs. It
+  reports, and never corrects. An open dispute marked as won by hand is not found here:
+  only Stripe knows the bank's answer. It does not read Stripe yet (#1199).
+
+What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
+`GET /api/billing/credits/history`. An admin can add or take back unused credits, once
+the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
+
 ## States
 
 A reservation is one row in `workspace_credit_reservations`. It is **open** until
@@ -120,6 +153,10 @@ Owner decisions:
 2. Whether a provider's failure is free to the person, as built here and for images.
 3. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
 4. Whether hosted providers are allowed at all (D1 in #439).
+
+**Going back past the ledger.** The release before migration 0073 still gets the right
+balance, reserves and settles, but it knows nothing of expiry, debt or disputes. Stop
+paid work first (`studioJobs.approved = false`, no image price).
 
 **Going back.** Set `studioJobs.approved` to `false`: new jobs stop, and jobs already
 accepted still finish and settle. A release without this code settles nothing, so

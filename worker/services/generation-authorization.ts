@@ -20,7 +20,7 @@ import { ApiError, capabilityRefused } from "../lib/errors";
 import { evaluateCapabilities } from "./capabilities";
 import { approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
-import { reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
+import { cannotPay, isCannotPay, reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
 
 const MICRO = 1_000_000;
 export const imageOperation = (operationId: string) => `image:${operationId}`;
@@ -85,8 +85,8 @@ export async function runConfirmedImage<T>(
   });
   if (status === "ceiling")
     throw new ApiError(429, "The spending limit for this period is reached. Nothing was sent or charged.", { ...price, reason: "spend_ceiling" });
-  if (status === "unfunded" || status === "insufficient")
-    throw new ApiError(402, "There are not enough credits for this. Nothing was sent or charged.", { ...price, reason: status });
+  if (isCannotPay(status))
+    throw new ApiError(402, `${cannotPay(status)} Nothing was sent or charged.`, { ...price, reason: status });
   if (status === "conflict")
     throw new ApiError(409, "This confirmation was already used for a different request.", { ...price, reason: "operation_reused" });
   if (status !== "reserved") {

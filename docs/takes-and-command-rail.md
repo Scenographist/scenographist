@@ -61,8 +61,18 @@ How a request is read (`POST /api/scenes/:id/commands/propose`):
   is `same-name` and the sentence says to rename one, not the same choice again.
 - A model is asked only for a request the rules do not read, and only where a
   model may run. None may today (`assistanceModels.ts`).
-- The rail does not send `selection` or show `message` and `examples` yet. An
-  answer without rows reads "No operations proposed", and the text stays.
+- The rail sends `selection` in both workspaces, and shows `message` with up to
+  three `examples`. An example only fills the field; the person sends it. The
+  field says what can be read while it is empty and in use.
+- An answer to "which one?" sends the same request again with every answer so far
+  in `mentions`, whatever is in the field by then, so a sentence with two unclear
+  names ends. While that request is still open, a corrected sentence keeps the
+  answers too, for the names that are still in it, unless the selection has changed
+  or another object of the same name was picked with @. Reject and Close forget them.
+  An object that was chosen is not offered again. Objects that share a
+  name are told apart by where they stand ("Column · x 2.0 m").
+- The text stays in the field until its own request is applied. A cost is shown
+  only beside work that has one.
 
 How a waiting proposal is checked again (`POST /api/scenes/:id/commands/recheck`,
 `worker/services/proposalRecheck.ts`). It saves nothing and calls no model. No
@@ -99,17 +109,17 @@ Apply and undo guards (#552):
   since, or an added object was edited or given children, the whole undo is
   refused with the objects named, and the later edit is kept.
 
-The ask bar and one Undo (Guided, 1024 px and up):
+The ask bar and one Undo (the simple Studio):
 
 - Guided has the same rail as a bar under the scene. One free change is a single
   line with Reject and Apply. Several changes, or any paid one, keep the list, with
-  the cost beside Apply. It is not on a phone or a tablet, where Guided has no height
-  for it, nor in Field.
+  the cost beside Apply. On a phone the same bar is in a sheet. It is not in Field.
+- Without a connection it sends nothing and says so; the text and the proposal stay.
 - The page keeps the typed text, the proposal and the checked rows while the layout
   changes, in memory and for one scene. A reload loses them.
 - When the scene moves past the revision a preview was checked against, the bar says
   so, clears the outlines and turns Apply off. Ask again sends the request again;
-  nothing asks by itself, because a request runs a model and is rate limited. Apply
+  nothing asks by itself, because requests are rate limited. Apply
   is also off while a hand edit is not saved yet, and the bar says so.
 - If no answer came to an Apply, the bar says that it may already be applied. Apply
   then repeats the same operation id, so it is never applied twice. Until an answer

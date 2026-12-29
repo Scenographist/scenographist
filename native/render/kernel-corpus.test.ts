@@ -11,6 +11,7 @@ import './testing/take-numbers-suite';
 import './testing/compiled-take-suite';
 import './testing/scene-objects-suite';
 import './testing/upload-mesh-suite';
+import './testing/score-frames-suite';
 
 const camera: CameraParams = { id: 'kernel-camera', revision: 1, position: [0, 0, 0], target: [0, 0, -1], verticalFovDeg: 90, near: 0.1 };
 const options = { width: 8, height: 8, samples: 1, seed: 7 };

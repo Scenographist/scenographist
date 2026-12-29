@@ -45,20 +45,20 @@ export function briefDestination(list: ProjectList, chosenId: string, newName: s
   return { state: "new", name: newName ?? suggestedProjectName(brief) };
 }
 
-/** True when Start can send the brief somewhere definite. */
+/** True when the brief can go somewhere definite. */
 export const destinationKnown = (d: BriefDestination) => d.state === "chosen" || (d.state === "new" && !!d.name.trim());
 
-/** Why Start is unavailable because of the destination, or null when it is known. */
+/** Why the review cannot open yet because of the destination, or null when it is known. */
 export function destinationReason(d: BriefDestination): string | null {
   switch (d.state) {
     case "loading":
-      return "Start is unavailable until the project list loads and a project is chosen.";
+      return "The review opens once the project list loads and a project is chosen.";
     case "failed":
-      return "Start needs a project. Retry, then choose one.";
+      return "The review needs a project. Retry, then choose one.";
     case "reselect":
       return "The project you chose is no longer available. Choose again.";
     case "new":
-      return d.name.trim() ? null : "Name the new project before starting.";
+      return d.name.trim() ? null : "Name the new project first.";
     case "chosen":
       return null;
   }

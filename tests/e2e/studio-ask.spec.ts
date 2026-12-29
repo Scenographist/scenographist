@@ -5,7 +5,7 @@ import { objectRow, openObjects, pickObject, sizePanel, toolsButton } from "./si
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from "../fixtures/experience/second-revision";
 
-/** Ask in the simple Studio. Proposals are recorded, so no model runs. Applying, undo and storing are real. */
+/** Ask in the simple Studio. Proposals are recorded, except where a test says that the server reads. Applying, undo and storing are real. */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 
 const bench: SceneObjectInput = {
@@ -52,21 +52,14 @@ async function setup(page: Page, context: BrowserContext, name: string) {
 }
 
 test("a preview is drawn, compared with the original and rejected without a change", async ({ page, context }, info) => {
-  // Rules read simple changes without a service (#1535), so the reason is set here to keep its place on screen checked.
-  await page.route("**/api/capabilities", async (route) => {
-    const response = await route.fetch(), list = await response.json() as { capabilities: { id: string }[] };
-    await route.fulfill({ response, json: { ...list, capabilities: list.capabilities.map((c) =>
-      c.id === "analysis.commands" ? { ...c, state: "unavailable", message: "Written changes cannot be read now." } : c) } });
-  });
   const { bar, command, ask, undo, sent, said, x } = await setup(page, context, "reject");
   await expect(page.getByTestId("guided-save-state")).toHaveText(/All changes saved/);
   await page.keyboard.press("c");
   await expect(command).toBeFocused();
   const scene = page.getByTestId("guided-scene"), height = async () => (await scene.boundingBox())!.height;
   const before = await height();
-  // The reason for an unavailable service and the pickers lie over the scene: it keeps its size.
-  await expect(page.getByTestId("command-rail-unavailable")).toHaveText("Written changes cannot be read now. Type / for actions.");
-  expect((await page.getByTestId("command-rail-unavailable").boundingBox())!.width).toBeGreaterThan(200);
+  // What can be read here and the pickers lie over the scene: it keeps its size.
+  await expect(page.getByTestId("command-rail-reads")).toBeVisible();
   await command.fill("@be");
   await expect(bar.getByRole("listbox", { name: "Objects to mention" })).toBeVisible();
   expect(await height()).toBe(before);
@@ -251,10 +244,110 @@ test("a choice keeps the focus in the bar, and why a row is blocked can be read 
   }
 });
 
+for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 390, height: 844 }]) test(`the server reads a request with two unclear names at ${size.width} px: questions, answers, preview, Apply and Undo`, async ({ page, context }, info) => {
+  const { bar, command, undo, sent, said, write } = await setup(page, context, `real-${size.width}`);
+  await page.unroute("**/commands/propose");
+  const at = (id: string, name: string, x: number, z: number, width: number) => ({ type: "add", object: { ...bench, id, name, position: { x, y: 1.5, z }, size: { width, height: 3, depth: 0.4 } } });
+  await write([at("c1", "Column", -2, 2, 0.4), at("c2", "Column", 2, 2, 0.4), at("w1", "Wall", -3, -2, 3), at("w2", "Wall", 3, -2, 3)]);
+  // A phone keeps Ask in a sheet, so the size comes after the wide page of setup.
+  await page.setViewportSize(size);
+  await page.reload();
+  const phone = size.width < 768, asked = "put the column 2 m downstage of the wall";
+  const column = async () => (await (await context.request.get(page.url().replace("/studio/", "/api/scenes/"))).json() as Scene).objects.find((o) => o.id === "c2")!.position;
+  const picture = async (name: string) => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await info.attach(`${name}-${size.width}`, { body: await page.screenshot(), contentType: "image/png" });
+  };
+  await expect(page.getByTestId("guided-save-state")).toHaveText(/All changes saved/);
+  await page.locator("body").press("c");
+  await expect(command).toBeFocused();
+  await command.fill("make it feel warmer");
+  await command.press("Enter");
+  await expect(said).toHaveText(/^I can't read that yet\..*Nothing has changed\.$/);
+  await expect(command).toHaveValue("make it feel warmer");
+  const examples = bar.getByRole("group", { name: "Examples" }).getByRole("button");
+  await expect(examples).toHaveCount(3);
+  await picture("ask-examples");
+  expect((await new AxeBuilder({ page }).include('[data-testid="ask-bar"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations.map((v) => v.id)).toEqual([]);
+  const example = (await examples.first().textContent())!;
+  await examples.first().click();
+  await expect(command).toHaveValue(example);
+  await expect(command).toBeFocused();
+  expect(sent).toEqual(["propose"]);
+
+  await command.fill(asked);
+  await command.press("Enter");
+  await expect(said).toHaveText("Which one? Nothing has changed yet.");
+  await expect(bar.getByRole("button", { name: "Column · x -2.0 m" })).toBeVisible();
+  await picture("ask-question");
+  if (phone) {
+    // A question that waits is counted on the button, like a proposal.
+    await page.getByRole("button", { name: "Close", exact: true }).first().click();
+    await page.getByRole("button", { name: "Ask · 1 waiting" }).click();
+  }
+  await bar.getByRole("button", { name: "Column · x 2.0 m" }).click();
+  await bar.getByRole("button", { name: "Wall · x 3.0 m" }).click();
+  // The server asks for other words: they go to the same two objects, which are not asked for again.
+  await expect(said).toHaveText(/^Between centres, or the clear space between them\?.*Nothing has changed\.$/);
+  await expect(command).toHaveValue(asked);
+  const completed = `${asked}, centre to centre`;
+  await command.fill(completed);
+  await command.press("Enter");
+  await expect(said).toHaveText("Preview. Nothing has changed yet. Column: z 2.0 m → 0.0 m");
+  await expect(command).toHaveValue(completed);
+  await expect(bar).not.toContainText(/credit|token|price/i);
+  await picture("ask-real-preview");
+  expect((await column()).z).toBe(2);
+  await bar.getByRole("button", { name: /^Apply/ }).click();
+  await expect(said).toHaveText(/^Applied\./);
+  expect(await column()).toEqual({ x: 2, y: 1.5, z: 0 });
+  if (phone) await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await undo.click();
+  await expect.poll(async () => (await column()).z).toBe(2);
+  expect(sent).toEqual(["propose", "propose", "propose", "propose", "propose", "apply", "undo"]);
+});
+
+test("\"it\" is what is selected, and the server's question keeps the text", async ({ page, context }) => {
+  const { command, said } = await setup(page, context, "real-it");
+  await page.unroute("**/commands/propose");
+  await pickObject(page, "Bench");
+  await command.fill("widen it by 20");
+  await command.press("Enter");
+  await expect(said).toHaveText("Which unit is the number in? For example 2 m or 200 cm. Nothing has changed.");
+  await expect(command).toHaveValue("widen it by 20");
+  await command.fill("widen it by 20 cm");
+  await command.press("Enter");
+  await expect(said).toHaveText("Preview. Nothing has changed yet. Bench: width 2.0 m → 2.2 m");
+});
+
+for (const variant of ["bar", "overlay"]) test(`what tells objects with a long name apart can be read on a phone: ${variant}`, async ({ page, context }, info) => {
+  const { write } = await setup(page, context, `long-${variant}`), command = page.getByRole("combobox", { name: "Command" });
+  await page.unroute("**/commands/propose");
+  const name = "Door of reclaimed theatre flats, north gallery entrance, repainted for the second act and hung on the old frame";
+  await write([-2, 2].map((x, i) => ({ type: "add", object: { ...bench, id: `d${i}`, name, position: { x, y: 1.5, z: 2 * x }, size: { width: 1, height: 3, depth: 0.4 } } })));
+  if (variant === "overlay") await page.locator("body").press("Shift+G");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  if (variant === "bar") {
+    await expect(page.getByTestId("guided-save-state")).toHaveText(/All changes saved/);
+    await page.locator("body").press("c");
+  }
+  await command.fill(`widen the ${name} by 20 cm`);
+  await command.press("Enter");
+  const choices = page.getByRole("button", { name: /^Door of .* · x -?2\.0 m, z -?4\.0 m$/ });
+  await expect(choices).toHaveCount(2);
+  await info.attach(`ask-long-names-${variant}`, { body: await page.screenshot(), contentType: "image/png" });
+  for (const choice of await choices.all()) expect(await choice.evaluate((el) => {
+    const words = document.createRange(), box = el.getBoundingClientRect();
+    words.selectNodeContents(el);
+    return [...words.getClientRects()].every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom) && box.right <= innerWidth;
+  })).toBe(true);
+});
+
 /** Every point of it that a pointer could press is its own. */
 const reachable = (target: Locator) => target.evaluate((el) => { const r = el.getBoundingClientRect(); return [0.05, 0.5, 0.95].every((x) => el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height / 2))); });
 
-for (const size of [{ width: 1024, height: 768 }, { width: 1180, height: 820 }]) test(`text at 200% at ${size.width} px: the bar, the scene's controls and the object list are all in reach of a pointer`, async ({ page, context }, info) => {
+for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1180, height: 820 }]) test(`text at 200% at ${size.width} px: the bar, the scene's controls and the object list are all in reach of a pointer`, async ({ page, context }, info) => {
   await page.setViewportSize(size);
   const { bar, command, plan, said } = await setup(page, context, `large-${size.width}`);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
