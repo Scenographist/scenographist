@@ -32,7 +32,8 @@ import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
 import { sendRefusal, settleJobCredits } from "../services/job-credits";
 import { refuseQueuedJob } from "../services/jobs";
-import { sceneRequest } from "../services/scene";
+import { ResultUnwanted, SceneRemoved, SceneUnavailable } from "../services/scene";
+import { ApiError } from "../lib/errors";
 import { userRoot } from "../lib/storage-keys";
 import {
   abandonExportPackage,
@@ -64,10 +65,15 @@ export interface JobState extends TaskState {
    * charged while it is set (services/job-credits.ts).
    */
   finishing?: Delivery;
-  /** Failed tries to deliver a result that an earlier release left without `finishing`. */
+  /** Failed tries to deliver the result. At MAX_REDELIVERIES the person was told. */
   redeliveries?: number;
 }
-interface Delivery { stored: StoredOutputs; result: PollResult }
+interface Delivery {
+  stored: StoredOutputs;
+  result: PollResult;
+  /** When the result was ready. A later edit in the scene is the person's own and is kept. */
+  at?: string;
+}
 
 const STATE_KEY = "job";
 const ENQUEUE_KEY = "enqueue";
@@ -106,8 +112,10 @@ const POLL_SCHEDULE = [
 
 /** Stop polling after 40 attempts (about 36 minutes on this schedule). */
 const MAX_ATTEMPTS = 40;
-/** Tries to deliver a result an earlier release left, one ENQUEUE_DELAY apart. */
+/** Tries to deliver a finished result, one ENQUEUE_DELAY apart. */
 const MAX_REDELIVERIES = 5;
+/** Between looks at a scene in Recently deleted, which can be restored for 30 days. */
+const DELETED_SCENE_DELAY = 60 * 60_000;
 const NOT_PLACED = "This was made, but it could not be put in the scene.";
 
 export interface StoredOutputs {
@@ -320,16 +328,20 @@ export class GenerationJob implements DurableObject {
       );
       return;
     }
+    let unwanted: string | null = null;
     try {
       await assertJobSource(this.env, job);
     } catch (error) {
-      await this.stopRemote(job);
-      await this.fail(
-        job,
-        error instanceof Error ? error.message : "The source is unavailable",
-        { reconciliation: true },
-      );
-      return;
+      // The scene did not answer: nothing is known about the source.
+      if (!(error instanceof ApiError && error.status === 409)) return this.reschedule(job);
+      if (job.kind !== "world") {
+        await this.stopRemote(job);
+        await this.fail(job, error.message, { reconciliation: true });
+        return;
+      }
+      // Asking for a World never starts paid work, so its final answer is still
+      // awaited. The credits are then settled instead of held.
+      unwanted = error.message;
     }
     try {
       assertProvider(job.provider);
@@ -408,6 +420,11 @@ export class GenerationJob implements DurableObject {
         .first<{ status: string }>();
       if (!row || (row.status !== "running" && row.status !== "queued")) {
         await this.state.storage.deleteAll();
+        return;
+      }
+      // Made for a World that was removed or replaced: not kept, and not charged.
+      if (unwanted) {
+        await this.fail(job, unwanted);
         return;
       }
       await this.succeed(job, result);
@@ -674,7 +691,6 @@ export class GenerationJob implements DurableObject {
       thumbnail: null,
       bytes: {},
     };
-    let settledHere = false;
     // Recorded before each write, so an interruption still knows the file.
     const unadmitted: string[] = [];
     const claim = async (key: string) => {
@@ -772,9 +788,9 @@ export class GenerationJob implements DurableObject {
         }
       }
       // Outputs are left out: they can be large, and their files are stored now.
-      job.finishing = { stored, result: { status: result.status, meta: result.meta } };
-      await this.state.storage.put(STATE_KEY, { ...job, pollInFlight: true });
       const time = new Date().toISOString();
+      job.finishing = { stored, result: { status: result.status, meta: result.meta }, at: time };
+      await this.state.storage.put(STATE_KEY, { ...job, pollInFlight: true });
       const settled = await this.env.DB.prepare(
         "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','running')",
       )
@@ -794,38 +810,45 @@ export class GenerationJob implements DurableObject {
         await this.discardUnadmitted();
         return;
       }
-      settledHere = true;
-      await adapter.finish?.(this.env, job, stored, result);
-      await this.state.storage.deleteAll();
-      await this.notify(job, "succeeded", 100);
     } catch (error) {
       console.error(`Job ${job.jobId} store failed`);
-      if (await this.fail(job, "Could not store the generated files", { settledHere })) await this.discardUnadmitted();
+      if (await this.fail(job, "Could not store the generated files")) await this.discardUnadmitted();
       return;
     }
-    // Only once the result is in the scene: until then the job can still fail.
-    await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
+    await this.finishDelivery(job, true);
   }
 
   /**
-   * The row says "succeeded" and this object still holds the job, so putting the
-   * result in the scene was interrupted. Doing it twice changes nothing.
+   * The row says "succeeded"; put the result in the scene, then charge. After an
+   * interruption this runs again, and a result that had arrived is left as it is.
+   * A scene that does not answer means another try, and one in Recently deleted
+   * is waited for until it is restored or gone. A result that cannot be
+   * placed fails the job, and its files go: nobody pays for it or keeps it. But
+   * once the person was told, the job and its files stay as they were told.
    *
    * A release before `finishing` existed can leave a job without it. That job
    * did succeed, so it is never failed here: a kind with nothing to deliver is
    * over, and any other is delivered from its stored files.
    */
-  private async finishDelivery(job: JobState): Promise<void> {
+  private async finishDelivery(job: JobState, first = false): Promise<void> {
     const adapter = findAdapter(job.kind, job.provider);
+    const told = job.redeliveries === MAX_REDELIVERIES;
     try {
-      const delivery = job.finishing ?? (adapter?.finish ? await this.earlierDelivery(job) : null);
+      let delivery = job.finishing ?? null;
+      if (!first && adapter?.finish)
+        delivery = !delivery ? await this.earlierDelivery(job) : (await this.arrived(job, delivery.stored.primary)) ? null : delivery;
       if (delivery) await adapter?.finish?.(this.env, job, delivery.stored, delivery.result);
-      if (job.redeliveries === MAX_REDELIVERIES) await this.setNotPlaced(job, null);
-    } catch {
-      console.error(`Job ${job.jobId} delivery failed after an interruption`);
-      if (!job.finishing) return this.redeliverLater(job);
+      if (told) await this.setNotPlaced(job, null);
+    } catch (error) {
+      console.error(`Job ${job.jobId} delivery failed`);
+      if (!told && error instanceof SceneRemoved && (await this.sceneExists(job))) {
+        await this.state.storage.setAlarm(Date.now() + DELETED_SCENE_DELAY);
+        return;
+      }
+      if (!job.finishing || told || error instanceof SceneUnavailable) return this.redeliverLater(job);
       // With the database away this throws too. The job is kept, and is tried again.
-      await this.fail(job, "Could not store the generated files", { settledHere: true });
+      const reason = error instanceof ResultUnwanted ? error.message : "Could not store the generated files";
+      if (await this.fail(job, reason, { settledHere: true })) await this.discardUnadmitted();
       return;
     }
     await this.state.storage.deleteAlarm();
@@ -835,10 +858,27 @@ export class GenerationJob implements DurableObject {
   }
 
   /**
-   * What an earlier release stored but did not record as undelivered. Null when
-   * the scene or its history already names the file: it was delivered, and doing
-   * it again would overwrite what the person changed or undid since.
+   * Whether the scene, its history or a take already names the file. It was
+   * delivered then, and doing it again would overwrite what the person changed or
+   * undid since. Asked of the database, which also knows a scene in Recently deleted.
    */
+  private async arrived(job: JobState, key: string | null): Promise<boolean> {
+    if (!job.sceneId || !job.objectId || !key) return false;
+    return !!(await this.env.DB.prepare(
+      `SELECT 1 FROM scenes s WHERE s.id = ?1 AND s.user_id = ?2 AND (instr(s.graph, ?3)
+         OR EXISTS (SELECT 1 FROM scene_operations o WHERE o.scene_id = s.id AND instr(o.entry, ?3))
+         OR EXISTS (SELECT 1 FROM takes t WHERE t.scene_id = s.id AND instr(t.snapshot, ?3)))`,
+    )
+      .bind(job.sceneId, job.userId, JSON.stringify(key))
+      .first());
+  }
+
+  /** True for a scene in Recently deleted too, until it is deleted for good. */
+  private async sceneExists(job: JobState): Promise<boolean> {
+    return !!(await this.env.DB.prepare("SELECT 1 FROM scenes WHERE id = ? AND user_id = ?").bind(job.sceneId, job.userId).first());
+  }
+
+  /** What an earlier release stored but did not record as undelivered. Null when it was delivered. */
   private async earlierDelivery(job: JobState): Promise<Delivery | null> {
     if (!job.sceneId || !job.objectId) return null;
     const row = await this.env.DB.prepare(
@@ -846,13 +886,8 @@ export class GenerationJob implements DurableObject {
     )
       .bind(job.jobId, job.userId)
       .first<{ r2_key: string | null; output_keys: string; thumbnail_key: string | null }>();
-    // Its scene is gone, or it stored nothing.
-    if (!row?.r2_key) return null;
-    for (const path of ["/snapshot", `/log?objectId=${encodeURIComponent(job.objectId)}`]) {
-      const read = await sceneRequest(this.env, job.userId, job.sceneId, path);
-      if (!read.ok) throw new Error("The scene did not answer");
-      if ((await read.text()).includes(JSON.stringify(row.r2_key))) return null;
-    }
+    if (!row) throw new ResultUnwanted("The scene was removed before this was finished");
+    if (!row.r2_key || (await this.arrived(job, row.r2_key))) return null;
     const stored: StoredOutputs = { keys: JSON.parse(row.output_keys), byRole: {}, primary: row.r2_key, thumbnail: row.thumbnail_key, bytes: {} };
     for (const key of stored.keys) {
       const file = await this.env.BUCKET.head(key);
@@ -905,8 +940,9 @@ export class GenerationJob implements DurableObject {
     { settledHere = false, reconciliation = false } = {},
   ): Promise<boolean> {
     const time = new Date().toISOString();
+    // A job that is not charged leaves no file to take.
     const failed = await this.env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN " +
+      "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ?, r2_key = NULL, output_keys = '[]', thumbnail_key = NULL WHERE id = ? AND user_id = ? AND status IN " +
         (settledHere
           ? "('queued','running','succeeded')"
           : "('queued','running')"),

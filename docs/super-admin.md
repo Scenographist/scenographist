@@ -202,7 +202,8 @@ service fails without an answer, nobody here
 knows whether the provider ran, so the credits stay reserved (#547).
 
 - `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
-  (at most 100, with the full count).
+  (at most 100, with the full count). `notPlaced` marks a result that was made
+  and stored but could not be put in the scene.
 - `POST /api/admin/credits/adjust` `{"userId","credits","operationId","reason"}` adds whole
   credits or takes unused ones back. Refused (503) until the owner approves the most one
   adjustment can move. Never your own account. The same operation id is one adjustment.

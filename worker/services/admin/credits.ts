@@ -37,15 +37,19 @@ const heldBefore = () => Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS;
 /** Oldest first, all accounts. User ids only, as everywhere in the admin API. */
 export async function listHeldCredits(env: Env, limit = 100) {
   const { results } = await env.DB.prepare(
-    `SELECT user_id, job_id, quote_id, cap_microcredits, created_at, COUNT(*) OVER () AS total
+    `SELECT user_id, job_id, quote_id, cap_microcredits, created_at, COUNT(*) OVER () AS total,
+            EXISTS (SELECT 1 FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
+              AND g.user_id = workspace_credit_reservations.user_id AND g.status = 'succeeded' AND g.error IS NOT NULL) AS not_placed
        FROM workspace_credit_reservations WHERE ${HELD} ORDER BY created_at, user_id, job_id LIMIT ?`,
   ).bind(heldBefore(), limit)
-    .all<{ user_id: string; job_id: string; quote_id: string; cap_microcredits: number; created_at: number | null; total: number }>();
+    .all<{ user_id: string; job_id: string; quote_id: string; cap_microcredits: number; created_at: number | null; total: number; not_placed: number }>();
   return {
     count: results[0]?.total ?? 0,
     items: results.map((r) => ({
       userId: r.user_id, jobId: r.job_id, capability: r.quote_id, reserved: r.cap_microcredits,
       since: r.created_at === null ? null : new Date(r.created_at * 1000).toISOString(),
+      // Made and stored, but not in the scene: only this kind of finished job has an error.
+      notPlaced: r.not_placed === 1,
     })),
   };
 }
