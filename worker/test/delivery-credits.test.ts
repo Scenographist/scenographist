@@ -65,7 +65,7 @@ async function world(body: object = {}) {
 }
 /** A split whose last stage the provider is running. */
 async function split() {
-  const res = await requestAs(user, `/api/scenes/${sceneId}/objects/chair/split`, json("POST", {}));
+  const res = await requestAs(user, `/api/scenes/${sceneId}/objects/chair/split`, json("POST", { prices: [{ credits: SPLIT / 1_000_000, provider: "tripo" }] }));
   expect(res.status).toBe(202);
   const { id } = ((await res.json()) as { job: { id: string } }).job;
   await deliver();
