@@ -12,7 +12,7 @@ import { compareStills, DEFAULT_TOLERANCES, type ComparisonRecord } from '../../
 import { displayByte } from '../../../../native/render/color';
 import { RENDER_DEFAULTS } from '../../../../native/render/raster';
 import { renderStill } from '../../../../native/render/still';
-import { fixtureTake } from '../../../../native/render/testing/fixture';
+import { frozenFixture } from '../../../../native/render/testing/frozen-fixture';
 import { buildGpuVisualReceipt, type GpuVisualReceipt, type RenderOutput } from './receipt';
 import { classifyDevice } from './classify.mjs';
 import { verifyGpuVisualReceipt } from './verify';
@@ -48,7 +48,7 @@ test('pinned thresholds and kernels equal native/render, so drift is caught', ()
 });
 
 test('positive (real render): a CPU reference still compared with itself is accepted, claims nothing, and is recomputed from its bytes', async () => {
-  const take = fixtureTake();
+  const take = await frozenFixture();
   const still = (seed: number) => renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile: 'preview', seed }, 'pinned-reference');
   const ref = still(7), cand = still(7);
   const bg = RENDER_DEFAULTS.background.map(displayByte) as [number, number, number];

@@ -12,7 +12,7 @@ import { displayByte } from '../../render/color';
 import { RENDER_DEFAULTS } from '../../render/raster';
 import { renderStill } from '../../render/still';
 import type { StillMetadata } from '../../render/still';
-import { fixtureTake } from '../../render/testing/fixture';
+import { frozenFixture } from '../../render/testing/frozen-fixture';
 import { estimateBound } from '../budget';
 import { commission, type CommissionRecord, type Order, type Site, type Still } from '../commission';
 import { syntheticOffer } from '../fixtures/offer';
@@ -24,7 +24,7 @@ import { googleCloud } from './fake-google';
 import { SecondProviderService, secondInventory, secondProvider } from './second-provider';
 
 const START = Date.UTC(2026, 11, 26, 8), HOUR = 3_600_000, TAG = 'commissioning';
-export const take = fixtureTake();
+export const take = await frozenFixture();
 
 export function syntheticOrder(change: (approvals: Approvals) => void = () => {}): Order {
   const offer = syntheticOffer(), approvedAt = new Date(START - HOUR).toISOString(), shutdownAt = new Date(START + 2 * HOUR).toISOString();
@@ -92,7 +92,7 @@ export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = synth
       const jobId = `${run}-${profile}`;
       const admitted = await fleet.admit(jobId, fleetAssignmentSchema.parse({
         schema: 'scenographist.fleet-assignment/v1', device: 'cpu', recipe: { id: 'render.still', version: '1' }, inputs: input,
-        params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile, seed: 7 },
+        params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 7, profile, seed: 7 },
         outputs: [{ name: 'still', maxBytes: 8 * 1024 * 1024, mediaType: 'image/png' }, { name: 'still-meta', maxBytes: 64 * 1024, mediaType: 'application/json' }],
         limits: { wallClockMs: 20_000, scratchBytes: 48 * 1024 * 1024, inputBytes: 4 * 1024 * 1024 },
       }), { take: take.bundle }, { tenant });
@@ -113,7 +113,7 @@ export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = synth
     reference: async profile => {
       const known = references.get(profile);
       if (known) return known;
-      const { png, metadata } = renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile, seed: 7 }, 'take-a');
+      const { png, metadata } = renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 7, profile, seed: 7 }, 'take-a');
       const still = { image: png, metadata, publishedSha256: metadata.output.sha256 };
       references.set(profile, still);
       return still;
