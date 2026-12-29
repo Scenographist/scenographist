@@ -47,6 +47,12 @@ async function setup(page: Page, context: BrowserContext, name: string) {
 }
 
 test("a preview is drawn, compared with the original and rejected without a change", async ({ page, context }, info) => {
+  // Rules read simple changes without a service (#1535), so the reason is set here to keep its place on screen checked.
+  await page.route("**/api/capabilities", async (route) => {
+    const response = await route.fetch(), list = await response.json() as { capabilities: { id: string }[] };
+    await route.fulfill({ response, json: { ...list, capabilities: list.capabilities.map((c) =>
+      c.id === "analysis.commands" ? { ...c, state: "unavailable", message: "Written changes cannot be read now." } : c) } });
+  });
   const { bar, command, ask, undo, sent, said, x } = await setup(page, context, "reject");
   await expect(page.getByTestId("guided-save-state")).toHaveText(/All changes saved/);
   await page.keyboard.press("c");
@@ -54,7 +60,8 @@ test("a preview is drawn, compared with the original and rejected without a chan
   const scene = page.getByTestId("guided-scene"), height = async () => (await scene.boundingBox())!.height;
   const before = await height();
   // The reason for an unavailable service and the pickers lie over the scene: it keeps its size.
-  await expect(page.getByTestId("command-rail-unavailable")).toBeVisible();
+  await expect(page.getByTestId("command-rail-unavailable")).toHaveText("Written changes cannot be read now. Type / for actions.");
+  expect((await page.getByTestId("command-rail-unavailable").boundingBox())!.width).toBeGreaterThan(200);
   await command.fill("@be");
   await expect(bar.getByRole("listbox", { name: "Objects to mention" })).toBeVisible();
   expect(await height()).toBe(before);
@@ -225,8 +232,11 @@ test("a choice keeps the focus in the bar, and why a row is blocked can be read 
   plan.rows = [{ kind: "choice", phrase: "it", candidates: [{ id: "bench", name: "Bench" }] }];
   await command.fill("resize it");
   await command.press("Enter");
+  const choice = bar.getByRole("button", { name: "Bench", exact: true });
+  // The first answer is on screen before the next one is set: it is read when the request arrives.
+  await expect(choice).toBeVisible();
   plan.rows = [move, turn, blocked];
-  await bar.getByRole("button", { name: "Bench", exact: true }).press("Enter");
+  await choice.press("Enter");
   await expect(bar.getByText("Bench is locked: resize refused")).toBeVisible();
   await expect(said).toBeFocused();
   for (const dark of [true, false]) {

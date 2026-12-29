@@ -45,6 +45,8 @@ export interface Drawing {
   units?: DisplayUnits;
   /** Smallest sheet to use (#160); a larger one is used when the drawing does not fit. */
   paper?: PaperSize;
+  /** The day printed in the title block, as YYYY-MM-DD. Today when not given. */
+  date?: string;
 }
 export type PaperSize = "A4" | "A3" | "A2" | "A1" | "A0";
 const sheets = [
@@ -111,14 +113,14 @@ const safe = (s: string) =>
 function text(page: PDFPage, font: PDFFont, at: Point, value: string, size = 8, colour: [number, number, number] = [0, 0, 0]) {
   page.drawText(safe(value), { x: at.x * MM, y: at.y * MM, size, font, color: rgb(...colour) });
 }
-function titleBlock(page: PDFPage, font: PDFFont, bold: PDFFont, sheet: { w: number }, d: { title: string; subtitle: string; mark: Mark; scale?: number }) {
+function titleBlock(page: PDFPage, font: PDFFont, bold: PDFFont, sheet: { w: number }, d: { title: string; subtitle: string; mark: Mark; scale?: number; date?: string }) {
   const y = MARGIN;
   line(page, { x: MARGIN, y: y + TITLE - 4 }, { x: sheet.w - MARGIN, y: y + TITLE - 4 }, 0.5);
   text(page, bold, { x: MARGIN, y: y + TITLE - 11 }, d.title, 11);
   text(page, font, { x: MARGIN, y: y + TITLE - 17 }, d.subtitle, 8);
   text(page, bold, { x: MARGIN, y: y + 2 }, markText(d.mark), 8, d.mark === "exact" ? [0, 0, 0] : [0.7, 0.35, 0]);
   if (d.scale) text(page, font, { x: sheet.w - MARGIN - 40, y: y + TITLE - 11 }, `Scale 1:${d.scale}`, 9);
-  text(page, font, { x: sheet.w - MARGIN - 40, y: y + TITLE - 17 }, new Date().toISOString().slice(0, 10), 8);
+  text(page, font, { x: sheet.w - MARGIN - 40, y: y + TITLE - 17 }, d.date ?? new Date().toISOString().slice(0, 10), 8);
 }
 /** Five-metre scale bar with one-metre ticks, at the drawing's scale. */
 function scaleBar(page: PDFPage, font: PDFFont, scale: number, at: Point, units: DisplayUnits = "metric") {
@@ -169,6 +171,8 @@ export interface Table {
   mark: Mark;
   /** Optional PNG per row, drawn in the first column. */
   images?: (Uint8Array | null)[];
+  /** The day printed in the title block, as YYYY-MM-DD. Today when not given. */
+  date?: string;
 }
 export async function tablePdf(t: Table): Promise<Uint8Array> {
   // Wall-clock metadata changes compressed bytes between package planning and writing.

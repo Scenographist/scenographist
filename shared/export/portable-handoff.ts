@@ -240,8 +240,10 @@ const sourceMeshLabel = /^\s*(?:custom\s+)?asset\s+scenographist:sourceMesh\s*=\
  * What one file of a real export needs a reader to open (#560), as package
  * paths. Throws with the file and the reason when a reference leaves the
  * package, uses the network, or announces more pixels than any reader should
- * decode. Nothing is decoded or fetched. Formats that name no other file, and
- * USDZ and FBX copies from a provider, give an empty list.
+ * decode. Nothing is decoded or fetched. A USDZ must hold what its text layers
+ * name. Formats that name no other file give an empty list, and so do the
+ * provider copies that cannot be read here: an FBX, a binary USD layer, or a
+ * USDZ this reader does not follow. The package says so (`uncheckedCopies`).
  */
 export function packageDependencies(path: string, bytes: Uint8Array): string[] {
   const kind = suffix(path), found = new Set<string>();
@@ -252,6 +254,20 @@ export function packageDependencies(path: string, bytes: Uint8Array): string[] {
   if (kind === "usda") {
     if (bytes.length > EXPORT_TEXT) bad(path, "too large to check its file references");
     usdaDeps(path, new TextEncoder().encode(text(bytes).replace(sourceMeshLabel, "")), EXPORT_REFERENCES).forEach(ref => need(ref.value));
+  } else if (kind === "usdz") {
+    let members: Map<string, Uint8Array>;
+    try { members = usdzMembers(bytes); } catch { return []; }
+    for (const [name, data] of Array.from(members)) {
+      const layer = `${path}[${name}]`;
+      if (!["usda", "usd"].includes(suffix(name)) || new TextDecoder().decode(data.subarray(0, 5)) !== "#usda") { textureBudget(layer, data, suffix(name)); continue; }
+      if (data.length > EXPORT_TEXT) bad(layer, "too large to check its file references");
+      for (const ref of usdaDeps(layer, new TextEncoder().encode(text(data).replace(sourceMeshLabel, "")), EXPORT_REFERENCES)) {
+        // `@tiles.<UDIM>.png@` stands for numbered pictures; one of them is enough to show they are inside.
+        const [head, tail] = pathOf(ref.value, name).split("<UDIM>");
+        const held = tail === undefined ? members.has(head) : Array.from(members.keys()).some((member) => member.startsWith(head) && member.endsWith(tail));
+        if (!held) bad(layer, `it needs ${ref.value}, which is not in this USDZ`);
+      }
+    }
   } else if (kind === "glb" || kind === "gltf") {
     const { json, bin } = kind === "glb" ? glbJson(bytes, path, EXPORT_TEXT, true) : { json: text(bytes), bin: null };
     const doc = JSON.parse(json) as Record<string, unknown>;
