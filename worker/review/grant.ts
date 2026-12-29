@@ -18,14 +18,24 @@ function b64url(bytes: Uint8Array) {
     .replace(/=+$/, "");
 }
 
-async function key(secret: string) {
+async function key(secret: string, use = "review-grant") {
   return crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(`review-grant:${secret}`),
+    new TextEncoder().encode(`${use}:${secret}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"],
   );
+}
+
+/**
+ * The link token for one keyed request. The same request gives the same token,
+ * so a repeat after a lost answer can be told its link again although only the
+ * token's hash is stored. Without the secret the token cannot be worked out.
+ */
+export async function linkToken(secret: string, request: unknown) {
+  const sig = await crypto.subtle.sign("HMAC", await key(secret, "review-link"), new TextEncoder().encode(JSON.stringify(request)));
+  return b64url(new Uint8Array(sig));
 }
 
 export async function signGrant(secret: string, linkId: string, now = Date.now()) {
