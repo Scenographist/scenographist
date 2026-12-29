@@ -10,8 +10,8 @@
  * - A plan shows no height, so height is always unresolved.
  * - Marks over a photo are never read: a photo has perspective.
  */
-import { MAX_PROPOSAL_ROOMS, PROPOSAL_VERSION, type Proposal, type ProposalDimension, type ProposalRoom } from "../breakdown-proposal";
-import type { BreakdownRow } from "../breakdown";
+import { confirmDimension, MAX_PROPOSAL_ROOMS, PROPOSAL_VERSION, type Proposal, type ProposalDimension, type ProposalRoom } from "../breakdown-proposal";
+import type { Breakdown, BreakdownRow } from "../breakdown";
 import type { DrawAction, DrawingDocument } from "./document";
 
 type Point = { x: number; y: number };
@@ -20,6 +20,8 @@ export interface DrawnRoom { width: number; depth: number; centre: Point }
 /** The length the designer gives for one side of one room, counted from 0. */
 export interface DrawingScale { room: number; side: "width" | "depth"; metres: number }
 
+/** How the id of a drawn room begins. */
+const DRAWN = "room-drawn-";
 /** A shorter side is a slip of the pen. */
 const MIN_SIDE = 12;
 /** How far apart two line ends may be and still meet. */
@@ -121,8 +123,8 @@ export function withDrawnRooms(proposal: Proposal | null, rooms: DrawnRoom[], sc
   const taken = new Set(base.rooms.map((r) => r.id)), added: string[] = [];
   const drawn = rooms.map((room, index): ProposalRoom => {
     let n = index + 1;
-    while (taken.has(`room-drawn-${n}`)) n++;
-    const id = `room-drawn-${n}`;
+    while (taken.has(`${DRAWN}${n}`)) n++;
+    const id = `${DRAWN}${n}`;
     taken.add(id);
     added.push(id);
     return { id, label: `Drawn room ${n}`, width: side(room, index, "width"), depth: side(room, index, "depth"), height: unresolved, source: null };
@@ -143,4 +145,38 @@ export function roomRow({ label, width, depth, height }: ProposalRoom): Pick<Bre
   // Nobody has given or accepted a suggested size, so the row says so too.
   for (const axis of ["width", "depth", "height"] as const) if (sizes[axis].basis === "suggested") assumedSize[axis] = sizes[axis].value!;
   return { element: label, type: "set", quantity: 1, size: { width: width.value, depth: depth.value, height: height.value }, material: "", sourcePhrase: null, assumedSize };
+}
+
+/** What the rooms change in a breakdown draft. Rows and proposal go together: the proposal points at rows by number. */
+export type RoomDraft = Pick<Breakdown, "rows" | "proposal">;
+/** The drawn rooms in a draft, each with the number of its row; null while it has none. */
+export const drawnIn = ({ proposal }: RoomDraft) =>
+  (proposal?.rooms ?? []).filter((room) => room.id.startsWith(DRAWN)).map((room) => ({ room, row: proposal!.objects.find((o) => o.roomId === room.id)?.row ?? null }));
+
+/** The designer gives a drawn room its height, and with that it becomes a row. */
+export function withRoomHeight({ rows, proposal }: RoomDraft, id: string, metres: number): RoomDraft {
+  if (!proposal || proposal.objects.some((o) => o.roomId === id)) return { rows, proposal };
+  const { proposal: next } = confirmDimension(proposal, id, "height", metres), row = roomRow(next.rooms.find((r) => r.id === id)!);
+  if (!row) throw new Error("This room has no width or depth yet");
+  return { rows: [...rows, { ...row, source: null, assumed: true }], proposal: { ...next, objects: [...next.objects, { row: rows.length, roomId: id }] } };
+}
+
+/** The draft without these rows. The proposal keeps pointing at the right ones, and a drawn room without its row waits for a height again. */
+export function withoutRows({ rows, proposal }: RoomDraft, gone: readonly number[]): RoomDraft {
+  if (!proposal) return { rows: rows.filter((_, i) => !gone.includes(i)), proposal };
+  const open = proposal.objects.filter((o) => gone.includes(o.row)).map((o) => o.roomId);
+  return {
+    rows: rows.filter((_, i) => !gone.includes(i)),
+    proposal: {
+      ...proposal,
+      rooms: proposal.rooms.map((r) => (r.id.startsWith(DRAWN) && open.includes(r.id) ? { ...r, height: unresolved } : r)),
+      objects: proposal.objects.filter((o) => !gone.includes(o.row)).map((o) => ({ ...o, row: o.row - gone.filter((i) => i < o.row).length })),
+    },
+  };
+}
+
+/** The draft without its drawn rooms and their rows. Everything else stays as it is now. */
+export function withoutDrawnRooms(draft: RoomDraft): RoomDraft {
+  const drawn = drawnIn(draft), { rows, proposal } = withoutRows(draft, drawn.flatMap(({ row }) => row ?? []));
+  return { rows, proposal: proposal && withoutRooms(proposal, drawn.map(({ room }) => room.id)) };
 }
