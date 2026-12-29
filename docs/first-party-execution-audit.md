@@ -24,7 +24,8 @@ The npm lockfile also includes development and Express dependencies. Its package
 
 | Entry | With hosted work refused | Test in `worker/test/execution-policy.test.ts` |
 | --- | --- | --- |
-| Image, 3D, CAD, iterate, dress, dress several, world, split, image to layout, brief breakdown, command rail | 503 before a job, quote or message exists | each request, with every provider key set |
+| Image, 3D, CAD, iterate, dress, dress several, world, split, image to layout, brief breakdown | 503 before a job, quote or message exists | each request, with every provider key set |
+| Command rail | Fixed rules answer; a request they do not read proposes nothing, and no model runs | same |
 | Chat | The message is saved and answered with the refusal; no model runs | same |
 | Queue: first delivery, last attempt, dead-letter replay | Job ends as failed, its quote is removed, the message is acknowledged | three delivery counts, each delivered twice |
 | Retry and regenerate | 503; the ended job is unchanged | both actions |

@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { providerGlb } from "./fixtures/provider-assets";
 import { resetDatabase, registerUser, requestAs, json, type TestUser } from "./helpers";
 import { writeScene } from "../services/scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
@@ -53,7 +54,7 @@ beforeEach(async () => {
     ],
   }));
   expect(drawn.status).toBe(200);
-  await env.BUCKET.put(meshKey(), new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+  await env.BUCKET.put(meshKey(), providerGlb());
   const generated = await writeScene(env, user.id, scene.id,
     { baseRevision: scene.revision + 1, ops: [{ type: "add", object: base("chair", { name: "Chair", group: "props", position: { x: 2, y: 0.5, z: 0 }, asset: meshKey() }) }] },
     "test", "generated asset");
@@ -157,7 +158,7 @@ describe("package readiness (#140)", () => {
     expect(failed.blockers).toContain("1 file failed to write.");
 
     // A succeeded package whose stored file has gone: the link has expired.
-    await env.BUCKET.put(meshKey(), new Uint8Array(12));
+    await env.BUCKET.put(meshKey(), providerGlb());
     sent = [];
     const id = await exportAndWrite("engine", { target: "ue5" });
     await env.BUCKET.delete(`users/${user.id}/exports/${id}/engine/manifest.json`);

@@ -1,3 +1,4 @@
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import type { SceneLog } from "@shared/scene";
 
 const UNIT_NAMES = { metric: "metres", imperial: "feet & inches" } as const;
@@ -29,6 +30,7 @@ export function describeHistoryOps(log: SceneLog[], entry: SceneLog, name: (id: 
   return entry.ops
     .map((op) => {
       if (op.type === "set scene setting") {
+        if (op.key === ASSUMED_SIZES_KEY) return "Assumed sizes updated";
         if (op.key !== "lens-arch") return `set scene setting ${op.key}`;
         const before = units ?? unitsBefore(log, entry), after = unitsOf(op.value);
         units = after;

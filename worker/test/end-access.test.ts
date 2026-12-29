@@ -59,12 +59,12 @@ it("does nothing for an admin whose access was revoked after the request was let
 });
 
 /** Send a request whose body arrives only after `between` has run: the gate has let it in by then. */
-async function whileHeld(who: TestUser, path: string, body: object, between: () => Promise<unknown>) {
+async function whileHeld(who: TestUser, path: string, body: object, between: () => Promise<unknown>, extra: Record<string, string> = {}) {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter(), text = new TextEncoder().encode(JSON.stringify(body));
   const ctx = createExecutionContext();
   const answer = worker.fetch(new Request(`https://example.com${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.com", Cookie: who.cookie }, body: readable,
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.com", Cookie: who.cookie, ...extra }, body: readable,
   }), env, ctx);
   await writer.write(text.slice(0, 1));
   await between();
@@ -137,6 +137,15 @@ describe("a request let in just before the person's access ended", () => {
     const path = `/api/scenes/${scene.id}/review-links`;
     expect(await whileHeld(leaver, path, { access: "view" }, async () => {})).toBe(201);
     expect(await whileHeld(leaver, path, { access: "view" }, () => end(admin, leaver.id))).toBe(401);
+    expect(await rows("SELECT count(*) AS n FROM review_links")).toEqual([{ n: 1 }]);
+  });
+
+  it("cannot make a review link with a request that can be repeated", async () => {
+    const project = (await (await requestAs(leaver, "/api/projects", json("POST", { title: "P", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+    const scene = (await (await requestAs(leaver, `/api/projects/${project.id}/scenes`, json("POST", { title: "S" }))).json()) as { id: string };
+    const path = `/api/scenes/${scene.id}/review-links`;
+    expect(await whileHeld(leaver, path, { access: "view" }, async () => {}, { "Idempotency-Key": "first-request" })).toBe(201);
+    expect(await whileHeld(leaver, path, { access: "view" }, () => end(admin, leaver.id), { "Idempotency-Key": "second-request" })).toBe(401);
     expect(await rows("SELECT count(*) AS n FROM review_links")).toEqual([{ n: 1 }]);
   });
 });

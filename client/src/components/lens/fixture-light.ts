@@ -34,14 +34,20 @@ export function goboTexture(gobo: Gobo, turn: number) {
   return texture;
 }
 
-const part = (geometry: THREE.BufferGeometry, color = 0x111827, y = 0, z = 0) => {
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.8 }));
-  mesh.position.set(0, y, z);
-  return mesh;
-};
+/** Makes the parts of one fixture. They share a material for each colour: every material keeps about 15 kB of shader values (#157). */
+function partMaker() {
+  const materials = new Map<number, THREE.Material>();
+  return (geometry: THREE.BufferGeometry, color = 0x111827, y = 0, z = 0) => {
+    const material = materials.get(color) ?? new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+    materials.set(color, material);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(0, y, z);
+    return mesh;
+  };
+}
 const tube = (front: number, back: number, length: number) => new THREE.CylinderGeometry(front, back, length, 16).rotateX(Math.PI / 2);
 /** A generic body pointing along +Z, no longer than 0.42 m, so it stays inside the light's own shadow-free zone. */
-function head(type: FixtureParams["type"]) {
+function head(type: FixtureParams["type"], part: ReturnType<typeof partMaker>) {
   const g = new THREE.Group(), glass = 0x94a3b8;
   if (type === "profile") g.add(part(new THREE.BoxGeometry(0.17, 0.17, 0.15), undefined, 0, -0.12), part(tube(0.06, 0.06, 0.24), undefined, 0, 0.06), part(tube(0.05, 0.05, 0.01), glass, 0, 0.185));
   else if (type === "fresnel") {
@@ -54,7 +60,7 @@ function head(type: FixtureParams["type"]) {
 export function fixture(o: SceneObject) {
   const p = o.params as FixtureParams, g = new THREE.Group();
   const f = unrotate({ x: p.focus.x - o.position.x, y: p.focus.y - o.position.y, z: p.focus.z - o.position.z }, o.rotation), focus = new THREE.Vector3(f.x, f.y, f.z);
-  const body = head(p.type);
+  const part = partMaker(), body = head(p.type, part);
   if (focus.lengthSq() > 0) body.lookAt(focus);
   g.add(body);
   // A yoke up to where it hangs; a moving head carries its base there too.
