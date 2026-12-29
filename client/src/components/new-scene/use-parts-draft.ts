@@ -296,8 +296,9 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
         const id = await ensureProject();
         const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
           ...(roomSize ? {fixedDimensions: roomSize} : {}) };
+        const size = {width:1,depth:1,height:1};
         request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
-          element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
+          element:"New element",type:"set",quantity:1,size,material:"",sourcePhrase:null,assumedSize:size,
         }]}};
         keepFreeRequest(request);
       }
