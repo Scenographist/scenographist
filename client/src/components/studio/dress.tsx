@@ -611,8 +611,9 @@ export function DressAllSheet({
     quality: row(o.id).quality,
     ...(row(o.id).provider ? { provider: row(o.id).provider } : {}),
   });
-  // Another size, or a job that ended, can make an equal request a new one.
-  const estimate = useEstimate(scene.id, checked.map(asRequest), `${scene.revision}:${Array.from(asked).join()}`);
+  // Another size, or a job that ended, can make an equal request a new one. Closed, the sheet asks for nothing:
+  // it stays mounted, and every edit is a new revision.
+  const estimate = useEstimate(scene.id, open ? checked.map(asRequest) : [], `${scene.revision}:${Array.from(asked).join()}`);
   const options = useDressOptions();
   const action = useJobAction(scene.id);
   const priced = useMemo(

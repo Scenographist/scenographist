@@ -88,6 +88,20 @@ it("Dress all ready shows per-object and total credits and minutes before Start"
   expect(await screen.findByRole("button", { name: "Start · 5 credits" })).toBeTruthy();
 });
 
+it("Dress all asks for no price while it is closed, however often the scene changes", async () => {
+  const calls = serve(estimate), asked = () => calls.filter((c) => c.url.endsWith("/estimate")).length;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  const at = (revision: number, open: boolean) =>
+    <QueryClientProvider client={client}><DressAllSheet scene={{ ...scene, revision }} open={open} onOpenChange={vi.fn()} /></QueryClientProvider>;
+  const { rerender } = render(at(2, false));
+  for (const revision of [3, 4, 5]) rerender(at(revision, false));
+  await waitFor(() => expect(calls.some((c) => c.url.endsWith("/dress/jobs"))).toBe(true));
+  expect(asked()).toBe(0);
+  rerender(at(5, true));
+  expect(await screen.findByRole("button", { name: "Start · 11 credits" })).toBeTruthy();
+  expect(asked()).toBe(1);
+});
+
 it("Dress all keeps Start disabled with 'price unavailable' when the estimate fails", async () => {
   serve((url) => (url.endsWith("/estimate") ? new Response(JSON.stringify({ error: "No verified quote" }), { status: 503 }) : undefined));
   wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);

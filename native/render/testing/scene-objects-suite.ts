@@ -19,6 +19,7 @@ const board = { version: 1, units: 'm', id: 'board', revision: 0, name: 'board',
 const object = (id: string, kind: string, position: V, [width, height, depth]: V, over: Record<string, unknown> = {}) => ({
   id, name: id, kind, parentId: null, position: point(position), rotation: point([0, 0, 0]), size: { width, height, depth }, visible: true,
   provenance: 'exact', params: {}, materialId: null, fidelity: 'authored', files: [], ...over });
+/** A stored model that is not a GLB, so it cannot be drawn. */
 const UPLOAD = Buffer.from('an uploaded mesh'), HASH = createHash('sha256').update(UPLOAD).digest('hex'), glb = { sha256: HASH, byteLength: UPLOAD.length, mediaType: 'model/gltf-binary', textures: [] };
 
 async function compiled(objects: object[], o: { eye?: V; turn?: number; materials?: object[]; files?: object[]; native?: string; nativeMaterials?: typeof paint[] } = {}) {
@@ -29,7 +30,7 @@ async function compiled(objects: object[], o: { eye?: V; turn?: number; material
       scene: { objects, files: o.files ?? [], materials: o.materials ?? [], collision: [] },
     });
   const result = await compileFrozenNativeTake(sealed.manifest, sealed.digest, async hash => hash === HASH ? UPLOAD : sealed.files.get(hash) ?? null);
-  return { ...result, bundle: encodeCompiledBundle(result.bytes, sealed.files) };
+  return { ...result, bundle: encodeCompiledBundle(result.bytes, new Map([...Array.from(sealed.files), [HASH, UPLOAD]])) };
 }
 type Take = Awaited<ReturnType<typeof compiled>>;
 const still = (t: Take, over: Partial<StillRequest> = {}) => renderStill(t.bundle, { takeDigest: t.digest, cameraId: 'cam', profile: 'preview', seed: 7, width: 640, height: 360, ...over }, 'test-engine');
@@ -109,7 +110,7 @@ test('what is simplified or left out is listed, and a hidden object is not', asy
   assert.equal(look(take, s)(0, 0, 4.75), 'chair');
 });
 
-test('an uploaded mesh is a stand-in: refused, unless a preview approves its box', async () => {
+test('a model that cannot be read is a stand-in: refused, unless a preview approves its box', async () => {
   const take = await compiled([object('statue', 'prop', [0, 1.5, -5], [1, 1, 1], { fidelity: 'file', files: [{ role: 'asset', sha256: HASH }] }), object('box', 'prop', [2, 1.5, -5], [1, 1, 1], { fidelity: 'proxy' })], { files: [glb] });
   refuses('proxy', () => still(take));
   refuses('proxy', () => still(take, { approvedProxies: ['object:statue'] }));
