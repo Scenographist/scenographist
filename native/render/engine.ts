@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 export const RENDERER = { name: 'scenographist-native-cpu-reference', version: '0.1.0' } as const;
 export const RENDER_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
-/** Shared source that decides pixels: lens, beam and light-output formulas, and turning a pose. */
-const SHARED = ['lens/film/optics.ts', 'lens/film/schema.ts', 'lens/geometry.ts', 'lens/stage/light.ts'].map(f => path.join(RENDER_ROOT, '../../shared', f));
+/** Shared source that decides pixels: lens, beam and light-output formulas, turning a pose, boxes, and the holes in walls. */
+const SHARED = ['export/box-glb.ts', 'lens/film/optics.ts', 'lens/film/schema.ts', 'lens/games/doorways.ts', 'lens/geometry.ts', 'lens/stage/light.ts'].map(f => path.join(RENDER_ROOT, '../../shared', f));
 
 /** SHA-256 over sorted "path\0sha256\n" for every renderer source file (tests and fixtures excluded), then the shared files. */
 export async function engineDigest(root = RENDER_ROOT): Promise<string> {
