@@ -2,8 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAdapter, type ProviderAdapter } from "../services/adapters";
 import { overrideProvider } from "../services/providers";
-import { candidateJob, withPalette } from "../services/dress";
-import { insertJob } from "../services/jobs";
+import { newCandidate, withPalette } from "../services/dress";
 import { OBJECT_PROMPT_LIMIT } from "../services/generation";
 import {
   applyOps,
@@ -354,11 +353,11 @@ describe("palette lock in dress (#9)", () => {
     await lock(false);
     expect((await post(`/api/scenes/${scene.id}/dress`, { objectId: "counter", quality: "draft", provider: "tripo" })).status).toBe(202);
     let s = await snap();
-    await insertJob(env, await candidateJob(env, user.id, s, s.objects.find((o) => o.id === "counter")!, { quality: "draft" }));
+    await newCandidate(env, user.id, s, s.objects.find((o) => o.id === "counter")!, { quality: "draft" });
     expect((await rows())[0].refined_prompt).not.toMatch(/Use only these materials/);
     await lock(true);
     s = await snap();
-    await insertJob(env, await candidateJob(env, user.id, s, s.objects.find((o) => o.id === "counter")!, { quality: "draft" }));
+    await newCandidate(env, user.id, s, s.objects.find((o) => o.id === "counter")!, { quality: "draft" });
     const latest = (await rows())[2];
     expect(latest.refined_prompt.match(/Use only these materials/g)).toHaveLength(1);
     expect(JSON.parse(latest.request_json).prompt).toBe(latest.refined_prompt);

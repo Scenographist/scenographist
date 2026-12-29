@@ -3,6 +3,7 @@
  * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
  * mint another token and cannot approve its own paid proposal.
  */
+import { spentByToken } from "../services/mcp/proposals";
 import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { recordRevoked } from "../services/withdrawals";
 import { Hono } from "hono";
@@ -18,6 +19,8 @@ import {
   listProposals,
   rejectProposal,
 } from "../services/mcp/proposals";
+import { countRequest } from "../middleware/rateLimit";
+import { shownPriceSchema } from "../services/job-credits";
 import { ownedScene } from "../services/scene";
 import { liveProject, liveScene } from "../db/deleted";
 import { liveLinkState } from "../services/mcp/linkState";
@@ -44,7 +47,11 @@ const createTokenSchema = z
   })
   .strict();
 const approveSchema = z
-  .object({ rows: z.array(z.number().int().min(0)).min(1).max(50).optional() })
+  .object({
+    rows: z.array(z.number().int().min(0)).min(1).max(50).optional(),
+    /** What the app showed for each paid row, in order. */
+    prices: z.array(shownPriceSchema).max(50).optional(),
+  })
   .strict();
 
 interface TokenRow {
@@ -167,7 +174,7 @@ tokens.get("/api/tokens", async (c) => {
   c.header("Cache-Control", "private, no-store");
   const { results } = await c.env.DB.prepare(
     `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.allow_spending, t.spend_limit_total, t.spend_limit_day,
-            (SELECT COALESCE(SUM(p.credits), 0) FROM mcp_proposals p WHERE p.token_id = t.id AND p.by_token = 1) AS spent,
+            ${spentByToken()} AS spent,
             t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,
             CASE WHEN t.oauth_client_id IS NULL THEN t.expires_at
                  ELSE COALESCE((SELECT MAX(r.expires_at) FROM oauth_refresh_tokens r
@@ -226,7 +233,10 @@ tokens.get("/api/live-links/proposals", async (c) => {
 
 tokens.post("/api/live-links/proposals/:id/approve", async (c) => {
   const body = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, approveSchema);
-  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), body.rows), 201);
+  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), {
+    ...body,
+    admit: () => countRequest(c, "RL_GENERATION"),
+  }), 201);
 });
 
 tokens.post("/api/live-links/proposals/:id/reject", async (c) => {

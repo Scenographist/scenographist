@@ -1,6 +1,7 @@
 /** #445: the renderer reads uploaded models from a compiled take. The GLBs are written here byte by byte, and expected pixels are worked out from them. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
@@ -62,7 +63,7 @@ const object = (id: string, position: V, [width, height, depth]: V, file: Buffer
   id, name: id, kind: 'prop', parentId: null, position: point(position), rotation: point([0, 0, 0]), size: { width, height, depth }, visible: true, provenance: 'exact', params: {}, materialId: null,
   fidelity: file ? 'file' : 'authored', files: file ? [{ role: 'asset', sha256: sha(file) }] : [], ...over });
 async function take(objects: object[], models: { file: Buffer; textures?: Buffer[]; mediaType?: string }[], materials: object[] = []) {
-  const files = models.map(({ file, textures = [], mediaType = 'model/gltf-binary' }) => ({ sha256: sha(file), byteLength: file.length, mediaType, textures: textures.map((t, image) => ({ image, sha256: sha(t), byteLength: t.length, mediaType: 'image/png' })) }));
+  const files = models.map(({ file, textures = [], mediaType = 'model/gltf-binary' }) => ({ sha256: sha(file), byteLength: file.length, mediaType, textures: textures.map((t, image) => ({ image, sha256: sha(t), byteLength: t.length, mediaType: t[0] === 0xff ? 'image/jpeg' : 'image/png' })) }));
   const sealed = await buildFrozenNativeTake({ projectId: 'p', sceneId: 's', takeId: 'take', sceneRevision: 3 }, { version: 1, units: 'm', id: 's', revision: 3, definitions: [], instances: [] }, [], {
     cameraLighting: { cameras: [{ id: 'cam', name: 'Camera', position: point([0, 0, 0]), rotation: point([0, 0, 0]), visible: true, optics }], fixtures: [], positions: [] }, scene: { objects, files, materials, collision: [] } });
   const all = new Map([...Array.from(sealed.files), ...models.map(({ file }) => [sha(file), file] as const)]);
@@ -128,6 +129,18 @@ test('a colour texture is seen the right way up, times the base colour', async (
     seen(right, up).forEach((v, k) => assert.ok(Math.abs(v - want(rgb)[k]) < 1e-6, `${right}, ${up}: ${seen(right, up)}`));
 });
 
+test('a JPEG colour texture is seen on the model, the right way up', async () => {
+  const { files } = JSON.parse(readFileSync(new URL('./jpeg-fixtures.json', import.meta.url), 'utf8')) as { files: Record<string, { width: number; height: number; jpeg: string; rgb: string }> };
+  const { width, height, jpeg, rgb } = files['progressive 4:2:0'], picture = Buffer.from(jpeg, 'base64'), texels = Buffer.from(rgb, 'base64');
+  const file = model({ material: { ...textured(), extensions: { KHR_materials_unlit: {} } }, png: picture, json: { images: [{ bufferView: 3, mimeType: 'image/jpeg' }] } });
+  const t = await take([object('sign', [0, 0, -5], [2, 2, 2], file)], [{ file, textures: [picture] }]), s = still(t), { width: W, height: H } = s.raster;
+  assert.deepEqual([s.metadata.proxies, s.metadata.notShown], [[], undefined]);
+  for (const [x, y] of [[0, 0], [18, 0], [0, 12], [18, 12], [9, 6], [5, 9]]) {
+    const right = (x + 0.5) / width * 2 - 1, up = 1 - (y + 0.5) / height * 2, i = 3 * (Math.floor((1 - up / 4 / HALF) * H / 2) * W + Math.floor((1 + right / 4 / HALF / (16 / 9)) * W / 2));
+    for (let k = 0; k < 3; k++) { const want = texels[(y * width + x) * 3 + k]; assert.ok(s.raster.linear[i + k] >= srgbDecode(Math.max(0, want - 3) / 255) - 1e-6 && s.raster.linear[i + k] <= srgbDecode(Math.min(255, want + 3) / 255) + 1e-6, `${x}, ${y}, ${k}`); }
+  }
+});
+
 test('a texture repeats, mirrors or stops at its edge as the file says', async () => {
   for (const [x, repeat, mirror] of [[0.25, 0.25, 0.25], [1.25, 0.25, 0.75], [-0.25, 0.75, 0.25], [2.25, 0.25, 0.25], [-1.75, 0.25, 0.25]]) {
     assert.equal(wrapped(x, 'repeat'), repeat); assert.equal(wrapped(x, 'mirror'), mirror); assert.equal(wrapped(x), x);
@@ -174,8 +187,8 @@ test('what a model has and the picture lacks is listed', async () => {
 test('a file the renderer cannot draw faithfully is refused by a final still, with the reason', async () => {
   const two = [{ mesh: 0, children: [0] }], bounds = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] };
   const cases: [string, Buffer, RegExp][] = [
-    ['JPEG texture', model({ material: textured(), png: FOUR, json: { images: [{ bufferView: 3, mimeType: 'image/jpeg' }] } }), /not a PNG/],
-    ['WebP texture', model({ material: textured(), png: FOUR, json: { textures: [{ source: 0, extensions: { EXT_texture_webp: { source: 0 } } }] } }), /not a PNG/],
+    ['PNG that is called a JPEG', model({ material: textured(), png: FOUR, json: { images: [{ bufferView: 3, mimeType: 'image/jpeg' }] } }), /Not a JPEG/],
+    ['WebP texture', model({ material: textured(), png: FOUR, json: { textures: [{ source: 0, extensions: { EXT_texture_webp: { source: 0 } } }] } }), /not a PNG or JPEG/],
     ['broken texture', model({ material: textured(), png: FOUR.subarray(0, 60) as Buffer }), /cannot be read/],
     ['turned texture', model({ material: textured({ extensions: { KHR_texture_transform: { rotation: 1 } } }), png: FOUR }), /placed/],
     ['compressed', model({ json: { extensionsRequired: ['KHR_draco_mesh_compression'] } }), /KHR_draco/],

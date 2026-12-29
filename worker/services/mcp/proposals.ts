@@ -2,7 +2,7 @@
  * Paid MCP calls are two-step (#21), like the rail's proposal.
  *
  * The first call plans the calls with the #11 planner, prices regenerate with
- * the #9 price table (candidateCredits through planContext) and stores the
+ * the #9 price table (candidatePrice through planContext) and stores the
  * calls here; nothing in the scene changes and no job starts. The second step
  * applies the rows it names through applyCommand with source "mcp", which
  * starts the #9 jobs, writes the batch, creates the take and records the
@@ -16,7 +16,8 @@ import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
-import { applyCommand, type OperationRow } from "../sceneCommands";
+import type { ShownPrice } from "../job-credits";
+import { appliedCommand, applyCommand, type AppliedCommand, type ApplyOptions, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
 
 export type ProposalStatus = "pending" | "applied" | "rejected";
@@ -79,10 +80,11 @@ export async function createProposal(
     calls: ToolCall[];
     rows: ProposalRow[];
     revision: number;
+    id?: string;
   },
 ): Promise<Proposal> {
   const row: Row = {
-    id: prefixedId("prop"),
+    id: input.id ?? prefixedId("prop"),
     scene_id: input.sceneId,
     token_id: input.tokenId,
     client_kind: input.clientKind,
@@ -138,41 +140,88 @@ export async function listProposals(
   return results.map(toProposal);
 }
 
+/** The prices a proposal was made with, for a caller that was shown exactly those. One from before providers were stored matches none. */
+export const proposalPrices = (proposal: Proposal, indexes?: number[]): ShownPrice[] =>
+  proposal.rows
+    .filter((r) => !r.free && (!indexes || indexes.includes(r.index)))
+    .map(({ credits, provider }) => ({ credits, provider: provider ?? "" }));
+
+export interface AppliedProposal extends AppliedCommand {
+  /** A new proposal with only the paid calls that did not start; it needs an approval of its own. Null when nothing is left or it could not be saved. */
+  restProposalId: string | null;
+}
+
+/** What did not start of a proposal waits under an id that follows from it, so that asking again finds it. */
+const restId = (proposalId: string) => `${proposalId}-rest`;
+
+/** What an applied proposal did, for whoever asks again. Null while nothing about it is recorded. */
+export async function appliedProposal(env: Env, userId: string, proposal: Proposal) {
+  const earlier = proposal.commandId && (await appliedCommand(env, userId, proposal.commandId, proposal.calls, true));
+  if (!earlier) return null;
+  const rest = await env.DB.prepare("SELECT id FROM mcp_proposals WHERE id = ? AND user_id = ?")
+    .bind(restId(proposal.id), userId)
+    .first<{ id: string }>();
+  return { ...earlier, restProposalId: rest?.id ?? null };
+}
+
+/** The refusal of a second approval says what the first one did. */
+async function alreadyApplied(env: Env, userId: string, proposal: Proposal) {
+  const earlier = await appliedProposal(env, userId, proposal);
+  if (!earlier) return "This proposal was already approved, but its result is not known yet. Look at the scene and its jobs. It is not started again.";
+  const missing = new Map(earlier.notStarted.map((n) => [n.index, n]));
+  const started = proposal.rows.filter((r) => !r.free && !missing.has(r.index)).map((r) => r.objectName);
+  return [
+    "Proposal was already applied.",
+    started.length ? `Started: ${started.join(", ")}.` : "",
+    missing.size ? `Not started: ${earlier.notStarted.map((n) => n.objectName).join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+/**
+ * Credits the token `t` has confirmed itself, as SQL. What did not start waits as
+ * a proposal of its own, so it counts only when the token confirms that one.
+ */
+export const spentByToken = (and = "") =>
+  `(SELECT COALESCE(SUM(s.credits - COALESCE((SELECT r.credits FROM mcp_proposals r WHERE r.id = s.id || '-rest' AND r.user_id = s.user_id), 0)), 0)
+    FROM mcp_proposals s WHERE s.token_id = t.id AND s.by_token = 1${and})`;
 /**
  * What the token has confirmed itself, plus this proposal, stays within its own
  * limits (#1264). The price of the whole proposal counts, also when only some rows
  * are applied. Checked in the statement that claims it, so two at once cannot pass.
- * A proposal that failed after its work began counts too, whatever its status is now.
  */
 const spentSince = (since: string) =>
-  `(SELECT COALESCE(SUM(s.credits), 0) FROM mcp_proposals s WHERE s.token_id = t.id AND s.by_token = 1 AND s.id <> mcp_proposals.id${since})`;
+  spentByToken(` AND s.id <> mcp_proposals.id${since}`);
 const WITHIN_LIMITS = `(t.spend_limit_total IS NULL OR ${spentSince("")} + mcp_proposals.credits <= t.spend_limit_total)
   AND (t.spend_limit_day IS NULL OR ${spentSince(" AND s.decided_at >= substr(?1, 1, 10)")} + mcp_proposals.credits <= t.spend_limit_day)`;
 
-const BEGUN = "EXISTS (SELECT 1 FROM scene_commands c WHERE c.id = 'cmd-' || ?1)";
 /** The token is in use and may spend. */
 const MAY_SPEND = "t.allow_spending = 1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
 
 /**
  * Apply the named rows (indexes into the proposal's calls; all when omitted)
  * through the #11 apply service with source "mcp". The proposal is claimed
- * first so it applies once; a refusal returns it to pending.
+ * first so it applies once. It returns to pending only when a refusal came
+ * before anything started. Once something did, this proposal is over, and what
+ * did not start waits as a new one.
  */
 export async function applyProposal(
   env: Env,
   userId: string,
   proposalId: string,
-  rows?: number[],
-  /** The token that confirms it, when that is not the person in the app. */
-  tokenId?: string,
-) {
+  { rows, prices, admit, tokenId }: {
+    rows?: number[]; prices?: ShownPrice[]; admit?: ApplyOptions["admit"];
+    /** The token that confirms it, when that is not the person in the app. */
+    tokenId?: string;
+  } = {},
+): Promise<AppliedProposal> {
   const proposal = await getProposal(env, userId, proposalId);
   if (proposal.status !== "pending")
-    throw new ApiError(409, `Proposal was already ${proposal.status}`);
+    throw new ApiError(409, proposal.status === "applied" ? await alreadyApplied(env, userId, proposal) : `Proposal was already ${proposal.status}`);
   const indexes = rows ?? proposal.calls.map((_, i) => i);
   if (!indexes.length || indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= proposal.calls.length))
     throw badRequest("rows must name calls of this proposal by index");
-  const calls = [...new Set(indexes)].sort((a, b) => a - b).map((i) => proposal.calls[i]);
+  const chosen = [...new Set(indexes)].sort((a, b) => a - b);
+  const calls = chosen.map((i) => proposal.calls[i]);
   const claim = await env.DB.prepare(
     `UPDATE mcp_proposals SET status = 'applied', decided_at = ?1, by_token = MAX(by_token, ?4) WHERE id = ?2 AND user_id = ?3 AND status = 'pending'
        AND (?4 = 0 OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = ?5 AND ${MAY_SPEND} AND ${WITHIN_LIMITS}))`,
@@ -186,30 +235,49 @@ export async function applyProposal(
     }
     throw new ApiError(409, "Proposal was already decided");
   }
+  const progress = { started: false };
+  let result: AppliedCommand;
   try {
-    const result = await applyCommand(
+    result = await applyCommand(
       env,
       userId,
       proposal.sceneId,
-      // One id for the proposal, whichever rows are named: a repeat after a failure
-      // finds what the first try did instead of doing it again.
-      { instruction: mcpInstruction(proposal.clientKind, calls), calls, guard: { operationId: `proposal:${proposalId}`, baseRevision: proposal.revision, commandId: `cmd-${proposalId}` } },
-      "mcp",
+      { instruction: mcpInstruction(proposal.clientKind, calls), calls, prices },
+      { source: "mcp", admit, progress },
     );
-    await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
-      .bind(result.command.id, proposalId)
-      .run();
-    return result;
   } catch (error) {
-    // The command is removed again when it is certain that no job started. With one, work
-    // may have been paid for, so the proposal goes on counting towards the token's limits.
-    await env.DB.prepare(
-      `UPDATE mcp_proposals SET status = 'pending',
-         decided_at = IIF(${BEGUN}, decided_at, NULL), by_token = IIF(${BEGUN}, by_token, 0) WHERE id = ?1 AND user_id = ?2`)
+    if (progress.started) {
+      console.error(`Proposal ${proposalId} was started, but its result was not recorded:`, error);
+      throw new ApiError(503, "This approval was started, but its result could not be saved. Look at the scene and its jobs. It is not started again.", { reason: "started" });
+    }
+    await env.DB.prepare("UPDATE mcp_proposals SET status = 'pending', decided_at = NULL, by_token = 0 WHERE id = ? AND user_id = ?")
       .bind(proposalId, userId)
       .run();
     throw error;
   }
+  // Work has started: from here a write that fails must not hide what did.
+  const unsaved = (what: string) => (error: unknown) => {
+    console.error(`Proposal ${proposalId} was applied, but ${what} was not saved:`, error);
+    return null;
+  };
+  await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
+    .bind(result.command.id, proposalId)
+    .run()
+    .catch(unsaved("its command"));
+  // One whose outcome is unknown may have started, so it is never offered again.
+  const rest = result.notStarted.filter((n) => !n.unknown).map((n) => chosen[n.index]);
+  if (!rest.length) return { ...result, restProposalId: null };
+  const next = await createProposal(env, {
+    id: restId(proposalId),
+    userId,
+    sceneId: proposal.sceneId,
+    tokenId: proposal.tokenId,
+    clientKind: proposal.clientKind,
+    calls: rest.map((i) => proposal.calls[i]),
+    rows: rest.flatMap((i, index) => proposal.rows.filter((r) => r.index === i).map((r) => ({ ...r, index }))),
+    revision: result.restRevision ?? proposal.revision,
+  }).catch(unsaved("the rest of it"));
+  return { ...result, restProposalId: next?.id ?? null };
 }
 
 export async function rejectProposal(env: Env, userId: string, proposalId: string) {

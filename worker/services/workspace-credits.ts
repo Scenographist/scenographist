@@ -33,6 +33,23 @@ export interface SpendLimit {
   since: number;
 }
 
+const counted = (incurred: string) => `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), ${incurred})), 0)
+  FROM workspace_credit_reservations s
+  WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
+/**
+ * What counts towards the spend ceilings, bound with SpendLimit.since. Work that
+ * cost more than was agreed is the operator's: it counts in full for everyone
+ * together, and for the person only up to what was reserved.
+ */
+const COUNTED = { account: counted('MIN(s.incurred_microcredits, s.cap_microcredits)'), total: counted('s.incurred_microcredits') };
+
+/** Whether `microcredits` more would pass a ceiling. For checking a whole run first; the reservation checks again. */
+export async function passesSpendLimit(db: D1Database, userId: string, microcredits: number, limit: SpendLimit): Promise<boolean> {
+  const row = await db.prepare(`SELECT (${COUNTED.account} AND s.user_id = ?) AS account, (${COUNTED.total}) AS total`)
+    .bind(limit.since, userId, limit.since).first<{ account: number; total: number }>();
+  return row!.account + microcredits > limit.accountMicrocredits || row!.total + microcredits > limit.totalMicrocredits;
+}
+
 /** The account cannot pay, whatever the price or the spend limits. */
 export const isCannotPay = (status: string): status is 'unfunded' | 'insufficient' | 'debt' | 'frozen' =>
   status === 'unfunded' || status === 'insufficient' || status === 'debt' || status === 'frozen';
@@ -74,13 +91,7 @@ export async function reserveWorkspaceCredits(
   const problem = quote.usageLimits && quoteProblem(quote.rateVersion, quote.usageLimits, quote.capMicrocredits);
   if (problem) throw new RangeError(problem);
   const scope = quote.usageLimits ? JSON.stringify(quote.usageLimits) : null;
-  const counted = (incurred: string) => `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), ${incurred})), 0)
-    FROM workspace_credit_reservations s
-    WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
-  // Work that cost more than was agreed is the operator's: it counts in full for
-  // everyone together, and for the person only up to what was reserved.
-  const withinLimit = limit ? `AND (${counted('MIN(s.incurred_microcredits, s.cap_microcredits)')} AND s.user_id = w.user_id) + ? <= ?
-        AND (${counted('s.incurred_microcredits')}) + ? <= ?` : '';
+  const withinLimit = limit ? `AND (${COUNTED.account} AND s.user_id = w.user_id) + ? <= ? AND (${COUNTED.total}) + ? <= ?` : '';
   const limitBinds = limit
     ? [limit.since, together, limit.accountMicrocredits, limit.since, together, limit.totalMicrocredits]
     : [];
