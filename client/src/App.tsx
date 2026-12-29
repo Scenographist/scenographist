@@ -37,6 +37,7 @@ import { NoIndex } from "@/components/no-index";
 import { useAuth } from "@/hooks/use-auth";
 import { useLiveFeed } from "@/hooks/use-live-feed";
 import { isSuperAdmin } from "@/components/admin/api";
+import { APP_TITLE } from "@shared/help-article";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
 // Each of these loads when it is opened, so the other pages do not carry it.
@@ -53,7 +54,7 @@ const GalleryPage = import.meta.env.DEV ? lazyRoute(() => import("@/pages/galler
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/field-mode-prototype")) : null;
 const HelpPage = lazyRoute(() => import("@/pages/help"));
-const GuidesPage = lazyRoute(() => import("@/pages/guides"));
+const KnowledgePage = lazyRoute(() => import("@/pages/knowledge"));
 const QueuePausePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
@@ -143,8 +144,8 @@ function Router() {
         <Route path="/files"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening files…</p>}><FilesPage /></Suspense></Route>
         <Route path="/settings" component={SettingsPage} />
         <Route path="/settings/plans" component={PlansPage} />
-        <Route path="/help">
-          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
+        <Route path="/help/:article?">{({ article }) =>
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage article={article} /></Suspense>}
         </Route>
         <Route path="/tasks"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening tasks…</p>}><TasksPage /></Suspense></Route>
         {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}
@@ -296,9 +297,17 @@ function AppContent() {
   }, []);
   const [location] = useLocation();
 
-  // Public guides and review links are matched before the session and sidebar.
+  const knowledge = /^\/knowledge(?:\/(.+?))?\/?$/.exec(location);
+  const inHelp = !!knowledge;
+  // Public Help arrives with its article's title. Going back before the app has started
+  // opens another page here, and that one has to take the title back.
+  useEffect(() => { if (!inHelp) document.title = APP_TITLE; }, [inHelp]);
+
+  // Public Help and review links are matched before the session and sidebar.
+  // client/public/_redirects moves the old guide addresses too, but a step inside the app never reaches it.
   const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
-  if (guide) return <ErrorBoundary resetKey={location}><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+  if (guide) return <Redirect to={guide[1] ? `/knowledge/exhibition/${guide[1]}` : "/knowledge"} replace />;
+  if (knowledge) return <ErrorBoundary resetKey={location}><Suspense fallback={<p role="status">Opening help…</p>}><KnowledgePage article={knowledge[1]?.split("/").pop()} /></Suspense></ErrorBoundary>;
 
   const review = /^\/review\/([^/]+)\/?$/.exec(location);
   if (review) {
@@ -387,8 +396,9 @@ function AppContent() {
     // and every other path keep the existing sign-in form, so deep links still
     // land on login as before.
     if (location === "/" && !resetToken) return <LandingPage />;
-    // Help without an account is the public guides, not a sign-in form.
-    if (/^\/help\/?$/.test(location) && !resetToken) return <Redirect to="/guides" replace />;
+    // Help without an account is the public pages, not a sign-in form.
+    const help = /^\/help(\/[a-z0-9-]+)?\/?$/.exec(location);
+    if (help && !resetToken) return <Redirect to={`/knowledge${help[1] ?? ""}`} replace />;
     return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
   }
 

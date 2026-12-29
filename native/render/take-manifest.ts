@@ -27,6 +27,7 @@ export interface TakeMesh {
   /** exact: authored or native geometry. proxy: a stand-in, usable only in a preview the designer approved. */
   fidelity: 'exact' | 'proxy';
 }
+export type TextureWrap = 'clamp' | 'repeat' | 'mirror';
 export interface TakeMaterial {
   id: string;
   version: number;
@@ -34,7 +35,7 @@ export interface TakeMaterial {
   baseColorLinear: [number, number, number];
   /** Unlit materials emit their colour (and texture) unchanged: used for colour patches. */
   unlit?: boolean;
-  texture?: { file: string; version: number };
+  texture?: { file: string; version: number; /** Across and down, outside 0..1. Held at the edge when absent. */ wrap?: [TextureWrap, TextureWrap] };
 }
 export interface TakeInstance {
   id: string;
@@ -73,9 +74,9 @@ export interface TakeManifest {
   manualCues?: TakeManualCue[];
 }
 /** A mesh file: indexed triangles with per-vertex UVs, in the units it declares. */
-export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]; uvs: number[]; indices: number[] }
+export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]; uvs: number[]; indices: number[]; /** A material ID for each triangle, in place of the instance's: an uploaded model has its own. */ faceMaterials?: string[] }
 /** A texture file: 8-bit sRGB-encoded RGB, row-major from the top-left. */
-export interface TextureFile { width: number; height: number; rgb: number[] }
+export interface TextureFile { width: number; height: number; rgb: ArrayLike<number> }
 
 export class TakeError extends Error {
   constructor(readonly code: 'digest' | 'frame' | 'file' | 'missing' | 'reference' | 'proxy' | 'camera' | 'color' | 'number', message: string, readonly assetId?: string) { super(message); this.name = 'TakeError'; }

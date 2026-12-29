@@ -1,5 +1,5 @@
 /**
- * Read-only check of the public guides on a served build (#550). It presses the
+ * Read-only check of public Help on a served build (#550). It presses the
  * links a visitor presses, without an account, and checks each page's heading.
  * node --import tsx scripts/deployment/guide-links.mjs <origin> [expected-build-id]
  */
@@ -12,7 +12,7 @@ if (!originArg || extra) {
   console.error("Usage: node --import tsx scripts/deployment/guide-links.mjs <origin> [expected-build-id]");
   process.exit(2);
 }
-const FIRST = "Revise an exhibition";
+const HOME = "Help";
 const CHAPTERS = ["Plan the first reveal", "Show the crew what changed", "Carry the reveal into another medium"];
 
 async function audit(origin) {
@@ -34,19 +34,19 @@ async function audit(origin) {
       // The header links are for wide screens; the footer is always there.
       for (const place of viewport.width > 860 ? ["Primary", "Footer"] : ["Footer"]) {
         await openBuildPage(page, origin, "/", manifest);
-        await page.getByRole("navigation", { name: place }).getByRole("link", { name: "Docs" }).click();
-        await heading(page, FIRST);
-        assert.equal(page.url(), `${origin}/guides`, `Docs in the ${place} navigation opens another address`);
-        opened.push(`${place}: Docs`);
+        await page.getByRole("navigation", { name: place }).getByRole("link", { name: "Help" }).click();
+        await heading(page, HOME);
+        assert.equal(page.url(), `${origin}/knowledge`, `Help in the ${place} navigation opens another address`);
+        opened.push(`${place}: Help`);
       }
       for (const chapter of CHAPTERS) {
-        await page.getByRole("navigation", { name: "Guide chapters" }).getByRole("link", { name: chapter }).click();
+        await page.getByRole("navigation", { name: "Revise an exhibition" }).getByRole("link", { name: chapter }).click();
         await heading(page, chapter);
         opened.push(chapter);
       }
       await openBuildPage(page, origin, "/help", manifest);
-      await heading(page, FIRST);
-      assert.equal(page.url(), `${origin}/guides`, "Help without an account does not lead to the guides");
+      await heading(page, HOME);
+      assert.equal(page.url(), `${origin}/knowledge`, "Help without an account does not lead to the public pages");
       opened.push("/help");
       viewports.push({ ...viewport, opened });
       await page.close();

@@ -25,7 +25,7 @@ export function describeEdits(before: SceneObject[], after: SceneObject[], selec
   const id = selected.length === 1 ? selected[0] : undefined;
   const a = id ? was.get(id) : undefined, b = id ? now.get(id) : undefined;
   if (a && b && !same(a, b)) {
-    for (const [name, axis] of [["Length", "width"], ["Depth", "depth"], ["Height", "height"]] as const)
+    for (const [name, axis] of [["Width", "width"], ["Depth", "depth"], ["Height", "height"]] as const)
       if (a.size[axis] !== b.size[axis]) said.push(`${name} ${formatLength(a.size[axis], undefined, 2)} → ${formatLength(b.size[axis], undefined, 2)}`);
     if (a.name !== b.name) said.push(`renamed from ${a.name}`);
     if (!same(a.position, b.position)) said.push("moved");
