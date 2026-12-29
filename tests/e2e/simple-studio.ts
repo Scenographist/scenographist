@@ -6,9 +6,9 @@ import { expect, type Page } from '@playwright/test';
 const list = (page: Page) => page.getByRole('listbox', { name: 'Scene objects' });
 const precision = (page: Page) => page.getByRole('button', { name: 'Precision', exact: true });
 export const objectRow = (page: Page, name: string) => list(page).getByRole('option', { name, exact: true });
-/** One row of Precision, which it opens first. */
+/** One row of Precision, or of a phone's Scene tools, which it opens first. */
 export async function openRow(page: Page, name: string) {
-  for (const button of [precision(page), page.getByRole('button', { name: new RegExp(`^${name}`) })])
+  for (const button of [toolsButton(page), page.getByRole('button', { name: new RegExp(`^${name}`) })])
     if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
 }
 /** The object list, in reach of a pointer and the keyboard. */
@@ -34,20 +34,31 @@ export async function openTools(page: Page) {
   if (await toolsButton(page).getAttribute('aria-expanded') !== 'true') await toolsButton(page).click();
   return page.getByRole('complementary', { name: 'Precision' }).or(page.getByRole('region', { name: 'Scene tools' }));
 }
-/** Into the scene at eye height: from the bar over the scene on a wide screen, from Scene tools on a phone. */
+/** The simple Studio itself. */
+export const simpleStudio = (page: Page) => page.getByRole('region', { name: 'Studio', exact: true });
+/** The row at the bottom of a phone. */
+export const studioActions = (page: Page) => page.getByRole('navigation', { name: 'Studio actions' });
+/** The one thing to do next: on the scene, or at the top of a phone's Scene tools. */
+export async function nextAction(page: Page, name: string | RegExp) {
+  const button = page.getByRole('button', { name });
+  await expect(toolsButton(page)).toBeVisible();
+  if (!await button.isVisible()) await openTools(page);
+  return button;
+}
+/** Into the scene at eye height: from the bar over the scene on a wide screen, from Scene tools on a phone.
+ * There it is called "Walk the stage" or "Walk the scene" while it is the next thing to do. */
 export async function startWalk(page: Page) {
   const visitor = page.getByRole('button', { name: 'Visitor', exact: true });
   await expect(visitor.or(toolsButton(page)).first()).toBeVisible();
   if (await visitor.isVisible()) await visitor.click();
-  else await (await openTools(page)).getByRole('button', { name: 'Walk', exact: true }).click();
+  else await (await openTools(page)).getByRole('button', { name: /^Walk( the (stage|scene))?$/ }).first().click();
 }
-const workspace = (page: Page, name: 'Guided' | 'Advanced') => page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name, exact: true });
-/** A phone has the switch on the scene; a wide screen has the last row of Precision, and the key everywhere. */
+/** The switch is in the full workspace's header. In the simple Studio it is the last row of its tools, and the key. */
 export async function toAdvanced(page: Page) {
-  if (await workspace(page, 'Advanced').isVisible()) await workspace(page, 'Advanced').click();
-  else await page.locator('body').press('Shift+G');
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+  await page.locator('body').press('Shift+G');
+  await expect(simpleStudio(page)).toHaveCount(0);
 }
-export const toSimple = (page: Page) => workspace(page, 'Guided').click();
+export const simpleButton = (page: Page) => page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Simple', exact: true });
+export const toSimple = (page: Page) => simpleButton(page).click();
 /** What has the focus after a change to the simple Studio. */
-export const simpleEntry = (page: Page) => page.getByRole('region', { name: 'Guided Studio' }).getByRole('button', { name: /^(Precision|Guided)$/ });
+export const simpleEntry = toolsButton;

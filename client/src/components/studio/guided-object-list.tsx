@@ -14,6 +14,8 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { VisitPlayer, type VisitHandle } from "./visit-player";
 import { cn } from "@/lib/utils";
+import { scrollWithin } from "@/lib/scroll-within";
+import { PRECISION } from "./precision-panel";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { clearGap, cueCaptions, objectsByRoom, roomLine, type RoomGroup } from "./object-list-model";
 
@@ -121,7 +123,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   // another room, which takes the row with it.
   const singleRoom = rooms?.groups.find((group) => group.objects.some((o) => o.id === single?.id))?.id;
   useEffect(() => {
-    if (single && !hidden) rows.current.get(single.id)?.scrollIntoView?.({ block: "nearest" });
+    const row = single && !hidden && rows.current.get(single.id);
+    if (row && mobile) row.scrollIntoView?.({ block: "nearest" });
+    else if (row) scrollWithin(row, PRECISION);
   }, [single?.id, singleRoom, !rooms, hidden]);
   // A row that is drawn again in another room, or when rooms come or go, keeps the focus it had.
   const active = document.activeElement, focused = active instanceof HTMLElement ? active.dataset.objectListRow : undefined;
@@ -177,17 +181,17 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
 
   const previousCue = () => visit.current?.step(-1), nextCue = () => visit.current?.step(1);
   const canMeasure = useCallback(() => !!single, [single]);
-  useShortcut({ id: "studio-guided-measure-to", label: "Guided: measure from the selection to another object", key: "", run: measure, enabled: canMeasure });
+  useShortcut({ id: "studio-guided-measure-to", label: "Studio: measure from the selection to another object", key: "", run: measure, enabled: canMeasure });
 
   const target = single && measureTo ? objects.find((o) => o.id === measureTo && o.id !== single.id) : undefined;
   const gap = single && target ? clearGap(single, target) : null;
   const position = single ? objects.indexOf(single) + 1 : 0;
-  const touch = mobile ? "min-h-11" : undefined;
+  const touch = mobile ? "min-h-11" : "touch:min-h-11";
 
   const find = (
     <input type="search" aria-label={rooms ? "Find objects by name or room" : "Find objects by name"} placeholder={!rooms ? "Find by name" : mobile ? "Name or room" : "Find by name or room"} value={filter}
       onChange={(event) => setFilter(event.target.value)} onFocus={() => setFinding(true)} onBlur={() => setFinding(false)}
-      className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full")} />
+      className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full touch:min-h-11")} />
   );
   const row = (object: SceneObject) => {
             const index = place.get(object.id)!;
@@ -198,7 +202,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
                 data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
                 className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  mobile ? "min-h-[48px]" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
+                  mobile ? "min-h-[48px]" : "min-h-7 touch:min-h-11", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
                 onClick={(event) => {
                   const extend = event.shiftKey || event.metaKey || event.ctrlKey;
                   onSelect(object.id, extend, extend);
@@ -270,7 +274,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="[" disabled={!edges.previous} onClick={previousCue}>Previous cue</Button>
                 <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="]" disabled={!edges.next} onClick={nextCue}>Next cue</Button>
               </div>
-            ) : <p className="text-muted-foreground">No cues in this scene's score yet. {mobile ? "Rehearse, in Scene tools," : "Rehearsal, in Precision,"} authors them.</p>}
+            ) : <p className="text-muted-foreground">No cues in this scene's score yet. {mobile ? "Rehearsal, in Scene tools," : "Rehearsal, in Precision,"} authors them.</p>}
           </div>
           <ul className="space-y-0.5 text-muted-foreground">
             <li>Reduced motion · {reducedMotion ? "on" : "off"} (system setting) · Studio camera changes cut, never fly</li>
