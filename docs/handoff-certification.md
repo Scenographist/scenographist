@@ -65,7 +65,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
 | #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
-| #445 | The synthetic take is removed from `native/render` | Open | Compiled takes hold native geometry only: no rooms, exhibits, textures or proxies. Frames cannot follow a score yet. |
+| #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG textures. JPEG textures and compressed models are still stand-ins, and frames cannot follow a score. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -117,8 +118,10 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #567 | Ten markers with a +4,000 sample control | Checked | `scripts/sound/verify-av-sync.py` with FFmpeg 6.1.1: offsets of exactly 0 and 4,000 samples. Not part of CI. |
 | #567 | Venue drift record | Open | A venue. |
 | #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
+| #568 | Each glTF and USD mapping described | Checked | [`material-mappings.md`](material-mappings.md), kept equal to the writers by `worker/test/material-mappings.test.ts`. Blender 5.3.1 reads the glTF values (`check_gltf_materials.py`, not part of CI). MaterialX is not written. |
 | #568 | 200 cd at 1, 2 and 4 m | Checked | `engine-portability`: 200, 50 and 12.5 lx |
-| #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only. No OCIO, no calibrated screen. |
+| #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only, no calibrated screen. |
+| #568 | The display proof against an OCIO configuration, with its digest | Checked | `check_display_proof.py`, OpenColorIO 2.6.0: every finite 16-bit float value at three exposures, within one 8-bit step. Record in `receiving/2026-12-29-display-proof.json`. Not part of CI. |
 | #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
 | #569 | Second operator, venue record | Open | A person and a venue. |
 | #570 | Section kept, reissue against reprint | Checked | `print-proof` |

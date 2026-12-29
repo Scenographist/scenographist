@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "@/App";
 import { queryClient } from "@/lib/queryClient";
 
-vi.mock("@/pages/guides", () => ({ default: ({ chapter }: { chapter?: string }) => { if (chapter === "broken") throw new Error("broken"); return <p>Guide {chapter}</p>; } }));
+vi.mock("@/pages/knowledge", () => ({ default: ({ article }: { article?: string }) => { if (article === "broken") throw new Error("broken"); return <p>Guide {article}</p>; } }));
 vi.mock("@/pages/review", () => ({ default: ({ token }: { token: string }) => { if (token === "broken") throw new Error("broken"); return <p>Review {token}</p>; } }));
 
 const login = vi.hoisted(() => ({ broken: true }));
@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); queryClient.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); history.replaceState(null, "", "/"); });
 
-it.each([["guides", "Guide"], ["review", "Review"]])("one failed page under /%s does not hold the next one", async (path, name) => {
+it.each([["knowledge", "Guide"], ["review", "Review"]])("one failed page under /%s does not hold the next one", async (path, name) => {
   history.replaceState(null, "", `/${path}/broken`);
   render(<App />);
   await screen.findByRole("heading", { name: "Something went wrong" });
@@ -37,6 +37,14 @@ it("a failure outside every page shows a message, and Try Again or another addre
   login.broken = true;
   act(() => history.pushState(null, "", "/tasks"));
   await waitFor(() => expect(failed()).toBeTruthy());
-  act(() => history.pushState(null, "", "/guides/fine"));
+  act(() => history.pushState(null, "", "/knowledge/fine"));
   expect(await screen.findByText("Guide fine")).toBeTruthy();
+});
+it("another page takes the title back when the article page never opened", async () => {
+  login.broken = false;
+  document.title = "Plan the first reveal - Scenographist Help";
+  history.replaceState(null, "", "/files");
+  render(<App />);
+  expect(await screen.findByText("Sign in")).toBeTruthy();
+  expect(document.title).toBe("Scenographist - AI-Powered Scenography Platform");
 });

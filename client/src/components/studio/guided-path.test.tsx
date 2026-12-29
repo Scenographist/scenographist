@@ -35,7 +35,7 @@ function show(live: Scene, takes: Take[], over: { covered?: boolean; saving?: bo
   const nav = document.body.appendChild(document.createElement("div"));
   function Host({ covered = false, saving = false, scene }: { covered?: boolean; saving?: boolean; scene: Scene }) {
     const [step, setStep] = useState<PathStep | null>(null);
-    return <><input aria-label="Length" /><GuidedPath scene={scene} mobile={false} step={step} onStep={setStep} done={[]} onDone={(s) => done.push(s)} covered={covered} navSlot={nav} onVisitSlot={() => {}} hasVisit={false} saving={saving}
+    return <><input aria-label="Width" /><GuidedPath scene={scene} mobile={false} step={step} onStep={setStep} done={[]} onDone={(s) => done.push(s)} covered={covered} navSlot={nav} onVisitSlot={() => {}} hasVisit={false} saving={saving}
       onOpenObject={() => {}} onExport={() => {}} onTakes={() => {}} announce={() => {}} /></>;
   }
   const tree = (props = over) => <QueryClientProvider client={client}><Host {...props} scene={state.live} /></QueryClientProvider>;
@@ -113,7 +113,7 @@ it("takes nobody anywhere, and ticks nothing, when the panel was closed or the s
 it("finds a take made in another tab instead of comparing with an older one, without closing or taking the focus", async () => {
   const { state, set } = show(scene(2.5), [take(2, scene(2))]);
   fireEvent.click(await screen.findByRole("button", { name: /Compare/ }));
-  const field = screen.getByLabelText("Length");
+  const field = screen.getByLabelText("Width");
   field.focus();
   state.takes = [...state.takes, take(3, scene(2.5), { parentTakeId: "t2" })];
   set(scene(2.5, "t3"));

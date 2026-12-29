@@ -8,6 +8,14 @@ In New scene, Cancel and Escape ask before they discard a drawing, and asking fo
 New scene again keeps it. While a sketch is being added the board takes no
 changes, and one discarded meanwhile stays out of the brief.
 
+**Voice**, beside Draw, adds spoken words to the same brief. Its first press in a
+visit says that the browser turns speech into text and may send it to the company
+that makes the browser. Nothing listens until **Start listening**. **Cancel** and
+Escape go back, and the next press asks again. A visit lasts until the page is
+loaded again; another account signed in on the same page is asked too. Dictation
+in the project chat shows the same note, once for both. A browser without speech
+input shows no note: Voice says at once that it is not available.
+
 Draw accepts one primary mouse, pen or touch contact at a time and captures its
 pointer until completion. Pointer IDs isolate additional contacts. Tool, colour
 and width are captured at stroke start. A pointer leaving the board continues

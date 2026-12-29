@@ -11,12 +11,15 @@
  *
  * Any other ending (no final answer, or stopped after the provider accepted it)
  * leaves the credits reserved. An admin settles those from the provider's own
- * records (admin/credits.ts). Nothing here releases credits because of their age.
+ * records (admin/credits.ts). Age alone never releases credits. The one timed ending
+ * is a finished result that could not be put in the scene for RETURN_AFTER_MS of
+ * failed tries: nothing is charged, and the price counts towards the ceiling.
  */
 import { accountCeiling } from "./entitlements";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
+import { liveJob } from "../db/deleted";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { PRICE_LIST_VERSION, approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
 import {
@@ -164,6 +167,77 @@ export async function settleJobCredits(env: Env, userId: string, jobId: string, 
   } catch {
     console.error(`Credits of job ${jobId} are still reserved; the sweep will settle them`);
     return null;
+  }
+}
+
+/** Owner decision: how long tries to put a finished result in the scene may fail before its credits go back. */
+const RETURN_AFTER_MS = 7 * 86_400_000;
+
+/** Kept by the job's own object, in Unix milliseconds. */
+export interface FailedPlacing {
+  /** The first failed try. Moved forward by the time the scene spent in Recently deleted. */
+  notPlacedSince?: number;
+  /** Set while the scene is in Recently deleted, where no try can succeed and none counts. */
+  waitingSince?: number;
+}
+/** When the credits go back, or null before the first failed try. */
+export const returnTime = ({ notPlacedSince, waitingSince }: FailedPlacing, nowMs = Date.now()) =>
+  notPlacedSince === undefined ? null : notPlacedSince + RETURN_AFTER_MS + (waitingSince === undefined ? 0 : nowMs - waitingSince);
+
+/**
+ * Whether a file of job `g` is in any of the person's scenes, their history or
+ * takes, also in Recently deleted. Then the person has the result, so it is never
+ * returned here and its files are never removed.
+ */
+const IN_USE = `EXISTS (SELECT 1 FROM scenes s, json_each(json_insert(g.output_keys, '$[#]', g.r2_key)) k
+  WHERE s.user_id = g.user_id AND k.type = 'text' AND (instr(s.graph, json_quote(k.value))
+    OR EXISTS (SELECT 1 FROM scene_operations o WHERE o.scene_id = s.id AND instr(o.entry, json_quote(k.value)))
+    OR EXISTS (SELECT 1 FROM takes t WHERE t.scene_id = s.id AND instr(t.snapshot, json_quote(k.value)))))`;
+const RETURNABLE = `EXISTS (SELECT 1 FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
+  AND g.user_id = workspace_credit_reservations.user_id AND g.status = 'succeeded' AND ${liveJob("g")} AND NOT ${IN_USE})`;
+
+/** Whether credits are still reserved for a result that is nowhere, and whose scene is not in Recently deleted. */
+export async function canReturnCredits(env: Env, userId: string, jobId: string): Promise<boolean> {
+  return !!(await env.DB.prepare(`SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL AND ${RETURNABLE}`)
+    .bind(userId, jobId).first());
+}
+
+/**
+ * Settle at zero and fail the job with the reason, both or neither: an admin
+ * settling at the same moment must not charge for files that are then removed.
+ * False when it was settled already, or may not be returned.
+ */
+export async function returnJobCredits(env: Env, userId: string, jobId: string, reason: string): Promise<boolean> {
+  const time = new Date().toISOString();
+  const [returned] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE workspace_credit_reservations SET settlement_event_id = ?, settled_microcredits = 0, incurred_microcredits = cap_microcredits
+       WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL AND ${RETURNABLE}`,
+    ).bind(eventId(jobId), userId, jobId),
+    env.DB.prepare(
+      `UPDATE generation_jobs SET status = 'failed', status_reason = NULL, error = ?, finished_at = ?, updated_at = ?,
+         r2_key = NULL, output_keys = '[]', thumbnail_key = NULL
+       WHERE id = ? AND user_id = ? AND status = 'succeeded' AND changes() > 0`,
+    ).bind(reason, time, time, jobId, userId),
+  ]);
+  return returned.meta.changes > 0;
+}
+
+/** For the admin list: when a result that is not in the scene gives its credits back. */
+export async function creditsReturn(env: Env, userId: string, jobId: string) {
+  const none = { returnsAt: null, returnPaused: false };
+  try {
+    const row = await env.DB.prepare(`SELECT ${liveJob("g")} AS live, ${IN_USE} AS used FROM generation_jobs g WHERE g.id = ? AND g.user_id = ?`)
+      .bind(jobId, userId).first<{ live: number; used: number }>();
+    if (!row || row.used) return none;
+    if (!row.live) return { returnsAt: null, returnPaused: true };
+    const res = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId)).fetch("https://job/status");
+    const { job } = (await res.json()) as { job: FailedPlacing | null };
+    const at = job && returnTime(job);
+    return at ? { returnsAt: new Date(at).toISOString(), returnPaused: false } : none;
+  } catch {
+    // The list is still useful without the day.
+    return none;
   }
 }
 

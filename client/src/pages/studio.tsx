@@ -106,6 +106,8 @@ import { closeSheetEntry } from "@/lib/sheet-history";
 import { useFirstSteps } from "@/components/studio/first-steps";
 import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
+import type { PrecisionAt } from "@/components/studio/precision-panel";
+import { useRailFold } from "@/components/app-sidebar";
 import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
@@ -171,6 +173,8 @@ export default function Studio() {
   useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  // What is open in the simple Studio's Precision: kept through a visit to another layout, and not stored.
+  const [precision,setPrecision]=useState<PrecisionAt|null>(null);
   // Kept here so a trip through Field mode returns to the same Blockout view.
   const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
   const guidedButton=useRef<HTMLButtonElement>(null);
@@ -257,6 +261,10 @@ export default function Studio() {
     cameraPending.current=false;
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
+  // The simple Studio on a wide screen: a phone and a tablet have no room for the ask bar and Precision.
+  const simple = guided && !fieldMode && !mobile;
+  // Precision takes the width of the app's rail, and gives it back.
+  const railFolded = useRailFold(simple && !!precision && !!query.data);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
@@ -487,8 +495,9 @@ export default function Studio() {
             }
             else {
               setMobilePanel(name);
-              // Outliner and Inspector are Advanced panels (#5).
-              if (guided && name !== "Viewport") applyWorkspace("advanced", name === "Inspector" ? focusInspector : undefined);
+              if (simple && name !== "Viewport") setPrecision({ at: name === "Outliner" ? "objects" : "fields" });
+              // Outliner and Inspector are Advanced panels on a phone (#5).
+              else if (guided && name !== "Viewport") applyWorkspace("advanced", name === "Inspector" ? focusInspector : undefined);
               else if (name === "Inspector") requestAnimationFrame(focusInspector);
             }
           },
@@ -548,7 +557,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.id, scene?.title, scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace, changeGuidedView]);
+  }, [scene?.id, scene?.title, scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, simple, applyWorkspace, changeGuidedView]);
   useStudioShortcuts({
     scene,
     selected,
@@ -569,6 +578,14 @@ export default function Studio() {
           1280 px and left the Plan view no height. */}
       <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
     </>
+  );
+  const displayUnits = scene && (
+    <label className="text-xs">Display units
+      <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
+        onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
+        <option value="metric">Metres</option><option value="imperial">Feet &amp; inches</option>
+      </select>
+    </label>
   );
   const header = (
     <header className={`flex shrink-0 items-center justify-between border-b ${short ? "gap-3 border-l px-3 py-1" : `flex-wrap ${mobile ? "gap-1.5 px-3 py-2" : "gap-3 p-3"}`}`}>
@@ -591,12 +608,7 @@ export default function Studio() {
           <>
             {/* The two layouts made for a phone come first in its scrolling row. */}
             {mobile && layouts}
-            <label className="text-xs">Display units
-              <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
-                onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
-                <option value="metric">Metres</option><option value="imperial">Feet &amp; inches</option>
-              </select>
-            </label>
+            {displayUnits}
             <Button size="sm" variant="outline" onClick={openShare}>
               Share
             </Button>
@@ -709,8 +721,6 @@ export default function Studio() {
     showDock();
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
-  // A phone's and a tablet's Guided have no height for it.
-  const askBar = guided && !fieldMode && !mobile;
   const edit = (ops: SceneOp[]) => {
     // #137: the Guided list marks what this visit changed.
     const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
@@ -789,7 +799,7 @@ export default function Studio() {
         if (shownScene.current !== scene.id) return;
         setRailOutcome({ text: message });
         // Without the ask bar only the Console would say it, and that is often closed or not there.
-        if (!askBar) toast({ title: "Undo failed", description: serverReason(e.message), variant: "destructive" });
+        if (!simple) toast({ title: "Undo failed", description: serverReason(e.message), variant: "destructive" });
       })
       .finally(() => setUndoing(false));
   };
@@ -853,6 +863,7 @@ export default function Studio() {
         </Button>
       </div>
     ) : undefined;
+  const project = projects.data?.find((p) => p.id === scene.projectId);
   const panelTabs = ["Outliner", "Viewport", "Inspector"].map((name) => (
     <Button
       size="sm"
@@ -1024,7 +1035,22 @@ export default function Studio() {
           onField: () => setFieldMode(true),
           onNewScene: () => openNewScene({ projectId: scene.projectId }),
           onDraw: () => { setMode("Blockout"); setMobilePanel("Viewport"); applyWorkspace("advanced"); },
+          onBuildSheet: () => setBuildSheetFor({ objectId: buildSheetCandidate }),
+          onMode: (next) => { setMode(next); applyWorkspace("advanced"); },
+          onDock: (name) => { applyWorkspace("advanced"); setDock(name); showDock(); },
         }}
+        project={project} precision={precision} onPrecision={setPrecision}
+        onMenu={railFolded ? () => { setPrecision(null); requestAnimationFrame(() => guidedButton.current?.focus({ preventScroll: true })); } : undefined}
+        panels={{
+          groups: <Outliner scene={scene} onAddWorld={addWorld} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending}
+            isolated={isolated} onIsolate={setIsolated} hovered={hovered} onHover={setHovered} jobs={objectJobs}
+            onOpenMaterials={() => { applyWorkspace("advanced", null); openMaterials(); }} onDressMode={() => { if (isolated) setSelected([isolated]); setIsolated(null); setMode("Dress"); applyWorkspace("advanced"); }} />,
+          fields: (active) => <Inspector active={active} scene={scene} object={selectedObject} selection={selection} onSelect={setSelected}
+            onIsolate={canIsolate ? setIsolated : undefined} onEdit={edit} disabled={query.pending} />,
+          keepFields: selectedObject?.kind === CAD_KIND, units: displayUnits,
+          siteCount: Object.keys(fieldNotes).length + (fieldMeasurement ? 1 : 0),
+        }}
+        parts={{ isolated, hovered, explode, onIsolate: setIsolated, onExplode: setExplode }}
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
         restored={restored}
@@ -1036,8 +1062,8 @@ export default function Studio() {
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}
         first={first}
-        extras={askBar ? ghosts : undefined}
-        ask={askBar && <CommandRail
+        extras={simple ? ghosts : undefined}
+        ask={simple && <CommandRail
           ref={rail} variant="bar" memory={railMemory} scene={scene}
           waiting={query.pending || !!query.unsaved} outcome={railOutcome} onOutcome={setRailOutcome}
           onGhosts={(g) => setGhosts(() => g)} onApplied={onApplied}

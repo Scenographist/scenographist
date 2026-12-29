@@ -400,6 +400,21 @@ describe("a counted limit", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("takes a job out of the scene again, and frees its credits, when the last place went after the scene was written", async () => {
+    studioJobs.charge = true;
+    await fundWallet(user.id, 50_000_000);
+    set("concept", "jobs.open", 1);
+    const steps: string[] = [];
+    const late = insertJob(env, { userId: user.id, sceneId: scene, objectId: "deck", request: deck() as never, scene: {
+      write: async () => { steps.push("write"); await queueJob(); }, undo: async () => { steps.push("undo"); } } });
+    await expect(late).rejects.toMatchObject({ status: 429, details: { reason: "plan_limit", entitlement: "jobs.open" } });
+    expect([steps, sent.length, await count("workspace_credit_reservations WHERE settlement_event_id IS NULL")]).toEqual([["write", "undo"], 1, 1]);
+    // Refused before the scene was written: there is nothing to take back.
+    const never = { write: vi.fn(), undo: vi.fn() };
+    await expect(insertJob(env, { userId: user.id, sceneId: scene, objectId: "deck", request: deck() as never, scene: never })).rejects.toMatchObject({ status: 429 });
+    expect([never.write, never.undo].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+  });
+
   it("starts a run of several whole or not at all, when two arrive together", async () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
