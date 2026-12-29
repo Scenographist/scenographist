@@ -57,9 +57,10 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await expect(rooms.getByTestId('room-drawn-1-row')).toHaveText('Part 1');
   await rooms.getByLabel('Height of Drawn room 2').fill('4');
   await openScene(page);
-  // The picture itself is not kept with a list made by hand (#1554 asks first).
-  await page.getByRole('alertdialog', { name: 'This would be lost' }).getByRole('button', { name: 'Open the scene anyway' }).click();
+  // The picture itself is not in a list made by hand. The draft on this device keeps it, so nothing is lost and nothing is asked.
   await expect(page).toHaveURL(/\/studio\//);
+  const kept = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith('scenographist:brief:kept:'))?.[1]);
+  expect(JSON.parse(kept ?? 'null')).toMatchObject({ brief: '', references: [{ name: 'Reference 1', ref: { kind: 'asset' } }] });
   const id = new URL(page.url()).pathname.split('/')[2];
   const scene = await page.evaluate(async (id) => (await fetch(`/api/scenes/${id}`)).json(), id);
   const objects = scene.objects.filter((o: { name: string }) => o.name.startsWith('Drawn room'));
