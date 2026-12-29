@@ -43,8 +43,8 @@ export function requireCapability(env: Env, id: string, provider: string) {
  * Run `work` once under a confirmed, reserved price. No usable output charges
  * nothing, but once the model answered, the price still counts towards the
  * spend ceiling: otherwise failing the save on purpose would make images
- * without limit. If the Worker stops midway, or the model call fails without an
- * answer, the credits stay reserved until an admin checks (admin/credits.ts):
+ * without limit. If the Worker stops midway, the model call fails without an
+ * answer, or nobody can tell whether the reply was saved, the credits stay reserved until an admin checks (admin/credits.ts):
  * an unresolved charge must not look settled or run again.
  */
 export async function runConfirmedImage<T>(
@@ -92,7 +92,7 @@ export async function runConfirmedImage<T>(
 
   const settle = async (actual: number) => {
     if (c.get("imageCall") === "unknown") {
-      console.error("The image service did not answer; the reservation is still held");
+      console.error("The outcome of an image is unknown; the reservation is still held");
       return;
     }
     try {

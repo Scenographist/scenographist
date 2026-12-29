@@ -32,6 +32,11 @@ export interface JobInput {
   batchId?: string | null;
   candidateIndex?: number | null;
   retryOf?: string;
+  /**
+   * What this request changes in the scene. Written only once nothing can refuse
+   * the job any more, and undone when the job could not be saved after all.
+   */
+  scene?: { write(): Promise<void>; undo(): Promise<void> };
   /** The stored plan that this job belongs to, and the operation that `claimStep` gave (#1214). */
   plan?: { id: string; operation: string };
 }
@@ -85,7 +90,7 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
       quote.kind === "segmentation" && input.sceneId && input.objectId
         ? JSON.stringify([userId, input.sceneId, input.objectId])
         : null;
-    return { input, jobId: id("job"), quality: quality(input.request), candidateIndex, dedupeKey, ...quote };
+    return { input, jobId: id("job"), quality: quality(input.request), candidateIndex, dedupeKey, shown: false, ...quote };
   });
   await requireJobs(env, userId, jobs);
   for (const { input } of jobs) await requireUsableFiles(env, userId, filesNamed(input.request));
@@ -107,18 +112,25 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
   }
 }
 
-/** Release what was reserved for jobs that have no row. A job with a row may be sent: its own ending settles it. */
-async function releaseUnwritten(env: Env, userId: string, held: { jobId: string; kind: string; provider: string; quality: Quality | null }[]) {
+/**
+ * Release what was reserved for jobs that have no row, and take them out of the
+ * scene again. A job with a row may be sent: its own ending settles it.
+ */
+async function releaseUnwritten(env: Env, userId: string, held: NewJob[]) {
   for (const job of held) {
     const row = await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?").bind(job.jobId, userId).first()
       .catch(() => { console.error(`Credits of job ${job.jobId} are still reserved`); return true; });
-    if (!row) await releaseUnwrittenJob(env, userId, job.jobId, job);
+    if (row) continue;
+    await releaseUnwrittenJob(env, userId, job.jobId, job);
+    if (job.shown) await job.input.scene?.undo().catch(() => console.error(`The scene still shows unwritten job ${job.jobId}`));
   }
 }
 
 interface NewJob {
   input: JobInput; jobId: string; kind: string; provider: string; cost: number | null;
   quality: Quality | null; candidateIndex: number | null; dedupeKey: string | null;
+  /** Whether `input.scene` was written, or was about to be. */
+  shown: boolean;
 }
 
 async function writeJobs(env: Env, userId: string, jobs: NewJob[], time: string) {
@@ -133,6 +145,11 @@ async function writeJobs(env: Env, userId: string, jobs: NewJob[], time: string)
     if (!recovery.ok) throw new ApiError(503, "Could not register queued job recovery");
   }
   const account = await accountPlan(env.DB, userId), free = room(account, "jobs.open", jobs.length);
+  for (const job of jobs) {
+    if (!job.input.scene) continue;
+    job.shown = true;
+    await job.input.scene.write();
+  }
   try {
     const [added] = await env.DB.batch(jobs.map(({ input, jobId, kind, provider, quality, cost, candidateIndex, dedupeKey }, i) => env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
@@ -272,7 +289,7 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
 type StoppedJob = Pick<JobState, "jobId" | "userId" | "kind" | "provider" | "sceneId" | "objectId">;
 
 /** A world shows its run's state in the scene; without this it stays "Generating". */
-async function showStopped(env: Env, job: StoppedJob, reason: string, taskId = "") {
+export async function showStopped(env: Env, job: StoppedJob, reason: string, taskId = "") {
   await findAdapter(job.kind, job.provider)
     ?.failed?.(env, { ...job, taskId, stage: "cancelled", quality: null, attempts: 0 }, reason)
     .catch((e) => console.error(`Scene update after job ${job.jobId} stopped failed:`, e));
