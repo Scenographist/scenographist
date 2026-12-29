@@ -19,15 +19,18 @@ const currentOf = (scene: Scene, takes: Take[]) => {
   return takes.find((t) => (id ? t.id === id : t.current));
 };
 
-/** Compares the open scene with its current take. `next` is the number a take saved now should get. */
-export function useWorkingTake(scene: Scene, takes: Take[], enabled: boolean) {
+/**
+ * Compares the open scene with its current take, or with the take named. There
+ * may be no open scene. `next` is the number a take saved now should get.
+ */
+export function useWorkingTake(scene: Scene | undefined, takes: Take[], enabled: boolean, takeId?: string) {
   // The scene's own pointer works before the list is read.
-  const currentId = takesSettings(scene).currentTakeId ?? currentOf(scene, takes)?.id ?? null;
+  const currentId = takeId ?? (scene && (takesSettings(scene).currentTakeId ?? currentOf(scene, takes)?.id)) ?? null;
   // A take's snapshot never changes, so it is read once.
   const read = useQuery<Take>({ queryKey: [`/api/takes/${currentId}`], enabled: enabled && !!currentId });
   const snapshot = read.data?.snapshot;
   const state = useMemo((): WorkingState => {
-    if (!snapshot) return !currentId || read.isError ? "unknown" : "comparing";
+    if (!snapshot || !scene) return !currentId || read.isError ? "unknown" : "comparing";
     return differs(snapshot, scene) ? "changed" : "same";
   }, [snapshot, currentId, read.isError, scene]);
   return { state, current: takes.find((t) => t.id === currentId) ?? null, next: Math.max(0, ...takes.map((t) => t.number)) + 1 };

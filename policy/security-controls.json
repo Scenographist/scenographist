@@ -35,9 +35,10 @@
       "enforcedBy": ["worker/middleware/admin.ts", "worker/routes/oauth.ts"],
       "tests": [
         { "file": "worker/test/admin.test.ts", "title": "refuses state-changing requests from another origin, without an origin, or without JSON" },
+        { "file": "worker/test/session-origin.test.ts", "title": "another site cannot sign a visitor in or register an account" },
         { "file": "worker/test/mcp-oauth.test.ts", "title": "refuses a consent post from another origin and a project the user does not own" }
       ],
-      "gaps": ["Only admin routes and the connector consent page check the Origin header. Other signed-in changes rely on the session cookie's SameSite setting."]
+      "gaps": ["Admin routes and the connector consent page need an Origin header of this site. Other changes by a signed-in browser, and signing in, are refused when the header names another site; a request without the header is let through."]
     },
     {
       "id": "per-tenant-quotas", "responseRole": "platform",
@@ -46,7 +47,7 @@
         { "file": "worker/test/workspace-credits.test.ts", "title": "denies unfunded accounts and a workspace one whole credit short" },
         { "file": "worker/test/workspace-credits.test.ts", "title": "admits exactly one request when two different jobs compete for the full balance" }
       ],
-      "gaps": ["Accounts have request rates and paid-work credits. No limit on stored bytes or file count per account exists."]
+      "gaps": ["Request rates are counted per Cloudflare location, so they are approximate. The limit on stored bytes per account applies only while ACCOUNT_STORAGE_LIMIT_BYTES is set. File and row counts have no limit yet (#1263)."]
     },
     {
       "id": "file-quarantine", "responseRole": "media",
