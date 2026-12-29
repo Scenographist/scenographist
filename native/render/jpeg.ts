@@ -173,7 +173,7 @@ export function decodeTextureJpeg(bytes: Uint8Array): { width: number; height: n
       for (let k = 0; k < 64; k++) table[ZIGZAG[k]] = wide ? d.readUInt16BE(i + k * 2) : d[i + k];
       quants[id] = table; i += size;
     } else if (marker === 0xc4) for (let i = 0; i < d.length;) {
-      const kind = d[i] >> 4, id = d[i++] & 15, counts = d.subarray(i, i + 16), total = counts.reduce((sum, v) => sum + v, 0);
+      const kind = d[i] >> 4, id = d[i++] & 15, counts = d.subarray(i, i + 16), total = counts.reduce((sum: number, v: number) => sum + v, 0);
       if (kind > 1 || id > 3 || counts.length < 16 || total > 256 || i + 16 + total > d.length) throw new Error('JPEG code table is not valid');
       (kind ? acTables : dcTables)[id] = huffman(counts, d.subarray(i + 16, i + 16 + total)); i += 16 + total;
     } else if (marker === 0xdd) { if (d.length !== 2) throw new Error('JPEG is cut short or damaged'); interval = d.readUInt16BE(0); }
