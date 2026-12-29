@@ -77,7 +77,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #148 | No pass on file validity alone | Checked | The receipt states what kind of program each reader is. |
 | #552 | Two points, 3 m minimum, either order | Checked | `workspace-edit` |
 | #552 | Duplicate delivery, two tabs, reconnect | Checked | `workspace-edit`, `studio-conflict-recovery.spec.ts` |
+| #552 | An edit that meets someone else's revision is kept for a choice, online or offline | Checked | `use-scene-recovery.test.tsx`, `studio-conflict-recovery.spec.ts`, `studio-unsaved-edits.spec.ts` |
 | #552 | Undo makes a new revision, frozen bytes stay | Checked | `workspace-edit`, `workspace-edit.spec.ts` |
+| #552 | Undo checks the rules again: refused when the other point has since moved closer | Checked | `commands` |
 | #552 | Undo and redo from the page, found in Studio (23 December report) | Checked | `free-first-scene.spec.ts`, `keyboard-focus-return.spec.ts`, `use-scene.test.tsx`. Open on the served build. |
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
@@ -167,7 +169,7 @@ No issue was closed by this pass, and none is ready to close on this page alone.
 
 An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
 
-On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which has not been read in full yet. #619 and #620 stay open until the limits stated in their receipts are corrected.
+On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which was read in full on 29 December. #619 and #620 stay open until the limits stated in their receipts are corrected.
 
 ## Run the open receivers
 

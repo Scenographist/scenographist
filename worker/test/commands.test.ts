@@ -11,6 +11,7 @@ import {
   type PlanRow,
 } from "../services/sceneCommands";
 import type { RuleProposal } from "../services/ruleProposal";
+import { AUTHORING_REQUIREMENTS } from "../../shared/authoring-constraints";
 import { proposeCadPart } from "../../shared/cad-part";
 import { findTool, sceneTools } from "../../shared/scene-tools";
 import { defaultBlockoutSettings, operationSchema, type Scene, type SceneLog } from "../../shared/scene";
@@ -601,6 +602,29 @@ describe("one command per operation id, and no undo over later edits (#552)", ()
     expect((await undo(id)).status).toBe(200);
     expect(await object("truss")).toMatchObject({ position: { x: 0, y: 9, z: 0 }, material: "oak" });
     expect(await snapshots()).toEqual(frozen);
+  });
+
+  it("refuses an undo that would now break a separation rule, and keeps the later edit", async () => {
+    const at = (id: string, x: number) => primitive("box", id, { position: { x, y: 1, z: 6 }, size: { width: 1, height: 1, depth: 1 } });
+    const setup = await edit(user, scene.id, [
+      { type: "add", object: at("a", 0) }, { type: "add", object: at("b", 4) },
+      { type: "set scene setting", key: AUTHORING_REQUIREMENTS, value: [{ id: "clear-pair", requirement: "Keep check points apart", kind: "minimum-centre-distance", objects: ["a", "b"], metres: 3 }] },
+    ]);
+    expect(setup.status, await setup.clone().text()).toBe(200);
+    // A leaves, B moves up behind it: 3 m apart. Putting A back would leave 2 m.
+    const applied = await apply([{ tool: "move", input: { id: "a", position: { x: -1, y: 1, z: 6 } } }]);
+    expect(applied.status, await applied.clone().text()).toBe(201);
+    const id = await commandOf(applied);
+    expect((await edit(user, scene.id, [{ type: "move", id: "b", position: { x: 2, y: 1, z: 6 } }])).status).toBe(200);
+    const before = await getScene(user, scene.id);
+    const refused = await undo(id);
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(await refused.json())).toContain("Keep check points apart");
+    expect(await getScene(user, scene.id)).toEqual(before);
+    // Once there is room again, the same undo works.
+    expect((await edit(user, scene.id, [{ type: "move", id: "b", position: { x: 4, y: 1, z: 6 } }])).status).toBe(200);
+    expect((await undo(id)).status).toBe(200);
+    expect((await object("a"))?.position.x).toBe(0);
   });
 
   it("refuses to undo an added object that was edited or given a child", async () => {
