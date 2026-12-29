@@ -13,6 +13,7 @@
     { "route": "/projects", "name": "Projects", "heading": "Projects", "who": "owner", "screenReader": null },
     { "route": "/projects/new", "name": "New scene", "heading": "New scene", "who": "owner", "screenReader": null },
     { "route": "/projects/:id", "name": "Project", "heading": "Synthetic project", "who": "owner", "screenReader": null },
+    { "route": "/projects/:id/conversations", "name": "Project conversations", "heading": "Synthetic project", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/estimates", "name": "Project estimates", "heading": "Project estimates", "who": "owner", "screenReader": null },
     { "route": "/recently-deleted", "name": "Recently deleted", "heading": "Recently deleted", "who": "owner", "screenReader": null },
     { "route": "/queue", "name": "Render queue", "heading": "Render queue", "who": "owner", "screenReader": null },

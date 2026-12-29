@@ -36,6 +36,16 @@ it("keeps every body inside the distance its own shadow ignores", () => {
     expect(Math.max(...[box.min, box.max].map((v) => Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)))), type).toBeLessThan(near);
   }
 });
+it("shares a material between parts of one colour, and never between two fixtures", () => {
+  const materials = (o: ReturnType<typeof light>) => { const all: THREE.MeshStandardMaterial[] = []; fixture(o).traverse((n) => { if ((n as THREE.Mesh).isMesh) all.push((n as THREE.Mesh).material as THREE.MeshStandardMaterial); }); return all; };
+  for (const type of ["profile", "fresnel", "wash", "moving head"] as const) {
+    const all = materials(light("a", { type }));
+    expect(all.length, type).toBeGreaterThan(4);
+    expect(new Set(all).size, type).toBe(new Set(all.map((m) => m.color.getHex())).size);
+    // A highlight changes a whole object, so the next one must not share.
+    expect(materials(light("b", { type })).some((m) => all.includes(m)), type).toBe(false);
+  }
+});
 it("draws different gobos, and turns them", () => {
   const data = (g: (typeof gobos)[number], turn = 0) => Array.from(goboTexture(g, turn).image.data as Uint8Array);
   const all = gobos.map((g) => data(g));

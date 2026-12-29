@@ -225,8 +225,11 @@ test("a choice keeps the focus in the bar, and why a row is blocked can be read 
   plan.rows = [{ kind: "choice", phrase: "it", candidates: [{ id: "bench", name: "Bench" }] }];
   await command.fill("resize it");
   await command.press("Enter");
+  const choice = bar.getByRole("button", { name: "Bench", exact: true });
+  // The first answer is on screen before the next one is set: it is read when the request arrives.
+  await expect(choice).toBeVisible();
   plan.rows = [move, turn, blocked];
-  await bar.getByRole("button", { name: "Bench", exact: true }).press("Enter");
+  await choice.press("Enter");
   await expect(bar.getByText("Bench is locked: resize refused")).toBeVisible();
   await expect(said).toBeFocused();
   for (const dark of [true, false]) {

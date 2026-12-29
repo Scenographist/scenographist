@@ -108,7 +108,7 @@ Every receipt lists these areas under `notRun`, and the check refuses a receipt 
 - **browser-audio:** no Web Audio context. Preview scheduling is not measured.
 - **headphone-or-speaker:** software device only (`deviceClass: software`).
 - **room-acoustics:** the product declares room acoustics unmeasured (`ROOM_ACOUSTICS`).
-- **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. A reference biquad response is planned under #620.
+- **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. The reference biquad response is checked under #620 ([audio-interop-oracles.md](audio-interop-oracles.md)), against the textbook curve and not a product filter.
 
 ## Shared envelope
 

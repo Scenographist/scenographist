@@ -111,3 +111,15 @@ export function ungroup(saved: NativeComposition, id: string) {
   const empty = group.definitionId === null && !instances.some((item) => item.parentId === group.id);
   return next(saved, { instances: empty ? instances.filter((item) => item.id !== group.id) : instances });
 }
+
+/** Take a piece out with everything inside it, any group left empty, and the shapes nothing uses any more. */
+export function removePiece(saved: NativeComposition, id: string) {
+  const gone = new Set(withChildren(saved, id).map((item) => item.id));
+  let parent = find(saved, id)?.parentId ?? null;
+  while (parent && !saved.instances.some((item) => item.parentId === parent && !gone.has(item.id))) {
+    gone.add(parent);
+    parent = find(saved, parent)?.parentId ?? null;
+  }
+  const instances = saved.instances.filter((item) => !gone.has(item.id));
+  return next(saved, { instances, definitions: saved.definitions.filter((definition) => instances.some((item) => item.definitionId === definition.id)) });
+}

@@ -20,6 +20,7 @@ import { sceneRequest } from "./scene";
 import { ensureFirstTake } from "./takes";
 import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
+import { requireUsableFiles } from "./file-scan";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
 import { describeUnitConflict, explicitUnitConflicts } from "../../shared/breakdown-units";
 import { proposalFromModel } from "../../shared/breakdown-proposal";
@@ -235,7 +236,7 @@ export function breakdownPrice(referenceCount = 0) {
   };
 }
 /** References have already passed ownership, size, type and signature validation. */
-async function referenceImages(env: Env, keys: string[]) {
+async function referenceImages(env: Env, userId: string, keys: string[]) {
   const images: string[] = [];
   for (const key of keys) {
     const object = await env.BUCKET.get(key);
@@ -250,6 +251,8 @@ async function referenceImages(env: Env, keys: string[]) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     images.push(`data:${type};base64,${btoa(binary)}`);
   }
+  // Again after the read: a check withdrawn meanwhile still stops it.
+  await requireUsableFiles(env, userId, keys);
   return images;
 }
 /** A run that has not finished after this long was interrupted. */
@@ -285,7 +288,7 @@ export async function runBreakdown(
     await validateBreakdownReferences(env, record.user_id, breakdown.referenceKeys);
     assertProvider(provider);
     if (provider === "workersai-vision")
-      run.images = await referenceImages(env, breakdown.referenceKeys);
+      run.images = await referenceImages(env, record.user_id, breakdown.referenceKeys);
     let raw: unknown;
     try {
       raw = await model(env, breakdown, { ...run, accountId: record.user_id });
