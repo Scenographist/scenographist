@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { simpleEntry } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #543 (F7): closing a dialog opened by keyboard gives focus back to the
@@ -187,7 +188,7 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       await page.getByRole('button', { name: 'Guided', exact: true }).press('Enter');
       await expect(page.getByTestId('guided-scene')).toBeVisible();
       await roundTrip();
-      await expect(page.getByRole('button', { name: 'Guided', exact: true })).toBeFocused();
+      await expect(simpleEntry(page)).toBeFocused();
     });
 
     test('undo and redo with nothing to undo leave earlier typing alone, and text fields keep their own undo', async ({ page, context }) => {

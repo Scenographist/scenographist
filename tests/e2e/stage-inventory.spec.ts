@@ -3,6 +3,7 @@ import '../../shared/registrations';
 import { PLACEABLE, placeComponent } from '../../shared/equipment/place';
 import { applyOps, type Scene } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 1000 } });
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
@@ -23,7 +24,8 @@ test('the inventory lists every production component, all with a shape', async (
   const ops = full.objects.map(({ provenance: _p, ...object }) => ({ type: 'add', object }));
   await payload(await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops } }));
   await page.goto(`/studio/${scene.id}`);
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await toAdvanced(page);
   const inventory = page.getByTestId('stage-inventory');
   await inventory.getByText(/^Component inventory/).click();
   await expect(inventory.getByRole('row')).toHaveCount(types.length + 1);

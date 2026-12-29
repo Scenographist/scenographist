@@ -462,12 +462,14 @@ describe("lens writers and stored variants in packages", () => {
       collision: { node: "chair-convcolonly", fidelity: "visual_only" },
     });
     expect(((await written("models/chair.fbx", plan, "engine")) as Uint8Array).byteLength).toBe(30);
+    expect(plan.warnings).toContain("1 FBX copy is as the generation provider returned it, and its links to textures are not checked. If a texture is missing, use the GLB of the same object.");
   });
 
   it("bim: copies the provider's USDZ and drops the boxes-only warning for it", async () => {
     const plan = await planned("bim");
     expect(plan.files.find((f) => f.path === "models/chair.usdz")).toMatchObject({ fidelity: "visual_only", estimatedBytes: 20 });
     expect(plan.warnings.some((w) => w.includes("no generated mesh is written"))).toBe(false);
+    expect(plan.warnings).toContain("1 USDZ copy is as the generation provider returned it. Links in binary USD layers are not checked, so open it before you send the package.");
   });
 
   it.each(['unbound','changed'])('engine: omits %s LODs from files and manifest with a visible warning',async(reason)=>{

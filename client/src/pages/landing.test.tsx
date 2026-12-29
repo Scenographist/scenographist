@@ -5,6 +5,7 @@ import { getQueryFn, queryClient } from "@/lib/queryClient";
 import App from "@/App";
 import LandingPage, { plansFromProducts } from "./landing";
 import * as content from "./landing-content";
+import { PLANS } from "@shared/plans";
 
 afterEach(() => {
   cleanup();
@@ -156,12 +157,14 @@ it("shows Stripe's monthly prices, with Studio highlighted and checkout redirect
   withClient(<LandingPage />);
   const studio = await screen.findByTestId("plan-studio");
   expect(within(studio).getByText("$49")).toBeTruthy();
-  expect(within(studio).getByText("studio description from Stripe")).toBeTruthy();
+  // The app says what a plan gives, not a text kept in Stripe.
+  expect(within(studio).getByText(PLANS[1].description)).toBeTruthy();
+  expect(screen.queryByText(/description from Stripe/)).toBeNull();
   expect(within(studio).getByRole("link", { name: "Start Studio →" }).getAttribute("href")).toBe("/login?next=checkout&tier=studio");
   expect(within(screen.getByTestId("plan-concept")).getByText("$19")).toBeTruthy();
-  expect(within(screen.getByTestId("plan-production")).getByRole("link", { name: "Choose Production" }).getAttribute("href")).toBe(
-    "/login?next=checkout&tier=production",
-  );
+  const production = within(screen.getByTestId("plan-production"));
+  expect(production.getByText("Not open yet")).toBeTruthy();
+  expect(production.queryByRole("link")).toBeNull();
   // No design sample price is shown.
   expect(screen.queryByText("$29")).toBeNull();
   expect(screen.queryByText("$79")).toBeNull();
@@ -192,7 +195,7 @@ it("shows Price unavailable when billing is not configured", async () => {
   for (const tier of ["studio", "production"]) {
     const plan = screen.getByTestId(`plan-${tier}`);
     expect(within(plan).getByText("Price unavailable")).toBeTruthy();
-    expect(within(plan).getByText("Cannot be bought right now")).toBeTruthy();
+    expect(within(plan).getByText(tier === "studio" ? "Cannot be bought right now" : "Not open yet")).toBeTruthy();
     expect(within(plan).queryByRole("link")).toBeNull();
   }
   expect(screen.queryByText(/Prices could not be loaded/)).toBeNull();
