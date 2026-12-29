@@ -46,8 +46,10 @@ for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     await fixtureOwner(context, 'touch-targets');
     await page.goto('/queue');
+    await page.getByRole('button', { name: 'All job details' }).tap();
     const dashboard = page.getByRole('link', { name: 'Go to the dashboard' });
-    if (await dashboard.count()) expect((await dashboard.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    await expect(dashboard).toBeVisible();
+    expect((await dashboard.boundingBox())!.height).toBeGreaterThanOrEqual(24);
     await noTargetSizeViolations(page);
 
     // Speaking a brief is part of New scene; the old address opens it there.

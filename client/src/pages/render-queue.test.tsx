@@ -49,12 +49,19 @@ function serve(routes: Record<string, Route>) {
 }
 function withClient(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <CommandPalette />
       {ui}
     </QueryClientProvider>,
   );
+  openDetails();
+  return view;
+}
+/** The tree, the table and their keys are under All job details, already open when the address has a status. */
+function openDetails() {
+  const details = screen.getByRole("button", { name: "All job details" });
+  if (details.getAttribute("aria-expanded") === "false") fireEvent.click(details);
 }
 const job = (over: Partial<JobChild>): JobChild => ({
   id: "job-00000",

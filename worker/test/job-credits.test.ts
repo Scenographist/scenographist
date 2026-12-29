@@ -392,6 +392,21 @@ describe("one confirmed press (#1196)", () => {
     expect(await jobs()).toBe(1);
   });
 
+  it("retries a scene's failed jobs at the price confirmed for each, and lists what each was charged", async () => {
+    const job = await running();
+    poll.mockResolvedValue({ status: "failed", error: "Synthetic refusal" });
+    await alarm(job.id);
+    const retry = (agreed: object) => post(`/api/scenes/${sceneId}/jobs/retry-failed`, agreed);
+    const refused = (await (await retry({})).json()) as { retried: string[]; skipped: { id: string }[] };
+    expect([refused.retried, refused.skipped.map((s) => s.id), await reservations()]).toEqual([[], [job.id], 1]);
+    expect(((await (await retry({ confirm: { [job.id]: confirm() } })).json()) as { retried: string[] }).retried).toEqual([job.id]);
+    expect([await balance(), await jobs()]).toEqual([HELD, 2]);
+    const list = (await (await requestAs(user, "/api/generate/jobs")).json()) as { id: string; kind: string; charge: object }[];
+    expect(list.map((row) => row.kind)).toEqual(["object", "object"]);
+    expect(list.find((row) => row.id === job.id)!.charge).toEqual({ state: "released", credits: 0, reason: "There was no usable result. Not charged." });
+    expect(list.find((row) => row.id !== job.id)!.charge).toEqual({ state: "reserved", credits: 5, reason: null });
+  });
+
   it("does not let one account use another's operation id", async () => {
     const agreed = confirm();
     await insert(agreed);
