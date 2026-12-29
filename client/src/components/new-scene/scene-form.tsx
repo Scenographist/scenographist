@@ -32,8 +32,8 @@ const NEXT = [
   ["Start blank", "An empty scene opens in Studio, in the room size given or assumed. Your brief is kept with it, for you only."],
   ["Or review the brief", "Free, and it sends none of your words. You see what you gave and what is missing."],
   ["List the parts", "By hand, or read from a brief that lists each part with its size. Both are free and use no AI."],
-  ["Check the parts", "Every part and size can be changed. A part added by hand starts as an assumed 1 m box."],
-  ["Confirm", "Each part becomes a plain box in a new scene. No AI is used."],
+  ["Check the parts and sizes", "Each can be changed. A part added by hand starts as an assumed 1 m box."],
+  ["Open the scene", "Each part becomes a plain box in a new scene. No AI is used."],
 ] as const;
 
 /** The three room sizes, each of which may stay empty: on the form, and in the review while one is missing. */
@@ -72,15 +72,16 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   error: ReactNode;
   /** Opened, or filled again, for one start: its button takes focus once it can be pressed. */
   focusStart: boolean;
-  onSketch: () => void;
+  /** Opens the board: empty, or on the sketch of this picture. */
+  onSketch: (key?: string) => void;
 }) {
   const id = useId();
   const {
     units, brief, projects, projectsMoved, destination, destinationId, setProjectId, destinationTouched, destinationRestored, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, setNewProjectCategory, discipline, setDiscipline, setSizes, setTyped, keepSizes, given, template, setTemplate,
-    emptySize, invalidSizes, droppedSizes, busy, setError, setView,
+    emptySize, invalidSizes, droppedSizes, busy, setError, setView, typedName, setTypedName,
   } = form;
-  const { sceneName, nameFor, typedName, setTypedName, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
+  const { sceneName, nameFor, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
   const project = useRef<HTMLSelectElement>(null), blank = useRef<HTMLButtonElement>(null), sample = useRef<HTMLButtonElement>(null);
   const refusal = useRefusal(form.error, busy);
   useLayoutEffect(() => { refusal.action.current = creationStart === "blank" ? blank.current : sample.current; });
@@ -129,7 +130,8 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
     // The scroll margin keeps a focused field clear of the phone's action row.
     <div role="form" className="max-w-6xl py-5 text-sm lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-8 [&_:is(input,select,summary,button,textarea)]:scroll-mb-28"
       aria-label="Create a scene" data-testid="creation-panel">
-      <div className="space-y-5 min-w-0">
+      {/* While a request is on its way nothing can be changed here: the reply closes the form, and what was added meanwhile would go with it. */}
+      <fieldset role="presentation" disabled={busy} className="space-y-5 min-w-0">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {destination.state === "failed" ? (
             <div role="alert" className="border border-destructive p-3 space-y-2 sm:col-span-2">
@@ -183,8 +185,8 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
 
         <div className="space-y-2">
           <BriefField form={form} speech={speech} helpId={helpId} picturesDisabled={images.uploading || images.references.length >= 6}
-            onAttach={() => images.picker.current?.click()} onSketch={onSketch} onReview={goOn} />
-          <ReferenceImages {...images} />
+            onAttach={() => images.picker.current?.click()} onSketch={() => onSketch()} onReview={goOn} />
+          <ReferenceImages {...images} onEdit={onSketch} />
         </div>
         {parts.unfinished && (
           <p className="flex flex-wrap items-center gap-3 border p-3">
@@ -250,7 +252,7 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
             Review brief · free
           </Button>
         </div>
-      </div>
+      </fieldset>
       <aside aria-label="What happens next" className="max-lg:mt-6 lg:border-l lg:pl-6">
         <h2 className="hidden lg:block font-mono text-xs text-muted-foreground">What happens next</h2>
         <div className="hidden lg:block">{next}</div>

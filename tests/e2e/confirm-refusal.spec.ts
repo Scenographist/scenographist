@@ -5,13 +5,13 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { readBrief, reviewParts } from './new-scene';
+import { openSceneButton, readBrief } from './new-scene';
 import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #6 (S04 handoff): a stale New scene sheet confirms a breakdown that another
 // session already confirmed and whose scene was then deleted. The Worker's 409
 // (#279) never rebuilds; the sheet shows its sentence, not the raw JSON, and
-// keeps keyboard focus on Draft blockout. The seeding mirrors
+// keeps keyboard focus on Open the scene. The seeding mirrors
 // breakdown-to-studio.spec.ts (a recorded response in the local D1; no model).
 
 type Recorded = { header: Record<string, unknown>; rows: { element: string; sourcePhrase: string }[] };
@@ -33,7 +33,7 @@ async function seedDraft(context: BrowserContext, projectId: string) {
   return id;
 }
 
-/** A seeded draft opened from the Dashboard Brief, at the Confirm step. */
+/** A seeded draft opened from the Dashboard Brief, at the parts step. */
 async function atConfirm(page: Page, context: BrowserContext, group: string, title = 'Synthetic rehearsal room') {
   await fixtureOwner(context, group);
   const project = await (await context.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
@@ -49,7 +49,7 @@ async function atConfirm(page: Page, context: BrowserContext, group: string, tit
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
-  const draft = await reviewParts(page);
+  const draft = openSceneButton(page);
   await expect(draft).toBeVisible();
   return { project, breakdownId, draft };
 }
@@ -71,7 +71,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
-  const draft = await reviewParts(page);
+  const draft = openSceneButton(page);
   await expect(draft).toBeVisible();
 
   // Another session confirms, then deletes the scene.
@@ -89,7 +89,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   await expect(alert).not.toContainText('correlationId');
   await expect(draft).toBeEnabled();
   await expect(draft).toBeFocused();
-  await expect(page.getByRole('button', { name: 'Back to breakdown' })).toBeVisible();
+  await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench'); // the list is still there to work on
   expect(page.url()).toContain('/dashboard'); // not sent to a Studio route
   // Nothing was rebuilt.
   expect(await (await context.request.get(`/api/projects/${project.id}/scenes`)).json()).toEqual(scenesBefore);
@@ -152,7 +152,7 @@ test('closing the sheet after a refusal and opening another project shows no sta
 // #6: a stale sheet confirms only the rows it reviewed. The sheet sends the
 // draft's updatedAt with its saves and its confirm; the route (#338) answers
 // 409 draft_changed and writes nothing when another session edited the rows
-// since. The refusal reads plainly and focus stays on Draft blockout.
+// since. The refusal reads plainly and focus stays on Open the scene.
 test('a stale sheet does not confirm rows another session changed after it was reviewed', async ({ page, context }) => {
   test.setTimeout(120_000);
   const { project, breakdownId, draft } = await atConfirm(page, context, 'confirm-stale-rows');

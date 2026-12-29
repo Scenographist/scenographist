@@ -110,6 +110,15 @@ export async function fundWallet(userId: string, microcredits: number): Promise<
       VALUES (?, 'adjustment', ?, ?, 'test', 'test', unixepoch())`).bind(userId, change, `test:${crypto.randomUUID()}`).run();
 }
 
+/** Deliver a synthetic Stripe event, signed with the test secret. */
+export async function sendStripeEvent(event: object, headers: Record<string, string> = {}): Promise<Response> {
+  const body = JSON.stringify(event), timestamp = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("whsec_test_secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${body}`));
+  const signature = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": `t=${timestamp},v1=${signature}`, ...headers }, body });
+}
+
 /** Make reservations look older: all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
 export async function ageReservations(seconds: number, jobId: string | null = null): Promise<void> {
   const guards = ["credit_reservation_final", "credit_reservation_agreed"];

@@ -382,7 +382,7 @@ it("retains the latest-job fallback for historical worlds without generation tag
     job: GenerationJob;
     world: SceneObject;
   };
-  const current = (await (await create({ worldId: old.world.id })).json()) as {
+  const current = (await (await create({ worldId: old.world.id, prompt: "Another city" })).json()) as {
     job: GenerationJob;
     world: SceneObject;
   };

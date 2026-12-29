@@ -30,11 +30,46 @@ More options and fills an empty brief. A parts list needs all three room sizes o
 none. A project's unfinished list opens by itself only for a project the person or
 the entry chose, and only over an empty brief; otherwise the form offers **Open the
 unfinished parts list**, which leaves the typed brief as it is. Manual starts an editable assumed 1 m placeholder;
-its dimensions are not extracted from the brief. Existing row/proposal editing,
-stamped autosave, review and confirmation remain shared. Existing saved brief
+its dimensions are not extracted from the brief. Stamped autosave and the one
+step below remain shared. Existing saved brief
 reference data is untouched. These free actions do not analyze or attach images;
 project-owned reference upload/resolution remains the existing brief-draft/Files
 contract, rather than a new admission interface.
+
+## Parts and sizes
+
+The parts list is one step (`parts-step.tsx`, its table in `parts-table.tsx`): the
+parts, their sizes, the brief with its numbered phrases, the totals and **Open the
+scene · free**. Period, mood, palette and performers are under Details. Below
+1280 px each part is a card. It shows the name the scene gets. A name typed there,
+or on the form, is given to the scene with a rename once it is made: the confirm
+request does not take one yet, and the draft does not keep it over a reload.
+
+**Where the size comes from** (`size-source.ts`) reads a row's optional
+`assumedSize`, the assumed value of each size nobody gave:
+
+| The row says | The column says |
+|---|---|
+| no `assumedSize` | Not recorded |
+| a mark equal to the size | Assumed, with a button to keep it |
+| no such mark, and the row's phrase states that size | From your words |
+| no such mark otherwise | Set by you |
+
+Nothing else is a reason to claim a source, so on a server that does not store the
+field every size reads "Not recorded". The page sends the field only for a draft
+that came with it, because an older server refuses it. The line beside the button
+counts parts, never sizes or objects. Assumed sizes do not hold the button up.
+
+Ctrl/Cmd+Enter works in every field. A size being typed is taken first, as if its
+field was left. One that cannot be read stops the key, the button, Start blank and
+Back to the brief, and gets the focus. The list is saved, then confirmed, and it
+cannot be edited meanwhile. One press counts at a time. The tag beside a phrase that
+is not in the brief reads "Not in your words"; it says nothing about the size.
+
+A refused save is shown above the buttons, which stay in view except on a screen
+under 500 px high. Until a save passes, the line at the top says the last edits are
+not saved. A refused Close moves the focus to the refusal, which offers **Discard
+unsaved edits and close**.
 
 The explicit recipe has one row per line:
 

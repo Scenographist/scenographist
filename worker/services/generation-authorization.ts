@@ -23,11 +23,16 @@ import { assertExecution } from "./executionPolicy";
 import { cannotPay, isCannotPay, reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
 
 const MICRO = 1_000_000;
+export const imageOperation = (operationId: string) => `image:${operationId}`;
 
 /** What the designer agreed to. `operationId` is new per action and repeated on a retry. */
 export const confirmationSchema = z
   .object({ credits: z.number().int().positive(), operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/) })
   .strict();
+
+/** The first request is still running, or nobody knows how it ended. */
+export const alreadySubmitted = (details: object = {}) =>
+  new ApiError(409, "This request was already submitted. It was not run again. Its result is not known yet.", { ...details, reason: "already_submitted" });
 
 /** Refuse with the inventory's own reason, so the route and /api/capabilities cannot disagree. */
 export function requireCapability(env: Env, id: string, provider: string) {
@@ -53,6 +58,8 @@ export async function runConfirmedImage<T>(
   confirm: z.infer<typeof confirmationSchema> | undefined,
   work: () => Promise<T>,
   usable: (result: T) => boolean,
+  /** What this operation saved when it ran before, for a request sent again after a lost answer. */
+  saved?: () => Promise<T | null>,
 ): Promise<T> {
   const env = c.env;
   const capability = "generation.image";
@@ -66,7 +73,7 @@ export async function runConfirmedImage<T>(
   if (confirm.credits !== credits)
     throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { ...price, reason: "price_changed" });
 
-  const operation = `image:${confirm.operationId}`;
+  const operation = imageOperation(confirm.operationId);
   const status = await reserveWorkspaceCredits(env.DB, userId, operation, {
     id: capability,
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
@@ -82,11 +89,15 @@ export async function runConfirmedImage<T>(
     throw new ApiError(402, `${cannotPay(status)} Nothing was sent or charged.`, { ...price, reason: status });
   if (status === "conflict")
     throw new ApiError(409, "This confirmation was already used for a different request.", { ...price, reason: "operation_reused" });
-  if (status !== "reserved")
-    throw new ApiError(409, "This request was already submitted. It was not run again.", {
-      ...price,
-      reason: status === "finalized" ? "already_finished" : "already_submitted",
-    });
+  if (status !== "reserved") {
+    const earlier = await saved?.();
+    if (earlier) return earlier;
+    throw status === "finalized"
+      ? new ApiError(409, saved
+        ? "The earlier request ended without a saved result. It was not run again. Send it once more to make a new one."
+        : "This request was already submitted. It was not run again.", { ...price, reason: "already_finished" })
+      : alreadySubmitted(price);
+  }
 
   const settle = async (actual: number) => {
     if (c.get("imageCall") === "unknown") {

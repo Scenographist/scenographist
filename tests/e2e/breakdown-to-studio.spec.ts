@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, brief, form, openMore, readBrief, reviewParts, sheet } from './new-scene';
+import { blankButton, brief, form, openMore, openSceneButton, readBrief, sheet } from './new-scene';
 
 // #6 designer handoff: a stored draft breakdown (a recorded response, seeded in
 // the local D1 because the e2e Worker has no AI binding) is edited in the New
@@ -65,7 +65,7 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
   await page.getByLabel('Material 2', { exact: true }).blur();
   await expect.poll(async () => ((await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()) as { rows: { quantity: number; material: string }[] }).rows.map((r) => [r.quantity, r.material]))
     .toEqual([[5, 'oak'], [1, 'birch ply']]);
-  const draft = await reviewParts(page);
+  const draft = openSceneButton(page);
   await expect(page.getByTestId('confirm-type-counts')).toContainText('6');
   await draft.click();
   await expect(page).toHaveURL(/\/studio\//);
@@ -162,7 +162,6 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   await expect(page.getByText('4 elements', { exact: true })).toBeVisible();
   expect(creates).toBe(1);
 
-  await reviewParts(page);
   await expect(page.getByText('4 elements · footprint 10.0 m × 8.0 m · height 4.0 m', { exact: true })).toBeVisible();
   await expect(page.getByTestId('confirm-type-counts')).toHaveText('4 prop');
   // No click: the registered shortcut confirms.
