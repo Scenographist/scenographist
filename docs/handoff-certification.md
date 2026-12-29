@@ -56,7 +56,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
 | #380 | A frame rate the designer can change, with a duration choice and the rounding shown | Checked | `playback-frame-rate`, `tests/e2e/rehearsal-dock.spec.ts` at two sizes |
-| #380 | One clock in the whole app | Open | Studio's stored score and `native/render` still use the first tick rate, 705,600,000 a second. |
+| #380 | One clock in the whole app | Accepted difference | The issue asks for 48,000 ticks a second. On 29 December 2026 the owner chose to keep Studio's 705,600,000. See [playback](playback.md#time). |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
@@ -172,7 +172,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 has an accepted difference and waits for an independent reading. #560 waits for an owner decision.
+
+#373, #379 and #568 are closed too. #568 was closed with its unrun cases named: Unity, Unreal, a calibrated screen and measured light.
 
 On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which was read in full on 29 December. #619 and #620 stay open until the limits stated in their receipts are corrected.
 
