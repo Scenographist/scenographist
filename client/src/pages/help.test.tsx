@@ -119,7 +119,7 @@ it("opens an article, and says so when there is none", () => {
   show("change-one-size");
   expect(screen.getByRole("heading", { level: 1, name: "Change one size and check it" })).toBeTruthy();
   expect(screen.getAllByRole("listitem")).toHaveLength(5);
-  expect(document.body.textContent).toContain("Updated December 27, 2026");
+  expect(document.body.textContent).toContain("Updated December 29, 2026");
   cleanup();
   show("gone");
   expect(screen.getByRole("heading", { level: 1, name: "Help article not found" })).toBeTruthy();

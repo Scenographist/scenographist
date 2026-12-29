@@ -5,7 +5,7 @@ order: 1
 audience: Designers starting a first scene
 useCase: From a few written lines to rooms with sizes you can check
 version: 1.0.0
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 You write each room and its size on one line, and the app draws a box for it. This is free. No model reads your words, and nothing is guessed.
 
@@ -17,7 +17,7 @@ You write each room and its size on one line, and the app draws a box for it. Th
 
 ## Check it
 
-In Studio, choose a room and compare its **Length**, **Depth** and **Height** with your lines. Length is the width you wrote.
+In Studio, choose a room and compare its **Width**, **Depth** and **Height** with your lines. On a wide screen, press **More** to see all three.
 
 The boxes stand in for the rooms. Their sizes are the ones you typed, not a survey.
 

@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { pickObject, sizePanel } from './simple-studio';
 
 // #550 (production QA, 23 December 2026): Docs and Knowledge base opened a
 // site that answered 404, and /help was "Page not found". These cases follow
@@ -174,9 +175,9 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.goto('/help/change-one-size');
     await expect(page.getByText('So does saving, approving or restoring a take')).toBeVisible();
     await page.goto(`/studio/${scene.id}?workspace=guided`);
-    await page.getByRole('option', { name: 'Bench', exact: true }).click();
-    const length = page.getByRole('textbox', { name: 'Length', exact: true });
-    const resize = async (to: string) => { await length.fill(to); await length.press('Enter'); };
+    await pickObject(page, 'Bench');
+    const size = sizePanel(page, 'Bench').getByRole('textbox', { name: 'Width', exact: true });
+    const resize = async (to: string) => { await size.fill(to); await size.press('Enter'); };
     const undo = page.getByRole('button', { name: 'Undo scene edit' });
     await resize('2.2 m');
     await saved().toBe(2.2);
@@ -196,7 +197,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(second.getByText('Current', { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(undo).toBeDisabled();
-    await page.getByRole('option', { name: 'Bench', exact: true }).click();
+    await pickObject(page, 'Bench');
     await resize('4 m');
     await saved().toBe(4);
     await page.keyboard.press('Escape');
