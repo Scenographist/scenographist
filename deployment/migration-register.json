@@ -86,16 +86,16 @@
       "workerRollback": "Safe, but the older Worker ignores every pause. End or replace pauses first."
     },
     {
-      "number": 92,
-      "name": "0092_dead_letters.sql",
+      "number": 79,
+      "name": "0079_dead_letters.sql",
       "pr": 1505,
       "summary": "Adds dead_letters: queue messages that failed every delivery, by id.",
       "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails.",
       "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
     },
     {
-      "number": 93,
-      "name": "0093_alert_state.sql",
+      "number": 88,
+      "name": "0088_alert_state.sql",
       "pr": 1514,
       "summary": "Adds alert_state: what operators were last told about each section of the operations console.",
       "workerFirst": "Each hour an alert says that the database could not be read, if a destination is set.",

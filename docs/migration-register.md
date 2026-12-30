@@ -55,12 +55,12 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0073 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
 | 0074 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
 | 0075 | #1498, pause switches | Nothing can be paused, and the console page fails | Safe, but the older Worker ignores every pause. End or replace pauses first |
-| 0092 | #1505, dead letters | Dead letters stay in their queue and are tried again; the queue section of the console fails | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
-| 0093 | #1514, operator alerts | Each hour an alert says that the database could not be read, if a destination is set | Safe. The older Worker does not read the table |
+| 0079 | #1505, dead letters | Dead letters stay in their queue and are tried again; the queue section of the console fails | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
+| 0088 | #1514, operator alerts | Each hour an alert says that the database could not be read, if a destination is set | Safe. The older Worker does not read the table |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged. None of them was used, and they stay empty. 0076 to
-0091 are held by other open pull requests, which add their own entries. `npm run migrations:plan`
+0087 are held by open pull requests, which add their own entries. `npm run migrations:plan`
 prints the next free number.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its
