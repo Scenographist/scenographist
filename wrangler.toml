@@ -68,8 +68,8 @@ class_name = "GenerationJob"
 tag = "v1"
 new_sqlite_classes = ["GenerationJob"]
 
-# Per-endpoint rate limiting. Unlike an in-memory Map these are enforced
-# across every isolate in every colo, and survive restarts.
+# Per-endpoint rate limiting. Unlike an in-memory Map these survive restarts and
+# are shared by the isolates of one Cloudflare location. Locations count apart.
 [[unsafe.bindings]]
 name = "RL_AUTH"
 type = "ratelimit"
@@ -124,6 +124,11 @@ class_name = "SceneGraph"
 name = "WITHDRAWAL_LOG"
 class_name = "WithdrawalLog"
 
+# Live progress for an account's open pages (#1144), one object per account.
+[[durable_objects.bindings]]
+name = "USER_FEED"
+class_name = "UserFeed"
+
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["SceneGraph"]
@@ -131,6 +136,10 @@ new_sqlite_classes = ["SceneGraph"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["WithdrawalLog"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["UserFeed"]
 
 [vars]
 ENVIRONMENT = "development"
@@ -205,6 +214,10 @@ class_name = "SceneGraph"
 [[env.preview.durable_objects.bindings]]
 name = "WITHDRAWAL_LOG"
 class_name = "WithdrawalLog"
+
+[[env.preview.durable_objects.bindings]]
+name = "USER_FEED"
+class_name = "UserFeed"
 
 [[env.preview.unsafe.bindings]]
 name = "RL_AUTH"
@@ -307,6 +320,10 @@ class_name = "SceneGraph"
 [[env.production.durable_objects.bindings]]
 name = "WITHDRAWAL_LOG"
 class_name = "WithdrawalLog"
+
+[[env.production.durable_objects.bindings]]
+name = "USER_FEED"
+class_name = "UserFeed"
 
 [[env.production.unsafe.bindings]]
 name = "RL_AUTH"

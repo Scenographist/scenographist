@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Link, useSearch } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   DndContext,
@@ -397,7 +398,7 @@ function SprintView({ tasks, activeSprint, searching }: { tasks: Task[]; activeS
   );
 }
 
-function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
+function CreateTaskDialog({ onSuccess, projectId }: { onSuccess: () => void; projectId?: string }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -406,9 +407,9 @@ function CreateTaskDialog({ onSuccess }: { onSuccess: () => void }) {
   const [chosenProject, setChosenProject] = useState<string | null>(null);
   const { toast } = useToast();
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
-  // Default to the project last chosen in Files or Draw, when this account
-  // still owns it; otherwise "No project", never another project.
-  const remembered = readLastProject();
+  // Default to the project this page shows, or else the one last chosen in Files
+  // or Draw, when this account still owns it; otherwise "No project", never another project.
+  const remembered = projectId ?? readLastProject();
   const defaultProject = projects.some(p => p.id === remembered) ? remembered! : NO_PROJECT;
   const projectChoice = chosenProject ?? defaultProject;
   // A chosen project that has gone is not replaced: the task waits for a choice.
@@ -557,6 +558,11 @@ export default function TasksPage() {
   const [view, setView] = useState<"kanban" | "scrum">("kanban");
   const [searchQuery, setSearchQuery] = useState("");
   const { toast } = useToast();
+  // From a project's page: only its tasks. A project that is gone narrows nothing.
+  const asked = new URLSearchParams(useSearch()).get("project");
+  const projects = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  const project = projects.data?.find((p) => p.id === asked);
+  const projectId = asked && (project || !projects.data) ? asked : undefined;
 
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -621,8 +627,9 @@ export default function TasksPage() {
   };
 
   const filteredTasks = tasks.filter((task) =>
+    (!projectId || task.projectId === projectId) && (
     task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (task.description ?? "").toLowerCase().includes(searchQuery.toLowerCase())
+    (task.description ?? "").toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   if (tasksLoading) {
@@ -654,11 +661,11 @@ export default function TasksPage() {
           <h1 className="text-xl font-semibold">Tasks</h1>
           <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")} className="hidden sm:block">
             <TabsList className="h-8">
-              <TabsTrigger value="kanban" className="text-xs gap-1.5 px-3" data-testid="tab-kanban">
+              <TabsTrigger value="kanban" className="text-xs gap-1.5 px-3" aria-controls="tasks-view" data-testid="tab-kanban">
                 <LayoutGrid className="h-3 w-3" />
                 Kanban
               </TabsTrigger>
-              <TabsTrigger value="scrum" className="text-xs gap-1.5 px-3" data-testid="tab-scrum">
+              <TabsTrigger value="scrum" className="text-xs gap-1.5 px-3" aria-controls="tasks-view" data-testid="tab-scrum">
                 <Target className="h-3 w-3" />
                 Scrum
               </TabsTrigger>
@@ -677,18 +684,25 @@ export default function TasksPage() {
               data-testid="input-search-tasks"
             />
           </div>
-          <CreateTaskDialog onSuccess={() => {}} />
+          <CreateTaskDialog onSuccess={() => {}} projectId={projectId} />
         </div>
       </div>
+
+      {projectId && (
+        <div className="flex flex-wrap items-center gap-x-4 border-b px-4 text-sm">
+          <p className="min-w-0 py-2 [overflow-wrap:anywhere]">Only tasks of {project ? <Link href={`/projects/${projectId}`} className="underline underline-offset-4">{project.title}</Link> : "this project"}</p>
+          <Link href="/tasks" className="inline-flex min-h-11 items-center underline underline-offset-4">Show all tasks</Link>
+        </div>
+      )}
 
       <div className="sm:hidden border-b px-4 py-2">
         <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")}>
           <TabsList className="w-full grid grid-cols-2">
-            <TabsTrigger value="kanban" className="gap-1.5" data-testid="tab-kanban-mobile">
+            <TabsTrigger value="kanban" className="gap-1.5" aria-controls="tasks-view" data-testid="tab-kanban-mobile">
               <LayoutGrid className="h-4 w-4" />
               Kanban
             </TabsTrigger>
-            <TabsTrigger value="scrum" className="gap-1.5" data-testid="tab-scrum-mobile">
+            <TabsTrigger value="scrum" className="gap-1.5" aria-controls="tasks-view" data-testid="tab-scrum-mobile">
               <Target className="h-4 w-4" />
               Scrum
             </TabsTrigger>
@@ -697,7 +711,7 @@ export default function TasksPage() {
       </div>
 
       {view === "kanban" ? (
-        <div className="flex-1 overflow-y-auto sm:overflow-x-auto">
+        <div id="tasks-view" role="tabpanel" aria-label="Kanban" tabIndex={0} className="flex-1 overflow-y-auto sm:overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">
           <DndContext 
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -716,7 +730,7 @@ export default function TasksPage() {
           </DndContext>
         </div>
       ) : (
-        <ScrollArea className="flex-1">
+        <ScrollArea id="tasks-view" role="tabpanel" aria-label="Scrum" className="flex-1">
           {sprintState.kind === "active" ? (
             <SprintView tasks={filteredTasks} activeSprint={sprintState.sprint} searching={!!searchQuery.trim()} />
           ) : (

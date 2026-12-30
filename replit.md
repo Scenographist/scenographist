@@ -223,6 +223,7 @@ existing project chats. No scene edit spends model credits.
 - `GET|PATCH /api/takes/:id` — take with its snapshot / rename or attach a thumbnail key under `users/{you}/`
 - `POST /api/takes/:id/restore` — replace the working scene through the scene Durable Object (validator and lock rules run); Current moves only if accepted
 - `POST /api/takes/:id/branch` — restore, then save a new child take
+- `POST /api/takes/:id/scene` — start a separate scene from the take, in the same project; the take's own scene does not change
 - `POST /api/takes/:id/approve` — one Approved per scene
 - `GET /api/takes/:id/diff/:other` — moved, resized, swapped, added, removed, with the one-line summary
 
@@ -237,7 +238,8 @@ generation job. Panel: `T` (top bar, command palette), `⇧T` saves a take.
 
 ### Command rail (#11)
 
-- `POST /api/scenes/:id/commands/propose` `{instruction, mentions?}` — rate-limited (`RL_GENERATION`); calls Workers AI (`@cf/meta/llama-3.1-8b-instruct`, JSON mode) and returns `{revision, rows, discarded}`. Rows are `operation` (object, before/after values, `credits`, `free`), `choice` (an ambiguous phrase and its candidate objects) or `blocked` (the shared validator's typed violation as the reason). Nothing is saved. A failed or unusable model reply is 503 with no rows; there is no fallback guess.
+- `POST /api/scenes/:id/commands/propose` `{instruction, mentions?, selection?}` — rate-limited (`RL_GENERATION`); fixed rules read the request first, with no model. Returns `{revision, reader, rows, discarded, reason, message, examples}`; `reader` is `rules` or `model`. Rows are `operation` (object, before/after values, `credits`, `free`), `choice` (an ambiguous phrase and its candidate objects) or `blocked` (the shared validator's typed violation as the reason). Nothing is saved. A question, or a request the rules do not read, is 200 with no rows, a `reason` code and the sentence in `message`; an unread one may add up to three `examples`. A model is asked only for an unread request and only where one may run (none may today); there, a failed or unusable reply is 503 with no rows. There is no fallback guess.
+- `POST /api/scenes/:id/commands/recheck` `{instruction, mentions?, selection?, calls, reader, baseRevision}` — checks a waiting proposal against the scene as it is now. No model, and nothing is saved. Returns `{revision, answer, message, rows, edits}`; `answer` is `same`, `new`, `lost` or `ask-again`. See `docs/takes-and-command-rail.md`.
 - `POST /api/scenes/:id/commands/apply` `{instruction, calls}` — re-plans and prices the selected calls against the scene as it is now (costs, before values and provenance from the client are ignored; unknown fields are 400), sends the operations as one batch with source `rail`, starts one job per regenerate row through the jobs service, saves one take with `createTake`, and records a `scene_commands` row with the batch revision. 422 with the violation if any call is refused; 503 before any write if a regenerate provider is not configured.
 - `GET /api/scenes/:id/commands` — the last 50 rail commands.
 - `POST /api/commands/:id/undo` — rebuilds the scene before the batch from the latest earlier take plus the operation log, and sends the inverse (position, size, rotation, material, removed/added objects) as one new `rail` batch. A second undo is 409, as is a command whose batch has left the capped log. Credits spent on regenerate rows are not refunded.

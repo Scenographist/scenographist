@@ -28,9 +28,9 @@
           "id": "generation.prompt.meshy",
           "area": "generation",
           "label": "3D generation from a prompt",
-          "state": "available",
-          "reason": "ok",
-          "message": "3D generation from a prompt is available.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "3D generation from a prompt is not offered yet.",
           "since": null
         },
         {
@@ -79,6 +79,15 @@
           "since": "2026-12-07"
         },
         {
+          "id": "generation.image",
+          "area": "generation",
+          "label": "Image generation from a message",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Image generation from a message is not offered yet.",
+          "since": null
+        },
+        {
           "id": "generation.video",
           "area": "generation",
           "label": "Video generation",
@@ -108,10 +117,10 @@
         {
           "id": "analysis.commands",
           "area": "analysis",
-          "label": "Editing by written command",
-          "state": "disabled",
-          "reason": "runtime_not_permitted",
-          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "label": "Reading simple written changes",
+          "state": "available",
+          "reason": "ok",
+          "message": "Reading simple written changes is available.",
           "since": null
         },
         {
@@ -206,9 +215,9 @@
           "id": "generation.prompt.meshy",
           "area": "generation",
           "label": "3D generation from a prompt",
-          "state": "unconfigured",
-          "reason": "setting_missing",
-          "message": "3D generation from a prompt is not set up here yet.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "3D generation from a prompt is not offered yet.",
           "since": null
         },
         {
@@ -257,6 +266,15 @@
           "since": "2026-12-07"
         },
         {
+          "id": "generation.image",
+          "area": "generation",
+          "label": "Image generation from a message",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Image generation from a message is not offered yet.",
+          "since": null
+        },
+        {
           "id": "generation.video",
           "area": "generation",
           "label": "Video generation",
@@ -286,10 +304,10 @@
         {
           "id": "analysis.commands",
           "area": "analysis",
-          "label": "Editing by written command",
-          "state": "disabled",
-          "reason": "runtime_not_permitted",
-          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "label": "Reading simple written changes",
+          "state": "available",
+          "reason": "ok",
+          "message": "Reading simple written changes is available.",
           "since": null
         },
         {
@@ -384,9 +402,9 @@
           "id": "generation.prompt.meshy",
           "area": "generation",
           "label": "3D generation from a prompt",
-          "state": "available",
-          "reason": "ok",
-          "message": "3D generation from a prompt is available.",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "3D generation from a prompt is not offered yet.",
           "since": null
         },
         {
@@ -435,6 +453,15 @@
           "since": "2026-12-07"
         },
         {
+          "id": "generation.image",
+          "area": "generation",
+          "label": "Image generation from a message",
+          "state": "disabled",
+          "reason": "price_missing",
+          "message": "Image generation from a message is not offered yet.",
+          "since": null
+        },
+        {
           "id": "generation.video",
           "area": "generation",
           "label": "Video generation",
@@ -464,10 +491,10 @@
         {
           "id": "analysis.commands",
           "area": "analysis",
-          "label": "Editing by written command",
-          "state": "disabled",
-          "reason": "runtime_not_permitted",
-          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "label": "Reading simple written changes",
+          "state": "available",
+          "reason": "ok",
+          "message": "Reading simple written changes is available.",
           "since": null
         },
         {

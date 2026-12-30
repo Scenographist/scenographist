@@ -19,6 +19,9 @@ After that it is deleted for good.
   being saved, and says so before deleting a scene with edits that cannot be saved.
 - Its files stay stored until it is deleted for good.
 - Deleting a conversation, a file or a take is not covered: those go at once.
+- A conversation's generated images go with it (#1373), and a project's when it is
+  deleted for good. An image that a scene, a take, a render request or another
+  conversation still uses is kept. Files attached to a message are not removed yet.
 
 ## How it works
 

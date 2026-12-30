@@ -37,6 +37,8 @@ it('the deterministic three-room recipe keeps supplied metre values and sources 
   expect(b.proposal!.rooms.map(r=>r.label)).toEqual(['Entrance','Projection','Quiet exit']);
   expect(b.proposal!.rooms[0].width).toMatchObject({value:4,basis:'supplied'});
   expect(b.rows.every(r=>r.source && !r.assumed)).toBe(true);
+  // Every size is in the lines: checked, and nothing assumed.
+  expect(b.rows.map(r=>r.assumedSize)).toEqual([{},{},{}]);
   expect((await request()).status).toBe(200);
   expect(run).not.toHaveBeenCalled();
 });

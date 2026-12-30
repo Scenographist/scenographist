@@ -1,6 +1,7 @@
 import { MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES, REFERENCE_IMAGE_TYPES } from "../../shared/breakdown";
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
+import { requireUsableFiles } from "./file-scan";
 import { ownsKey } from "../lib/storage-keys";
 
 /** Reject bad references before inserting a run or making a model call. */
@@ -10,6 +11,7 @@ export async function validateBreakdownReferences(env: Env, userId: string, keys
   for (const key of keys) {
     if (!ownsKey(userId, key))
       throw new ApiError(400, "Reference image must belong to you");
+    await requireUsableFiles(env, userId, [key]);
     const asset = await env.BUCKET.head(key);
     const type = asset?.httpMetadata?.contentType ?? "";
     if (!asset || !(REFERENCE_IMAGE_TYPES as readonly string[]).includes(type))

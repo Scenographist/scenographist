@@ -100,6 +100,16 @@ const socketsOf = (pid) => readdirSync(`/proc/${pid}/fd`).flatMap((fd) => {
 /** Files that the process runs code from. */
 const codeFiles = (pid) => [...new Set(lines(`/proc/${pid}/maps`).map((line) => /^\S+ ..x. \S+ \S+ (\d+)\s+(.*)$/.exec(line)).filter((m) => m && m[1] !== '0').map((m) => m[2]))];
 
+/**
+ * Whether /proc/<pid>/stat shows a process that has ended: a zombie, or one the
+ * kernel is ending (PF_EXITING). For a moment such a process still says "running",
+ * while nothing about it can be read any more. The name before ")" may hold anything.
+ */
+export function hasEnded(stat) {
+  const [state, , , , , , flags] = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+  return /^[ZX]/.test(state) || (Number(flags) & 0x4) !== 0;
+}
+
 /** Whether only root can change this file: it and every directory above it. */
 function belongsToSystem(path) {
   try {
@@ -201,7 +211,7 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
     /** The process may have ended before Node has heard of it: its number is then still there, as a zombie. */
     const ended = () => {
       if (child.exitCode !== null || child.signalCode !== null) return true;
-      try { return /^[ZX]/.test(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)); } catch (error) { return error.code === 'ENOENT' || error.code === 'ESRCH'; }
+      try { return hasEnded(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch (error) { return error.code === 'ENOENT' || error.code === 'ESRCH'; }
     };
     /** What no longer holds, or an empty list. */
     const check = () => {

@@ -18,16 +18,16 @@ test('the current workflow passes: matrix, discovery, execution and weights agre
   const result = checkShardConfig(ci);
   assert.deepEqual(result.errors, []);
   assert.equal(result.ok, true);
-  assert.deepEqual(shardMatrix(ci), [1, 2, 3]);
-  assert.equal(result.total, 3);
+  assert.deepEqual(shardMatrix(ci), [1, 2, 3, 4]);
+  assert.equal(result.total, 4);
 });
 
 test('altered copy: a matrix slot removed fails', () => {
-  const result = checkShardConfig(altered('shard: [1, 2, 3]', 'shard: [1, 2]'));
+  const result = checkShardConfig(altered('shard: [1, 2, 3, 4]', 'shard: [1, 2, 3]'));
   assert.equal(result.ok, false);
-  assert.match(result.errors.join('\n'), /weights: 3 weight\(s\) for 2 matrix slot\(s\)/);
+  assert.match(result.errors.join('\n'), /weights: 4 weight\(s\) for 3 matrix slot\(s\)/);
   // Dropping the first slot instead leaves a list that is not 1..N.
-  assert.match(checkShardConfig(altered('shard: [1, 2, 3]', 'shard: [2, 3]')).errors.join('\n'), /matrix: shard must be the literal list \[1\.\.N\]/);
+  assert.match(checkShardConfig(altered('shard: [1, 2, 3, 4]', 'shard: [2, 3, 4]')).errors.join('\n'), /matrix: shard must be the literal list \[1\.\.N\]/);
 });
 
 test('altered copy: the execution denominator changed to 2 fails', () => {
@@ -38,14 +38,14 @@ test('altered copy: the execution denominator changed to 2 fails', () => {
 
 test('altered copies: a literal discovery count, a missing weight, a fixed slot or a literal label fail', () => {
   const cases = [
-    [altered(`scripts/e2e-shards.mjs ${JOB_TOTAL}`, 'scripts/e2e-shards.mjs 3'), /discovery: count "3"/],
+    [altered(`scripts/e2e-shards.mjs ${JOB_TOTAL}`, 'scripts/e2e-shards.mjs 4'), /discovery: count "4"/],
     [altered(`scripts/e2e-shards.mjs ${JOB_TOTAL} `, 'scripts/e2e-shards.mjs '), /discovery: count/],
-    [altered("PWTEST_SHARD_WEIGHTS: '34:34:32'", "PWTEST_SHARD_WEIGHTS: '45:55'"), /weights: 2 weight\(s\) for 3 matrix slot\(s\)/],
-    [altered('shard: [1, 2, 3]', 'shard: [1, 2, 3, 4]'), /weights: 3 weight\(s\) for 4 matrix slot\(s\)/],
+    [altered("PWTEST_SHARD_WEIGHTS: '24:20:25:31'", "PWTEST_SHARD_WEIGHTS: '45:55'"), /weights: 2 weight\(s\) for 4 matrix slot\(s\)/],
+    [altered('shard: [1, 2, 3, 4]', 'shard: [1, 2, 3, 4, 5]'), /weights: 4 weight\(s\) for 5 matrix slot\(s\)/],
     [altered(`--shard=\${{ matrix.shard }}/${JOB_TOTAL}`, `--shard=1/${JOB_TOTAL}`), /execution: shard slot "1"/],
     [altered('--shard ${{ matrix.shard }} --summary', '--shard 1 --summary'), /diagnostics: slot "1"/],
-    [altered(`"studio-e2e \${{ matrix.shard }}/${JOB_TOTAL}"`, '"studio-e2e ${{ matrix.shard }}/3"'), /label: /],
-    [altered('shard: [1, 2, 3]', 'shard: ${{ fromJSON(needs.changes.outputs.shards) }}'), /matrix: /],
+    [altered(`"studio-e2e \${{ matrix.shard }}/${JOB_TOTAL}"`, '"studio-e2e ${{ matrix.shard }}/4"'), /label: /],
+    [altered('shard: [1, 2, 3, 4]', 'shard: ${{ fromJSON(needs.changes.outputs.shards) }}'), /matrix: /],
   ];
   for (const [workflow, reason] of cases) {
     const result = checkShardConfig(workflow);
@@ -56,8 +56,8 @@ test('altered copies: a literal discovery count, a missing weight, a fixed slot 
 });
 
 test('a consistent workflow with another shard count passes (the check has no count of its own)', () => {
-  const four = altered('shard: [1, 2, 3]', 'shard: [1, 2, 3, 4]').replace("'34:34:32'", "'25:25:25:25'");
-  assert.deepEqual(checkShardConfig(four), { ok: true, total: 4, errors: [] });
+  const five = altered('shard: [1, 2, 3, 4]', 'shard: [1, 2, 3, 4, 5]').replace("'24:20:25:31'", "'20:20:20:20:20'");
+  assert.deepEqual(checkShardConfig(five), { ok: true, total: 5, errors: [] });
 });
 
 test('no step outside the matrix states a shard count', () => {
@@ -79,12 +79,12 @@ test('the assignment digest covers the total and every slot, in any id order', (
 });
 
 test('altered copies: an include, an exclude or a second matrix dimension fail (each changes job-total)', () => {
-  const row = '        shard: [1, 2, 3]\n';
+  const row = '        shard: [1, 2, 3, 4]\n';
   const cases = [
-    [altered(row, `${row}        include:\n          - shard: 4\n`), /matrix: "include" is not allowed beside shard/],
+    [altered(row, `${row}        include:\n          - shard: 5\n`), /matrix: "include" is not allowed beside shard/],
     [altered(row, `${row}        exclude:\n          - shard: 2\n`), /matrix: "exclude" is not allowed beside shard/],
     [altered(row, `${row}        os: [a, b]\n`), /matrix: "os" is not allowed beside shard/],
-    [altered(`      matrix:\n${row}`, '      matrix: { shard: [1, 2, 3], os: [a, b] }\n'), /matrix: /],
+    [altered(`      matrix:\n${row}`, '      matrix: { shard: [1, 2, 3, 4], os: [a, b] }\n'), /matrix: /],
   ];
   for (const [workflow, reason] of cases) {
     const result = checkShardConfig(workflow);
@@ -100,7 +100,7 @@ test('altered copies: weights set anywhere but the job env fail (an inline value
     altered(run, run.replace('npm run', 'PWTEST_SHARD_WEIGHTS=10:20:70 npm run')),
     altered(run, `${run}        env:\n          PWTEST_SHARD_WEIGHTS: '70:30'\n`),
     ci.replace(/^jobs:\n/m, "env:\n  PWTEST_SHARD_WEIGHTS: '70:30'\njobs:\n"),
-    altered("      PWTEST_SHARD_WEIGHTS: '34:34:32'\n", "      PWTEST_SHARD_WEIGHTS: '34:34:32'\n      PWTEST_SHARD_WEIGHTS: '30:30:40'\n"),
+    altered("      PWTEST_SHARD_WEIGHTS: '24:20:25:31'\n", "      PWTEST_SHARD_WEIGHTS: '24:20:25:31'\n      PWTEST_SHARD_WEIGHTS: '30:30:40'\n"),
   ];
   for (const [i, workflow] of cases.entries()) {
     assert.notEqual(workflow, ci, `case ${i}`);

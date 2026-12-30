@@ -129,30 +129,36 @@ export interface Actor {
   userId: string;
   /** The Google subject the actor's session was authenticated as. */
   googleSub: string;
+  /** The stored id of the session the request came with. */
+  sessionId: string | null;
   correlationId?: string;
 }
 
 /**
  * The actor still holds a usable grant bound to the subject their session was
- * authenticated as. requireSuperAdmin checked this before the handler ran; it
+ * authenticated as, and that session has not ended. requireSuperAdmin checked this before the handler ran; it
  * is repeated *inside* each mutating statement (ported from #165) so that an
- * actor revoked between that check and the write cannot grant or revoke. The
+ * actor revoked or signed out between that check and the write cannot grant,
+ * revoke or end anyone's access. The
  * database triggers in 0013_admin.sql enforce the same rule for any writer.
  */
 export const ACTOR_AUTHORIZED = `EXISTS (
   SELECT 1 FROM admin_grants ag JOIN users au ON au.id = ag.user_id
    WHERE ag.user_id = ? AND ag.google_sub = ? AND ag.revoked_at IS NULL
-     AND au.google_id = ag.google_sub)`;
+     AND au.google_id = ag.google_sub)
+  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ? AND s.user_id = ? AND s.expires_at > unixepoch())`;
+/** What ACTOR_AUTHORIZED needs, in its order. */
+export const actorBinds = (actor: Actor) => [actor.userId, actor.googleSub, actor.sessionId, actor.userId];
 
-async function actorAuthorized(env: Env, actor: Actor): Promise<boolean> {
+export async function actorAuthorized(env: Env, actor: Actor): Promise<boolean> {
   const row = await env.DB.prepare(`SELECT ${ACTOR_AUTHORIZED} AS ok`)
-    .bind(actor.userId, actor.googleSub)
+    .bind(...actorBinds(actor))
     .first<{ ok: number }>();
   return !!row?.ok;
 }
 
 /** The actor lost authority mid-request: refuse it as the gate would have. */
-const actorRevoked = () => forbidden("Super admin access required");
+export const actorRevoked = () => forbidden("Super admin access required");
 
 /**
  * Grant admin to an existing user. The target must already have a linked
@@ -204,7 +210,7 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
         `INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason)
          SELECT ?, u.id, u.google_id, ?, ?, ? FROM users u
           WHERE u.id = ? AND u.google_id IS NOT NULL AND ${ACTOR_AUTHORIZED}`,
-      ).bind(secureId(), actor.userId, at, reason, target.id, actor.userId, actor.googleSub),
+      ).bind(secureId(), actor.userId, at, reason, target.id, ...actorBinds(actor)),
       conditionalAuditStatement(
         env.DB,
         {
@@ -252,11 +258,14 @@ export async function grantAdmin(env: Env, actor: Actor, targetUserId: string, r
 export async function endUserAccess(env: Env, actor: Actor, targetUserId: string, reason: string) {
   const entry = { actorUserId: actor.userId, action: "admin.end-access" as const, reason, correlationId: actor.correlationId };
   const allowed = `SELECT id FROM users WHERE id = ? AND ${ACTOR_AUTHORIZED}`;
-  const binds = [targetUserId, actor.userId, actor.googleSub];
-  // The audit row goes first: ending one's own sessions leaves it in place.
-  const [audited, sessions, , , apps] = await env.DB.batch([
+  const binds = [targetUserId, ...actorBinds(actor)];
+  // The audit row goes first and the sessions last: an admin can end their own
+  // access, and every other statement needs their session to be there.
+  const [endSessions, ...endApps] = endAccessStatements(env.DB, allowed, binds);
+  const [audited, , , apps, sessions] = await env.DB.batch([
     conditionalAuditStatement(env.DB, { ...entry, target: targetUserId, outcome: "success" }, `EXISTS (${allowed})`, binds),
-    ...endAccessStatements(env.DB, allowed, binds),
+    ...endApps,
+    endSessions,
   ]);
   if (audited.meta.changes) return { userId: targetUserId, sessionsEnded: sessions.meta.changes, appsEnded: apps.meta.changes };
   const authorized = await actorAuthorized(env, actor);
@@ -295,7 +304,7 @@ export async function revokeAdmin(env: Env, actor: Actor, targetUserId: string, 
           AND EXISTS (SELECT 1 FROM ${USABLE_GRANT} AND g.user_id <> ?)
           AND ${ACTOR_AUTHORIZED}
         RETURNING id, ${GRANT_COLUMNS}`,
-    ).bind(at, actor.userId, reason, targetUserId, targetUserId, actor.userId, actor.googleSub),
+    ).bind(at, actor.userId, reason, targetUserId, targetUserId, ...actorBinds(actor)),
     conditionalAuditStatement(
       env.DB,
       {

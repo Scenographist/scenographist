@@ -29,7 +29,8 @@ export function deterministicBreakdown(brief: string) {
     const isRoom = /^room:\s*/i.test(parts[0]);
     const label = parts[0].replace(/^room:\s*/i,'');
     const parsed = breakdownRowInputSchema.safeParse({element:label,type:parts[1],quantity:Number(parts[2]),
-      size:{width:lengths[0],depth:lengths[1],height:lengths[2]},material:parts[4],sourcePhrase:raw});
+      size:{width:lengths[0],depth:lengths[1],height:lengths[2]},material:parts[4],sourcePhrase:raw,
+      assumedSize:{}}); // Every size is in the line.
     if (!parsed.success || (isRoom && (parts[1] !== 'set' || Number(parts[2]) !== 1))) throw fail();
     const row = rows.length; rows.push(parsed.data);
     if (isRoom) {

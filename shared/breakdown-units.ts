@@ -15,6 +15,8 @@
  * whose source phrase is not verified (assumed). Those rows keep today's
  * behaviour, and only the designer's review or authored labels can catch them.
  */
+import { AXES as SIZES, type AssumedSize } from "./assumed-sizes";
+import { deterministicBreakdown } from "./deterministic-breakdown";
 import { parseLength, METRES_PER_FOOT, METRES_PER_INCH } from "./units";
 
 export type Axis = "width" | "depth" | "height";
@@ -48,23 +50,53 @@ function sentence(brief: string, from: number, to: number) {
   return { start, end };
 }
 
-/** Explicit-unit dimensions stated after a verified source phrase, one per axis. */
-export function explicitDimensions(brief: string, source: { start: number; end: number }): ExplicitDimension[] {
-  const { end } = sentence(brief, source.start, source.end);
-  const tail = brief.slice(source.end, end);
+/** The statements that begin in brief[from, to), one per axis, read in the text from `open` to `end`. */
+function statements(brief: string, open: number, end: number, from: number, to: number): ExplicitDimension[] {
+  const text = brief.slice(open, end);
   const found: ExplicitDimension[] = [];
   const seen = new Map<Axis, number>();
-  for (const m of Array.from(tail.matchAll(STATEMENT))) {
+  for (const m of Array.from(text.matchAll(STATEMENT))) {
     const axis = AXES[m[2].toLowerCase()];
-    if (!axis) continue;
+    const start = open + m.index!;
+    if (!axis || start < from || start >= to) continue;
     seen.set(axis, (seen.get(axis) ?? 0) + 1);
-    if (HEDGE.test(tail.slice(Math.max(0, m.index! - 16), m.index!))) { seen.set(axis, 99); continue; }
+    if (HEDGE.test(text.slice(Math.max(0, m.index! - 16), m.index!))) { seen.set(axis, 99); continue; }
     const metres = parseLength(m[1].trim(), "metric");
     if (metres === null || !(metres > 0)) { seen.set(axis, 99); continue; }
-    const start = source.end + m.index!;
     found.push({ axis, metres, text: m[0].trim(), start, end: start + m[0].length });
   }
   return found.filter(d => seen.get(d.axis) === 1);
+}
+
+/** Explicit-unit dimensions stated after a verified source phrase, one per axis. */
+export function explicitDimensions(brief: string, source: { start: number; end: number }): ExplicitDimension[] {
+  const { end } = sentence(brief, source.start, source.end);
+  return statements(brief, source.end, end, source.end, end);
+}
+
+/** The size in the listed line that holds `at`: Name | type | quantity | sizes | material. */
+function listedSize(brief: string, at: number) {
+  const line = brief.slice(brief.lastIndexOf("\n", at - 1) + 1).split("\n", 1)[0];
+  if (!/\|.*\|/.test(line)) return undefined;
+  try { return deterministicBreakdown(line).rows[0]?.size; } catch { return undefined; }
+}
+
+/** The axes whose value the brief gives: in the row's phrase, after it, or in its listed line.
+ * Wider than the conflict check, which refuses a run and so reads only the words after the phrase. */
+export function statedAxes(size: Record<Axis, number>, source: { start: number; end: number } | null, brief: string): Axis[] {
+  if (!source) return [];
+  const { start, end } = sentence(brief, source.start, source.end);
+  const stated = [...statements(brief, start, end, source.start, source.end), ...explicitDimensions(brief, source)];
+  const listed = listedSize(brief, source.start);
+  return SIZES.filter((axis) =>
+    (listed && close(size[axis], listed[axis])) || stated.some((one) => one.axis === axis && close(size[axis], one.metres)));
+}
+
+/** The sizes a model filled in: each axis its brief does not state for the row,
+ * and all three without a phrase. */
+export function unstatedSizes(size: Record<Axis, number>, source: { start: number; end: number } | null, brief: string): AssumedSize {
+  const stated = statedAxes(size, source, brief);
+  return Object.fromEntries(SIZES.filter((axis) => !stated.includes(axis)).map((axis) => [axis, size[axis]]));
 }
 
 const SIGNATURES: [number, string][] = [

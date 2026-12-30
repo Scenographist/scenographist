@@ -25,12 +25,17 @@ export const KERNELS = [
   { id: 'coverage', cpu: 'edge functions, inclusive (b ≥ 0) at each sample offset', parity: 'GPU top-left fill rule differs on shared edges: bounded by the edge-band comparison metric' },
   { id: 'depth-test', cpu: 'stores 1/z, keeps strictly greater', parity: 'compare float32 stored depth; equal depth retains the earlier draw' },
   { id: 'perspective-correct-interpolation', cpu: 'k_i = b_i·w_i / Σ b·w for uv and world position', parity: 'hardware interpolation is perspective-correct by default' },
-  { id: 'texture-nearest', cpu: 'floor(u·W), floor(v·H), clamped; texels decoded sRGB→linear once', parity: 'sampler must be nearest + clamp, no mipmaps' },
+  { id: 'texture-nearest', cpu: 'floor(u·W), floor(v·H), clamped; texels decoded sRGB→linear once', parity: 'sampler must be nearest, no mipmaps, and clamp unless the material binding names a wrap' },
   { id: 'lambert-point-lights', cpu: 'albedo·(ambient 0.08 + Σ I·cos/d²/π)·exposure, two-sided normal, unlit bypass', parity: 'per-pixel, not per-vertex' },
   { id: 'proxy-hatch', cpu: 'checker overlay on proxy instances (preview only)', parity: 'screen-space, 6 px period' },
   { id: 'sample-accumulate', cpu: 'n×n stratified offsets jittered by mulberry32(seed), arithmetic mean in linear', parity: 'same offsets must be supplied; no hardware MSAA' },
   { id: 'id-pass', cpu: 'instance id at pixel centre (0.5, 0.5)', parity: 'integer target' },
   { id: 'display-encode', cpu: 'COLOR_CONFIG sRGB / Standard, displayByte = round(encode(linear)·255)', parity: 'encode once, after accumulation' },
+] as const;
+/** What real takes also need (#445). Kept apart, because GPU receipts already list the twelve above. */
+export const ADDED_KERNELS = [
+  { id: 'beam-shape', cpu: 'beamShape(angle from the axis): exp(-ln 2·(angle/half beam)^n), or an even cone; multiplies the candela', parity: 'angle from a cross and a dot product, never from acos' },
+  { id: 'texture-wrap', cpu: 'raster.ts wrapped: clamp, repeat or mirror, before texture-nearest', parity: 'a sampler\'s own address modes are not used' },
 ] as const;
 
 export type Probed<T> = { state: 'available'; value: T } | { state: 'unavailable'; reason: string };
@@ -103,7 +108,7 @@ export function projectWithMatrix(m: number[], width: number, height: number, p:
 
 /** #391 task 59: material bindings in one deterministic order (sorted id), with the source each pixel colour comes from. */
 export function materialBindings(scene: ResolvedScene) {
-  return scene.materials.map((m, slot) => ({ slot, id: m.id, version: m.version, source: m.texture ? 'texture×base' as const : 'base-constant' as const, lighting: m.unlit ? 'unlit' as const : 'lambert' as const }));
+  return scene.materials.map((m, slot) => ({ slot, id: m.id, version: m.version, source: m.texture ? 'texture×base' as const : 'base-constant' as const, lighting: m.unlit ? 'unlit' as const : 'lambert' as const, ...(m.texture?.wrap ? { wrap: m.texture.wrap } : {}) }));
 }
 
 /**
