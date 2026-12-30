@@ -9,12 +9,12 @@ import { REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type Propos
 export interface Row { owner: string; projectId: string }
 /** `started` is this storage's own time: what a caller calls the start is not trusted. */
 interface Operation { state: "running" | "succeeded" | "failed" | "cancelled"; started: number }
-interface Private { owner: string; session: Session; messages: SessionMessage[]; draft: SessionDraft; proposal: SessionProposal | null; operations: Map<string, Operation> }
+interface Private { owner: string; asked: unknown; session: Session; messages: SessionMessage[]; draft: SessionDraft; proposal: SessionProposal | null; operations: Map<string, Operation> }
 /** What a deleted session leaves: its mark, and the files still to be removed. */
 interface Deleted { owner: string; files: string[] }
 
-/** What a creation was asked for. The same again is a repeat, not a second session. */
-const asked = ({ projectId, sceneId, title, origin, parent }: Session) => ({ projectId, sceneId, title, origin, parent });
+/** What a creation was asked for. The same again is a repeat, not a second session. A fork takes its parent's title, which may change. */
+const asked = ({ projectId, sceneId, title, origin, parent }: Session) => ({ projectId, sceneId, title: parent ? null : title, origin, parent });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export class MemorySessions implements SessionStore {
@@ -49,13 +49,13 @@ export class MemorySessions implements SessionStore {
     if (!this.owns(owner, session.projectId, null)) throw new SessionError("not-found");
     const made = this.live(session.id);
     // A repeat after a lost answer.
-    if (made?.owner === owner && same(asked(made.session), asked(session))) return structuredClone(made.session);
+    if (made?.owner === owner && same(made.asked, asked(session))) return structuredClone(made.session);
     // A fork keeps its parent's scene, also a recently deleted one.
     if (!session.parent && !this.owns(owner, session.projectId, session.sceneId)) throw new SessionError("not-found");
     // Also for an id that was deleted, or that is someone else's.
     if (this.rows.has(session.id) || this.objects.has(session.id)) throw new SessionError("conflict");
     this.rows.set(session.id, { owner, projectId: session.projectId });
-    this.objects.set(session.id, { owner, session, messages, draft: { version: 0, text: "", refs: [] }, proposal: null, operations: new Map() });
+    this.objects.set(session.id, { owner, asked: asked(session), session, messages, draft: { version: 0, text: "", refs: [] }, proposal: null, operations: new Map() });
     return structuredClone(session);
   }
   private touch(p: Private, change: Partial<Session> = {}): Session {
@@ -92,13 +92,15 @@ export class MemorySessions implements SessionStore {
     const sorted = [...this.rows].filter(([id, row]) => row.owner === owner && (projectId ?? row.projectId) === row.projectId && this.owns(owner, row.projectId, null) && this.live(id)?.owner === owner)
       .map(([id]) => this.live(id)!.session).filter((s) => s.state === state)
       .sort((a, b) => (a.lastActiveAt < b.lastActiveAt ? 1 : -1))
-      .map(({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }) => ({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }));
+      .map(({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }) => ({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }))
+      .filter((s) => (page?.sceneId ?? s.sceneId) === s.sceneId && s.title.toLowerCase().includes((page?.name ?? "").toLowerCase()));
     const after = page?.after;
     return (after ? sorted.filter((s) => s.lastActiveAt < after.lastActiveAt) : sorted).slice(0, page?.limit);
   }
-  async messages(owner: string, id: string, { before = Infinity, limit }: { before?: number; limit: number }) {
-    return structuredClone(this.open(owner, id).messages.filter((m) => m.seq < before).reverse().slice(0, limit));
+  async messages(owner: string, id: string, { before = Infinity, limit, operationId }: Parameters<SessionStore["messages"]>[2]) {
+    return structuredClone(this.open(owner, id).messages.filter((m) => m.seq < before && (operationId ?? m.operationId) === m.operationId).reverse().slice(0, limit));
   }
+  async rename(owner: string, id: string, title: string) { return this.touch(this.open(owner, id, true), { title }); }
   async select(owner: string, id: string, refs: Session["selected"]) { return this.touch(this.open(owner, id, true), { selected: structuredClone(refs) }); }
   async note(owner: string, id: string, message: Parameters<SessionStore["note"]>[2]) {
     return this.add(this.open(owner, id, true), { ...message, operationId: null, files: [] });
@@ -148,7 +150,7 @@ export class MemorySessions implements SessionStore {
     const p = this.open(owner, id, true), event = this.shown(p, proposalId)?.event;
     if (event?.kind !== "proposal") throw new SessionError("conflict");
     if (event.outcome === outcome) return structuredClone(p.session);
-    if (event.outcome && !(event.outcome === "set-aside" && outcome === "applied")) throw new SessionError("conflict");
+    if (event.outcome && outcome !== "applied") throw new SessionError("conflict");
     this.mark(p, proposalId, outcome);
     if (message) this.add(p, { ...message, operationId: null, files: [] });
     return this.touch(p);

@@ -53,8 +53,8 @@ export class WorkSessions implements SessionStore {
     const { session, value } = reply;
     if (row.updated_at < session.lastActiveAt) {
       // The change is saved. If only the list cannot follow, that is no reason to report a failure.
-      await this.env.DB.prepare("UPDATE project_chats SET state = ?1, waiting = ?2, updated_at = ?3 WHERE id = ?4 AND user_id = ?5 AND updated_at < ?3")
-        .bind(session.state, Number(session.waiting), session.lastActiveAt, id, owner).run()
+      await this.env.DB.prepare("UPDATE project_chats SET state = ?1, waiting = ?2, updated_at = ?3, title = ?5 WHERE id = ?4 AND updated_at < ?3 AND user_id = ?6")
+        .bind(session.state, Number(session.waiting), session.lastActiveAt, id, session.title, owner).run()
         .catch(() => console.error("A work session's row was not updated"));
     }
     // The database clears the scene of a session when the scene is deleted for good.
@@ -73,7 +73,9 @@ export class WorkSessions implements SessionStore {
        VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, 'starting', ?8) ON CONFLICT (id) DO NOTHING`,
     ).bind(id, projectId, owner, session.title, session.createdAt, sceneId, session.origin, session.parent?.sessionId ?? null).run();
     // A repeat finds its own row, also one that a stopped creation left. Any other row holds the id.
-    const mine = added.meta.changes || await DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND project_id = ? AND title = ? AND scene_id IS ? AND origin = ?")
+    // A title can change once the session exists, and a fork's with its parent, so the object compares those.
+    const mine = added.meta.changes || await DB.prepare(`SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND project_id = ?
+        AND (title = ? OR state <> 'starting' OR origin = 'fork') AND scene_id IS ? AND origin = ?`)
       .bind(id, owner, projectId, session.title, sceneId, session.origin).first();
     if (!mine) throw new SessionError("conflict");
     const reply = await this.object(owner, id).make(owner, session, messages) as Reply<Session>;
@@ -82,9 +84,9 @@ export class WorkSessions implements SessionStore {
       throw new SessionError(reply.problem);
     }
     // From the object, because a repeat after a database restore finds a session that has moved on.
-    const { state, waiting, createdAt, lastActiveAt } = reply.session;
-    await DB.prepare("UPDATE project_chats SET state = ?, waiting = ?, created_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND state = 'starting'")
-      .bind(state, Number(waiting), createdAt, lastActiveAt, id, owner).run();
+    const { title, state, waiting, createdAt, lastActiveAt } = reply.session;
+    await DB.prepare("UPDATE project_chats SET title = ?, state = ?, waiting = ?, created_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND state = 'starting'")
+      .bind(title, state, Number(waiting), createdAt, lastActiveAt, id, owner).run();
     return reply.value;
   }
 
@@ -100,12 +102,15 @@ export class WorkSessions implements SessionStore {
     const deleted = JSON.stringify(await this.account(owner).forgotten());
     const { results } = await this.env.DB.prepare(
       `${OPEN} AND (?2 IS NULL OR c.project_id = ?2) AND c.state = ?3 AND c.id NOT IN (SELECT value FROM json_each(?4))
-         AND (?5 IS NULL OR (c.updated_at, c.id) < (?5, ?6)) ORDER BY c.updated_at DESC, c.id DESC LIMIT ?7`,
-    ).bind(owner, projectId, state, deleted, page?.after?.lastActiveAt ?? null, page?.after?.id ?? null, page?.limit ?? -1).all<Row>();
+         AND (?5 IS NULL OR (c.updated_at, c.id) < (?5, ?6))
+         AND (?8 IS NULL OR c.scene_id = ?8) AND instr(lower(c.title), lower(?9)) > 0
+       ORDER BY c.updated_at DESC, c.id DESC LIMIT ?7`,
+    ).bind(owner, projectId, state, deleted, page?.after?.lastActiveAt ?? null, page?.after?.id ?? null, page?.limit ?? -1, page?.sceneId ?? null, page?.name ?? "").all<Row>();
     return results.map((r) => ({ id: r.id, projectId: r.project_id, sceneId: r.scene_id, origin: r.origin, title: r.title, state: r.state,
       createdAt: r.created_at, lastActiveAt: r.updated_at, waiting: r.waiting === 1 }));
   }
   messages(owner: string, id: string, page: Parameters<SessionStore["messages"]>[2]) { return this.value(owner, id, (o) => o.messages(owner, page)); }
+  rename(owner: string, id: string, title: string) { return this.session(owner, id, (o) => o.rename(owner, title)); }
   select(owner: string, id: string, refs: Parameters<SessionStore["select"]>[2]) { return this.session(owner, id, (o) => o.select(owner, refs)); }
   note(owner: string, id: string, message: Parameters<SessionStore["note"]>[2]) { return this.value(owner, id, (o) => o.note(owner, message)); }
   begin(owner: string, id: string, operation: Parameters<SessionStore["begin"]>[2], message: Parameters<SessionStore["begin"]>[3]) {

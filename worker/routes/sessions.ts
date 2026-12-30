@@ -1,0 +1,89 @@
+/**
+ * Work sessions (#1368, #1388, #1389): private conversations about a scene.
+ * Every route answers only the session's owner; for anyone else, and for a
+ * session that never existed, the answer is the same 404. "Session" here is
+ * never the sign-in. docs/sessions.md has the rules.
+ */
+import { Hono } from "hono";
+import type { AppEnv } from "../env";
+import { ApiError, notFound, onError } from "../lib/errors";
+import { rateLimit } from "../middleware/rateLimit";
+import { parseBody } from "./projects";
+import { WorkSessions, workSessionId } from "../services/sessions";
+import { applyInSession, askInSession, recheckInSession, rejectInSession } from "../services/sessionRequests";
+import {
+  applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, saveDraftInput, sessionCursor,
+  type MessageList, type OpenSession, type SessionList,
+} from "../../shared/session-api";
+import { SessionError } from "../../shared/sessions";
+
+const REFUSED = {
+  archived: "This session is archived. Bring it back first.",
+  conflict: "This changed in the meantime. Load it again.",
+  busy: "Something is still running in this session. Try again when it is done.",
+};
+const sessions = new Hono<AppEnv>();
+sessions.onError((e, c) => onError(!(e instanceof SessionError) ? e : e.problem === "not-found" ? notFound() : new ApiError(409, REFUSED[e.problem], { problem: e.problem }), c));
+sessions.use("/api/sessions/*", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
+// The same limit as asking from the command rail.
+sessions.use("/api/sessions/:id/ask", rateLimit("RL_GENERATION"));
+const body = (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => null);
+
+sessions.get("/api/sessions", async (c) => {
+  const { state, projectId, sceneId, q, limit, cursor } = await parseBody(c.req.query(), listSessionsQuery);
+  // One more than asked, to know whether another page follows.
+  const rows = await new WorkSessions(c.env).list(c.get("userId"), projectId ?? null, state, { limit: limit + 1, after: cursor, sceneId, name: q });
+  const items = rows.slice(0, limit);
+  return c.json({ items, next: rows.length > limit ? sessionCursor(items[limit - 1]) : null } satisfies SessionList);
+});
+sessions.post("/api/sessions", async (c) => {
+  const { operationId, ...input } = await parseBody(await body(c), createSessionInput), userId = c.get("userId");
+  const session = await new WorkSessions(c.env).create(userId, { ...input, id: await workSessionId(userId, operationId) });
+  return c.json({ session }, 201);
+});
+sessions.get("/api/sessions/:id", async (c) => {
+  const store = new WorkSessions(c.env), userId = c.get("userId"), id = c.req.param("id");
+  const session = await store.get(userId, id);
+  return c.json({ session, proposal: session.waiting ? await store.proposal(userId, id) : null } satisfies OpenSession);
+});
+sessions.patch("/api/sessions/:id", async (c) => {
+  const change = await parseBody(await body(c), changeSessionInput);
+  const store = new WorkSessions(c.env), userId = c.get("userId"), id = c.req.param("id");
+  const session = "title" in change ? await store.rename(userId, id, change.title)
+    : change.state === "archived" ? await store.archive(userId, id) : await store.reopen(userId, id);
+  return c.json({ session });
+});
+sessions.get("/api/sessions/:id/messages", async (c) => {
+  const { limit, cursor } = await parseBody(c.req.query(), listMessagesQuery);
+  const store = new WorkSessions(c.env), read = (page: { before?: number; limit: number }) => store.messages(c.get("userId"), c.req.param("id"), page);
+  const [items, [newest]] = await Promise.all([read({ before: cursor, limit }), read({ limit: 1 })]);
+  // Messages are numbered from 1 without gaps.
+  const first = items.at(-1)?.seq ?? 1;
+  return c.json({ items: items.reverse(), next: first > 1 ? String(first) : null, total: newest?.seq ?? 0 } satisfies MessageList);
+});
+sessions.get("/api/sessions/:id/draft", async (c) => c.json({ draft: await new WorkSessions(c.env).draft(c.get("userId"), c.req.param("id")) }));
+sessions.put("/api/sessions/:id/draft", async (c) => {
+  const draft = await parseBody(await body(c), saveDraftInput);
+  return c.json({ draft: await new WorkSessions(c.env).saveDraft(c.get("userId"), c.req.param("id"), draft) });
+});
+
+sessions.post("/api/sessions/:id/ask", async (c) => {
+  const input = await parseBody(await body(c), askInput);
+  const answer = await askInSession(c.env, c.get("userId"), c.req.param("id"), input);
+  return c.json(answer, answer.answer ? 200 : 202);
+});
+sessions.post("/api/sessions/:id/proposal/recheck", async (c) => {
+  const { proposalId } = await parseBody(await body(c), proposalInput);
+  return c.json(await recheckInSession(c.env, c.get("userId"), c.req.param("id"), proposalId));
+});
+sessions.post("/api/sessions/:id/proposal/apply", async (c) => {
+  const { proposalId, revision } = await parseBody(await body(c), applyProposalInput);
+  const result = await applyInSession(c.env, c.get("userId"), c.req.param("id"), proposalId, revision);
+  return c.json(result, result.applied.replayed ? 200 : 201);
+});
+sessions.post("/api/sessions/:id/proposal/reject", async (c) => {
+  const { proposalId } = await parseBody(await body(c), proposalInput);
+  return c.json({ session: await rejectInSession(c.env, c.get("userId"), c.req.param("id"), proposalId) });
+});
+
+export default sessions;

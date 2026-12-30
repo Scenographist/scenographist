@@ -17,12 +17,13 @@ import {
  */
 export type Reply<T> = { session: Session; value: T } | { problem: SessionProblem };
 
-type State = { owner: string; session: Omit<Session, "running">; draft: SessionDraft; proposal: SessionProposal | null; deleted: string[] };
+type State = { owner: string; asked: string; session: Omit<Session, "running">; draft: SessionDraft; proposal: SessionProposal | null; deleted: string[] };
 type Operation = { id: string; state: "running" | "succeeded" | "failed" | "cancelled"; started: number; value: string };
 type Saved = Omit<SessionMessage, "seq" | "createdAt">;
 
-/** What a creation was asked for. The same again is a repeat, not a second session. */
-const asked = ({ projectId, sceneId, title, origin, parent }: Omit<Session, "running">) => JSON.stringify([projectId, sceneId, title, origin, parent?.sessionId, parent?.through]);
+/** What a creation was asked for. The same again is a repeat, not a second session. A fork takes its parent's title, which may change. */
+const asked = ({ projectId, sceneId, title, origin, parent }: Omit<Session, "running">) =>
+  JSON.stringify([projectId, sceneId, parent ? null : title, origin, parent?.sessionId, parent?.through]);
 
 export class WorkSession extends DurableObject<Env> {
   /** Created on first write, so an object that is only asked a question stores nothing. */
@@ -131,19 +132,22 @@ export class WorkSession extends DurableObject<Env> {
   make(owner: string, session: Session, messages: SessionMessage[]): Reply<Session> {
     this.prepare();
     if (this.read("deleted")) return { problem: "conflict" };
-    const { running: _, ...made } = session, before = this.read("session");
-    if (before) return this.read("owner") === owner && asked(before) === asked(made) ? this.run(owner, false, (s) => s) : { problem: "conflict" };
+    const { running: _, ...made } = session;
+    // Kept apart from the session, whose title can change.
+    if (this.read("session")) return this.read("owner") === owner && this.read("asked") === asked(made) ? this.run(owner, false, (s) => s) : { problem: "conflict" };
     this.write("owner", owner);
+    this.write("asked", asked(made));
     this.write("session", made);
     this.write("draft", { version: 0, text: "", refs: [] });
     for (const { seq, ...message } of messages) this.save(seq, message);
     return this.run(owner, false, (s) => s);
   }
   get(owner: string) { return this.run(owner, false, (s) => s); }
-  messages(owner: string, { before, limit }: { before?: number; limit: number }) {
-    return this.run(owner, false, () => this.rows<{ value: string }>("SELECT value FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?",
-      before ?? Number.MAX_SAFE_INTEGER, limit).map((r): SessionMessage => JSON.parse(r.value)));
+  messages(owner: string, { before, limit, operationId = null }: { before?: number; limit: number; operationId?: string | null }) {
+    return this.run(owner, false, () => this.rows<{ value: string }>("SELECT value FROM messages WHERE seq < ?1 AND (?2 IS NULL OR operation_id = ?2) ORDER BY seq DESC LIMIT ?3",
+      before ?? Number.MAX_SAFE_INTEGER, operationId, limit).map((r): SessionMessage => JSON.parse(r.value)));
   }
+  rename(owner: string, title: string) { return this.run(owner, true, () => this.touch({ title })); }
   select(owner: string, selected: SessionRef[]) { return this.run(owner, true, () => this.touch({ selected })); }
   note(owner: string, message: NewMessage) { return this.run(owner, true, () => this.add(message)); }
   begin(owner: string, operation: RunningOperation, message: NewMessage) {
@@ -190,7 +194,7 @@ export class WorkSession extends DurableObject<Env> {
       const event = this.message("proposal_id", proposalId)?.event as Extract<SessionEvent, { kind: "proposal" }> | undefined;
       if (!event) throw new SessionError("conflict");
       if (event.outcome === outcome) return session;
-      if (event.outcome && !(event.outcome === "set-aside" && outcome === "applied")) throw new SessionError("conflict");
+      if (event.outcome && outcome !== "applied") throw new SessionError("conflict");
       this.mark(proposalId, outcome);
       if (message) this.add(message);
       return this.touch();

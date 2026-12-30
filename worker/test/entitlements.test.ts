@@ -257,6 +257,15 @@ const FREE = new Set([
   "PATCH /api/projects/:id",
   "DELETE /api/projects/:id",
   "POST /api/projects/:id/chats",
+  // Private session organisation and deterministic, free-only scene commands.
+  // Ask runs no model; Apply refuses paid work before writing, as tested in session-routes.test.ts.
+  "POST /api/sessions",
+  "PATCH /api/sessions/:id",
+  "PUT /api/sessions/:id/draft",
+  "POST /api/sessions/:id/ask",
+  "POST /api/sessions/:id/proposal/recheck",
+  "POST /api/sessions/:id/proposal/apply",
+  "POST /api/sessions/:id/proposal/reject",
   "POST /api/projects/:id/versions",
   "POST /api/projects/:id/scenes",
   "DELETE /api/projects/:id/files/:fileId",

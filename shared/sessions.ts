@@ -1,6 +1,6 @@
 /**
- * What a session is, as an interface (#1368, #1369, #1388, #1389). No route
- * uses it yet. One private session per conversation (#1403), kept on
+ * What a session is, as an interface (#1368, #1369, #1388, #1389).
+ * worker/routes/sessions.ts is its only user. One private session per conversation (#1403), kept on
  * Cloudflare (#1405). docs/sessions.md explains the rules, and
  * worker/test/session-contract.ts tests any storage against them.
  */
@@ -11,9 +11,12 @@ const id = z.string().min(1).max(100).regex(/^[\w-]+$/);
 const time = z.string().datetime();
 const count = z.number().int().nonnegative();
 
+/** A scene does not limit the letters of its objects' ids, so an imported one can hold others. */
+const objectId = z.string().min(1).max(100);
 /** Names a record; never carries its data. The server looks it up as the owner. */
-export const sessionRef = z.object({ kind: z.enum(["scene", "object", "take", "file", "output"]), id, sceneId: id.optional(), revision: count.optional() }).strict()
-  .refine((r) => r.kind !== "object" || r.sceneId, "An object is named with its scene");
+export const sessionRef = z.object({ kind: z.enum(["scene", "object", "take", "file", "output"]), id: objectId, sceneId: id.optional(), revision: count.optional() }).strict()
+  .refine((r) => r.kind !== "object" || r.sceneId, "An object is named with its scene")
+  .refine((r) => r.kind === "object" || id.safeParse(r.id).success, "Unknown id");
 export type SessionRef = z.infer<typeof sessionRef>;
 
 /** Something still being made. Results come back by `operationId`, never by position. */
@@ -31,7 +34,7 @@ export const REPLY_LIMIT_MS = 120_000;
 
 export const proposalOutcome = z.enum(["applied", "rejected", "set-aside"]);
 export type ProposalOutcome = z.infer<typeof proposalOutcome>;
-const objectIds = z.array(id).max(50);
+export const objectIds = z.array(objectId).max(50);
 /** A change that waits for the person's decision, with what is needed to check it against the scene again. */
 export const sessionProposal = z.object({
   id: z.string().uuid(), sceneId: id, baseRevision: count,
@@ -109,6 +112,7 @@ export type SessionProblem =
   | "busy";
 export class SessionError extends Error { constructor(readonly problem: SessionProblem) { super(problem); } }
 
+export interface SessionPage { after?: Pick<SessionSummary, "id" | "lastActiveAt">; limit?: number; sceneId?: string; name?: string }
 export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage>; proposal?: SessionProposal } | { outcome: "failed" | "cancelled" };
 
 /**
@@ -120,10 +124,15 @@ export interface SessionStore {
   /** Asking again with the same id and input gives the session already made, so a lost answer makes one. A new one needs a scene that is not deleted. */
   create(ownerId: string, input: { id: string; projectId: string; sceneId: string | null; title: string }): Promise<Session>;
   get(ownerId: string, sessionId: string): Promise<Session>;
-  /** Newest first, of one project or, with null, of all. The next page starts after the last row of this one. */
-  list(ownerId: string, projectId: string | null, state: Session["state"], page?: { after?: Pick<SessionSummary, "id" | "lastActiveAt">; limit: number }): Promise<SessionSummary[]>;
-  /** Newest first, below `before`. */
-  messages(ownerId: string, sessionId: string, page: { before?: number; limit: number }): Promise<SessionMessage[]>;
+  /**
+   * Newest first, of one project or, with null, of all. The next page starts after the last row of this one.
+   * `sceneId` keeps the sessions of one scene, and `name` those with these letters in their title.
+   */
+  list(ownerId: string, projectId: string | null, state: Session["state"], page?: SessionPage): Promise<SessionSummary[]>;
+  /** Newest first, below `before`. With `operationId`, only its question and answer. */
+  messages(ownerId: string, sessionId: string, page: { before?: number; limit: number; operationId?: string }): Promise<SessionMessage[]>;
+  /** The name only. A repeated creation still gives this session, under its new name. */
+  rename(ownerId: string, sessionId: string, title: string): Promise<Session>;
   select(ownerId: string, sessionId: string, refs: SessionRef[]): Promise<Session>;
   /** A note: saved, and nothing runs. */
   note(ownerId: string, sessionId: string, message: NewMessage): Promise<SessionMessage>;
@@ -152,8 +161,8 @@ export interface SessionStore {
   keepProposal(ownerId: string, sessionId: string, proposal: SessionProposal, message: NewMessage): Promise<SessionMessage>;
   /**
    * The decision, and the message about it, if any. Asking again changes
-   * nothing; another decision is refused. Only "applied" may follow "set-aside":
-   * the scene did change, whatever arrived here in between.
+   * nothing; another decision is refused. Only "applied" may follow "set-aside" or
+   * "rejected": the scene did change, whatever arrived here in between.
    */
   settleProposal(ownerId: string, sessionId: string, proposalId: string, outcome: ProposalOutcome, message?: NewMessage): Promise<Session>;
   draft(ownerId: string, sessionId: string): Promise<SessionDraft>;
