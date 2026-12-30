@@ -78,6 +78,19 @@ describe("a package's receipt", () => {
     expect(within(shown).getByTestId("receipt-disposition").textContent).toBe("Receiver result not recorded · production approval not given");
   });
 
+  it("sends the rights as typed, and shows them as stated and not checked", async () => {
+    const { posts } = show();
+    const form = await screen.findByRole("form", { name: "Issue a receipt" });
+    type(form, /^Recipient/, "Synthetic venue"); type(form, /^Purpose/, "Load check"); type(form, /^Rights end on/, "2099-06-30");
+    fireEvent.submit(form);
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    // A date without words goes to the server, which refuses it, rather than being dropped here.
+    expect(posts()[0].body).toMatchObject({ rights: [{ statement: "", validUntil: "2099-06-30" }] });
+    cleanup();
+    show({ held: [detail({ receipt: { ...receipt(), rights: [{ files: ["rig.mvr"], statement: "Licence 12", validUntil: "2099-06-30" }] } })] });
+    expect((await screen.findByTestId("receipt-rights")).textContent).toBe("Licence 12 · until 2099-06-30 · as stated, not checked");
+  });
+
   it("keeps what was typed when the server refuses, and says why", async () => {
     show({ refuse: "No receipt: rig.mvr is no longer stored. Export again." });
     const form = await screen.findByRole("form", { name: "Issue a receipt" });

@@ -68,7 +68,7 @@ it("lists sessions and project chats with counts, and every row leads somewhere 
   expect((await row("s2")).textContent).toContain("Gallery study / Gallery A");
   expect([await link("s3"), (await row("s3")).textContent]).toEqual(["/recently-deleted", expect.stringContaining("Its scene is in Recently deleted")]);
   expect([await link("s4"), (await row("s4")).textContent]).toEqual(["/projects/p1", expect.stringContaining("It has no scene any more")]);
-  expect([await link("c1"), (await row("c1")).textContent]).toEqual(["/projects/p1?chat=c1", expect.stringContaining("Project chat")]);
+  expect([await link("c1"), (await row("c1")).textContent]).toEqual(["/projects/p1/conversations?chat=c1", expect.stringContaining("Project chat")]);
   expect(within(await row("c1")).queryByRole("button")).toBeNull();
   expect(screen.getByRole("button", { name: "Open · 5" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByTestId("session-today").textContent).toContain("what you ask there is not saved in it");

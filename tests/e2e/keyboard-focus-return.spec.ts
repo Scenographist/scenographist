@@ -140,7 +140,8 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       const job = { id: 'job-focus-1', kind: 'object', objectId: 'o', objectName: 'Plinth', provider: 'meshy', quality: 'draft', status: 'running', progress: 0.5, durationMs: null, cost: 2, retryCost: 2, superseded: false, supersededBy: null, error: null, createdAt: '2026-12-04T12:00:00Z', triangleCount: null };
       const summary = { objectsDone: 0, objectsTotal: 1, credits: 2, elapsedMs: 1000, progress: 0.5 };
       await page.route('**/api/jobs/tree*', route => route.fulfill({ json: { available: true, active: true, nextCursor: null, scenes: [{ sceneId: 's1', title: 'Focus return hall', summary, jobs: [job] }] } }));
-      await page.goto('/queue');
+      // A status in the address opens All job details, where the queue and its keys are.
+      await page.goto('/queue?status=running');
       const group = page.getByRole('button', { name: 'Toggle Focus return hall' });
       await expect(group).toBeVisible();
       for (const [open, close] of [['?', 'Escape'], ['ControlOrMeta+k', 'Escape'], ['ControlOrMeta+k', 'ControlOrMeta+k']]) {

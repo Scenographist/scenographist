@@ -8,36 +8,16 @@ import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { doorCuts, openingCuts, type WallCut } from "../../../shared/lens/games/doorways";
 import { cutWallFaces, drawnObjects, quaternion, rotationMatrix } from "./geometry";
+import { packGlb, unitCube } from "../../../shared/export/box-glb";
+import { equipmentRecord } from "../../../shared/equipment/record";
 import { fileStem } from "./paths";
 import { visualNames } from "./engine-profile";
-
-function unitCube() {
-  const faces: { n: [number, number, number]; c: [number, number, number][] }[] = [
-    { n: [1, 0, 0], c: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
-    { n: [-1, 0, 0], c: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
-    { n: [0, 1, 0], c: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
-    { n: [0, -1, 0], c: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
-    { n: [0, 0, 1], c: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
-    { n: [0, 0, -1], c: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
-  ];
-  const positions = new Float32Array(72),
-    normals = new Float32Array(72),
-    indices = new Uint16Array(36);
-  faces.forEach((f, i) => {
-    f.c.forEach((p, j) => {
-      positions.set(p, (i * 4 + j) * 3);
-      normals.set(f.n, (i * 4 + j) * 3);
-    });
-    indices.set([0, 1, 2, 0, 2, 3].map((k) => i * 4 + k), i * 6);
-  });
-  return { positions, normals, indices };
-}
 
 /** The wall box with its openings cut out, in the unit cube's frame so the node keeps the object's size as its scale. */
 function cutWall(cut: WallCut) {
   const positions: number[] = [], normals: number[] = [];
   for (const { corners, normal } of cutWallFaces(cut))
-    for (const k of [0, 1, 2, 0, 2, 3]) positions.push(...corners[k]), normals.push(...normal);
+    for (const k of corners.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]) positions.push(...corners[k]), normals.push(...normal);
   return { positions: new Float32Array(positions), normals: new Float32Array(normals) };
 }
 
@@ -48,6 +28,7 @@ function bounds(positions: Float32Array) {
   return { min, max };
 }
 
+const equipmentOf = (o: SceneObject) => { const equipment = equipmentRecord(o); return equipment ? { equipment } : {}; };
 /** `cut`: nothing, doors only (true) or every opening. A cut wall's collision is a separate file. */
 export function writeLayoutGlb(scene: Scene, engine = false, cut: boolean | "openings" = false): Uint8Array {
   const { positions, normals, indices } = unitCube();
@@ -95,6 +76,7 @@ export function writeLayoutGlb(scene: Scene, engine = false, cut: boolean | "ope
         ...(cuts?.doors.has(o.id) ? { opensWall: cuts.doors.get(o.id) } : {}),
         // A generated object is drawn here as a grey box at its measured size.
         ...(o.asset ? { asset: `models/${fileStem(o.id)}.glb` } : {}),
+        ...equipmentOf(o),
       },
   }));
   let roots = objects.map((_, i) => i);
@@ -118,6 +100,11 @@ export function writeLayoutGlb(scene: Scene, engine = false, cut: boolean | "ope
         extras: { occurrenceGroupFor: objects[owner].id } });
     }
     roots = roots.filter(i => !nested.has(i)).map(asNode);
+  }
+  // A cable has nothing to draw. Its node comes last, so the drawn objects keep their node numbers.
+  for (const o of scene.objects) if (o.kind === "cable" && o.visible) {
+    roots.push(nodes.length);
+    nodes.push({ name: o.name, translation: [o.position.x, o.position.y, o.position.z], extras: { id: o.id, kind: o.kind, provenance: o.provenance, ...equipmentOf(o) } });
   }
   const gltf = {
     asset: { version: "2.0", generator: "Scenographist handoff export" },
@@ -159,31 +146,7 @@ export function writeLayoutGlb(scene: Scene, engine = false, cut: boolean | "ope
   return packGlb(gltf, bin);
 }
 
-export function packGlb(json: unknown, bin: Uint8Array): Uint8Array {
-  const pad = (n: number) => (4 - (n % 4)) % 4;
-  let text = new TextEncoder().encode(JSON.stringify(json));
-  const jsonPad = pad(text.length);
-  const jsonChunk = new Uint8Array(text.length + jsonPad).fill(0x20);
-  jsonChunk.set(text);
-  text = jsonChunk;
-  const binChunk = new Uint8Array(bin.length + pad(bin.length));
-  binChunk.set(bin);
-  const total = 12 + 8 + jsonChunk.length + 8 + binChunk.length;
-  const out = new Uint8Array(total);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, 0x46546c67, true);
-  view.setUint32(4, 2, true);
-  view.setUint32(8, total, true);
-  view.setUint32(12, jsonChunk.length, true);
-  view.setUint32(16, 0x4e4f534a, true);
-  out.set(jsonChunk, 20);
-  const o = 20 + jsonChunk.length;
-  view.setUint32(o, binChunk.length, true);
-  view.setUint32(o + 4, 0x004e4942, true);
-  out.set(binChunk, o + 8);
-  return out;
-}
-
+export { packGlb };
 /** Read the JSON chunk back out of a GLB (tests and validation). */
 export function readGlbJson(glb: Uint8Array): any {
   const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);

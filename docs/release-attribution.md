@@ -21,6 +21,11 @@ history, configuration, credentials, customer identifiers or arbitrary variables
 are serialized. Existing admin diagnostics remain behind their grant. Release
 records are build declarations, not signed provenance attestations.
 
+Settings → App version shows both documents. It says "Same release" only when both
+source revisions are known and equal, which is stricter than the contract check below.
+`/release.json` describes the newest front end, so its revision counts for the open
+page only when its artifact ID is the build ID in that page's shell.
+
 The existing reviewed deployment planner embeds the API record with Wrangler's
 `--define` argument. Direct Wrangler paths that omit it return unknown API source
 and build time, with the actual supported API/capability contract. The optional

@@ -1,6 +1,8 @@
 // Registers the discipline lenses with the Studio (#15–#18): object shapes,
 // mode panels and Inspector sections. Imported once by the Studio page.
 import "./renderers";
+import "@/components/equipment/renderers";
+import { LedScreenInspector, LoudspeakerInspector, ProjectionSurfaceInspector, ProjectorInspector, RIGGING_INSPECTORS } from "@/components/equipment/inspector";
 import { registerInspectorSection, registerModePanel } from "@/components/studio/mode-panels";
 import { CameraInspector, FilmShootPanel, LedWallInspector } from "./film";
 import { FixtureInspector, LightingPositionInspector, StageLightPanel } from "./stage";
@@ -25,3 +27,8 @@ once(() => registerInspectorSection("camera", CameraInspector));
 once(() => registerInspectorSection("fixture", FixtureInspector));
 once(() => registerInspectorSection("lighting_position", LightingPositionInspector));
 once(() => registerInspectorSection("led_wall", LedWallInspector));
+once(() => registerInspectorSection("loudspeaker", LoudspeakerInspector));
+once(() => registerInspectorSection("projector", ProjectorInspector));
+once(() => registerInspectorSection("projection_surface", ProjectionSurfaceInspector));
+once(() => registerInspectorSection("led_screen", LedScreenInspector));
+once(() => Object.entries(RIGGING_INSPECTORS).forEach(([kind, section]) => registerInspectorSection(kind, section)));

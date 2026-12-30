@@ -70,8 +70,20 @@ test("a written change is read by rules, applied and undone, and an unread one k
   const card = page.getByRole("region", { name: "Proposed operations" });
   await command.fill("make it feel warmer");
   await command.press("Enter");
-  await expect(card).toContainText("No operations proposed");
+  const answer = page.getByRole("region", { name: "Answer" });
+  await expect(answer).toContainText("I can't read that yet.");
+  await expect(card).toHaveCount(0);
   await expect(command).toHaveValue("make it feel warmer");
+  // An example only fills the field.
+  await answer.getByRole("button", { name: "make Bench 20 cm wider" }).click();
+  await expect(command).toHaveValue("make Bench 20 cm wider");
+  await expect(command).toBeFocused();
+  await expect(card).toHaveCount(0);
+  // "It" is what is selected in this workspace too.
+  await page.getByRole("treeitem").getByRole("button", { name: /^Bench/ }).click();
+  await command.fill("make it 30 cm wider");
+  await command.press("Enter");
+  await expect(card).toContainText("width 2.0 m → 2.3 m");
   await command.fill("widen the bench by 20 cm");
   await command.press("Enter");
   await expect(card).toContainText("resize Bench");
