@@ -187,7 +187,8 @@ export const firstPartyCommandModel =
         guidance: COMMAND_SYSTEM,
         data: [{ ref: "scene-tools", kind: "catalogue", json: { mentions, tools } }],
         scene: { sceneId: run.sceneId, baseRevision: run.baseRevision, snapshot: scene },
-        tools: ["scene.summary", "scene.find", "scene.object", "scene.distance"],
+        // They answer from what was sent. For part of a scene the counts and "not found" would be wrong.
+        tools: scene.others || scene.notShown ? [] : ["scene.summary", "scene.find", "scene.object", "scene.distance"],
         output: { id: "scenographist.command.v1", schema: COMMAND_JSON_SCHEMA },
         signal: run.signal,
       }),

@@ -38,7 +38,7 @@ implementation reference; the private design sheet remains a separate artifact.
 - **Four states.** Every screen has an empty, working, done and failed state.
 - **Provenance.** Anything produced by a generative model carries a "visual only" tag. Anything dimension-true carries an "exact" tag. Use `ProvenanceTag` from `client/src/components/ui/provenance-tag.tsx`. That file is the only place the label strings are defined. The server derives provenance; the client only displays it. Never describe a generated mesh as to scale or fabrication-ready unless the scene placed it in a measured box.
 - **Cost before spend.** Show the cost before any action that spends credits. Use `CostLine` from `client/src/components/ui/cost-line.tsx`, in its known, estimating or unavailable state. Amounts come from `worker/services/pricing.ts`; the component computes nothing.
-- **Studio Advanced gives height to the scene.** The dock is one line of tabs until the person opens it. Their choice (tab, Collapse/Expand or the backtick key, which works only where the dock is drawn) is kept in this browser; a dock the app opens for a request (Rehearse, Open console, Materials) lasts for that scene and is never stored. Use `useStudioDock` from `client/src/components/studio/dock-preference.ts`. A mode panel with nothing in progress, such as From image, is one disclosure row that still accepts a dropped file; a panel with work, a result or a failure always shows open. The empty Blockout card stays clear of the viewport readouts and gives way to a viewport alert.
+- **Studio Advanced gives height to the scene.** The dock is one line of tabs until the person opens it. Their choice (tab, Collapse/Expand or the backtick key, which works only where the dock is drawn) is kept in this browser; a dock the app opens for a request (Rehearse, Open console, Materials) lasts for that scene and is never stored. Use `useStudioDock` from `client/src/components/studio/dock-preference.ts`. A mode panel with nothing in progress, such as From image, is one disclosure row that still accepts a dropped file; a panel with work, a result or a failure always shows open. Closed rows share one line; an open one takes the full width and keeps at least 96 px. The empty Blockout card stays clear of the viewport readouts and gives way to a viewport alert.
 - **Artboards.** Desktop artboards are 1440 × 900. Phone artboards are 390 × 844.
 
 ## Tokens
@@ -171,7 +171,7 @@ blanket WCAG conformance for every screen or the optional light theme.
 
 The seven-state gallery and Dashboard, Projects, Render queue, Settings, Apps,
 loaded Studio viewport, Export and Live link have screenshot coverage at all
-three sizes. Settings uses stacked navigation on phones; Studio reuses its
+three sizes. Settings is one page of sections, with a list of them on phones; Studio reuses its
 existing tabbed panels below 1024 px. Projects exercises a failed request and
 Retry. The command dialog exercises initial focus and Escape. Apps marks the
 unimplemented integration action unavailable. Existing account/billing demo

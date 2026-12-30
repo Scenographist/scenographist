@@ -1,3 +1,4 @@
+import { cableScheduleCsv } from '../../../shared/equipment/cable-schedule';
 import { isOwnerSceneMedia } from "../../lib/scene-media-access";
 /**
  * Built-in file contributors (#20) plus contributors registered by other
@@ -9,6 +10,7 @@ import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
 import { AV_COMPARISON_KEY, AV_KEY, avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
+import { hasShots, SHOT_CSV, SHOT_WRITER, writeShotCsv } from "../../../shared/export/shot-list-csv";
 import { TIMING_WRITER, timingPaths, writeTimingFile, type TimingSource } from "../../../shared/export/timing-files";
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
 import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
@@ -89,8 +91,8 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
 type AsyncSpec = {
   path: string;
   when?: (scene: Scene) => boolean;
-  /** options are the package's options (plan scale and paper, #160). */
-  write: (scene: Scene, options?: Record<string, unknown>) => Promise<Uint8Array>;
+  /** options are the package's options (plan scale and paper, #160); day is the one its sheets show. */
+  write: (scene: Scene, options?: Record<string, unknown>, day?: string) => Promise<Uint8Array>;
   fidelity: (scene: Scene) => Fidelity;
 };
 /**
@@ -106,7 +108,7 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
       const sizes: Record<string, number> = {};
       if (!ctx.scene) return { sizes };
       for (const f of files)
-        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene, ctx.options)).byteLength;
+        if (!f.when || f.when(ctx.scene)) sizes[f.path] = (await f.write(ctx.scene, ctx.options, ctx.day)).byteLength;
       return { sizes };
     },
     plan: (scene, extra) =>
@@ -121,7 +123,7 @@ function pureAsync(id: string, packs: PackKind[], files: AsyncSpec[], estimate =
     write: async (path, scene, _extra, ctx) => {
       const file = files.find((f) => f.path === path);
       if (!file) throw new Error(`${id} does not write ${path}`);
-      return file.write(scene, ctx.options);
+      return file.write(scene, ctx.options, ctx.day);
     },
   });
 }
@@ -210,16 +212,16 @@ pureAsync("film-shotlist", ["previs"], [
   {
     path: "previs/shot-list.pdf",
     when: (s) => filmSettings(s).shots.length > 0,
-    write: (s) => shotListPdf(s),
+    write: (s, _o, day) => shotListPdf(s, undefined, day),
     fidelity: visibleMark,
   },
 ]);
 pureAsync("film-plan", ["previs"], [
   {
     path: "previs/plan.pdf",
-    write: (s, o) => {
+    write: (s, o, day) => {
       const sheet = drawingOptions(o);
-      return filmPlanPdf(s, undefined, sheet.scale, sheet.paper);
+      return filmPlanPdf(s, undefined, sheet.scale, sheet.paper, day);
     },
     fidelity: visibleMark,
   },
@@ -245,10 +247,10 @@ const centreLine = (s: Scene) => {
   return typeof v === "number" ? v : 0;
 };
 pureAsync("stage-drawings", ["stage"], [
-  { path: "stage/ground-plan.pdf", write: (s, o) => stagePlanPdf(s, drawingOptions(o)), fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
+  { path: "stage/ground-plan.pdf", write: (s, o, day) => stagePlanPdf(s, { ...drawingOptions(o), date: day }), fidelity: (s) => fidelityOfMark(provenanceMark(s.objects.filter((o) => o.visible))) },
   {
     path: "stage/section.pdf",
-    write: (s, o) => stageSectionPdf(s, drawingOptions(o)),
+    write: (s, o, day) => stageSectionPdf(s, { ...drawingOptions(o), date: day }),
     // stageSectionPdf states the mark of the objects the centre line cuts.
     fidelity: (s) => {
       const cl = centreLine(s);
@@ -358,10 +360,11 @@ pure(
     {
       path: "engine/manifest.json",
       write: (scene, extra) => {
-        const { target, variants, collision, textureSize, profile } = extra as {
+        const { target, variants, unstored, collision, textureSize, profile } = extra as {
           target: EngineTarget;
           profile?: number;
           variants?: Record<string, string[]>;
+          unstored?: string[];
           collision?: boolean;
           textureSize?: number;
         };
@@ -408,7 +411,8 @@ pure(
                 position_m: o.position,
                 size_m: o.size,
                 rotation_deg: o.rotation,
-                mesh: o.asset ? `models/${fileStem(o.id)}.glb` : null,
+                // Only a mesh the package carries: one no longer stored is drawn as a box (model#425).
+                mesh: o.asset && !unstored?.includes(o.id) ? `models/${fileStem(o.id)}.glb` : null,
                 fbx: variants?.[o.id]?.includes("fbx") ? `models/${fileStem(o.id)}.fbx` : null,
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 ...(doors?.has(o.id) ? { opensWall: doors.get(o.id) } : {}),
@@ -428,6 +432,7 @@ pure(
     target: engineTarget(ctx),
     profile: writerProfile(ctx),
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
+    unstored: ctx.scene ? await unstoredMeshes(ctx, ctx.scene) : [],
     ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
     ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),
   }),
@@ -460,6 +465,12 @@ async function variantFormats(ctx: ExportContext, scene: Scene) {
     if (formats.length) out[o.id] = formats;
   }
   return out;
+}
+/** Objects whose own mesh the "models" writer leaves out, by the same test it uses. */
+async function unstoredMeshes(ctx: ExportContext, scene: Scene) {
+  const carried = new Set<string>();
+  for (const o of assetObjects(scene)) if (owned(ctx, o.asset) && (await ctx.env.BUCKET.head(o.asset))) carried.add(o.id);
+  return drawnObjects(scene).filter((o) => o.asset && !carried.has(o.id)).map((o) => o.id);
 }
 const variant = (format: "fbx" | "usdz") => async (scene: Scene, ctx: ExportContext) => {
   const out: { path: string; key: string; label: string }[] = [];
@@ -542,8 +553,8 @@ async function packSource(ctx: ExportContext): Promise<PackSource> {
   const take = await ctx.env.DB.prepare('SELECT number, name FROM takes WHERE id = ? AND user_id = ?').bind(takeId, ctx.userId).first<{ number: number; name: string }>();
   return { revision, take: take ? { number: take.number, name: take.name } : { number: null, name: null } };
 }
-async function writeExperiencePack(path: string, scene: Scene, source: PackSource, options?: Record<string, unknown>): Promise<Uint8Array | string> {
-  if (path === 'experience/stand-drawing.pdf') return standDrawingPdf(scene, source, drawingOptions(options));
+async function writeExperiencePack(path: string, scene: Scene, source: PackSource, options?: Record<string, unknown>, day?: string): Promise<Uint8Array | string> {
+  if (path === 'experience/stand-drawing.pdf') return standDrawingPdf(scene, source, { ...drawingOptions(options), date: day });
   if (path === 'experience/graphics-schedule.csv') return graphicsScheduleCsv(scene, source);
   if (path === 'experience/visitor-route.csv') return visitorRouteCsv(scene, source);
   throw new Error(`experience-packs does not write ${path}`);
@@ -555,7 +566,7 @@ registerFileContributor({
     const sizes: Record<string, number> = {};
     if (!ctx.scene || !experienceOf(ctx.scene)) return { sizes };
     const source = await packSource(ctx);
-    for (const f of EXPERIENCE_PACKS) sizes[f.path] = size(await writeExperiencePack(f.path, ctx.scene, source, ctx.options));
+    for (const f of EXPERIENCE_PACKS) sizes[f.path] = size(await writeExperiencePack(f.path, ctx.scene, source, ctx.options, ctx.day));
     return { sizes, source };
   },
   plan(scene, extra) {
@@ -565,7 +576,24 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     // The source comes from the package's frozen options and captured take (ctx.take).
-    return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+    return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options, ctx.day);
+  },
+});
+/** The shot list as CSV (#563). Only for a package stamped with the profile: an older one keeps its files. */
+registerFileContributor({
+  id: SHOT_WRITER,
+  packs: ["previs"],
+  async load(ctx) {
+    if (ctx.options?.shotListWriterProfile !== 1 || !ctx.scene || !hasShots(ctx.scene)) return null;
+    return { size: size(writeShotCsv(ctx.scene, await packSource(ctx))) };
+  },
+  plan(_scene, extra) {
+    const loaded = extra as { size?: number } | null | undefined;
+    return loaded?.size ? [{ path: SHOT_CSV, writer: SHOT_WRITER, estimatedBytes: loaded.size, fidelity: "exact" as const }] : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== SHOT_CSV) throw new Error(`${SHOT_WRITER} does not write ${path}`);
+    return writeShotCsv(scene, await packSource({ ...ctx, scene }));
   },
 });
 /**
@@ -600,8 +628,8 @@ registerFileContributor({
 const ARCH_PATHS = { plan: "bim/plan.pdf", openings: "bim/opening-schedule.csv" } as const;
 const archVisible = (s: Scene) => ({ ...s, objects: s.objects.filter((o) => o.visible) });
 const hasArch = (s: Scene) => s.objects.some((o) => o.visible && (o.kind === "wall" || o.kind === "opening"));
-async function writeArchSheet(path: string, scene: Scene, source: PackSource): Promise<Uint8Array | string> {
-  if (path === ARCH_PATHS.plan) return archPlanPdf(archVisible(scene), null, sourceText(source));
+async function writeArchSheet(path: string, scene: Scene, source: PackSource, day?: string): Promise<Uint8Array | string> {
+  if (path === ARCH_PATHS.plan) return archPlanPdf(archVisible(scene), null, sourceText(source), day);
   if (path === ARCH_PATHS.openings) return openingScheduleCsv(scene, source);
   throw new Error(`arch-sheets does not write ${path}`);
 }
@@ -612,7 +640,7 @@ registerFileContributor({
     const sizes: Record<string, number> = {};
     if (!ctx.scene || !hasArch(ctx.scene)) return { sizes };
     const source = await packSource(ctx);
-    for (const path of Object.values(ARCH_PATHS)) sizes[path] = size(await writeArchSheet(path, ctx.scene, source));
+    for (const path of Object.values(ARCH_PATHS)) sizes[path] = size(await writeArchSheet(path, ctx.scene, source, ctx.day));
     return { sizes };
   },
   plan(scene, extra) {
@@ -626,7 +654,7 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     // As for the experience packs, the source is the package's captured take.
-    return writeArchSheet(path, scene, await packSource({ ...ctx, scene }));
+    return writeArchSheet(path, scene, await packSource({ ...ctx, scene }), ctx.day);
   },
 });
 /**
@@ -637,6 +665,20 @@ registerFileContributor({
 const savedAvSetups = (scene: Scene) => ([AV_KEY, AV_COMPARISON_KEY] as const).flatMap(key => {
   const saved = avOf(scene, key);
   return saved ? [{ ...saved, input: resolveAvInput(saved, scene) }] : [];
+});
+/** Cable schedule (#1151): one row per cable, then totals by type. */
+const CABLE_PATH = 'rigging/cable-schedule.csv';
+registerFileContributor({
+  id: 'cable-schedule',
+  packs: ['previs', 'stage', 'engine', 'bim'],
+  plan: (scene) => {
+    const cables = scene.objects.filter((o) => o.visible && o.kind === 'cable');
+    return cables.length ? [{ path: CABLE_PATH, writer: 'cable-schedule', estimatedBytes: 512 + cables.length * 512, fidelity: fidelityOf(cables) }] : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== CABLE_PATH) throw new Error(`cable-schedule does not write ${path}`);
+    return cableScheduleCsv(scene, sourceText(await packSource({ ...ctx, scene })));
+  },
 });
 const POWER_AV_PATH = 'experience/power-av-schedule.csv';
 registerFileContributor({

@@ -60,7 +60,8 @@ envelope points, distance model, listener, and the render and signal settings. T
 receipt can therefore be recomputed without this source. Two recalculations in
 Python share no code with either side. The first gave all 279 values the receipt then
 had. The second, at 285, gave the 284 numeric ones within their tolerances; the other
-is a refusal.
+is a refusal. `scripts/intelligence/domain/oracles/recompute.py` now does this in CI for
+all 285, reading nothing but the receipt.
 
 ## Adversarial fixtures
 
@@ -107,7 +108,7 @@ Every receipt lists these areas under `notRun`, and the check refuses a receipt 
 - **browser-audio:** no Web Audio context. Preview scheduling is not measured.
 - **headphone-or-speaker:** software device only (`deviceClass: software`).
 - **room-acoustics:** the product declares room acoustics unmeasured (`ROOM_ACOUSTICS`).
-- **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. A reference biquad response is planned under #620.
+- **filter:** no filter, EQ or convolution exists in `shared/sound` or the client audio path at this revision. The issue asks for filter fixtures; there is nothing to compare until a filter exists. The reference biquad response is checked under #620 ([audio-interop-oracles.md](audio-interop-oracles.md)), against the textbook curve and not a product filter.
 
 ## Shared envelope
 

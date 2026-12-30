@@ -42,6 +42,11 @@ metre-true. The adapter now stores `metricScale` and `groundOffset` from
 `assets.splats.semantics_metadata`. Out-of-range values are dropped rather than
 guessed. `flipY: true` is also stored.
 
+A World that an earlier release left undelivered is put in the scene later from
+its stored files. That release did not store the provider's scale and ground
+height, so the World keeps the placement it has in the scene (a new one: scale 1,
+offset 0) and `providerGroundOffset` is null. It may need placing by hand.
+
 `worldFrameGroup` applies uniform metric scale, subtracts the ground offset in
 raw coordinates and then rotates 180° about X when `flipY` is set. This makes the
 translation positive with the flip on and negative with it off. The splat and

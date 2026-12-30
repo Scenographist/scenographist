@@ -8,7 +8,7 @@ import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
 import type { Scene } from "../../shared/scene";
 import {
-  claimExpiry, claimRequestSchema, packageClaimSchema, packageReceiptSchema, PACKAGE_RECEIPT_FORMAT,
+  claimExpiry, claimRequestSchema, rightsChanged, packageClaimSchema, packageReceiptSchema, PACKAGE_RECEIPT_FORMAT,
   receiptContent, receiptDigest, receiptRequestSchema, statedFormat, type PackageClaim, type PackageReceipt,
 } from "../../shared/export/package-receipt";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
@@ -83,6 +83,14 @@ async function sequences(env: Env, pkg: PackageRow) {
   const listing = await env.BUCKET.list({ prefix: folder(pkg), delimiter: "/", limit: 1000 });
   return listing.objects.flatMap((o) => /\/(\d{6})\.json$/.exec(o.key)?.[1] ?? []).map(Number).sort((a, b) => a - b);
 }
+/** The newest receipt of this package, still standing, that told the same recipient something later for the same purpose. */
+async function laterReceipt(env: Env, pkg: PackageRow, receipt: PackageReceipt) {
+  for (const n of (await sequences(env, pkg)).filter((x) => x > receipt.sequence).reverse()) {
+    const next = (await readReceipt(env, pkg, n))?.receipt;
+    if (next && next.recipient === receipt.recipient && next.purpose === receipt.purpose && !(await revocation(env, pkg, n))) return next;
+  }
+  return null;
+}
 async function revocation(env: Env, pkg: PackageRow, sequence: number) {
   const object = await env.BUCKET.get(`${folder(pkg)}${numbered(sequence)}/revoked.json`);
   return object ? (await object.json()) as { at: string; reason: string } : null;
@@ -121,6 +129,10 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
   if (unready.length) throw held(`${unready[0].path} was not written.`);
   const missing = request.requires.filter((p) => !files.some((f) => f.path === p));
   if (missing.length) throw held(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} required but not in the package.`);
+  // Rights cover named files, so that a change expires only the claims on those.
+  const rights = request.rights.map((r) => ({ ...r, files: Array.from(new Set(r.files ?? files.map((f) => f.path))).sort() }));
+  const strangers = Array.from(new Set(rights.flatMap((r) => r.files))).filter((p) => !files.some((f) => f.path === p));
+  if (strangers.length) throw held(`rights are stated for ${strangers.join(", ")}, which ${strangers.length === 1 ? "is" : "are"} not in the package.`);
   if (files.reduce((n, f) => n + (f.size_bytes ?? 0), 0) > MAX_RECEIPT_BYTES) throw new ApiError(413, "The package is too large for one receipt");
 
   const scene = JSON.parse(pkg.snapshot) as Scene;
@@ -140,9 +152,11 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
     writer: { release: Array.from(stored.releases)[0], profile: typeof profile === "number" ? profile : null, settingsSha256: await sha256Hex(canonicalJson(settings)) },
     pack: pkg.kind, target: typeof options.target === "string" ? options.target : null,
     units: "scene in metres, Y up; each file states its own", files: stored.files,
-    limitations,
+    limitations, ...(rights.length ? { rights } : {}),
     receiverResult: "not run" as const, productionApproval: "not given" as const,
   };
+  const ended = rights.flatMap((r) => (r.validUntil && r.validUntil < now().slice(0, 10) ? [r.validUntil] : []));
+  if (ended.length) throw held(`the rights stated ended on ${ended[0]}.`);
   const content = canonicalJson(body), issued = await sequences(c.env, pkg);
   for (const n of [...issued].reverse()) {
     const earlier = await readReceipt(c.env, pkg, n);
@@ -174,21 +188,24 @@ app.get(`${root}/:sequence`, async (c) => {
     if (!object) problems.push(`${f.path}: no longer stored`);
     else if (object.size !== f.bytes || (await hash(object.body)) !== f.sha256) problems.push(`${f.path}: contents differ from the receipt`);
   }
-  let made: PackageClaim[] = await claims(c.env, pkg, sequence);
+  let made: { claim: PackageClaim; on: PackageReceipt }[] = (await claims(c.env, pkg, sequence)).map((claim) => ({ claim, on: read.receipt }));
   const from = c.req.query("claimsFrom");
   if (from) {
     const [id, n, ...rest] = from.split("/");
     if (!n || rest.length) throw badRequest("claimsFrom is a package and a receipt number, such as exp_1/2");
     const earlier = (await load(c.env, userId, id)).pkg;
-    if (!(await readReceipt(c.env, earlier, sequenceOf(n)))) throw notFound("Receipt not found");
-    made = [...made, ...(await claims(c.env, earlier, Number(n)))];
+    const on = (await readReceipt(c.env, earlier, sequenceOf(n)))?.receipt;
+    if (!on) throw notFound("Receipt not found");
+    made = [...made, ...(await claims(c.env, earlier, Number(n))).map((claim) => ({ claim, on }))];
   }
   const revoked = await revocation(c.env, pkg, sequence), today = now().slice(0, 10);
+  const later = made.length ? await laterReceipt(c.env, pkg, read.receipt) : null;
   return c.json({
     ...read, revoked, problems,
     state: revoked ? "revoked" : problems.length ? "held" : "current",
-    claims: made.map((claim) => {
-      const expired = claimExpiry(claim, read.receipt, today);
+    claims: made.map(({ claim, on }) => {
+      const expired = claimExpiry(claim, read.receipt, today, on);
+      if (later) expired.push(...rightsChanged(claim.request.files, read.receipt, later).map((name) => `receipt ${later.sequence} states other rights for ${name}`));
       return { ...claim, state: revoked || problems.length ? "suspended" : expired.length ? "expired" : "current", reasons: expired };
     }),
   });

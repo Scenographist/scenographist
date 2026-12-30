@@ -6,6 +6,9 @@ import { hashToken } from "../auth/session";
 import type { AppEnv, Env } from "../env";
 import { badRequest, notFound } from "../lib/errors";
 import { clientEstimatePdf, estimatePrefix } from "../services/project-estimate-files";
+import { listDecisions, recordDecision } from "../services/estimate-decisions";
+import { requireTakeComponents } from "../services/estimate-components";
+import { decisionInputSchema } from "../../shared/estimate-decisions";
 import { ownedProject, parseBody } from "./projects";
 
 const routes = new Hono<AppEnv>();
@@ -49,6 +52,7 @@ routes.post(path, bodyLimit({ maxSize: 256 * 1024 }), async c => {
   await ownedProject(c.env.DB, projectId, userId);
   const estimate = await parseBody(await c.req.json().catch(() => null), estimateSchema);
   const prefix = estimatePrefix(userId, projectId);
+  await requireTakeComponents(c.env, userId, projectId, estimate);
   if (estimate.previousId) await readEstimate(c.env.BUCKET, prefix, estimate.previousId);
   const bytes = JSON.stringify(estimate);
   const id = await hashToken(bytes);
@@ -75,6 +79,23 @@ routes.get(`${path}/:estimateId`, async c => {
   const userId = c.get("userId"), projectId = c.req.param("id");
   await ownedProject(c.env.DB, projectId, userId);
   return c.json(await readEstimate(c.env.BUCKET, estimatePrefix(userId, projectId), c.req.param("estimateId")));
+});
+
+// What the owner decided on one saved version (#572). A version never changes, so a decision cannot drift from its terms.
+routes.get(`${path}/:estimateId/decisions`, async c => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const { id } = await readEstimate(c.env.BUCKET, estimatePrefix(userId, projectId), c.req.param("estimateId"));
+  return c.json({ decisions: await listDecisions(c.env, userId, projectId, id) });
+});
+routes.post(`${path}/:estimateId/decisions`, bodyLimit({ maxSize: 8 * 1024 }), async c => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const input = await parseBody(await c.req.json().catch(() => null), decisionInputSchema);
+  const prefix = estimatePrefix(userId, projectId);
+  const version = await readEstimate(c.env.BUCKET, prefix, c.req.param("estimateId"));
+  const previous = version.estimate.previousId ? await readEstimate(c.env.BUCKET, prefix, version.estimate.previousId) : undefined;
+  return c.json(await recordDecision(c.env, userId, projectId, version, previous, input), 201);
 });
 
 routes.get(`${path}/:estimateId/handoff/:format`, async c => {

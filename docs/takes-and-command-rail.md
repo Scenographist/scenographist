@@ -12,14 +12,30 @@ reports success only after the clipboard write resolves and otherwise leaves a
 selectable link. Tree rows are keyboard-focusable (↑ ↓ move the focused take),
 the first take of a branch names its parent, and Approve on the approved take is
 off with a visible reason. Current names the take last saved or restored, not the
-state of the working scene: when the two differ, the row says what changed and
-Restore asks before replacing it, with the choice to save the working scene as a
-take first (#846). Restore on the current take is off only while they match. The
-confirmed restore carries the scene revision the question was asked about, and the
-server refuses it (409) if the scene has changed since. The contact sheet
+state of the working scene: when the two differ, or cannot be compared, the
+current row says so, and Restore and Branch on any take ask before replacing the
+scene, with the choice to save the working scene as a take first (#846). Restore
+on the current take is off only while they match. Every restore and branch from
+the panel carries the scene revision it was chosen for, and the server refuses it
+(409) if the scene has changed since. Both are off, with the reason, while an
+edit made here is not saved. Afterwards the panel names the take the scene now is
+and offers Go back to the take that was current, or to the one just saved; that
+is a restore like any other. The contact sheet
 shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.
+
+`POST /api/takes/:id/scene` with `{ requestId, title }` starts a separate scene
+from a take, in the same project. The take and its scene are only read. The new
+scene starts at revision 0 with the take's content as its Take 1; its files are
+referenced, not copied. It does not get review links, comments, the approval,
+saved viewpoints, jobs, export or CAD history, or the brief. A world that was
+still being generated when the take was saved is not shown as generating in the
+new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
+`requestId` returns the same scene, even after the take's own scene is deleted, a changed request is refused (409), and
+`GET /api/scene-creations/:requestId` answers after a lost reply. A take that
+breaks today's scene rules or limits is refused (422) and nothing is written.
+No screen offers this yet.
 
 The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a
 picker, then cancels planning (a late response is ignored), then clears the card.
@@ -45,8 +61,18 @@ How a request is read (`POST /api/scenes/:id/commands/propose`):
   is `same-name` and the sentence says to rename one, not the same choice again.
 - A model is asked only for a request the rules do not read, and only where a
   model may run. None may today (`assistanceModels.ts`).
-- The rail does not send `selection` or show `message` and `examples` yet. An
-  answer without rows reads "No operations proposed", and the text stays.
+- The rail sends `selection` in both workspaces, and shows `message` with up to
+  three `examples`. An example only fills the field; the person sends it. The
+  field says what can be read while it is empty and in use.
+- An answer to "which one?" sends the same request again with every answer so far
+  in `mentions`, whatever is in the field by then, so a sentence with two unclear
+  names ends. While that request is still open, a corrected sentence keeps the
+  answers too, for the names that are still in it, unless the selection has changed
+  or another object of the same name was picked with @. Reject and Close forget them.
+  An object that was chosen is not offered again. Objects that share a
+  name are told apart by where they stand ("Column · x 2.0 m").
+- The text stays in the field until its own request is applied. A cost is shown
+  only beside work that has one.
 
 How a waiting proposal is checked again (`POST /api/scenes/:id/commands/recheck`,
 `worker/services/proposalRecheck.ts`). It saves nothing and calls no model. No
@@ -92,8 +118,9 @@ The ask bar and one Undo (the simple Studio):
 - The page keeps the typed text, the proposal and the checked rows while the layout
   changes, in memory and for one scene. A reload loses them.
 - When the scene moves past the revision a preview was checked against, the bar says
-  so, clears the outlines and turns Apply off. Ask again sends the request again;
-  nothing asks by itself, because a request runs a model and is rate limited. Apply
+  so, clears the outlines and turns Apply off. It lists the edits saved since, newest
+  first, from the scene's own list of edits. Ask again sends the request again;
+  nothing asks by itself, because requests are rate limited. Apply
   is also off while a hand edit is not saved yet, and the bar says so.
 - If no answer came to an Apply, the bar says that it may already be applied. Apply
   then repeats the same operation id, so it is never applied twice. Until an answer

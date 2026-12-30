@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { formatBytes } from "@/lib/format-bytes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
@@ -75,12 +76,6 @@ function kindOf(contentType: string): FileKind {
   if (contentType.startsWith("image/")) return "image";
   if (contentType === "application/pdf") return "document";
   return "cad";
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 interface PendingUpload {

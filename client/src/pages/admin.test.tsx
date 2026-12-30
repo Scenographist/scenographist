@@ -1,7 +1,7 @@
 // Operations console (#129): every state, against fixture responses in the
 // shape of the /api/admin/* contract. No backend is involved.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import axe from "axe-core";
 import { queryClient } from "@/lib/queryClient";
 import { safeText } from "@/components/admin/api";
@@ -124,6 +124,9 @@ function setVisibility(state: "visible" | "hidden") {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
+// App loads the console on first use. Load it once here, so that no test's wait
+// includes compiling it: on a busy machine that alone can take longer than the wait.
+beforeAll(() => import("@/pages/admin"), 60_000);
 beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,

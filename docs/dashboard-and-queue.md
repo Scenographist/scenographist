@@ -142,7 +142,7 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | With `limit`, a `DashboardScenePage`: a page of the scenes that match `q`, `discipline`, `stage` and `format`, the `cursor` of the `next`, the `total` and the `formats` of all scenes. Without it, one `DashboardScene` per owned scene, with its `revision`; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/scenes` | With `limit`, a `DashboardScenePage`: a page of the scenes that match `q`, `discipline`, `stage` and `format`, the `cursor` of the `next`, the `total` and the `formats` of all scenes. Without it, one `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. `revision`, `currentTake` and `approvedTake` (`{ id, name, thumbnailUrl }` or `null`) say where the scene stands; `thumbnailUrl` is `null` until the Takes panel has drawn that take. `?project=` keeps the scenes of one project; a project that is not yours answers 404. |
 | `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/dashboard/scene-titles` | The id and title of every owned scene, newest first, for Commands and the side menu. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
@@ -162,9 +162,26 @@ reads them again when it opens and sends only what was changed. Draw goes there
 after Generate, because the message box reads the text Draw leaves.
 `/tasks?project=` shows one project's tasks.
 
-## Render queue (#14)
+## Renders (#14)
 
-`/queue` shows jobs as a tree grouped by scene, with a flat table toggle.
+`/queue` is titled Renders and starts with two plain lists:
+
+- **Not finished:** failed, interrupted, blocked, waiting and running jobs, with
+  the reason, what the account's record says was charged, Try again (after a
+  price confirmation) and Cancel. It is the first page of the job tree; when
+  there are older scenes it says so and gives no count. Cancelled and replaced
+  jobs are only in the details.
+- **Finished:** the results among the newest 50 jobs, which is all
+  `GET /api/generate/jobs` returns. A picture shows itself; anything else shows
+  its kind.
+
+A job without a charge record reads "Charge not recorded", never "not charged".
+Try again sends the price shown (docs/credit-lifecycle.md) and asks again when
+the price changed.
+
+Everything below is under **All job details**, which opens by itself when the
+address has a `status`. Its keys work only while it is open. It shows jobs as a
+tree grouped by scene, with a flat table toggle.
 
 - A scene row shows counts by status, combined progress and total cost. It
   expands to one row per job: object, kind, quality, provider, status,
@@ -188,16 +205,18 @@ after Generate, because the message box reads the text Draw leaves.
   return them.
 - Retry, "Retry all failed" and the toolbar "Retry all eligible · n" ask for
   confirmation with the cost line first. Only failed, non-superseded jobs are
-  eligible, matching the API. While a provider or kind filter is set, the
-  group retries post each shown job to `POST /api/jobs/:id/retry` instead of
-  the scene's retry-failed route, which would also retry the hidden jobs the
-  estimate does not cover.
-- Keys while `/queue` is mounted (registered in `client/src/lib/shortcuts.ts`,
+  eligible, matching the API. The group retries name exactly the shown jobs with
+  their prices, so a job hidden by a filter, or one that failed since, is never
+  sent under an estimate that does not cover it. A message names the jobs that
+  started and those that did not, with the reason.
+- Keys while All job details is open (registered in `client/src/lib/shortcuts.ts`,
   ignored while typing): T tree/flat, X clear filters, R retry the open or
   selected job (or reload after a load error), Shift+R retry all eligible,
   1/2/3 detail tabs, arrow keys move between rows and expand or collapse
   scenes and superseded groups, Enter opens the selected row.
-- The tree polls only while a job is queued or running.
+- The unfiltered first page of the tree polls while it has a queued or running
+  job, whatever the filters or view, so Not finished stays current. A filtered
+  tree or a later page also polls while it shows one.
 
 Endpoints:
 
@@ -205,12 +224,12 @@ Endpoints:
 | --- | --- |
 | `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
 | `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
-| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs. |
+| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs, or only `jobs: [{ id, price }]`. Price, balance and limits are checked for all of them first, together with `later`: the jobs of a run's other scenes, which are only checked here and sent in requests of their own. |
 | `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. Rate limited with `RL_GENERATION`, like the other job mutations. |
 | `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
 
 The flat job list (`GET /api/generate/jobs`) now includes `sceneId` and
-`sceneTitle` when jobs carry a scene.
+`sceneTitle` when jobs carry a scene, and each job's `kind` and `charge`.
 
 ### Late files and Choose (#547)
 

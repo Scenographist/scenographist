@@ -1,7 +1,7 @@
 /**
  * One frame of a shot (#392): render every shutter sample at its project
  * tick, average in scene-linear, and write a half-float EXR master. Metadata
- * pins frame index, take (A1) digest, plan digest, renderer, byte count and
+ * pins frame index, take digest, plan digest, renderer, byte count and
  * checksum, plus landmark pixels for receiver checks.
  */
 import { createHash } from 'node:crypto';
@@ -10,8 +10,8 @@ import { RENDERER } from './engine';
 import { writeExr } from './exr';
 import { rasterize, type RasterResult } from './raster';
 import { resolveScene } from './scene';
-import { frameFile, frameTimes, planDigest, stateAt, validatePlan, type ShotPlan } from './shot';
-import { cameraOf } from './still';
+import { frameFile, frameTimes, planDigest, takeAt, validatePlan, type ShotPlan } from './shot';
+import { cameraOf, checkAspect } from './still';
 import type { VerifiedTake } from './take-manifest';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
@@ -31,6 +31,8 @@ export interface FrameMeta {
   output: { mediaType: 'image/x-exr'; bytes: number; sha256: string };
   /** Per visible instance: an interior pixel (its 5×5 neighbourhood is the same instance) nearest its centroid. */
   landmarks: Record<string, Landmark>;
+  /** What this frame leaves out. */
+  notShown?: { id: string; reason: string }[];
 }
 
 export function landmarks(r: RasterResult, ids: string[]): Record<string, Landmark> {
@@ -58,13 +60,15 @@ export function renderFrame(take: VerifiedTake, plan: ShotPlan, index: number, e
   if (engineDigest !== plan.renderer.engineDigest) throw new Error(`Renderer ${engineDigest.slice(0, 12)} is not the shot's pinned build ${plan.renderer.engineDigest.slice(0, 12)}`);
   const time = frameTimes(plan, take).find(f => f.index === index);
   if (!time) throw new RangeError(`Frame ${index} is outside ${plan.frames.first}–${plan.frames.last}`);
-  const camera = cameraOf(take, plan.camera.id, plan.camera.revision), { width, height, samples, seed } = plan.render;
+  const lens = (t: VerifiedTake) => cameraOf(t, plan.camera.id, plan.camera.revision), camera = lens(take), { width, height, samples, seed } = plan.render;
+  checkAspect(camera, width, height);
   const sum = new Float32Array(width * height * 3);
+  const left = new Map<string, { id: string; reason: string }>();
   let first: RasterResult | null = null, ids: string[] = [];
   for (const s of time.samples) {
-    const state = stateAt(take, s.projectTick);
-    const scene = resolveScene({ ...take, manifest: { ...take.manifest, instances: state.instances, lights: state.lights } });
-    const r = rasterize(scene, camera, { width, height, samples, seed });
+    const now = takeAt(take, plan.trace, s), scene = resolveScene(now);
+    for (const n of now.notShown) left.set(`${n.id}\n${n.reason}`, n);
+    const r = rasterize(scene, lens(now), { width, height, samples, seed });
     for (let i = 0; i < sum.length; i++) sum[i] += r.linear[i];
     if (!first) { first = r; ids = scene.instances.map(x => x.id); }
   }
@@ -83,6 +87,7 @@ export function renderFrame(take: VerifiedTake, plan: ShotPlan, index: number, e
       outputTick: time.outputTick, projectTicks: time.samples.map(s => s.projectTick), timeSeconds: time.timeSeconds, width, height,
       renderer: { ...RENDERER, engineDigest }, color: { working: COLOR_CONFIG.working, encoding: 'scene-linear half-float EXR' },
       output: { mediaType: 'image/x-exr', bytes: exr.length, sha256: sha(exr) }, landmarks: landmarks(first!, ids),
+      ...(left.size ? { notShown: Array.from(left.values()) } : {}),
     },
   };
 }

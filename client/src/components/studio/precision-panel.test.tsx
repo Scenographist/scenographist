@@ -67,7 +67,7 @@ it("reaches every other tool, each on its own place", () => {
   const { tools, onWorkspace } = show({ precision: { at: "top" } });
   for (const [name, run, ...args] of [
     ["Takes and history", tools.onTakes], ["Export", tools.onExport], ["Build sheet", tools.onBuildSheet], ["Field mode", tools.onField], ["New scene", tools.onNewScene],
-    ["Finish", tools.onMode, "Dress"], ["Lights", tools.onMode, "Light"], ["Camera shots", tools.onMode, "Shoot"], ["Rehearsal", tools.onRehearse], ["Draw", tools.onDraw],
+    ["Dress mode", tools.onMode, "Dress"], ["Light mode", tools.onMode, "Light"], ["Camera shots", tools.onMode, "Shoot"], ["Rehearsal", tools.onRehearse], ["Draw", tools.onDraw],
     ["Console", tools.onDock, "Console"], ["Scene JSON", tools.onDock, "Scene"], ["Full workspace", onWorkspace, "advanced"],
   ] as const) {
     fireEvent.click(row(name));
@@ -164,11 +164,11 @@ it("has the same rows and tools in a phone's Scene tools, with Measure, Note and
   expect(screen.getByLabelText("Display units")).toBeTruthy();
   for (const [name, run, ...args] of [
     ["Measure", tools.onMeasure], ["Note", tools.onNote], ["Share", tools.onShare], ["Takes and history", tools.onTakes], ["Export", tools.onExport], ["Build sheet", tools.onBuildSheet],
-    ["Field mode", tools.onField], ["New scene", tools.onNewScene], ["Finish", tools.onMode, "Dress"], ["Lights", tools.onMode, "Light"], ["Camera shots", tools.onMode, "Shoot"],
+    ["Field mode", tools.onField], ["New scene", tools.onNewScene], ["Dress mode", tools.onMode, "Dress"], ["Light mode", tools.onMode, "Light"], ["Camera shots", tools.onMode, "Shoot"],
     ["Rehearsal", tools.onRehearse], ["Draw", tools.onDraw], ["Console", tools.onDock, "Console"], ["Scene JSON", tools.onDock, "Scene"], ["Full workspace", onWorkspace, "advanced"],
   ] as const) {
     fireEvent.click(row(name));
-    expect(run, name).toHaveBeenCalledTimes(name === "Lights" ? 2 : name === "Camera shots" ? 3 : name === "Scene JSON" ? 2 : 1);
+    expect(run, name).toHaveBeenCalledTimes(name === "Light mode" ? 2 : name === "Camera shots" ? 3 : name === "Scene JSON" ? 2 : 1);
     if (args.length) expect(run, name).toHaveBeenLastCalledWith(...args);
   }
   fireEvent.click(screen.getByRole("button", { name: "Show it" }));

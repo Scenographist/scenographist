@@ -61,7 +61,9 @@ export function checkLayout(passes: Pick<GeometryPasses, 'width' | 'height' | 'o
     const p = y * W + x, o = object[p];
     if ([p - 1, p + 1, p - W, p + W].every(q => object[q] === o)) continue;
     all.push(p);
-    if (o) outlines.set(o, [...(outlines.get(o) ?? []), p]);
+    if (!o) continue;
+    const known = outlines.get(o);
+    if (known) known.push(p); else outlines.set(o, [p]);
   }
   const judge = (name: string, pixels: number[]): OutlineResult => {
     let here = 0, best = 0, offset: [number, number] = [0, 0];

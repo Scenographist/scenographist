@@ -99,13 +99,8 @@ for (const viewport of viewports) test(`established interfaces remain usable at 
       await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
       if (viewport.width < 1024) await expect(page.getByRole('button', { name: 'Outliner', exact: true })).toBeVisible();
     } else if (route === '/settings') {
-      const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-      await expect(settings).toBeVisible();
-      await expect(settings.getByRole('button', { name: 'Close settings' })).toBeVisible();
-      // #154: on phones the sections open from the Section chooser.
-      if (await settings.getByTestId('settings-section-chooser').isVisible()) await settings.getByTestId('settings-section-chooser').click();
-      await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
-      await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Preferences', exact: true }).getByText('Theme', { exact: true })).toBeVisible();
     } else {
       await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
       if (route === '/dashboard') {

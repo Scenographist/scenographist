@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { closeSizes, openObjects, openTools, pickObject, simpleEntry, simpleStudio, sizePanel, studioActions, toAdvanced, toSimple } from './simple-studio';
+import { closeSizes, openObjects, openTools, pickObject, simpleEntry, simpleStudio, sizePanel, studioActions, toAdvanced, toSimple, unobstructedScene } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // #5 Guided Studio. A browser with no stored workspace choice is a new user.
@@ -28,36 +28,6 @@ async function orbitalOpera(context: BrowserContext, group: string) {
 const read = async (context: BrowserContext, id: string) => await (await context.request.get(`/api/scenes/${id}`)).json() as Scene;
 const currentTake = async (context: BrowserContext, id: string) => ((await (await context.request.get(`/api/scenes/${id}/takes`)).json()).takes as { id: string; current: boolean }[]).find(t => t.current)?.id;
 const bench = async (context: BrowserContext, id: string) => (await read(context, id)).objects.find(o => o.id === 'bench-2')!;
-
-/** Share of the browser viewport where the scene canvas shows with nothing
- * painted over it: the canvas is clipped to the window, and every visible
- * overlay (a background, border, text, control or image), captions included,
- * counts. Transparent layout wrappers do not. */
-async function unobstructedScene(page: Page) {
-  return page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid="guided-scene"] canvas')!;
-    const painted = (element: Element) => {
-      const style = getComputedStyle(element);
-      if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
-      const alpha = (colour: string) => colour === 'transparent' ? 0 : Number(colour.match(/rgba?\(([^)]+)\)/)?.[1].split(/[ ,/]+/)[3] ?? 1);
-      return alpha(style.backgroundColor) > 0 || parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderLeftWidth) > 0
-        || ['BUTTON', 'INPUT', 'IMG', 'svg', 'SELECT', 'TEXTAREA'].includes(element.tagName)
-        || [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim());
-    };
-    const overlays = [...document.querySelectorAll('body *')]
-      .filter(element => element !== canvas && !element.contains(canvas) && painted(element))
-      .map(element => element.getBoundingClientRect())
-      .filter(rect => rect.width > 0 && rect.height > 0);
-    const area = canvas.getBoundingClientRect();
-    let hits = 0, total = 0;
-    for (let y = 2.5; y < innerHeight; y += 5) for (let x = 2.5; x < innerWidth; x += 5) {
-      total++;
-      if (x < area.left || x > area.right || y < area.top || y > area.bottom) continue;
-      if (!overlays.some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) hits++;
-    }
-    return hits / total;
-  });
-}
 
 /** Share of pixels that differ visibly between two PNG screenshots. */
 async function pixelChange(page: Page, a: Buffer, b: Buffer) {
