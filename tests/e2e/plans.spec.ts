@@ -36,3 +36,31 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 844]]
     expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
     await page.screenshot({ path: info.outputPath(`plans-${width}.png`), fullPage: true });
   });
+
+// The disposable server has no subscriber: the account's plan and Stripe's dates are made up here.
+for (const [width, height] of [[1440, 900], [390, 844], [844, 390]])
+  test(`a subscriber sees when the plan renews or ends at ${width}x${height}`, async ({ page, context }, info) => {
+    await fixtureOwner(context, 'plans');
+    await page.setViewportSize({ width, height });
+    let plan: object = { renewsAt: '2099-01-14T12:00:00.000Z', endsAt: null, amount: 1200, currency: 'usd' };
+    await page.route('**/api/auth/user', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), subscriptionTier: 'studio', subscriptionStatus: 'active', stripeCustomerId: 'cus_made_up' } });
+    });
+    await page.route('**/api/stripe/products', (route) => route.fulfill({ json: { data: products } }));
+    await page.route('**/api/billing/plan', (route) => route.fulfill({ json: plan }));
+    await page.goto('/settings/plans');
+    const card = page.getByTestId('plan-card-studio');
+    await expect(card.getByTestId('plan-renewal')).toHaveText(/^Renews on .*2099.* at \$12 a month\.$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`plan-renewal-${width}.png`) });
+    plan = { renewsAt: null, endsAt: '2099-01-14T12:00:00.000Z', amount: null, currency: null };
+    await page.goto('/settings');
+    await expect(card.getByTestId('plan-renewal')).toHaveText(/^Ends on .*2099.* and does not renew\.$/);
+    plan = { renewsAt: null, endsAt: null, amount: null, currency: null };
+    await page.reload();
+    await expect(card.getByText('Current', { exact: true })).toBeVisible();
+    await expect(card).not.toContainText(/Renews|Ends on/);
+  });

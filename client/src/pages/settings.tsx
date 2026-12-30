@@ -1,5 +1,4 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
   Sun,
@@ -17,9 +16,11 @@ import { StorageUsage } from "@/components/settings/storage-usage";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
-import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
 import { PlanChooser } from "@/components/billing/plan-chooser";
+import { PurchaseResult } from "@/components/billing/purchase-result";
+import { TokenBalance } from "@/components/billing/token-balance";
+import { AddCredits } from "@/components/billing/top-up-dialog";
 import { useShortcut } from "@/lib/shortcuts";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
@@ -39,34 +40,6 @@ function goToSection(id: SectionId) {
   const heading = document.getElementById(`settings-${id}`);
   heading?.focus({ preventScroll: true });
   heading?.closest("section")?.scrollIntoView({ block: "start" });
-}
-
-interface CreditBalance {
-  status: "funded" | "unfunded";
-  unit: "microcredits";
-  available: number | null;
-  reserved: number | null;
-  spent: number | null;
-  /** Requests whose outcome is unknown. Their credits stay reserved. */
-  held?: { count: number };
-}
-
-function WorkspaceCredits() {
-  const balance = useQuery<CreditBalance>({ queryKey: ["/api/billing/credits"], retry: false });
-  return <section className="space-y-2 py-2" aria-labelledby="workspace-credit-heading">
-    <h3 className="font-medium" id="workspace-credit-heading">Workspace credits</h3>
-    {balance.isPending && <p role="status" className="text-sm text-muted-foreground">Loading balance…</p>}
-    {balance.isError && <p role="status" className="text-sm text-muted-foreground">Credit balance is unavailable.</p>}
-    {balance.data?.status === "unfunded" && <p className="text-sm text-muted-foreground">No credit balance is funded for this workspace. Manual scene editing is available.</p>}
-    {balance.data?.status === "funded" && <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm tabular-nums">
-      <div><dt>Available</dt><dd>{creditAmount(balance.data.available)}</dd></div>
-      <div><dt>Reserved</dt><dd>{creditAmount(balance.data.reserved)}</dd></div>
-      <div><dt>Spent</dt><dd>{creditAmount(balance.data.spent)}</dd></div>
-    </dl>}
-    {!!balance.data?.held?.count && <p className="text-sm text-muted-foreground" data-testid="text-held-credits">
-      {balance.data.held.count === 1 ? "1 request" : `${balance.data.held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. If a result could not be put in its scene, they can also go back by themselves after 7 days. Nothing runs again.
-    </p>}
-  </section>;
 }
 
 /** 44 px on phones, the compact size from 640 px. */
@@ -158,6 +131,8 @@ export default function SettingsPage() {
           </Button>
         </header>
 
+        <PurchaseResult />
+
         {/* On a phone the sections make one long column, so each is one tap away (#154). */}
         <nav aria-label="Settings sections" className="flex flex-wrap gap-2 sm:hidden">
           {sections.map(({ id, label }) => (
@@ -171,11 +146,14 @@ export default function SettingsPage() {
           <Section id="plan" className="lg:col-span-2">
             <PlanChooser className="grid gap-4 md:grid-cols-3" />
             <Separator />
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <WorkspaceCredits />
-              <Button asChild variant="outline" className={touch}>
-                <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
-              </Button>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <TokenBalance />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button asChild variant="outline" className={touch}>
+                  <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                </Button>
+                <AddCredits />
+              </div>
             </div>
           </Section>
 
