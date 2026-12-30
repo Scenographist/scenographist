@@ -4,6 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
+import { assertGeneration } from "./switches";
 import { publishJob } from "./feed";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type GenerationJob, type Quality } from "../../shared/dress";
@@ -89,6 +90,7 @@ export async function insertJob(env: Env, input: JobInput): Promise<GenerationJo
     return toJob(earlier);
   }
   const { kind, provider, reference, cost } = quoteJob(env, input.request);
+  await assertGeneration(env, input.userId, provider);
   const priced = { kind, provider, quality: quality(input.request), reference };
   await requireJobs(env, input.userId, [priced]);
   await requireUsableFiles(env, input.userId, filesNamed(input.request));
@@ -336,6 +338,7 @@ export async function planRetries(env: Env, userId: string, ids: string[], run: 
     try {
       const request = retryRequest(await jobRow(env, userId, jobId));
       const { kind, provider, reference, cost } = quoteJob(env, request);
+      await assertGeneration(env, userId, provider);
       await requireUsableFiles(env, userId, filesNamed(request));
       ready.push({ id: jobId, price: cost === null ? null : { credits: cost, provider }, quote: { kind, provider, quality: quality(request), reference } });
     } catch (e) {

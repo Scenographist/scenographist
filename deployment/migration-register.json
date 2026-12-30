@@ -76,6 +76,14 @@
       "summary": "Adds scheduled_runs (when each hourly job last worked) and service_notices.",
       "workerFirst": "The hourly jobs still run, but log that their record failed. /api/ready fails, and /api/notices answers 500, which the app ignores.",
       "workerRollback": "Safe. The older Worker does not read the tables."
+    },
+    {
+      "number": 75,
+      "name": "0075_service_switches.sql",
+      "pr": 1498,
+      "summary": "Adds service_switches: what an operator paused, for everyone, a plan or an account.",
+      "workerFirst": "Nothing can be paused, and the console page fails. Everything else works.",
+      "workerRollback": "Safe, but the older Worker ignores every pause. End or replace pauses first."
     }
   ]
 }

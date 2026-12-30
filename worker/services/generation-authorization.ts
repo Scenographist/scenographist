@@ -23,6 +23,7 @@ import { now } from "../lib/ids";
 import { evaluateCapabilities } from "./capabilities";
 import { approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
+import { assertGeneration } from "./switches";
 import { cannotPay, isCannotPay, reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
 
 const MICRO = 1_000_000;
@@ -96,6 +97,7 @@ export async function runConfirmedImage<T>(
 ): Promise<T> {
   const env = c.env;
   const capability = "generation.image";
+  await assertGeneration(env, userId, "workersai");
   const { credits } = requireCapability(env, capability, "workersai");
   // An available capability without a price would be a mistake here; never run it.
   if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");

@@ -56,6 +56,8 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "GET", path: "/api/admin/world-copies" },
   { method: "POST", path: "/api/admin/world-copies", body: { digest: "0".repeat(64), reason: "test" } },
   { method: "GET", path: "/api/admin/notices" },
+  { method: "GET", path: "/api/admin/switches" },
+  { method: "POST", path: "/api/admin/switches", body: { name: "checkout", scope: "all", paused: true } },
   { method: "POST", path: "/api/admin/notices", body: { severity: "info", area: "Exports", body: "test" } },
   { method: "POST", path: "/api/admin/notices/some-id/end", body: {} },
   { method: "GET", path: "/api/admin" },
