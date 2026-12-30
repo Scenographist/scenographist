@@ -103,13 +103,17 @@ it("takes a sound larger than an ordinary request, and its next version, but no 
   expect((await act(first, "release", { ...OWN, holder: "x".repeat(MAX_REQUEST_BYTES) })).status).toBe(413);
 });
 
-it("keeps to the storage limit of the account", async () => {
-  const bytes = tone(0.5), limited = { ...env, ACCOUNT_STORAGE_LIMIT_BYTES: String(bytes.byteLength - 1) };
-  const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/projects/${project}/sounds`, {
-    method: "POST", body: bytes, headers: { Cookie: owner.cookie, "Content-Type": "audio/wav", "X-Filename": "a.wav" },
-  }), limited);
-  expect(await refusal(res)).toEqual({ status: 413, error: expect.stringContaining("does not fit in your account's storage") });
+it("keeps to the storage limit of the account, also for a next version", async () => {
+  const bytes = tone(0.5), at = `/api/projects/${project}/sounds`;
+  const within = (path: string, body: Uint8Array, limit: number) => app.fetch(new Request(TEST_ORIGIN + path, {
+    method: "POST", body, headers: { Cookie: owner.cookie, "Content-Type": "audio/wav", "X-Filename": "a.wav" },
+  }), { ...env, ACCOUNT_STORAGE_LIMIT_BYTES: String(limit) });
+  const full = { status: 413, error: expect.stringContaining("does not fit in your account's storage") };
+  expect(await refusal(await within(at, bytes, bytes.byteLength - 1))).toEqual(full);
   expect(await list()).toEqual([]);
+  const first = await add(bytes);
+  expect(await refusal(await within(`${at}/${first.assetId}`, tone(0.6), 2 * bytes.byteLength - 1))).toEqual(full);
+  expect(await list()).toEqual([first]);
 });
 
 it("releases only with a statement of rights, which then stays as it is", async () => {
