@@ -21,6 +21,7 @@ import { quarantinePrefix } from "./project-quarantine";
 import { cancelSubscriptionNow, listCustomerSubscriptions, setSubscriptionRenewal, usableStripeKey } from "./stripe";
 import { withdraw } from "./withdrawals";
 import { workspaceCreditBalance } from "./workspace-credits";
+import { pausedBy, readSwitches } from "./switches";
 
 const DAY = 86_400_000;
 /** How recent a sign-in must be to delete an account that has no password to check. */
@@ -140,6 +141,8 @@ const FILE_PAGES = 20;
 /** Hourly. Accounts are picked at random, so one that keeps failing does not hold up the others. */
 export async function sweepAccountDeletions(env: Env, now: number): Promise<{ deleted: number; unfinished: number; failed: number }> {
   const outcome = { deleted: 0, unfinished: 0, failed: 0 };
+  // Read-only mode may be there for a restore: a copy from before may still hold a request that was withdrawn since.
+  if (pausedBy(await readSwitches(env), "changes")) return outcome;
   const at = new Date(now).toISOString();
   const waiting = await env.DB.prepare(
     `SELECT d.user_id AS id FROM account_deletions d JOIN users u ON u.id = d.user_id

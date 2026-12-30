@@ -1,5 +1,6 @@
 import { PAID_PLANS } from "../../shared/plans";
 import { Hono, type Context } from "hono";
+import { newAccountsPaused } from "../services/switches";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -358,6 +359,7 @@ auth.get("/api/auth/google/callback", async (c) => {
   }
 
   if (!user) {
+    if (await newAccountsPaused(c.env)) return failed("sign_ups_paused");
     user = await c.env.DB.prepare(
       `INSERT INTO users (id, email, first_name, last_name, profile_image_url,
                           google_id, auth_provider, created_at, updated_at)
@@ -495,6 +497,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
     .first<UserRow>();
 
   if (!user) {
+    if (await newAccountsPaused(c.env)) return failed("sign_ups_paused");
     // X's OAuth 2.0 user endpoint does not return an email address, so there is
     // nothing to link an existing account by. A new account is created instead
     // of guessing, which also avoids the account-takeover risk that linking on

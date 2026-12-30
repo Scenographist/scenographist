@@ -225,6 +225,7 @@ const FREE = new Set([
   "POST /api/admin/world-copies",
   "POST /api/admin/notices",
   "POST /api/admin/notices/:id/end",
+  "POST /api/admin/switches",
   "POST /api/logout",
   "POST /api/account/sessions/end-others",
   "POST /api/client-errors",
