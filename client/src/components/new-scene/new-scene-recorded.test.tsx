@@ -31,11 +31,11 @@ const recorded = JSON.stringify({
   ],
   header: { period: "Contemporary", mood: "Wet", palette: ["#223344"], performerCount: 6 },
 });
-const price = { state: "known", credits: 1, usd: 0.02, unit: "credits", minutes: 1, model: "recorded/fixture", readsImages: false, imagesNote: null };
+const price = { state: "known", provider: "workersai", credits: 1, usd: 0.02, unit: "credits", minutes: 1, model: "recorded/fixture", readsImages: false, imagesNote: null };
 
 /** A fake Worker that keeps one breakdown, validates rows like the route does, and logs every call. */
 function fakeApi(outcome: "draft" | "failed", opts: { priceDown?: boolean } = {}) {
-  const calls: string[] = [];
+  const calls: string[] = [], confirmed: unknown[] = [];
   let priceDown = !!opts.priceDown;
   let stored: Breakdown | null = null;
   const model = JSON.parse(recorded);
@@ -46,6 +46,8 @@ function fakeApi(outcome: "draft" | "failed", opts: { priceDown?: boolean } = {}
       return priceDown ? Response.json({ error: "Quote unavailable" }, { status: 503 }) : Response.json(price);
     if (url === "/api/projects") return Response.json([{ id: "recorded", title: "Riverside" }]);
     if (url === "/api/breakdowns" && method === "POST") {
+      const { prices, operationId } = JSON.parse(init!.body as string);
+      confirmed.push({ prices, operationId });
       const body = JSON.parse(init!.body as string);
       stored = {
         id: "bd-recorded", projectId: body.projectId, sceneId: null, brief: body.brief, discipline: body.discipline,
@@ -72,7 +74,7 @@ function fakeApi(outcome: "draft" | "failed", opts: { priceDown?: boolean } = {}
     return Response.json({ error: `unexpected ${method} ${url}` }, { status: 404 });
   }));
   return {
-    calls,
+    calls, confirmed,
     count: (prefix: string) => calls.filter((c) => c.startsWith(prefix)).length,
     restorePrice: () => { priceDown = false; },
     stored: () => stored,
@@ -100,6 +102,8 @@ it("drafts the recorded response from one request, polling working to draft, and
   expect(await screen.findByText("Working · extracting scene elements…")).toBeTruthy();
   const first = await screen.findByLabelText("Element 1", {}, { timeout: 4000 });
   expect(api.count("POST /api/breakdowns")).toBe(1);
+  // The price on the button, and one id for this press.
+  expect(api.confirmed).toEqual([{ prices: [{ credits: 1, provider: "workersai" }], operationId: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
   expect(first).toHaveProperty("value", "Ladder SL");
   expect(screen.queryByText("Working · extracting scene elements…")).toBeNull();
 
