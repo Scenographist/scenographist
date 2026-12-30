@@ -6,7 +6,9 @@
 import type { Env } from "../env";
 import { badRequest } from "../lib/errors";
 import { buildObjectPrompt, OBJECT_PROMPT_LIMIT } from "./generation";
-import { insertJob, objectJobs, regeneration, type JobInput } from "./jobs";
+import type { JobRow } from "../db/rows";
+import { requiresReconciliation } from "../lib/job-reconciliation";
+import { insertJob, objectJobs, regenerateObject, type JobInput } from "./jobs";
 import { priceFor } from "./pricing";
 import type { ProviderId } from "./providers";
 import { dressSettings, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
@@ -90,51 +92,70 @@ export async function nextCandidate(env: Env, userId: string, sceneId: string, o
   return (row?.n ?? -1) + 1;
 }
 
-async function dressInput(
+type PlannedJob = ReturnType<typeof objectJob> & { candidateIndex: number };
+/** Two equal requests for the same place in the strip are one job, also when they arrive at once. */
+export const dressOperation = (p: PlannedJob) => `dress:${p.candidateIndex}:${JSON.stringify(p.request)}`;
+
+/**
+ * Finds the job that already runs or ran exactly this request: same object, size,
+ * prompt, quality and provider. Read the candidate index before this, so that a
+ * job saved in between is either found here or has the same operation.
+ */
+export async function earlierDress(env: Env, userId: string, sceneId: string) {
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND kind = 'object' AND superseded_by IS NULL
+       AND request_json IS NOT NULL ORDER BY created_at`,
+  ).bind(userId, sceneId).all<JobRow>();
+  const jobs = new Map(results
+    .filter((r) => r.status === "queued" || r.status === "running" || r.status === "succeeded" || requiresReconciliation(r))
+    .map((r) => [r.request_json, r]));
+  return (request: PlannedJob["request"]) => jobs.get(JSON.stringify(request));
+}
+
+export async function dressObject(
   env: Env,
   userId: string,
   scene: Scene,
   object: SceneObject,
   input: ObjectJobInput,
-  batchId: string | null = null,
-): Promise<JobInput> {
-  return {
-    ...objectJob(userId, scene, object, input, batchId),
+  action: Pick<JobInput, "operation" | "confirm" | "batchId"> = {},
+) {
+  const planned = {
+    ...objectJob(userId, scene, object, input, null),
     candidateIndex: await nextCandidate(env, userId, scene.id, object.id),
   };
+  return insertJob(env, { ...planned, ...action, operation: action.operation ?? dressOperation(planned) });
 }
-
-export const dressObject = async (...args: Parameters<typeof dressInput>) => insertJob(args[0], await dressInput(...args));
 
 /**
- * The provider a new candidate for this object would use: the latest job's
- * provider when it has one, else the quality mapping. The rail prices with it.
+ * The price of a new candidate for this object: with the latest job's provider
+ * and picture when it has one, else the quality mapping. The rail shows it.
  */
-export async function candidateProvider(env: Env, userId: string, sceneId: string, objectId: string, quality: Quality) {
+export async function candidatePrice(env: Env, userId: string, sceneId: string, objectId: string, quality: Quality) {
   const [latest] = await objectJobs(env, userId, sceneId, objectId);
-  return (latest?.kind === "object" && latest.provider ? latest.provider : providerFor(quality)) as ProviderId;
-}
-export async function candidateCredits(env: Env, userId: string, sceneId: string, objectId: string, quality: Quality) {
-  return priceFor("object", await candidateProvider(env, userId, sceneId, objectId, quality), quality).credits;
+  const again = latest?.kind === "object" ? latest : null;
+  const provider = (again?.provider ?? providerFor(quality)) as ProviderId, reference = !!again?.fromReference;
+  return { credits: priceFor("object", provider, quality, reference).credits, provider, reference };
 }
 
-/** A new candidate, not yet started: from the latest request when there is one, else a first dress. */
-export async function candidateJob(
+/** A new candidate: from the latest request when there is one, else a first dress. */
+export async function newCandidate(
   env: Env,
   userId: string,
   scene: Scene,
   object: SceneObject,
   input: { quality: Quality; prompt?: string },
-): Promise<JobInput> {
+  action: Pick<JobInput, "operation" | "confirm" | "batchId"> = {},
+) {
   const [latest] = await objectJobs(env, userId, scene.id, object.id);
   if (latest?.kind === "object") {
     // The stored request carries the palette as it was; apply the current one.
     const base = input.prompt ?? latest.prompt;
     const prompt = base ? withPalette(base, scene) : undefined;
-    return regeneration(env, userId, scene.id, object.id, {
+    return regenerateObject(env, userId, scene.id, object.id, {
       ...input,
       ...(prompt && prompt !== latest.prompt ? { prompt } : {}),
-    });
+    }, action);
   }
-  return dressInput(env, userId, scene, object, input);
+  return dressObject(env, userId, scene, object, input, action);
 }

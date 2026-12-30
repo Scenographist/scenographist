@@ -1,18 +1,20 @@
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
-import { isMonthlyPlanPrice } from "../../shared/billing-sale";
+import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
 import { FREE_PLAN, paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
-import type { BillingStatus } from "../../shared/billing-status";
+import type { BillingStatus, PlanRenewal } from "../../shared/billing-status";
+import type { CreditOffers } from "../../shared/credit-account";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, capabilityRefused, ApiError } from "../lib/errors";
+import { badRequest, capabilityRefused, notFound, ApiError } from "../lib/errors";
 import { parseBody } from "./projects";
 import { now } from "../lib/ids";
 import {
   createPortalSession,
   createTopUpSession,
+  getTopUpSession,
   listPrices,
   listCustomerSubscriptions,
   verifyWebhookSignature,
@@ -26,7 +28,7 @@ import {
 
 import { rateLimit } from "../middleware/rateLimit";
 import { creditPolicy } from "../services/credit-policy";
-import { assertSameMode, findPack, planCreditEvent } from "../services/stripe-credits";
+import { assertSameMode, findPack, planCreditEvent, topUpCustomer, topUpPurchase, TOP_UP_SESSION_ID } from "../services/stripe-credits";
 
 const billing = new Hono<AppEnv>();
 
@@ -67,7 +69,8 @@ const topUpUnavailable = () => capabilityRefused("Credits are not for sale yet. 
 billing.get("/api/billing/credits/top-ups", (c) => {
   c.header("Cache-Control", "private, no-store");
   const policy = creditPolicy.topUps;
-  const configured = !!c.env.STRIPE_SECRET_KEY?.trim() && !!c.env.STRIPE_WEBHOOK_SECRET?.trim();
+  // The same rule as the purchase itself: never offer what it would refuse.
+  const configured = !unusableCheckoutSettings(c.env).length;
   return c.json({
     offered: !!policy && configured,
     reason: !policy ? "price_missing" : configured ? "ok" : "setting_missing",
@@ -75,7 +78,7 @@ billing.get("/api/billing/credits/top-ups", (c) => {
       ? policy.packs.filter((pack) => !pack.retired).map(({ id, credits, amount, currency }) => ({ id, credits, amount, currency }))
       : [],
     expiresAfterDays: policy && policy.lifetime !== "never" ? policy.lifetime.days : null,
-  });
+  } satisfies CreditOffers);
 });
 
 const topUpSchema = z.object({
@@ -85,7 +88,7 @@ const topUpSchema = z.object({
 
 /**
  * Start a one-off purchase. It grants nothing: the signed payment event does
- * (services/stripe-credits.ts). Leaving the payment page has no effect.
+ * (services/stripe-credits.ts). Leaving the payment page buys nothing.
  */
 billing.post("/api/billing/credits/top-up", rateLimit("RL_GENERATION"), async (c) => {
   const policy = creditPolicy.topUps;
@@ -101,18 +104,33 @@ billing.post("/api/billing/credits/top-up", rateLimit("RL_GENERATION"), async (c
   ]);
   const refuse = (message: string, reason: string) => new ApiError(409, `${message} Nothing was charged.`, { reason });
   if (account?.frozen) throw refuse("A payment on this account is disputed.", "frozen");
-  if ((today ?? 0) >= policy.perDay) throw refuse(`You can buy credits ${policy.perDay} times in 24 hours.`, "top_up_count");
+  if ((today ?? 0) >= policy.perDay) throw refuse(`You can buy credits ${policy.perDay === 1 ? "once" : `${policy.perDay} times`} in 24 hours.`, "top_up_count");
   if ((account?.available ?? 0) / 1_000_000 + pack.credits > policy.maxBalanceCredits)
-    throw refuse(`An account can hold at most ${policy.maxBalanceCredits} credits.`, "max_balance");
+    throw refuse(`An account can hold at most ${policy.maxBalanceCredits} credits, and this amount would pass that.`, "max_balance");
   const origin = new URL(c.req.url).origin;
   const session = await createTopUpSession(secret, {
     userId: user.id, operationId, packId: pack.id, priceId: pack.priceId,
-    customerId: user.stripeCustomerId ?? null, email: user.email ?? null,
-    successUrl: `${origin}/settings?credits=paid`, cancelUrl: `${origin}/settings?credits=cancelled`,
+    customerId: await topUpCustomer(c.env.DB, secret, user, operationId),
+    // Stripe puts the id of this purchase in place of the braces.
+    successUrl: `${origin}/settings?purchase={CHECKOUT_SESSION_ID}`, cancelUrl: `${origin}/settings?purchase=cancelled`,
   });
   if (!session.url) throw new ApiError(409, "This purchase was already completed or has expired. Start a new one.");
   c.header("Cache-Control", "private, no-store");
   return c.json({ url: session.url });
+});
+
+/**
+ * How one purchase stands, for the person who started it. It grants nothing and
+ * writes nothing. An id that is not theirs is answered like one that does not exist.
+ */
+billing.get("/api/billing/credits/purchases/:sessionId", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const id = c.req.param("sessionId");
+  if (!TOP_UP_SESSION_ID.test(id)) throw notFound();
+  const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
+  const purchase = await topUpPurchase(c.env.DB, c.get("userId"), await getTopUpSession(secret, id));
+  if (!purchase) throw notFound();
+  return c.json(purchase);
 });
 
 /** The recorded plan, and whether a payment still waits for the webhook, the same on every device. */
@@ -127,6 +145,42 @@ billing.get("/api/billing/status", async (c) => {
     status: row.subscription_status,
     pendingCheckout: await pendingCheckout(c.env.BUCKET, c.env.STRIPE_SECRET_KEY, { userId, recordedAt: row.subscription_event_at }),
   } satisfies BillingStatus);
+});
+
+const NO_RENEWAL: PlanRenewal = { renewsAt: null, endsAt: null, amount: null, currency: null };
+
+/** Only what Stripe says plainly. A planned change or a pause can move or stop the renewal, so then there is no date. */
+function renewalOf(subscription: StripeSubscription): PlanRenewal {
+  const [item, ...others] = subscription.items.data;
+  const periodEnd = item?.current_period_end ?? subscription.current_period_end;
+  const later = (at: unknown) => (typeof at === "number" && Number.isSafeInteger(at) && at * 1000 > Date.now() ? new Date(at * 1000).toISOString() : null);
+  const cancelAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? periodEnd : null);
+  // An end after this month is no reason to say that the plan does not renew: it is charged until then.
+  const renewsFirst = !!cancelAt && !(periodEnd && cancelAt <= periodEnd);
+  if (!renewsFirst && (cancelAt || subscription.cancel_at_period_end)) return { ...NO_RENEWAL, endsAt: later(cancelAt) };
+  const renewsAt = subscription.schedule || subscription.pause_collection ? null : later(periodEnd);
+  if (!renewsAt) return NO_RENEWAL;
+  // Without an amount: the last month can be a short one.
+  if (renewsFirst) return { ...NO_RENEWAL, renewsAt, endsAt: later(cancelAt) };
+  const { unit_amount: amount, currency, recurring } = item.price;
+  const plain = !others.length && (item.quantity ?? 1) === 1 && recurring?.interval === "month" && (recurring.interval_count ?? 1) === 1
+    && !subscription.discount && !subscription.discounts?.length && !subscription.automatic_tax?.enabled;
+  return plain && Number.isSafeInteger(amount) && currency ? { ...NO_RENEWAL, renewsAt, amount: amount!, currency } : { ...NO_RENEWAL, renewsAt };
+}
+
+/** When the caller's plan renews or ends. Read from Stripe each time: nothing of it is stored, and the credits' expiry is not it. */
+billing.get("/api/billing/plan", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const { stripeCustomerId: customer, subscriptionTier } = c.get("user");
+  const secret = c.env.STRIPE_SECRET_KEY?.trim();
+  if (!paidPlan(subscriptionTier) || !customer || !CUSTOMER_ID.test(customer) || !secret || !usableStripeKey(secret)) return c.json(NO_RENEWAL);
+  try {
+    const { tier, subscription } = await leadingSubscription(secret, customer);
+    // Stripe is ahead of the plan recorded here: its date would stand beside the wrong plan.
+    return c.json(tier === subscriptionTier ? renewalOf(subscription) : NO_RENEWAL);
+  } catch {
+    return c.json(NO_RENEWAL);
+  }
 });
 
 billing.get("/api/stripe/prices", async (c) => {
@@ -223,7 +277,7 @@ billing.post("/api/stripe/checkout", rateLimit("RL_GENERATION"), async (c) => {
       const product = price.product;
       const tier = product?.metadata?.tier;
       return price.id === body.priceId && product?.active === true
-        && paidPlan(tier) && isMonthlyPlanPrice(price, tier);
+        && planOnSale(tier) && isMonthlyPlanPrice(price, tier);
     });
     if (!allowed) throw badRequest("Choose an available monthly plan price");
   });
@@ -583,9 +637,36 @@ const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
  * Read a customer's plan from all of their subscriptions, not only the one an
  * event names: two events that tie can be about different subscriptions (one
  * cancelled, one started). A paying subscription wins over one that is not,
- * then the higher tier, then the newer subscription. The result is remembered
- * for the delivery, so re-planning does not read Stripe again.
+ * then the higher tier, then the newer subscription.
  */
+async function leadingSubscription(stripeKey: string, customer: string): Promise<{ tier: Tier; status: string; subscription: StripeSubscription }> {
+  const list = await listCustomerSubscriptions(stripeKey, customer);
+  const subscriptions = Array.isArray(list?.data) ? list.data : [];
+  if (
+    !subscriptions.length ||
+    list.has_more ||
+    subscriptions.some((subscription) => typeof subscription?.status !== "string" || subscription.customer !== customer)
+  ) {
+    throw new ApiError(502, "Payment provider returned unexpected subscriptions");
+  }
+  const ranked = subscriptions.map((subscription) => {
+    const paying = subscription.status === "active" || subscription.status === "trialing";
+    const tier = tierFor(subscription.status, subscription.items?.data?.[0]?.price?.lookup_key);
+    const created = Number.isSafeInteger(subscription.created) ? (subscription.created as number) : 0;
+    return { tier, status: subscription.status, paying, created, id: String(subscription.id), subscription };
+  });
+  // A total order, so the answer does not depend on the order of the list.
+  ranked.sort(
+    (a, b) =>
+      Number(b.paying) - Number(a.paying) ||
+      planRank(b.tier) - planRank(a.tier) ||
+      b.created - a.created ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  return ranked[0];
+}
+
+/** The result is remembered for the delivery, so re-planning does not read Stripe again. */
 function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader {
   const reads = new Map<string, Promise<Omit<PlanState, "at">>>();
   return (customer) => {
@@ -593,30 +674,8 @@ function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader
     if (!read) {
       read = (async () => {
         if (!stripeKey) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
-        const list = await listCustomerSubscriptions(stripeKey, customer);
-        const subscriptions = Array.isArray(list?.data) ? list.data : [];
-        if (
-          !subscriptions.length ||
-          list.has_more ||
-          subscriptions.some((subscription) => typeof subscription?.status !== "string" || subscription.customer !== customer)
-        ) {
-          throw new ApiError(502, "Payment provider returned unexpected subscriptions");
-        }
-        const ranked = subscriptions.map((subscription) => {
-          const paying = subscription.status === "active" || subscription.status === "trialing";
-          const tier = tierFor(subscription.status, subscription.items?.data?.[0]?.price?.lookup_key);
-          const created = Number.isSafeInteger(subscription.created) ? (subscription.created as number) : 0;
-          return { tier, status: subscription.status, paying, created, id: String(subscription.id), dates: subscriptionDates(subscription, subscription.status === "canceled") };
-        });
-        // A total order, so the answer does not depend on the order of the list.
-        ranked.sort(
-          (a, b) =>
-            Number(b.paying) - Number(a.paying) ||
-            planRank(b.tier) - planRank(a.tier) ||
-            b.created - a.created ||
-            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-        );
-        return { tier: ranked[0].tier, status: ranked[0].status, ...ranked[0].dates };
+        const { tier, status, subscription } = await leadingSubscription(stripeKey, customer);
+        return { tier, status, ...subscriptionDates(subscription, status === "canceled") };
       })();
       reads.set(customer, read);
     }

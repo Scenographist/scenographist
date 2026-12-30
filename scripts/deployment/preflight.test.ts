@@ -51,7 +51,7 @@ function fixture() {
   mkdirSync(join(root, "worker"));
   writeFileSync(
     join(root, "worker/index.ts"),
-    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w";',
+    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w"; export {UserFeed} from "./u";',
   );
   const env = config.env.preview;
   // Authored policy fixtures, never live terms/pricing changes. Owner readiness
@@ -419,6 +419,9 @@ test("mutation plans reject implicit/local targets and require reviewed online i
   assert.equal(p.commands.length, 2);
   assert(p.commands[1].args.includes("--env"));
   assert(p.commands[1].args.includes("preview"));
+  // Only a production build learns its address, for the sitemap of public Help.
+  assert.deepEqual(p.commands[0].env, {});
+  assert.deepEqual(plan("deploy", ["--target", "production", ...args.slice(2)], f.root).commands[0].env, { PUBLIC_ORIGIN: f.intent.publicOrigin });
   assert.throws(() => plan("create", args, f.root));
 });
 test("deploy never applies D1 migrations; they are a separate, earlier migrate step", () => {
@@ -1116,6 +1119,11 @@ test("a database with the reviewed id but another name is refused", async () => 
     const report = await verifyRemote(inspect(f.options), "token", api.request);
     assert.deepEqual(report.findings.filter((x) => x.level === "error").map((x) => x.code), ["D1_NAME"]);
   }
+  // No name on either side is not a match.
+  delete f.env.d1_databases[0].database_name;
+  f.save();
+  const report = await verifyRemote(inspect(f.options), "token", fakeApi(f).request);
+  assert(report.findings.some((x) => x.level === "error" && x.code === "D1_NAME"));
 });
 test("an inherited singular route cannot silently override the explicitly selected routing policy", () => {
   const f = fixture();

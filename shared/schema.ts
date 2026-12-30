@@ -308,6 +308,8 @@ export const stageLabels: Record<SceneStage, string> = {
   handed_off: "Handed off",
 };
 export type ReviewDecision = "approved" | "changes_requested" | "none";
+/** A take a scene's settings point at (#10). `thumbnailUrl` is null until the Takes panel has drawn its picture. */
+export interface SceneTakeRef { id: string; name: string; thumbnailUrl: string | null }
 export interface DashboardScene {
   id: string;
   projectId: string;
@@ -323,6 +325,12 @@ export interface DashboardScene {
   plan?: [number, number][][];
   /** Null until takes (#10) exist for the scene. */
   latestTake: string | null;
+  /** Every saved change adds one. This and the two takes are absent from older servers. */
+  revision?: number;
+  /** The take the scene is based on. */
+  currentTake?: SceneTakeRef | null;
+  /** The take its owner marked approved; a reviewer's answer is in `review`. */
+  approvedTake?: SceneTakeRef | null;
   stage: SceneStage;
   /** Null until review links (#19) exist. */
   latestReview: ReviewDecision | null;
@@ -335,7 +343,7 @@ export interface DashboardScene {
    */
   review?: SceneReviewStatus | null;
 }
-/** GET /api/dashboard/scenes?limit=: `formats` are the handoff formats of all scenes, for the filter. */
+/** GET /api/dashboard/scenes?limit=: `formats` are the handoff formats of all scenes (with `project=`, of that project's), for the filter. */
 export interface DashboardScenePage extends Page<DashboardScene> { formats: string[] }
 /**
  * "in_review": a live link (not revoked or expired) with no decision yet.
@@ -422,6 +430,18 @@ export interface UsageResponse {
   unit: string | null;
   rows: SceneUsage[];
 }
+/**
+ * The customer's credits for one job (#1080), from the reservation and not from
+ * the estimate. Provider money is a separate matter and is not shown here.
+ */
+export interface JobCharge {
+  /** none: this job was never charged for. released: it was reserved, and nothing was charged. */
+  state: "none" | "reserved" | "settled" | "released";
+  /** Reserved or charged credits; 0 when released; null when there was never a charge. */
+  credits: number | null;
+  /** Why it is still reserved or was released. */
+  reason: string | null;
+}
 export interface JobChild {
   id: string;
   kind: string;
@@ -436,6 +456,7 @@ export interface JobChild {
   progress: number | null;
   durationMs: number | null;
   cost: number | null;
+  charge: JobCharge;
   retryCost: number | null;
   superseded: boolean;
   supersededBy: string | null;
@@ -464,6 +485,7 @@ export interface JobTree {
 }
 export interface JobDetail {
   id: string;
+  charge: JobCharge;
   reconciliationRequired?: true;
   request: unknown;
   timeline: { label: string; at: string | null; detail?: string | null }[];

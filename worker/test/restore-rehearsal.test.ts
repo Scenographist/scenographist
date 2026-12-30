@@ -22,9 +22,10 @@ import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../que
 import { sha256Hex } from "../../shared/export/take-publication";
 import { prepareIsolatedRestore, type RecoveryManifest } from "../../scripts/drills/recovery-fence";
 import { fromRecords } from "../../scripts/drills/recovery-records";
-import { readRestoreRecords } from "../services/restore-records";
+import { raiseIssuedRevisions, readRestoreRecords } from "../services/restore-records";
 import { runRestore, type ProjectBackup, type RestoreRun, type RestoreStores } from "../../scripts/drills/restore-run";
 import { readRestoredScope, readRestoredState } from "../services/restored-state";
+import { revokeProjectFile } from "../services/file-scan";
 import { sweepRevocations } from "../services/withdrawals";
 import {
   planReopen, reopenProblems, RESTORED_JOB_REASON, type CurrentCounters, type RestoredState,
@@ -209,7 +210,7 @@ async function authorize(w: World, backup: Backup) {
   if (records.state !== "read") throw new Error(records.missing.join(", "));
   const verified = prepareIsolatedRestore(records.backup, { projectId: w.project, ...people, ...records.history }, await graphDigest(w.scene), 10);
   if (verified.state !== "verified") throw new Error("The restore was held");
-  const current: CurrentCounters = { sceneRevisions: records.sceneRevisions, briefDraftVersion: 2, briefDraftDiscarded: false, neverDispatched: [w.unsentJob], revokedAdminGrants: records.adminGrants };
+  const current: CurrentCounters = { sceneRevisions: records.sceneRevisions, briefDraftVersion: 2, briefDraftDiscarded: false, neverDispatched: [w.unsentJob], revokedAdminGrants: records.adminGrants, revokedChecks: records.revokedChecks };
   return { verified, current };
 }
 
@@ -233,6 +234,8 @@ async function observe(w: World): Promise<RestoredState> {
     unfinishedJobs: await ids("SELECT id FROM generation_jobs WHERE status IN ('queued','running')"),
     unfinishedExports: await ids("SELECT id FROM export_packages WHERE status IN ('queued','running') AND cancelled_at IS NULL"),
     adminGrants: await ids("SELECT id FROM admin_grants WHERE revoked_at IS NULL"),
+    fileChecks: await ids("SELECT revision AS id FROM project_media_versions WHERE state <> 'revoked'"),
+    proposals: await ids("SELECT id FROM mcp_proposals WHERE status = 'pending'"),
     sessions: (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())!.n,
     recoveryLinks: (await env.DB.prepare("SELECT COUNT(*) AS n FROM password_resets").first<{ n: number }>())!.n,
     briefDraft: stored && { version: stored.version, discarded: !!stored.discarded },
@@ -507,10 +510,13 @@ it("reads a deleted scene's highest revision from its coordinator", async () => 
 /* ---- the whole database, through the runner ---- */
 
 const operators = { generation: 3, preparedBy: "initiator", verifiedBy: "validator", approvedBy: "resumer", evidenceFreshUntil: Number.MAX_SAFE_INTEGER };
+/** What a person must answer for every restore, and the schema the Worker under test has. */
+const settled = { migration: env.TEST_MIGRATIONS!.at(-1)!.name, signInsCheckedBy: "validator", plansCheckedBy: "validator" };
 const stores = (change: Partial<RestoreStores> = {}): RestoreStores => ({
   scope: () => readRestoredScope(env),
   observe: (userId, projectId) => readRestoredState(env, userId, projectId),
   records: (userId, sceneIds) => readRestoreRecords(env, userId, sceneIds),
+  raiseRevisions: revisions => raiseIssuedRevisions(env, revisions),
   apply: async statements => { await env.DB.batch(statements.map(s => env.DB.prepare(s.sql).bind(...s.params))); },
   removeMedia: async keys => { for (const key of keys) await env.BUCKET.delete(key); },
   writeDraft: async (userId, projectId, draft) => {
@@ -531,7 +537,7 @@ async function twoAccounts() {
   const at = new Date().toISOString(), taken = await copy();
   const backupOf = async (userId: string, projectId: string, sceneId: string, draft: ProjectBackup["draft"], neverDispatched: string[] = []): Promise<ProjectBackup> => {
     const state = await readRestoredState(env, userId, projectId), digest = await graphDigest(sceneId);
-    return { userId, draft, neverDispatched, mediaDigests: state.media, observedSceneDigest: digest, manifest: {
+    return { userId, draft, neverDispatched, mediaDigests: state.media, sceneRevisions: Object.fromEntries(state.scenes.map(s => [s.id, s.revision])), observedSceneDigest: digest, manifest: {
       projectId, revision: state.scenes.find(s => s.id === sceneId)!.revision, sceneDigest: digest, historyThrough: 0, media: Object.keys(state.media), grants: state.grants } };
   };
   const projects = [
@@ -543,7 +549,7 @@ async function twoAccounts() {
   const closedAt = new Date().toISOString();
   await sweepRevocations(env, Date.now());
   await restore(taken);
-  const run: RestoreRun = { target: "local", takenAt: at, closedAt, revisionsKeptSince: at, authority: operators, now: Date.now(), projects,
+  const run: RestoreRun = { target: "local", takenAt: at, closedAt, revisionsKeptSince: at, authority: operators, now: Date.now(), ...settled, projects,
     recentlyDeletedCheckedBy: { [owner.id]: "validator", [neighbour.id]: "validator" } };
   return { w, neighbour, scene, taken, run };
 }
@@ -573,15 +579,157 @@ it("runner: reopens every project of a restored database, or changes nothing", a
   const stopped = await runRestore(answered, stores({ removeMedia: async () => { throw new Error("lost connection"); } }));
   expect(stopped).toEqual({ state: "stopped", problems: ["the run was interrupted: lost connection"] });
   // Continuing on the changed copy is refused. Starting again from the backup works.
-  expect((await runRestore(answered, stores())).state).toBe("held");
+  const again = await runRestore(answered, stores());
+  expect(again.state === "held" && again.missing).toEqual(expect.arrayContaining([`${w.project}: an unchanged copy of the backup: scene ${w.scene} is at 13, and the backup has 9`]));
   await restore(taken);
+  // The stopped run had already told the coordinators 13 and 2, so this one opens above them.
   const done = await runRestore(answered, stores());
-  expect(done).toMatchObject({ state: "ready-to-open", generation: 4, sceneRevisions: { [w.scene]: 13, [scene.id]: 2 } });
+  expect(done).toMatchObject({ state: "ready-to-open", generation: 4, sceneRevisions: { [w.scene]: 14, [scene.id]: 3 } });
   expect(done.state === "ready-to-open" && done.unresolvedJobs.sort()).toEqual([w.sentJob, w.runningJob].sort());
   expect((await requestAs(neighbour, `/api/scenes/${scene.id}`)).status).toBe(401);
   const user = await signIn();
   expect((await requestAs(user, `/api/projects/${w.project}/files/${w.deletedFile}`)).status).toBe(404);
   expect((await editAt(user, w.scene, 12, add("stale"))).status).toBe(409);
+});
+
+/** The figures of docs/project-restore-rehearsal.md. Small on purpose: local emulation says nothing about real speed. */
+it("runner: times a whole recovery of ten accounts and counts what is lost", async () => {
+  const PROJECTS = 10, SCENES = 5, FILES = 3, LATER = 2;
+  const made: { user: TestUser; project: string; scenes: string[] }[] = [];
+  // `editTo` and `upload` act for `owner`, so each account takes that place in turn.
+  for (let p = 0; p < PROJECTS; p++) {
+    owner = await registerUser(`recovery-${p}@example.test`, PASSWORD);
+    const first = await createScene(owner), scenes = [first.id];
+    while (scenes.length < SCENES)
+      scenes.push((await ok<{ id: string }>(await requestAs(owner, `/api/projects/${first.projectId}/scenes`, json("POST", { title: `S${scenes.length}` })))).id);
+    for (const id of scenes) await editTo(id, 1, "kept");
+    for (let f = 0; f < FILES; f++) await upload(first.projectId, f);
+    made.push({ user: owner, project: first.projectId, scenes });
+  }
+  const takenAt = new Date().toISOString(), backupStart = Date.now(), taken = await copy(), backupMs = Date.now() - backupStart;
+  const projects: ProjectBackup[] = [];
+  for (const { user, project, scenes } of made) {
+    const state = await readRestoredState(env, user.id, project), digest = await graphDigest(scenes[0]);
+    projects.push({ userId: user.id, draft: { briefDraftVersion: 0, briefDraftDiscarded: false }, mediaDigests: state.media, observedSceneDigest: digest,
+      sceneRevisions: Object.fromEntries(state.scenes.map(s => [s.id, s.revision])),
+      manifest: { projectId: project, revision: 1, sceneDigest: digest, historyThrough: 0, media: Object.keys(state.media), grants: state.grants } });
+  }
+  // Work after the backup: two edits in one scene of each project, one new file, and one file deleted.
+  for (const { user, project, scenes } of made) {
+    owner = user;
+    await editTo(scenes[0], 1 + LATER, "later");
+    await upload(project, 9);
+    expect((await requestAs(owner, `/api/projects/${project}/files/${await sha256Hex(png(0))}`, { method: "DELETE" })).status).toBe(204);
+  }
+  const lastWork = Date.now(), closedAt = new Date().toISOString();
+  await sweepRevocations(env, Date.now());
+  const live = new Map<string, number>(), files = (await env.BUCKET.list()).objects.length;
+  for (const { id, revision } of (await env.DB.prepare("SELECT id, revision FROM scenes").all<{ id: string; revision: number }>()).results) live.set(id, revision);
+
+  const began = Date.now(), copied = await restore(taken), copiedAt = Date.now();
+  const out = await runRestore({ target: "local", takenAt, closedAt, revisionsKeptSince: takenAt, authority: operators, now: Date.now(), ...settled, projects,
+    recentlyDeletedCheckedBy: Object.fromEntries(made.map(m => [m.user.id, "validator"])) }, stores());
+  const done = Date.now();
+  expect(out.state).toBe("ready-to-open");
+  let lostEdits = 0;
+  for (const [index, { user: account, project, scenes }] of made.entries()) {
+    const res = await request("/api/auth/login", json("POST", { email: `recovery-${index}@example.test`, password: PASSWORD }));
+    expect(res.status).toBe(200);
+    const user = { ...account, cookie: (res.headers.get("set-cookie") ?? "").split(";")[0] };
+    const back = await getScene(user, scenes[0]);
+    lostEdits += live.get(scenes[0])! - projects[index].sceneRevisions[scenes[0]];
+    expect(back.revision).toBe(2 + LATER);
+    expect(back.objects.map(o => o.id).filter(id => id.startsWith("later"))).toEqual([]);
+    expect((await editAt(user, scenes[0], 1 + LATER, add("stale", 9))).status).toBe(409);
+    expect((await requestAs(user, `/api/projects/${project}/files/${await sha256Hex(png(0))}`)).status).toBe(404);
+  }
+  expect(lostEdits).toBe(PROJECTS * LATER);
+  expect((await env.BUCKET.list()).objects.length).toBe(files - PROJECTS);
+  console.log(`RECOVERY ${JSON.stringify({ accounts: PROJECTS, projects: PROJECTS, scenes: PROJECTS * SCENES, files: PROJECTS * FILES,
+    ms: { backup: backupMs, ...copied, reconcileAndReadBack: done - copiedAt, untilReadyToOpen: done - began },
+    lost: { sceneEdits: lostEdits, files: PROJECTS, workSinceBackupMs: lastWork - Date.parse(takenAt) }, returned: { deletedFiles: 0, staleEditsAccepted: 0 } })}`);
+}, 60_000);
+
+it("runner: a second restore opens above the first, so an edit made against the first is refused", async () => {
+  const { w, neighbour, scene, taken, run } = await twoAccounts();
+  expect(await runRestore(run, stores())).toMatchObject({ state: "ready-to-open", sceneRevisions: { [w.scene]: 13, [scene.id]: 2 } });
+  // Nobody edits. Another restore of the same scenes follows.
+  await restore(taken);
+  expect(await runRestore(run, stores())).toMatchObject({ state: "ready-to-open", sceneRevisions: { [w.scene]: 14, [scene.id]: 3 } });
+  const user = await signIn();
+  for (const base of [9, 12, 13]) expect((await editAt(user, w.scene, base, add("first-restore"))).status).toBe(409);
+  expect((await editAt(user, w.scene, 14, add("first-restore"))).status).toBe(200);
+  expect(neighbour.id).not.toBe(owner.id);
+});
+
+it("runner: changes nothing in the copy when a coordinator cannot be told its new revision", async () => {
+  const { run } = await twoAccounts(), before = await everything();
+  expect(await runRestore(run, stores({ raiseRevisions: async () => { throw new Error("no answer"); } })))
+    .toEqual({ state: "stopped", problems: ["the run was interrupted: no answer"] });
+  expect(await everything()).toBe(before);
+  // Told, but it did not keep it: read back before opening.
+  const out = await runRestore(run, stores({ raiseRevisions: async () => {} }));
+  expect(out.state === "stopped" && out.problems).toEqual([expect.stringMatching(/coordinator of scene .* is at 12, expected 13/), expect.stringMatching(/is at 1, expected 2/)]);
+});
+
+it("runner: does not open when an edit or a deletion got through while it ran", async () => {
+  const { w, taken, run } = await twoAccounts();
+  const during = (act: () => Promise<unknown>) => { const s = stores(); return { ...s, writeDraft: async (...a: Parameters<typeof s.writeDraft>) => { await s.writeDraft(...a); await act(); } }; };
+  const edited = await runRestore(run, during(async () => expect((await editAt(await signIn(), w.scene, 13, add("during"))).status).toBe(200)));
+  expect(edited.state === "stopped" && edited.problems.filter(p => !p.includes("sessions"))).toEqual([
+    `${w.project}: scene ${w.scene} is at 14, expected 13`, `${w.project}: the coordinator of scene ${w.scene} is at 14, expected 13`]);
+  await restore(taken);
+  const deleted = await runRestore(run, during(() => record().withdrawn([{ kind: "chat", id: "deleted-during" }])));
+  expect(deleted).toEqual({ state: "stopped", problems: [`${w.project}: the withdrawal record changed while the restore ran`] });
+});
+
+it("runner: holds for another schema, unsettled sign-ins or plans, and files of a project the copy does not have", async () => {
+  const { neighbour, run } = await twoAccounts();
+  await env.BUCKET.put(`users/${neighbour.id}/projects/made-later/files/x`, "synthetic");
+  await env.BUCKET.put("users/gone/image.png", "synthetic");
+  const before = await everything();
+  const missing = async (change: Partial<RestoreRun>) => { const r = await runRestore({ ...run, ...change }, stores()); return r.state === "held" ? r.missing : [r.state]; };
+  const files = [`the files of account gone`, "the files of project made-later"].map(i => `a decision by hand on ${i}, which belongs to no restored project`);
+  expect((await missing({})).sort()).toEqual(files);
+  await env.BUCKET.delete(["users/gone/image.png", `users/${neighbour.id}/projects/made-later/files/x`]);
+  expect(await missing({ migration: "0099_later.sql" })).toEqual([expect.stringContaining(`its last migration is ${settled.migration}, and the Worker was built with 0099_later.sql`)]);
+  expect(await missing({ signInsCheckedBy: " ", plansCheckedBy: undefined })).toEqual([expect.stringContaining("passwords and Google links"), expect.stringContaining("plan with Stripe")]);
+  await env.BUCKET.put(`users/${neighbour.id}/projects/made-later/files/x`, "synthetic");
+  await env.BUCKET.put("users/gone/image.png", "synthetic");
+  expect(await everything()).toBe(before);
+});
+
+it.each(["in the backup", "made after the backup"])("runner: a file whose safety check was withdrawn stays unusable, with its check %s", async (when) => {
+  const check = (w: World) => env.DB.prepare(`INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, media_type, state, attempts, created_at, updated_at)
+    VALUES (?, ?, 'project-file:synthetic:image/png', ?, ?, 9, 'v', 'synthetic', 'image/png', 'released', 1, 1, 1)`).bind(w.project, owner.id, w.keptFile, w.keptFile).run();
+  const { w, taken, run } = await twoAccounts();
+  await check(w);
+  const backup = when === "in the backup" ? { ...taken, rows: { ...taken.rows, project_media_versions: (await copy()).rows.project_media_versions } } : taken;
+  // The request itself could not record it; the hourly run does.
+  if (when === "in the backup") env.WITHDRAWAL_RECORD = "off";
+  expect(await revokeProjectFile(env, owner.id, w.project, w.keptFile)).toBe(1);
+  env.WITHDRAWAL_RECORD = "on";
+  await sweepRevocations(env, Date.now());
+  expect((await record().history()).entries.filter(e => e.kind === "file-check")).toMatchObject([{ id: w.keptFile, projectId: w.project, change: "withdrawn" }]);
+  await restore(backup);
+  const file = async () => (await requestAs(await signIn(), `/api/projects/${w.project}/files/${w.keptFile}`)).status;
+  expect(await file()).toBe(200);
+  await restore(backup);
+  expect((await runRestore(run, stores())).state).toBe("ready-to-open");
+  expect(await file()).toBe(404);
+});
+
+it("runner: does not bring back a proposal to approve or a deleted task without a project", async () => {
+  const { w, taken, run } = await twoAccounts();
+  const now = new Date().toISOString();
+  const rows = { ...taken.rows,
+    tasks: [...taken.rows.tasks, { ...taken.rows.tasks[0], id: "personal", project_id: null }],
+    mcp_proposals: [{ id: "asked", user_id: owner.id, scene_id: w.scene, token_id: w.keptToken.id, client_kind: "blender", calls: "[]", rows: "[]", credits: 0, revision: 9, status: "pending", command_id: null, created_at: now, decided_at: null }] };
+  await record().withdrawn([{ kind: "task", id: "personal" }]);
+  await restore({ ...taken, rows });
+  expect((await runRestore(run, stores())).state).toBe("ready-to-open");
+  expect(await env.DB.prepare("SELECT status FROM mcp_proposals WHERE id = 'asked'").first("status")).toBe("rejected");
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM tasks WHERE id = 'personal'").first("n")).toBe(0);
 });
 
 it("runner: holds for work and access that belongs to no restored project", async () => {
@@ -615,7 +763,7 @@ it("runner: holds when one account's record alone was put back to just after the
   const takenAt = new Date().toISOString(), taken = await copy(), before = await record().history();
   const state = await readRestoredState(env, owner.id, w.project), digest = await graphDigest(w.scene);
   const project: ProjectBackup = { userId: owner.id, neverDispatched: [w.unsentJob], draft: { briefDraftVersion: 2, briefDraftDiscarded: false },
-    mediaDigests: state.media, observedSceneDigest: digest, manifest: { projectId: w.project, revision: state.scenes.find(s => s.id === w.scene)!.revision,
+    mediaDigests: state.media, sceneRevisions: Object.fromEntries(state.scenes.map(s => [s.id, s.revision])), observedSceneDigest: digest, manifest: { projectId: w.project, revision: state.scenes.find(s => s.id === w.scene)!.revision,
       sceneDigest: digest, historyThrough: before.through, media: Object.keys(state.media), grants: state.grants } };
   const putBack = await snapshot(owner.id);
   await liveOn(w);
@@ -624,7 +772,7 @@ it("runner: holds when one account's record alone was put back to just after the
   const closedAt = new Date().toISOString();
   await sweepRevocations(env, Date.now());
   await restore(taken);
-  const run: RestoreRun = { target: "local", takenAt, closedAt, revisionsKeptSince: takenAt, authority: operators, now: Date.now(), projects: [project],
+  const run: RestoreRun = { target: "local", takenAt, closedAt, revisionsKeptSince: takenAt, authority: operators, now: Date.now(), ...settled, projects: [project],
     recentlyDeletedCheckedBy: { [owner.id]: "validator" } };
   const now = await snapshot(owner.id);
   await putBack();
@@ -696,7 +844,8 @@ describe("Recently deleted, whose deletions can still be undone", () => {
     const { w, neighbour, scene, run } = await twoAccounts(), at = new Date().toISOString();
     // What the maintenance Worker reads from the replaced database. The copy, from the backup, has all of it live.
     const gone: Record<string, string[]> = { [owner.id]: [`scene ${w.scene}`, "scene made-after-the-backup"], [neighbour.id]: [`project ${scene.projectId}`] };
-    const live = stores({ records: async (userId, ids) => since(await readRestoreRecords(env, userId, ids), gone[userId], new Date().toISOString()) });
+    const newest = new Date().toISOString();
+    const live = stores({ records: async (userId, ids) => since(await readRestoreRecords(env, userId, ids), gone[userId], newest) });
     const before = await everything(), why = "marked as deleted in the copy: it was in Recently deleted, and this backup has it live";
     // A name does not answer this one: the item is known.
     expect(await runRestore(run, live)).toEqual({ state: "held", missing: [`${w.project}: scene ${w.scene} ${why}`, `${scene.projectId}: project ${scene.projectId} ${why}`] });

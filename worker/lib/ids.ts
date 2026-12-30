@@ -15,9 +15,6 @@ export function projectId() {
 export function chatId() {
   return id("chat");
 }
-export function messageId() {
-  return id("msg");
-}
 export function versionId() {
   return id("ver");
 }
@@ -27,8 +24,9 @@ export function taskId() {
 export function sprintId() {
   return id("sprint");
 }
+/** Unique over all accounts: a job's credits and its Durable Object are found by this id alone. */
 export function jobId() {
-  return id("job");
+  return `job-${secureId()}`;
 }
 
 /** Full-entropy identifier, for anything security-sensitive. */

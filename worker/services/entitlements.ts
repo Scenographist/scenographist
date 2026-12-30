@@ -138,9 +138,9 @@ function includes(values: PlanValues, key: ChoiceKey, name: string): boolean {
   return value === "unlimited" || value.includes(name);
 }
 
-/** The cheapest higher plan with a decided value that allows it. An undecided one is not advertised. */
+/** The cheapest higher plan that is open and has a decided value that allows it. An undecided or closed one is not advertised. */
 function upgrade(plan: PlanId, key: EntitlementKey, allows: (values: PlanValues) => boolean): PlanId | null {
-  return PLAN_IDS.find((id) => planRank(id) > planRank(plan) && planMatrix[id][key] !== null && allows(planMatrix[id])) ?? null;
+  return PLAN_IDS.find((id) => planInfo[id].open && planRank(id) > planRank(plan) && planMatrix[id][key] !== null && allows(planMatrix[id])) ?? null;
 }
 
 const STATUS: Partial<Record<EntitlementKey, 413 | 429>> = { "storage.bytes": 413, "jobs.running": 429, "jobs.open": 429, "jobs.day": 429, "jobs.period": 429 };
@@ -216,17 +216,16 @@ export const GENERATION_LIMITS = ["jobs.open", "jobs.day", "jobs.period"] as con
 const KEEP_USE = 400 * 86_400;
 
 /**
- * Count the generations of one run, in the batch that saves its jobs. They are saved
- * together, so the first job stands for all. A generation counts when it is accepted,
- * and stays counted if it fails or is cancelled.
+ * Count one generation, in the batch that saves its job. It counts when it is
+ * accepted, and stays counted if it fails or is cancelled.
  */
-export function countGenerations(db: D1Database, account: AccountPlan, firstJobId: string, jobs: number): D1PreparedStatement[] {
+export function countGeneration(db: D1Database, account: AccountPlan, jobId: string): D1PreparedStatement[] {
   return [
     ...COUNTED_KEYS.map((key) => db.prepare(
       `INSERT INTO usage_counters (user_id, entitlement, period, used)
-       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?)
-       ON CONFLICT (user_id, entitlement, period) DO UPDATE SET used = used + excluded.used`,
-    ).bind(account.userId, key, account.periods[COUNTED[key]].start, jobs, firstJobId, account.userId)),
+       SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?)
+       ON CONFLICT (user_id, entitlement, period) DO UPDATE SET used = used + 1`,
+    ).bind(account.userId, key, account.periods[COUNTED[key]].start, jobId, account.userId)),
     db.prepare("DELETE FROM usage_counters WHERE user_id = ? AND period < ?").bind(account.userId, account.periods.day.start - KEEP_USE),
   ];
 }

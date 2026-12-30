@@ -31,6 +31,8 @@
     {"name": "fleet_revoked_keys", "holds": "Keys that must never be accepted again", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Kept on purpose."},
     {"name": "fleet_sweep_events", "holds": "What the lease sweep did", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Never removed."},
     {"name": "generation_jobs", "holds": "Render requests with their prompt, status and result keys", "readers": ["owner", "super admin (counts and status)"], "goesWith": ["projects", "users"], "deletedIn": [], "note": "When its scene goes for good the row stays, with the prompt, until the project goes."},
+    {"name": "generation_plan_steps", "holds": "Where each step of a plan stands, and which results it gave", "readers": ["owner"], "goesWith": ["generation_plans", "users"], "deletedIn": []},
+    {"name": "generation_plans", "holds": "The stored plan of a request: its steps, their inputs and their order", "readers": ["owner"], "goesWith": ["projects", "scenes", "users"], "deletedIn": []},
     {"name": "mcp_proposals", "holds": "Paid changes a connected assistant proposed", "readers": ["owner", "connected assistant"], "goesWith": ["api_tokens", "scenes", "users"], "deletedIn": []},
     {"name": "oauth_audit", "holds": "Outcomes of connecting an assistant, without tokens", "readers": ["the Worker only"], "goesWith": ["users"], "deletedIn": []},
     {"name": "oauth_clients", "holds": "Known assistant clients", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Never removed."},
@@ -48,12 +50,15 @@
     {"name": "review_decisions", "holds": "Approvals and change requests, with the reviewer's name", "readers": ["owner", "reviewer link"], "goesWith": ["review_links", "scenes", "users"], "deletedIn": []},
     {"name": "review_links", "holds": "Review links as hashes, with password hash and visits", "readers": ["owner"], "goesWith": ["scenes", "takes", "users"], "deletedIn": [], "note": "A revoked or expired link keeps its row."},
     {"name": "review_viewpoints", "holds": "Stops of a review", "readers": ["owner", "reviewer link"], "goesWith": ["scenes", "takes", "users"], "deletedIn": ["worker/routes/review.ts"]},
-    {"name": "scene_commands", "holds": "What a person typed in the command rail, and what it did", "readers": ["owner"], "goesWith": ["scenes", "users"], "deletedIn": ["worker/services/sceneCommands.ts"]},
+    {"name": "scene_commands", "holds": "What a person typed in the command rail, and what it did", "readers": ["owner"], "goesWith": ["scenes", "users"], "deletedIn": ["worker/services/sceneCommands.ts"], "note": "The Worker removes one only when nothing in it was started, so that it can be sent again."},
     {"name": "scene_creations", "holds": "Receipts that make creating a scene safe to repeat", "readers": ["owner"], "goesWith": ["users"], "deletedIn": [], "note": "The brief is removed with the scene; the receipt stays until the account goes."},
     {"name": "scene_links", "holds": "Scenes connected to another program", "readers": ["owner"], "goesWith": ["api_tokens", "scenes", "users"], "deletedIn": []},
     {"name": "scene_operations", "holds": "Edit history of a scene", "readers": ["owner", "connected assistant"], "goesWith": ["scenes"], "deletedIn": ["worker/durable/SceneGraph.ts"], "note": "Only the newest revisions are kept; the Worker removes older ones."},
     {"name": "scenes", "holds": "Scenes", "readers": ["owner", "reviewer link", "connected assistant", "super admin (counts)"], "goesWith": ["projects", "users"], "deletedIn": ["worker/durable/SceneGraph.ts"], "limit": {"file": "shared/schema.ts", "constant": "DELETED_DAYS", "days": 30}, "note": "The period starts when a person deletes it."},
-    {"name": "sessions", "holds": "Sign-ins as hashes", "readers": ["the Worker only"], "goesWith": ["users"], "deletedIn": ["worker/auth/session.ts", "worker/services/access-end.ts"], "note": "An expired one is removed when it is used again. One that is never used again stays."},
+    {"name": "scheduled_runs", "holds": "When each hourly job last worked and last failed", "readers": ["super admin"], "goesWith": [], "deletedIn": [], "note": "One row per job, written over each hour. Holds nothing about a person."},
+    {"name": "service_notices", "holds": "Notices about the service, and which super admin posted and ended each", "readers": ["everyone, without the author", "super admin"], "goesWith": [], "deletedIn": [], "note": "An ended notice keeps its row."},
+    {"name": "service_switches", "holds": "What is paused, for everyone, a plan or one account, and which super admin set it", "readers": ["super admin", "everyone, the reason when it applies to them"], "goesWith": [], "deletedIn": ["worker/services/switches.ts"], "note": "A row for one account names it by id and stays until a super admin removes it."},
+    {"name": "sessions", "holds": "Sign-ins as hashes", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/auth/session.ts", "worker/routes/account-sessions.ts", "worker/services/access-end.ts"], "note": "The owner sees when and how, never the hash. An expired one is removed when it is used again. One that is never used again stays."},
     {"name": "sprints", "holds": "Task sprints", "readers": ["owner"], "goesWith": ["users"], "deletedIn": []},
     {"name": "stripe_events", "holds": "Payment event ids already handled", "readers": ["the Worker only"], "goesWith": [], "deletedIn": ["worker/routes/billing.ts"], "limit": {"file": "worker/routes/billing.ts", "constant": "STRIPE_EVENT_RETENTION_DAYS", "days": 30}},
     {"name": "stripe_pending_events", "holds": "Payment events waiting for their account", "readers": ["the Worker only"], "goesWith": [], "deletedIn": ["worker/routes/billing.ts"], "limit": {"file": "worker/routes/billing.ts", "constant": "STRIPE_EVENT_RETENTION_DAYS", "days": 30}},
@@ -78,7 +83,7 @@
     {"name": "users/projects/*/takes", "holds": "Files frozen in a take", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"], "note": "Removed with the project, not with the scene."},
     {"name": "users/publications", "holds": "Published takes", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/worlds", "holds": "Generated worlds and uploaded scans", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
-    {"name": "project-estimates", "holds": "Cost estimates of a project", "readers": ["owner"], "removedIn": ["worker/services/project-estimate-files.ts"]},
+    {"name": "project-estimates", "holds": "Cost estimates of a project, and what the owner decided on them", "readers": ["owner"], "removedIn": ["worker/services/project-estimate-files.ts"]},
     {"name": "billing-checkouts", "holds": "Checkout attempts", "readers": ["the Worker only"], "note": "Never removed."},
     {"name": "quarantine", "holds": "Uploads held for a check", "readers": ["the Worker only"], "removedIn": ["worker/services/quarantine-sweep.ts"], "note": "Hourly: a clean copy after an hour, a refused or unchecked one after QUARANTINE_RETENTION_DAYS. While that is not set, those stay until their project goes for good."},
     {"name": "fleet-fixture", "holds": "Files and logs of test jobs", "readers": ["the Worker only"], "removedIn": ["worker/services/fleet/attempt-log.ts"], "note": "Logs only, and only when a person runs the clean-up."}
@@ -86,6 +91,7 @@
   "objects": [
     {"name": "GenerationJob", "holds": "What a running render still has to do, with its prompt", "readers": ["the Worker only"], "note": "Cleared when the render ends."},
     {"name": "SceneGraph", "holds": "The open scene, its previews and offers, and its highest revision", "readers": ["owner", "reviewer link", "connected assistant"], "note": "Cleared with the scene, except the highest revision, which a restored backup needs (#548)."},
+    {"name": "UserFeed", "holds": "Which of an account's jobs, runs and exports changed, by id and state, for its open pages", "readers": ["owner"], "note": "At most 200 changes, each removed within two hours. The number and time of the last change stay, also after the account is gone (#1144)."},
     {"name": "WithdrawalLog", "holds": "Ids of what a person deleted or revoked", "readers": ["the Worker only"], "limit": {"file": "shared/withdrawal-history.ts", "constant": "WITHDRAWAL_RETENTION_DAYS", "days": 90}, "note": "Kept so that a restored backup cannot bring something back (#548)."}
   ],
   "queues": [

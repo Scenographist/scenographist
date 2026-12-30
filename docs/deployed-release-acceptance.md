@@ -94,6 +94,9 @@ Afterwards:
    Going back to a front end from before #1266: it sends no security headers, so this
    checkout's smoke stops with `SMOKE_PAGE_HEADERS`. Run the smoke from the previous release's
    own checkout instead, and record that the headers are missing until you go forward again.
+   Going back to a front end from before 21 December 2026: shots saved with continuity fields
+   (marks, time range, focus, framing notes) do not show, and adding a shot there replaces the
+   saved ones. Tell people not to edit scenes that have shots until you go forward again (#563).
 2. Open the scene and the draft from section 4.
 3. Check queued jobs before anything resumes. Nothing paid may start twice.
 4. Access withdrawn during the release stays withdrawn: a revoked link and a signed-out

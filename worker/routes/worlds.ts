@@ -8,13 +8,17 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
+import { toJob, type JobRow } from "../db/rows";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, badRequest } from "../lib/errors";
 import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
-import { requireAdapter, updateWorldNode } from "../services/adapters";
+import { requireStudioPrice, shownPriceSchema } from "../services/job-credits";
+import { confirmationSchema } from "../services/generation-authorization";
+import { requireAdapter } from "../services/adapters";
 import { assertProviderOpen } from "../services/providers";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -26,7 +30,7 @@ import {
   SPLAT_EXTENSIONS, MAX_SPLAT_BYTES,
   type WorldParams,
 } from "../../shared/world";
-import type { Scene, SceneObjectInput } from "../../shared/scene";
+import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "../../shared/scene";
 import { storedPointCount } from "../services/splatHeader";
 import { userRoot, ownsKey } from "../lib/storage-keys";
 
@@ -41,6 +45,10 @@ const createSchema = z
     /** Regenerate an existing world node; omit to add a new one. */
     worldId: id.optional(),
     name: z.string().min(1).max(200).optional(),
+    /** The price the person saw. */
+    prices: z.array(shownPriceSchema).max(1).optional(),
+    /** One id per action, repeated when the answer was lost. */
+    operationId: confirmationSchema.shape.operationId.optional(),
   })
   .strict();
 const scanSchema = z
@@ -73,10 +81,11 @@ async function putWorld(
   worldId: string | undefined,
   name: string,
   params: Partial<WorldParams>,
+  newId = newObjectId(),
 ) {
   const existing = worldId ? scene.objects.find((o) => o.id === worldId) : undefined;
   if (worldId && existing?.kind !== "world") throw badRequest(`World not found: ${worldId}`);
-  const objectId = existing?.id ?? newObjectId();
+  const objectId = existing?.id ?? newId;
   const ops = existing
     ? [{ type: "set params" as const, id: objectId, params: { ...existing.params, ...params } }]
     : [{ type: "add" as const, object: worldNode(scene, objectId, name, defaultWorldParams(params)) }];
@@ -89,21 +98,62 @@ async function putWorld(
   return next.objects.find((o) => o.id === objectId)!;
 }
 
+/**
+ * Take back what putWorld wrote, unless the world has since become someone else's.
+ * An edit at the same moment means another try: a world left "queued" has no job.
+ */
+async function undoWorld(env: Env, userId: string, before: Scene, objectId: string, written: Partial<WorldParams>) {
+  const previous = before.objects.find((o) => o.id === objectId);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const scene = await readScene(env, userId, before.id);
+    const node = scene.objects.find((o) => o.id === objectId);
+    if (node?.kind !== "world" || node.params.generationTag !== written.generationTag) return;
+    const params: Record<string, unknown> = { ...node.params };
+    for (const field of Object.keys(written)) params[field] = previous?.params[field];
+    const op = previous ? { type: "set params" as const, id: objectId, params } : { type: "remove" as const, id: objectId };
+    const response = await writeScene(env, userId, scene.id, { baseRevision: scene.revision, ops: [op as SceneOp] }, "worlds", "drawn");
+    if (response.ok) return;
+    if (response.status !== 409) throw new Error(`World undo refused: ${response.status}`);
+  }
+  throw new Error("World undo: the scene kept changing");
+}
+
+/** The job that is making exactly this in the world as it is now, for a request sent again after a lost answer. */
+async function runningWorld(env: Env, userId: string, world: SceneObject | undefined, request: { sceneId: string; objectId: string }) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world' AND status IN ('queued','running')",
+  ).bind(userId, request.sceneId, request.objectId).all<JobRow>();
+  return results.find((r) => {
+    const sent = JSON.parse(r.request_json ?? "{}") as { request?: { generationTag?: string } };
+    const tag = sent.request?.generationTag;
+    delete sent.request?.generationTag;
+    return tag === world?.params.generationTag && JSON.stringify(sent) === JSON.stringify(request);
+  });
+}
 
 const worlds = new Hono<AppEnv>();
 worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
 
-/** Price for Draft and Final, in credits and dollars, from the price table. */
+/** Price for Draft and Final, in credits and dollars, from the price table. `?reference=1`: when it starts from a picture. */
 worlds.get("/api/scenes/:id/worlds/estimate", async (c) => {
   await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+  const reference = c.req.query("reference") === "1";
   const quote = estimate(
-    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality })),
+    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality, reference })),
   );
   const row = (q: "draft" | "final") => {
     const o = quote.objects.find((x) => x.quality === q)!;
     return { credits: o.credits, usd: Math.round(o.credits * CREDIT.usd * 100) / 100, minutes: o.minutes };
   };
-  return c.json({ provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
+  let refusal: { message: string; reason: string | null } | null = null;
+  try {
+    for (const quality of ["draft", "final"] as const) requireStudioPrice({ kind: "world", provider: PROVIDER, quality, reference });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    refusal = { message: error.message, reason: (error.details as { reason?: string } | undefined)?.reason ?? null };
+  }
+  // #1110: whether the owner approved these prices. Until then a request for a world is refused.
+  return c.json({ approved: !refusal, refusal, provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
 });
 
 /** Generate a world: 202 with the job; 503 before any write when not configured. */
@@ -150,37 +200,41 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
   };
   quoteJob(c.env, request as GenerationRequest);
   const generationTag = crypto.randomUUID();
-  const node = await putWorld(c.env, userId, scene, input.worldId, name, {
+  // The same action names the same new world, so that sending it again finds its job.
+  const operation = input.operationId && `world:${input.operationId}`;
+  const objectId = input.worldId ??
+    (operation ? `object-${(await sha256Hex(canonicalJson([userId, operation]))).slice(0, 32)}` : newObjectId());
+  let world = scene.objects.find((o) => o.id === objectId);
+  const running = await runningWorld(c.env, userId, world, { ...request, objectId });
+  if (running) return c.json({ job: toJob(running), world }, 202);
+  const params: Partial<WorldParams> = {
     source: input.source,
     prompt: input.prompt ?? null,
     quality: input.quality,
     state: "queued",
     error: null,
     generationTag,
+  };
+  // The scene changes last: the new tag ends a world that is still being made.
+  const job = await insertJob(c.env, {
+    userId,
+    projectId: scene.projectId,
+    sceneId: scene.id,
+    objectId,
+    prompt: input.prompt ?? textPrompt,
+    operation,
+    confirm: { prices: input.prices },
+    request: {
+      ...request,
+      objectId,
+      request: { ...request.request, generationTag },
+    } as GenerationRequest,
+    scene: {
+      write: async () => { world = await putWorld(c.env, userId, scene, input.worldId, name, params, objectId); },
+      undo: () => undoWorld(c.env, userId, scene, objectId, params),
+    },
   });
-  try {
-    const job = await insertJob(c.env, {
-      userId,
-      projectId: scene.projectId,
-      sceneId: scene.id,
-      objectId: node.id,
-      prompt: input.prompt ?? textPrompt,
-      request: {
-        ...request,
-        objectId: node.id,
-        request: { ...request.request, generationTag },
-      } as GenerationRequest,
-    });
-    return c.json({ job, world: node }, 202);
-  } catch (error) {
-    await updateWorldNode(c.env, userId, scene.id, node.id, {
-      generationTag,
-      state: "failed",
-      error:
-        error instanceof Error ? error.message : "Could not queue the world",
-    }).catch(() => undefined);
-    throw error;
-  }
+  return c.json({ job, world }, 202);
 });
 
 /** The world's runs, newest first, so a failed run can be retried. */

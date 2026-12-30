@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { startWalk } from './simple-studio';
 
 // One controller for Guided walk and the Games lens (#1223). Synthetic data only; an emulated phone is not a real one.
 async function level(context: BrowserContext) {
@@ -24,8 +25,7 @@ for (const phone of [false, true]) test(`a level is played from Guided with ${ph
     const scene = await level(context);
     await page.goto(`/studio/${scene.id}?workspace=guided`);
     await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-    await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
+    await startWalk(page);
     const walk = page.getByRole('group', { name: 'Walking the scene' }), where = walk.getByTestId('scene-walk-place');
     await expect(walk).toBeVisible();
     const area = (await page.getByTestId('guided-scene').boundingBox())!, middle = { x: area.x + area.width / 2, y: area.y + area.height * .3 };

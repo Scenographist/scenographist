@@ -8,7 +8,11 @@ test('the app shell, a deep link and a static page carry the security headers, a
     expect(headers['content-security-policy'], path).not.toMatch(/'unsafe-eval'|script-src[^;]*'unsafe-inline'/);
     expect([headers['x-frame-options'], headers['x-content-type-options'], headers['referrer-policy']], path).toEqual(['SAMEORIGIN', 'nosniff', 'strict-origin-when-cross-origin']);
     expect(headers['strict-transport-security'], path).toMatch(/^max-age=\d{7,}/);
+    // Voice may listen on the app's own pages; other sites in a frame may not.
+    expect(headers['permissions-policy'], path).toBe('geolocation=(), camera=(), microphone=(self)');
   }
+  // The Worker's own answers keep the microphone off.
+  expect((await request.get('/api/health')).headers()['permissions-policy']).toContain('microphone=()');
   // Another site. "localhost" is a different origin from 127.0.0.1.
   const outside = `http://localhost:${new URL(baseURL!).port}/outside`;
   await page.route(outside, (route) => route.fulfill({ contentType: 'text/html', body: `<iframe src="${baseURL}/login"></iframe>` }));

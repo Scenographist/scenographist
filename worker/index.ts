@@ -9,8 +9,8 @@ import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
-import { retryJob } from "./services/jobs";
-import { priceFor } from "./services/pricing";
+import { planRetries, retryJob } from "./services/jobs";
+import { priceFor, startsFromPicture } from "./services/pricing";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
@@ -35,6 +35,7 @@ import accountRoutes from "./routes/account";
 import pricingRoutes from "./routes/pricing";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
+import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
@@ -48,13 +49,17 @@ import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import briefDraftRoutes from "./routes/briefDrafts";
+import sessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
+import sceneFromTakeRoutes from "./routes/scene-from-take";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
+import live from "./routes/live";
 import requests from "./routes/requests";
+import plans from "./routes/plans";
 import worldRoutes from "./routes/worlds";
 import { createPartRoutes } from "./routes/parts";
 import hostFileRoutes from "./routes/hostFiles";
@@ -63,6 +68,10 @@ import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
+import { currentNotices } from "./services/admin/notices";
+import { watched } from "./services/schedule";
+import { pauseGate, pausedBy, personOf, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
+import { getSession } from "./auth/session";
 import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
 /** Pictures, video and PDFs still open in a tab; scripts, forms and frames do not work. */
@@ -96,7 +105,7 @@ export function createApp(
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
-      /^\/api\/(scenes|review)\/[^/]+\/live$/.test(c.req.path) &&
+      /^\/api\/(feed|(scenes|review)\/[^/]+\/live)$/.test(c.req.path) &&
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
@@ -126,6 +135,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requestSize);
   app.use("/api/*", requireShownAccount);
 
   /**
@@ -146,6 +156,9 @@ export function createApp(
   app.use("/api/*", (c, next) =>
     exemptFromDefaultLimit(c.req.path) ? next() : defaultLimit(c, next),
   );
+
+  // #1329: what an operator paused, and read-only mode. After the sign-in and request limits.
+  app.use("/api/*", pauseGate);
 
   app.use("/api/*", (c, next) => {
     if (["/api/release", "/api/health", "/api/capabilities"].includes(c.req.path)) {
@@ -185,8 +198,22 @@ export function createApp(
 
   // #132: what this environment can do, for anyone (no setting names or values).
   app.get("/api/capabilities", async (c) => {
-    c.header("Cache-Control", "public, max-age=30");
-    return c.json(publicInventory(await capabilityInventory(c.env)));
+    const [inventory, switches] = await Promise.all([capabilityInventory(c.env), readSwitches(c.env)]);
+    // A pause can differ by plan or account, so then the answer is this person's own.
+    const personal = switches.some((s) => s.scope !== "all");
+    c.header("Cache-Control", personal ? "private, no-store" : "public, max-age=30");
+    const user = personal ? (await getSession(c))?.user : undefined;
+    return c.json(publicInventory(withPauses(inventory, switches, user && await personOf(c.env, switches, user.id))));
+  });
+
+  // #1323: what an operator tells customers about an incident; anyone may read it.
+  // Counted apart: signed-in people are counted by network address here, so an
+  // office with many open tabs would otherwise spend what its sign-ins need.
+  app.use("/api/notices/*", rateLimit("RL_DEFAULT", "notices"));
+  app.get("/api/notices", async (c) => {
+    c.header("Cache-Control", "public, max-age=15");
+    const [notices, switches] = await Promise.all([currentNotices(c.env), readSwitches(c.env)]);
+    return c.json({ notices: [...readOnlyNotice(switches), ...notices] });
   });
 
   // First: it answers DELETE for projects and scenes, and hides what is deleted.
@@ -199,6 +226,7 @@ export function createApp(
   app.route("/", accountRoutes);
   app.route("/", pricingRoutes);
   app.route("/", authRoutes);
+  app.route("/", sessionRoutes);
   app.route("/", adminRoutes);
   app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
@@ -222,9 +250,12 @@ export function createApp(
   app.route("/", materialRoutes);
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
+  app.route("/", sceneFromTakeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", live);
   app.route("/", requests);
+  app.route("/", plans);
   app.route("/", worldRoutes);
   app.route("/", hostFileRoutes);
   app.route("/", clientErrorRoutes);
@@ -245,10 +276,11 @@ export function createApp(
  */
 export const jobServices: JobServices = {
   retry: retryJob,
+  plan: planRetries,
   estimate: async (_env, row) => {
     if (!row.kind || !row.provider || (row.quality !== "draft" && row.quality !== "final")) return null;
     try {
-      return priceFor(row.kind, row.provider, row.quality).credits;
+      return priceFor(row.kind, row.provider, row.quality, startsFromPicture(row.request_json)).credits;
     } catch {
       return null;
     }
@@ -259,6 +291,7 @@ const app = createApp(undefined, jobServices);
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
+export { UserFeed } from "./durable/UserFeed";
 
 export default {
   fetch: app.fetch,
@@ -266,17 +299,24 @@ export default {
     // One id per run, so the failures of one tick can be read together.
     const run = crypto.randomUUID();
     // Recently deleted: what is past its 30 days goes for good.
-    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
-    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
+    ctx.waitUntil(watched(env,"sweepDeleted",async () => {
+      // Read-only mode may be there for a restore: nothing is deleted for good meanwhile.
+      if (pausedBy(await readSwitches(env), "changes")) return;
+      const { failed } = await sweepDeleted(env,controller.scheduledTime);
+      if (failed) throw new Error(`${failed} could not be deleted for good`);
+    }).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
+    ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
-    ctx.waitUntil(recoverExports(env).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
+    ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
     // Jobs whose credit settlement was interrupted (#360).
-    ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
+    ctx.waitUntil(watched(env,"sweepJobCredits",() => sweepJobCredits(env,controller.scheduledTime)).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
     // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
-    ctx.waitUntil(sweepCredits(env.DB,controller.scheduledTime).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
+    ctx.waitUntil(watched(env,"sweepCredits",() => sweepCredits(env.DB,controller.scheduledTime)).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
     // Private copies of uploads that nothing needs any more (#363).
-    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
-    ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
+    ctx.waitUntil(watched(env,"sweepQuarantine",async () => {
+      if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);
+    }).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
+    ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
