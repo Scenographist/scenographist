@@ -134,7 +134,8 @@ nothing starts: 409 with `details.reason` `confirmation_required` or `price_chan
 
 A split, a layout from an image and a breakdown also take `operationId`, a new id for each
 action. Send the same id again only when no answer arrived: the first job or breakdown comes
-back, and nothing is charged again.
+back, and nothing is charged again. `client/src/lib/paid-request.ts` does this for the split,
+layout and breakdown buttons; Dress and World keep their own id.
 
 ## Breakdowns and typed commands
 
@@ -259,8 +260,6 @@ every unresolved job alone.
 
 Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
 
-- **Sending the price** from the page for a split, a layout from an image and an assisted
-  breakdown. The server asks for it; until the page sends it, they are refused once charging is on.
 - **Resuming a held job** once an admin has settled it.
 
 Owner decisions:
