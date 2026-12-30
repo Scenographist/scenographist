@@ -104,6 +104,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const closest = offers.getByRole("button", { name: "Preview -1.000 m" });
     await expect(closest).toBeVisible();
     if (viewport.width === 390) await expect.poll(async () => (await closest.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await dialog.getByText("What was checked").press("Enter");
+    const checked = dialog.getByRole("list", { name: "Values checked" });
+    await expect(checked).toContainText("0.000 m, as you asked: refused");
+    await expect(checked).toContainText("Keep the visitor route open (route): needs 3.000 m, gets 2.000 m");
+    await expect(checked).toContainText("-1.000 m: passes every check");
     const axe = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     expect(axe.violations.map(v => v.id)).toEqual([]);
     await info.attach(`checked-alternatives-${viewport.width}`, { body: await page.screenshot(), contentType: "image/png" });

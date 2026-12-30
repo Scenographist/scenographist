@@ -1,4 +1,4 @@
-# The twelve render kernels: specification and conformance
+# The render kernels: specification and conformance
 
 What each step of the renderer must do, on any backend, for [#446](https://github.com/Scenographist/scenographist/issues/446) and [#444](https://github.com/Scenographist/scenographist/issues/444). **No GPU renderer exists in the product, and this page does not choose a backend.** That is owner decision D5 in [#439](https://github.com/Scenographist/scenographist/issues/439).
 
@@ -11,7 +11,9 @@ What each step of the renderer must do, on any backend, for [#446](https://githu
 | `native/render/kernels/qualify.ts` | Runs a candidate within limits and writes the receipt |
 | `scripts/backend-spike/` | The two candidates, for comparison only |
 
-The CPU kernels, run in order, give the same image as the renderer, bit for bit. [Results for both candidates](backend-spike.md#all-twelve-kernels).
+The CPU kernels, run in order, give the same image as the renderer, bit for bit, on a compiled take with lamp beams and with repeated and mirrored textures.
+
+The first twelve kernels are from 25 December 2026, and their limits, cases and pinned digests have not changed. `beam-shape` and `texture-wrap` were added on 29 December, because every lamp in a real take has a beam. A GPU receipt of #594 lists the first twelve only, so it says nothing about the two new ones. [Results for both candidates](backend-spike.md#all-twelve-kernels).
 
 ## Common rules
 
@@ -19,7 +21,7 @@ The CPU kernels, run in order, give the same image as the renderer, bit for bit.
 - **Input outside its range.** The host refuses it before any dispatch, with a reason. `input-rules.ts` holds one rule for each valid range below, and a test feeds each kernel wrong input.
 - **Workgroups.** One record is one invocation, and invocations share nothing, so the workgroup size cannot change a result. A dispatch stays within what every conforming device accepts: at most 128 invocations in a workgroup, 65,535 workgroups, and 128 MiB in one storage binding. The host splits larger work.
 - **Where those three come from.** Read again on 25 December 2026 from the WebGPU specification, the same bytes as pinned in `spec.json`. 65,535 and 134,217,728 bytes are its defaults. For invocations it says 256, or 128 in compatibility mode, and Vulkan 1.0 guarantees 128, so 128 holds everywhere. They stay a proposal of this page until the owner accepts the backend's requirements in #446.
-- **Fixtures.** They come from seed 446. `spec.json` pins a SHA-256 of all inputs and of all expected outputs, so a changed case or reference fails a test.
+- **Fixtures.** They come from seed 446, and those of the two added kernels from seed 447. `spec.json` pins a SHA-256 of all inputs and of all expected outputs, so a changed case or reference fails a test.
 - **Not-a-number and infinity.** The host refuses them before any dispatch. WGSL lets a device assume they never occur, so a check in the shader proves nothing.
 - **Order.** WGSL lets a device reorder and fuse arithmetic. Where that matters, the kernel says so.
 - **Unscored records.** A sample closer to a decision boundary than the stated band may go either way. The report counts these records.
@@ -38,7 +40,7 @@ In the shapes, `f:` is float32, `i:` is int32, and `[3]` is three values.
 - The receipt names the device, driver, vendor and device numbers and limits, and the digests of the program, the specification and the fixtures.
 - `evidence` is never "GPU" for a software or virtual device, whatever it calls itself, nor when a number is missing or sub-pixel precision is below 8 bits. The best value is `gpu-reported`: the driver says so. It becomes evidence only with the operator's record of the machine (#391, #415).
 
-**No GPU has been qualified.** On the software device all twelve kernels pass, and the receipt says `software-or-unknown-device`: [receipt](evidence/native-render/kernel-receipt-software.json).
+**No GPU has been qualified.** On a software device all fourteen kernels pass, and the receipt says `software-or-unknown-device`: [receipt of 29 December](evidence/native-render/kernel-receipt-software-2026-12-29.json), and [the earlier one](evidence/native-render/kernel-receipt-software.json) for the first twelve.
 
 On an authorised machine with a GPU, a Vulkan driver and Rust, use the comparison program from #444. It downloads its pinned crates from crates.io, so build it before the machine is cut off:
 
@@ -163,3 +165,21 @@ This qualifies the arithmetic. The rasteriser, a whole still and speed are separ
 - **Valid range:** any finite value
 - **Limit:** exact, except 1 code when the exact value lies within 1/512 code of a rounding boundary
 - **Failure behaviour:** Clamp to 0–1 before the curve, encode once, after accumulation. An sRGB render target that encodes again fails.
+
+### beam-shape
+
+- **Parameters:** light position, axis (unit), half beam angle (radians), exponent n (0 = an even cone)
+- **In:** f:world[3]
+- **Out:** f:share of the light's candela, 1 on the axis
+- **Valid range:** beam 1° to 120°, n 0 or 0.2 to 1300, coordinates within 1000 m, point at least 1 mm from the light
+- **Limit:** what an angle error of 24u rad changes, plus s · u · (5q(n|log2 r| + n + 1) + 2q + 3) + 2^-60, with r = angle / half, q = ln 2 · r^n, s = e^-q; an even cone is exact more than 24u rad from its edge
+- **Failure behaviour:** WGSL lets acos and atan2 be 4096 units off. Take the angle from |axis × L| and axis · L with an arctangent made of basic operations. Keep n · log2 r at or below 7: past that the power overflows, and WGSL does not define infinity. Multiply the candela of lambert-point-lights by the result, once per light.
+
+### texture-wrap
+
+- **Parameters:** wrap across, wrap down: 0 clamp, 1 repeat, 2 mirror
+- **In:** f:u, v
+- **Out:** f:u, v for texture-nearest
+- **Valid range:** u, v within ±1,000,000
+- **Limit:** clamp exact, repeat 1u, mirror 4u; below the 1/256 texel band of texture-nearest at 4096 texels
+- **Failure behaviour:** Use floor. A remainder that keeps the sign breaks every position below 0. Runs before texture-nearest, which still clamps.

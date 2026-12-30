@@ -1,12 +1,14 @@
 import { paletteOf, type Scene } from '../../shared/scene';
 import { snapshotCameraLighting } from '../../shared/native/camera-lighting';
 import { NATIVE_COMPOSITION_KEY } from '../../shared/native/composition';
-import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, readFrozenNativeScore, type FrozenNativeManifest } from '../../shared/native/frozen-take';
+import { freezeScene } from '../../shared/native/frozen-scene';
+import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, NO_NATIVE_PARTS, readFrozenNativeScore, type FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { nativeDigest } from '../../shared/native/recipe';
 import { PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
 import { resolveTargets, snapshotTargets } from '../../shared/playback/targets';
 import type { Env } from '../env';
 import { ApiError, notFound } from '../lib/errors';
+import { freezeSceneFiles, frozenFileIntact, openFrozenFile } from './native-take-files';
 import { ownedTake } from './takes';
 import { nativeTakeProjectPrefix } from './projectFiles';
 
@@ -49,17 +51,27 @@ async function loadManifest(env: Env, context: Awaited<ReturnType<typeof takeCon
   return { manifest, digest };
 }
 
-export async function sealNativeTake(env: Env, userId: string, takeId: string) {
+/** `proxies` names the objects the designer chose to freeze as a plain box instead of their file. */
+export async function sealNativeTake(env: Env, userId: string, takeId: string, proxies: string[] = []) {
   const context = await takeContext(env, userId, takeId);
   const key = `${context.prefix}/manifest.json`;
-  if (await env.BUCKET.head(key)) return loadManifest(env, context);
+  const chosen = new Set(proxies);
+  if (await env.BUCKET.head(key)) {
+    const sealed = await loadManifest(env, context);
+    const boxes = new Set(sealed.manifest.scene?.objects.filter(object => object.fidelity === 'proxy').map(object => object.id));
+    if (chosen.size && (chosen.size !== boxes.size || [...chosen].some(id => !boxes.has(id)))) {
+      throw new ApiError(409, 'This take is already frozen. Save a new take to choose other boxes.');
+    }
+    return sealed;
+  }
   const raw = context.snapshot.settings[NATIVE_COMPOSITION_KEY];
-  if (raw === undefined) throw new ApiError(422, 'This take has no saved native composition');
+  const files = await freezeSceneFiles(env, userId, context.snapshot, chosen);
   let result: Awaited<ReturnType<typeof buildFrozenNativeTake>>;
   try {
-    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? [], {
+    result = await buildFrozenNativeTake(context.source, raw ?? NO_NATIVE_PARTS, paletteOf(context.snapshot)?.materials ?? [], {
       cameraLighting: snapshotCameraLighting(context.snapshot.objects),
       score: context.snapshot.settings[PLAYBACK_SETTINGS_KEY],
+      scene: freezeScene(context.snapshot, files, chosen),
     });
     if (result.score) {
       const { targets } = snapshotTargets(context.snapshot);
@@ -111,7 +123,8 @@ export async function readCompiledNativeTake(env: Env, userId: string, takeId: s
   const context = await takeContext(env, userId, takeId);
   const { manifest, digest } = await loadManifest(env, context);
   try {
-    const result = await compileFrozenNativeTake(manifest, digest, hash => verifiedFile(env, fileKey(context.prefix, hash), hash));
+    const result = await compileFrozenNativeTake(manifest, digest, hash => verifiedFile(env, fileKey(context.prefix, hash), hash),
+      file => frozenFileIntact(env, userId, context.source.projectId, file));
     const key = `${context.prefix}/compiled/${digest}.json`;
     const stored = await env.BUCKET.put(key, Uint8Array.from(result.bytes), {
       onlyIf: { etagDoesNotMatch: '*' },
@@ -131,6 +144,8 @@ export async function readNativeTakeFile(env: Env, userId: string, takeId: strin
   const { manifest } = await loadManifest(env, context);
   const file = manifest.score?.sha256 === digest ? manifest.score :
     manifest.definitions.flatMap(definition => [definition.recipe, definition.mesh]).find(asset => asset.sha256 === digest);
+  const sceneFile = manifest.scene?.files.find(item => item.sha256 === digest);
+  if (!file && sceneFile) return { bytes: await openFrozenFile(env, userId, context.source.projectId, sceneFile), mediaType: sceneFile.mediaType };
   if (!file) throw notFound('Native take file not found');
   const bytes = await verifiedFile(env, fileKey(context.prefix, digest), digest, file.byteLength);
   return { bytes, mediaType: file.mediaType };

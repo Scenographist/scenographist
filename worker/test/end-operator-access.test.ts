@@ -6,7 +6,7 @@ import { codeChallenge, randomToken } from "../auth/oauth";
 import { hashToken } from "../auth/session";
 import { revokeAdmin } from "../services/admin/grants";
 import { exchangeCode, refreshGrant } from "../services/oauth";
-import { json, makeSuperAdmin, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
+import { adminActor, json, makeSuperAdmin, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 import { createScene, primitive } from "./scene-fixtures";
 
 const CLIENT = "https://client.example.test/oauth/client.json";
@@ -41,7 +41,7 @@ const signedIn = async (who: TestUser) => (await requestAs(who, "/api/auth/user"
 const mcp = async (token: string) => (await requestWithBearer(token, "/api/mcp", json("POST", { jsonrpc: "2.0", id: 1, method: "tools/list" }))).status;
 const rows = (table: string, where: string, id: string) =>
   env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).bind(id).first<number>("n");
-const actor = () => ({ userId: admin.id, googleSub: "sub-admin" });
+const actor = () => adminActor(admin, "sub-admin");
 
 it("ends every session, API token, connector and pending connection, and nobody else's", async () => {
   const own = await apiToken(operator), theirs = await apiToken(bystander);
@@ -88,7 +88,7 @@ it("ends nothing when the revocation is refused", async () => {
   expect([await signedIn(admin), await mcp(own.token)]).toEqual([200, 200]);
   await expect(exchangeCode(env, waiting)).resolves.toBeTruthy();
   // An actor who has lost their own access.
-  await expect(revokeAdmin(env, { userId: operator.id, googleSub: "sub-operator" }, admin.id, "late")).rejects.toMatchObject({ status: 403 });
+  await expect(revokeAdmin(env, await adminActor(operator, "sub-operator"), admin.id, "late")).rejects.toMatchObject({ status: 403 });
   expect(await signedIn(admin)).toBe(200);
 });
 
@@ -96,7 +96,7 @@ it("changes nothing at all when ending the sessions fails", async () => {
   const own = await apiToken(operator);
   await env.DB.prepare("CREATE TRIGGER fail_signout BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END").run();
   try {
-    await expect(revokeAdmin(env, actor(), operator.id, "left")).rejects.toThrow(/synthetic failure/);
+    await expect(revokeAdmin(env, await actor(), operator.id, "left")).rejects.toThrow(/synthetic failure/);
   } finally {
     await env.DB.prepare("DROP TRIGGER fail_signout").run();
   }
@@ -114,7 +114,7 @@ it("issues no token to a connection that was finishing while access was taken aw
         return async (statements: D1PreparedStatement[]) => {
           if (!interrupted) {
             interrupted = true;
-            await revokeAdmin(env, actor(), operator.id, "left");
+            await revokeAdmin(env, await actor(), operator.id, "left");
           }
           return db.batch(statements);
         };
@@ -135,7 +135,7 @@ it("saves no API token whose request had passed the session check when access wa
     return { bind: (...args: unknown[]) => ({
       run: async () => {
         interrupted = true;
-        await revokeAdmin(env, actor(), operator.id, "left");
+        await revokeAdmin(env, await actor(), operator.id, "left");
         return statement.bind(...args).run();
       },
     }) };
@@ -166,7 +166,7 @@ it("leaves nothing usable when a token refresh was running", async () => {
       if (!sql.startsWith(at)) return statement;
       return { bind: (...args: unknown[]) => ({ run: async () => {
         interrupted = true;
-        await revokeAdmin(env, actor(), person.id, "left");
+        await revokeAdmin(env, await actor(), person.id, "left");
         return statement.bind(...args).run();
       } }) };
     };
@@ -191,7 +191,7 @@ describe("an open scene", () => {
 
   it("takes no edit from a session that has ended", async () => {
     const scene = await createScene(operator), editor = await open(operator, scene.id);
-    await revokeAdmin(env, actor(), operator.id, "left");
+    await revokeAdmin(env, await actor(), operator.id, "left");
     editor.ws.send(JSON.stringify(box("late", scene.revision)));
     expect(await editor.closed).toBe(4401);
     expect(editor.seen).toEqual([]);
@@ -200,7 +200,7 @@ describe("an open scene", () => {
 
   it("tells an ended session nothing more, and keeps the person's new session connected", async () => {
     const scene = await createScene(operator), old = await open(operator, scene.id);
-    await revokeAdmin(env, actor(), operator.id, "left");
+    await revokeAdmin(env, await actor(), operator.id, "left");
     const login = await request("/api/auth/login", json("POST", { email: "operator@example.test", password: "test-password-123" }));
     const fresh = { ...operator, cookie: login.headers.get("set-cookie")!.split(";")[0] };
     const current = await open(fresh, scene.id);

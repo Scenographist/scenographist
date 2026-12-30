@@ -8,14 +8,19 @@ import { finitePoint } from "./calibration";
 
 export type ArEntry = { mode: "ar"; session: SessionLike } | { mode: "plan"; reason: string };
 
-/** Try immersive AR with hit-test; anything else opens the ordinary 2D plan. */
-export async function enterAr(xr: XrSystemLike | null | undefined): Promise<ArEntry> {
+/**
+ * Try immersive AR with hit-test; anything else opens the ordinary 2D plan.
+ * `overlay` is the page element that stays on screen over the camera, where the browser can do that.
+ */
+export async function enterAr(xr: XrSystemLike | null | undefined, overlay?: unknown): Promise<ArEntry> {
   if (!xr) return { mode: "plan", reason: "This browser has no WebXR; showing the 2D plan" };
   let supported = false;
   try { supported = await xr.isSessionSupported("immersive-ar"); } catch { supported = false; }
   if (!supported) return { mode: "plan", reason: "This device does not support AR; showing the 2D plan" };
   try {
-    const session = await xr.requestSession("immersive-ar", { requiredFeatures: ["hit-test"], optionalFeatures: ["local-floor"] });
+    const session = await xr.requestSession("immersive-ar", overlay
+      ? { requiredFeatures: ["hit-test"], optionalFeatures: ["local-floor", "dom-overlay"], domOverlay: { root: overlay } }
+      : { requiredFeatures: ["hit-test"], optionalFeatures: ["local-floor"] });
     return { mode: "ar", session };
   } catch {
     return { mode: "plan", reason: "AR was not allowed or was cancelled; showing the 2D plan" };

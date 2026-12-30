@@ -143,6 +143,39 @@ describe("through the API", () => {
       expect(label.at.y).toBeCloseTo(-f.position.z + 0.2, 9);
     }
   });
+  it("a bar move from before someone else's edit changes nothing, and works from the current revision", async () => {
+    const mine = scene, p = find(mine, "profile").position;
+    const send = (base: Scene, ops: SceneOp[]) => requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: base.revision, ops }));
+    expect((await send(mine, [{ type: "move", id: "profile", position: { ...p, x: p.x + 0.5 } }])).status).toBe(200);
+    const theirs = await getScene(user, scene.id);
+    expect((await send(mine, carryMounted(mine, [down]))).status).toBe(409);
+    expect(await getScene(user, scene.id)).toEqual(theirs);
+    expect((await send(theirs, carryMounted(theirs, [down]))).status).toBe(200);
+    const done = await getScene(user, scene.id);
+    expect(find(done, "profile").position).toMatchObject({ x: p.x + 0.5, y: 2.75 });
+    expect(find(done, "fresnel").position.y).toBe(2.75);
+  });
+  it("a lowered and turned bar keeps its fixtures' places in an MVR that nests them", () => {
+    // Saved positions are the scene's own, so parents change only how the file is written.
+    const frame = obj("frame", { name: "Frame", group: "lights", position: { x: 1, y: 6.5, z: -1 }, rotation: { x: 0, y: 20, z: 0 } });
+    const nested = rig(frame, bar({ parentId: "frame" }), lamp("profile", 0.5, 1, { parentId: "lx1" }), lamp("fresnel", 1.25, 2, { parentId: "lx1" }));
+    const moved = carried(nested, down, { type: "rotate", id: "lx1", rotation: { x: 0, y: 30, z: 0 } });
+    expect(["profile", "fresnel"].map((id) => find(moved, id).position.y)).toEqual([2.75, 2.75]);
+    const xml = strFromU8(unzipSync(rigMvr({ ...nested, ...moved }))["GeneralSceneDescription.xml"]);
+    const node = String.raw`name="([^"]+)"[^>]*>\s*<Matrix>([^<]+)<\/Matrix>`;
+    const [, outer, outerMatrix, inner, innerMatrix, held] = new RegExp(`<GroupObject ${node}<ChildList><GroupObject ${node}<ChildList>([\\s\\S]*?)</ChildList></GroupObject>`).exec(xml)!;
+    expect([outer, inner]).toEqual(["Frame", "LX 1"]);
+    // {u}{v}{w}{o} as row vectors, in millimetres and Z up.
+    const rows = (t: string) => Array.from(t.matchAll(/\{([^}]+)\}/g), (g) => g[1].split(",").map(Number));
+    const into = (o: number[], m: number[][]) => [0, 1, 2].map((k) => o[0] * m[0][k] + o[1] * m[1][k] + o[2] * m[2][k] + m[3][k]);
+    const fixtures = Array.from(held.matchAll(new RegExp(`<Fixture ${node}`, "g")));
+    expect(fixtures.map((m) => m[1]).sort()).toEqual(["fresnel", "profile"]);
+    for (const [, name, matrix] of fixtures) {
+      const at = into(into(rows(matrix)[3], rows(innerMatrix)), rows(outerMatrix));
+      const p = find(moved, name).position;
+      [p.x, -p.z, p.y].forEach((v, k) => expect(Math.abs(at[k] / 1000 - v)).toBeLessThan(1e-4));
+    }
+  });
   it("a command carries the fixtures and its undo puts everything back, height included", async () => {
     const calls = [{ tool: "move", input: { id: "lx1", position: { x: 0, y: 3, z: -2.5 } } }];
     const res = await requestAs(user, `/api/scenes/${scene.id}/commands/apply`, json("POST", { instruction: "lower LX1 to 3 m", calls }));

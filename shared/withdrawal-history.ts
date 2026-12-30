@@ -1,12 +1,12 @@
 /** What the withdrawal record (#548) says, shared by the Worker that keeps it and the restore plan that reads it. */
 export const WITHDRAWAL_KINDS = [
-  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant",
+  "project", "scene", "file", "file-check", "chat", "task", "review-link", "api-token", "admin-grant",
 ] as const;
 
 export interface WithdrawalTarget {
   kind: (typeof WITHDRAWAL_KINDS)[number];
   id: string;
-  /** Required for a file: its id is a hash of its bytes, so two projects can share one. */
+  /** Required for a file and for its withdrawn safety check: the id is a hash of its bytes, so two projects can share one. */
   projectId?: string;
 }
 export interface WithdrawalEntry extends WithdrawalTarget {
@@ -42,6 +42,12 @@ export interface RestoreRecords {
   registeredScenes: string[];
   /** Revision in the database that is being replaced, by scene id. Null when it could not be read. */
   liveRevisions: Record<string, number> | null;
+  /**
+   * The latest time any project or scene of the account was saved or deleted in that database.
+   * D1 Time Travel restores in place: a database put back like that still answers, and what it
+   * says about the time after the backup is not evidence.
+   */
+  liveNewest: string | null;
   /**
    * "project <id>" and "scene <id>" in the account's Recently deleted (#353) in that database.
    * Such a deletion can still be undone, so the withdrawal record has no entry for it.
