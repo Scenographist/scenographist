@@ -7,6 +7,7 @@
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
+import type { PlanId } from "../shared/plans";
 
 /** Cloudflare's rate limiter binding shape (not yet in @cloudflare/workers-types). */
 export interface RateLimiter {
@@ -160,8 +161,8 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
-  /** The image model was asked during this request: whether it answered, or nobody knows. Unset when it was never asked. */
-  imageCall?: "answered" | "unknown";
+  /** The image model was asked during this request: whether it answered, or nobody knows (also whether the reply with the image was saved). Unset when it was never asked. */
+  imageCall?: "answered" | "refused" | "unknown";
   /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }
@@ -188,7 +189,7 @@ export interface SessionUser {
   firstName: string | null;
   lastName: string | null;
   profileImageUrl: string | null;
-  subscriptionTier: "concept" | "studio" | "production";
+  subscriptionTier: PlanId;
   /** Stripe subscription status as last recorded by the webhook (null before any subscription). */
   subscriptionStatus: string | null;
   stripeCustomerId: string | null;

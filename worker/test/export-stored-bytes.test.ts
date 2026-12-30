@@ -15,6 +15,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { providerGlb } from "./fixtures/provider-assets";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { handleExportMessage } from "../services/export/handler";
@@ -106,7 +107,7 @@ describe("redelivery after a crash between the put and the status update", () =>
     expect(await row(glb.id)).toMatchObject({ status: "succeeded", size_bytes: first.byteLength });
     await crashAfterPut(id, glb.id);
     const writer = contributor("glb-engine")!;
-    const other = new TextEncoder().encode("a different render, e.g. from another runtime, with another length");
+    const other = providerGlb("a different render, e.g. from another runtime, with another length");
     vi.spyOn(writer, "write").mockResolvedValue(other);
     await deliver(id, glb.id);
     expect(await stored(glb.r2_key)).toEqual(first);
@@ -187,7 +188,7 @@ describe("interrupted ZIP read and retry", () => {
     for (const f of files) await deliver(id, f.id);
     const first = (await stored(glb.r2_key))!;
     await crashAfterPut(id, glb.id);
-    vi.spyOn(contributor("glb-engine")!, "write").mockResolvedValue(new Uint8Array([1, 2, 3]));
+    vi.spyOn(contributor("glb-engine")!, "write").mockResolvedValue(providerGlb("the redelivery"));
     await deliver(id, glb.id);
     await settle(id);
     const entries = unzip(new Uint8Array(await (await requestAs(owner, `/api/exports/${id}/archive`)).arrayBuffer()));

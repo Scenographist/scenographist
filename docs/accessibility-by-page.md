@@ -10,7 +10,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | --- | --- | --- | --- | --- |
 | Landing | `/` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Sign in | `/login` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
-| Guides | `/guides` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
+| Public help | `/knowledge` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | About | `/about.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Support | `/support.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Terms | `/tos.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
@@ -20,16 +20,18 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Projects | `/projects` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene | `/projects/new` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project | `/projects/:id` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Project conversations | `/projects/:id/conversations` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project estimates | `/projects/:id/estimates` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Recently deleted | `/recently-deleted` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Render queue | `/queue` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Connect | `/apps` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Files | `/files` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Settings | `/settings` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
-| Help | `/help` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Plans | `/settings/plans` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Help | `/help/:article?` | Signed in | `help-links.spec.ts` | **none recorded** |
 | Tasks | `/tasks` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene, speaking | `/voice` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
-| New scene, sketching | `/draw` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| New scene, drawing | `/draw` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Studio without a scene | `/studio` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Studio | `/studio/:id` | Signed in | `design-accessibility.spec.ts` | **none recorded** |
 | Review link | `/review/:token` | Holder of a review link | `review-journey.spec.ts` | **none recorded** |

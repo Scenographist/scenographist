@@ -7,9 +7,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { apiRequest } from "@/lib/queryClient";
 import { SupportSummary } from "@/components/support-summary";
 import { creativeWorkflows, searchWorkflows, workflowAvailability, type WorkflowCapability } from "@shared/creative-workflows";
+import { HELP_URL } from "@shared/help-article";
 
 const guidePaths: Record<string, string> = {
-  C06: "/guides/crew-drawing", C11: "/guides/visitor-reveal", C13: "/guides/second-medium",
+  C06: "/knowledge/exhibition/crew-drawing", C11: "/knowledge/exhibition/visitor-reveal", C13: "/knowledge/exhibition/second-medium",
 };
 export default function WorkflowSearch({ open, onOpenChange }: {
   open: boolean; onOpenChange: (open: boolean) => void;
@@ -50,7 +51,7 @@ export default function WorkflowSearch({ open, onOpenChange }: {
               <div><dt>Check the result</dt><dd>{card.validation.join(". ")}</dd></div>
             </dl>
           </details>
-          <Button variant="outline" asChild size="sm"><Link href={guidePaths[card.id] ?? "/guides"} onClick={() => onOpenChange(false)}>Read guide</Link></Button>
+          <Button variant="outline" asChild size="sm"><Link href={guidePaths[card.id] ?? HELP_URL} onClick={() => onOpenChange(false)}>Read guide</Link></Button>
         </li>)}
       </ul>
       {(capabilities.isError || results.some(result => result.availability.label.startsWith("Execution unavailable")))

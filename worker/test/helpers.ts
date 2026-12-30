@@ -5,6 +5,7 @@
  * inserting rows, so every test exercises the actual auth path — including the
  * session cookie it issues.
  */
+import { planMatrix, type EntitlementKey, type PlanId, type PlanValue } from "../../shared/plans";
 import { env } from "cloudflare:test";
 import app from "../index";
 import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
@@ -33,6 +34,10 @@ async function resetAdminTables(): Promise<void> {
   const guards: [table: string, trigger: string][] = [
     ["admin_audit", "admin_audit_no_delete"],
     ["admin_grants", "admin_grants_no_delete"],
+    ["credit_postings", "credit_postings_no_delete"],
+    ["credit_ledger", "credit_ledger_no_delete"],
+    ["workspace_credit_reservations", "credit_reservations_no_delete"],
+    ["credit_disputes", "credit_disputes_no_delete"],
   ];
   await env.DB.batch(
     guards.flatMap(([table, trigger]) => [
@@ -49,7 +54,12 @@ export async function resetDatabase(): Promise<void> {
   await flushTelemetry();
   await resetAdminTables();
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
+  await env.DB.prepare("DELETE FROM scheduled_runs WHERE task <> '*'").run();
   const tables = [
+    "credit_lots",
+    "workspace_credit_wallets",
+    "service_notices",
+    "service_switches",
     "request_rollups",
     "request_errors",
     "auth_events",
@@ -93,6 +103,34 @@ export async function resetDatabase(): Promise<void> {
   for (const table of tables) {
     await env.DB.prepare(`DELETE FROM ${table}`).run();
   }
+}
+
+/** Bring an account's unreserved, unspent and reserved total to `microcredits` received, through the ledger. */
+export async function fundWallet(userId: string, microcredits: number): Promise<void> {
+  const now = await env.DB.prepare("SELECT funded_microcredits AS n FROM workspace_credit_wallets WHERE user_id = ?").bind(userId).first<number>("n");
+  const change = microcredits - (now ?? 0);
+  if (change)
+    await env.DB.prepare(`INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, actor_user_id, reason, created_at)
+      VALUES (?, 'adjustment', ?, ?, 'test', 'test', unixepoch())`).bind(userId, change, `test:${crypto.randomUUID()}`).run();
+}
+
+/** Deliver a synthetic Stripe event, signed with the test secret. */
+export async function sendStripeEvent(event: object, headers: Record<string, string> = {}): Promise<Response> {
+  const body = JSON.stringify(event), timestamp = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("whsec_test_secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${body}`));
+  const signature = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": `t=${timestamp},v1=${signature}`, ...headers }, body });
+}
+
+/** Make reservations look older, or without a date (null): all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
+export async function ageReservations(seconds: number | null, jobId: string | null = null): Promise<void> {
+  const guards = ["credit_reservation_final", "credit_reservation_agreed"];
+  await env.DB.batch([
+    ...guards.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
+    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?1 WHERE ?2 IS NULL OR job_id = ?2").bind(seconds, jobId),
+    ...guards.map((name) => env.DB.prepare(migrationTrigger(name))),
+  ]);
 }
 
 /** Let the recovery period of everything in Recently deleted pass, and delete it for good. */
@@ -182,7 +220,7 @@ export async function registerUser(
 /** Set a user's subscription tier directly, standing in for a Stripe webhook. */
 export async function setTier(
   userId: string,
-  tier: "concept" | "studio" | "production",
+  tier: PlanId,
 ): Promise<void> {
   await env.DB.prepare("UPDATE users SET subscription_tier = ? WHERE id = ?")
     .bind(tier, userId)
@@ -228,4 +266,11 @@ export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise
     .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
     .run();
   return session;
+}
+
+/** Give a plan a made-up value for one test file. Returns a function that restores it. */
+export function setPlanValue<K extends EntitlementKey>(plan: PlanId, key: K, value: PlanValue<K>): () => void {
+  const values = planMatrix[plan] as Record<EntitlementKey, unknown>, before = values[key];
+  values[key] = value;
+  return () => { values[key] = before; };
 }

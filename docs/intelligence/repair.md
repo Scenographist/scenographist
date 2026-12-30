@@ -8,7 +8,8 @@ does not run tests, change a job or read a token.
 There are two record types. `repair.mjs` writes an advisory
 `repair-assessment/v1` from loose files. `repair-qualification.mjs` writes the
 shared #583 `repair/v1` from trusted CI artifacts, with full test-event
-validation. Only the second can be admitted.
+validation. Only the second can be admitted. It gives a `repair-qualification/v1` for two runs on `main`, or a
+`v2` for two runs of one pull request.
 
 Assessments were first named `repair/v1` too, which #583 then defined with
 different fields. A file written under the old name is now refused by both
@@ -37,6 +38,44 @@ verified repair or a reproduced unsuccessful repair with failing assertions.
 It keeps an explicit unverified qualification for missing, skipped, setup-only
 or same-run evidence. Previously rejected patches in the trusted history stay
 unverified on later passes.
+
+### Two runs of one pull request
+
+The owner decided on 28 December 2026 that a repair may also be proved from a
+pull request's own CI runs. Most faults are caught and fixed there. CI tests a
+pull request as a temporary merge of its branch into its base, which is on no
+branch, so the caller has to say more, from the run's API record and never from
+the artifact:
+
+- `trusted.reproduction.pull` and `trusted.regression.pull`, each
+  `{ number, headSha, headRepository }`;
+- `trusted.mainSha`, the current `main`.
+
+Both temporary merges must be in the local repository. GitHub serves them by SHA
+(`git fetch origin <sha>`); nothing is fetched here. Everything above still
+applies, except the lineage, which is that of the branch: the fix is the
+branch's commits between the two heads. `fix.commits` lists them and ends with
+the temporary merge, where the check ran. The patch is the difference between the
+two tested merges.
+
+| What is checked | Otherwise |
+|---|---|
+| Both runs name the same pull request, from a branch of this repository. A fork's code could write its own report. | refused with an error |
+| Each tested commit is a merge of two parents, and the second is the head the API names | refused with an error |
+| Both merges have the same base. If `main` moved between the runs, the patch holds other people's changes too. | `unverified`, `base-moved`, for a pass and for a failure |
+| The change leaves alone what decides how tests run: `.github/`, `scripts/`, Vitest, Vite and Wrangler configuration, the commands in `package.json`, and test helpers and fixtures. In a pull request nobody had reviewed them before the run. | `unverified`, `test-setup-changed` |
+| Something other than tests and documents changed. If not, the test passed for another reason. | `unverified`, `no-product-change` |
+| The base and the fixed head are part of `main` now, so the repair was reviewed and kept | `unverified`, `not-on-main` |
+
+The last three apply to a pass. A failed attempt is kept as negative knowledge
+even if its pull request was never merged.
+
+The result has the schema `repair-qualification/v2`: the fields of v1 and
+`pull`, `{ number, baseSha, beforeHeadSha, afterHeadSha, mainSha }`. A repair on
+`main` still gives v1, unchanged. `knownQualification()` accepts these two
+layouts only, and approved memory and the learning loop use it. The inner
+`repair/v1` record is the same in both. One run on `main` and one in a pull
+request do not make a pair. Browser reports still do not count.
 
 The assessment record below is advisory: its CLI reads loose files, and
 self-reported run IDs do not establish independent evidence. Keep assessments
@@ -159,7 +198,33 @@ same tests. That is an assessment, not a record: **no `verified` record from
 real CI exists yet.** It needs a failure and its repair on `main` that are both
 reported after this change.
 
+## Evidence (real CI, 28 December 2026)
+
+The Worker suite failed in 27 pull request runs from 21 to 28 December. A later
+run of the same branch passed that suite on the same base in only two cases. In
+the other pairs found, the base had moved. Neither of the two is a repair:
+
+| Pull request | Runs | Test | Refused because |
+|---|---|---|---|
+| #1042 | 52004261714, 52009285284 | `access-matrix.test.ts`, a deleted scene | the change gave the failing test more time: `test-source-changed` |
+| #991 | 51687831381, 51692659787 | `review.test.ts`, rate limits | only `ci.yml` and `scripts/ci/` changed, so the pass has another cause: `test-setup-changed` |
+
+The reasons were read from the real merges in Git. The two later reports could
+not be downloaded where this was checked, so `qualifyRepair()` did not run on
+these pairs. **No `verified` record from real CI exists yet.**
+
+**Second fault found.** The report of run 52004261714 was marked incomplete, so
+it could not have proved anything, on `main` or in a pull request. One test with
+an empty title, in `request-grammar.test.ts` since 25 December, made the whole
+Worker report unusable. A title of 10,043 characters, in `command-parse.test.ts`
+since 26 December, did the same to the client report. The writer now keeps such
+tests under visible text ([test-events.md](test-events.md)). A full client run,
+2,011 tests, gives a complete report again. Reports already stored stay incomplete.
+
 ## Limitations
+
+- A pull request pair needs two runs on one base. On a day when `main` moves often there are few.
+- For a pull request the caller vouches for `mainSha` and for the three `pull` fields, as it does for the rest of `trusted`.
 
 - Fingerprints are as stable as #641's assertion IDs. A renamed test is a new failure.
 - A setup failure is fingerprinted per file. Two different import errors in one file have the same fingerprint.
@@ -171,6 +236,8 @@ reported after this change.
 
 Invalid input exits 2 with a fixed message and writes nothing. To roll back,
 revert the commit that adds `repair.mjs`, its test, its fixture and this page.
+To take back only pull request runs, revert the change that added them: every v1
+record stays valid, and approved memory then refuses v2 records.
 The CI step `node --test scripts/intelligence/*.test.mjs` is the same line that
 #641 and #642 add, and runs only offline fixtures. Removing it leaves every
 other job unchanged.

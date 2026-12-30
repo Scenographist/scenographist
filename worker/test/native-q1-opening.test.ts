@@ -1,19 +1,19 @@
 import { expect, it } from 'vitest';
 import { Q1_FIXTURE } from '../../shared/acceptance/q1-fixture';
-import { fixtureTake } from '../../native/render/testing/fixture';
 import { buildFrozenNativeTake, compileFrozenNativeTake } from '../../shared/native/frozen-take';
 import { nativeDigest } from '../../shared/native/recipe';
 import corners from '../../tests/fixtures/native-takes/q1-opening-corners.json';
 import spec from '../../docs/native-compiled-take.md?raw';
 
-/** Seal and compile the Q1 opening of one take, from its canonical dimensions and historical pose. */
+/** Where the framed opening's middle stands, in metres. Its width runs along Z, and take B moves it 0.5 m. */
+const POSE = { A: [-3.2, 1, -1], B: [-3.2, 1, -0.5] } as const;
+/** Seal and compile the Q1 opening of one take, from its canonical dimensions and its pose. */
 async function q1(label: 'A' | 'B') {
   const { opening, takes, base } = Q1_FIXTURE;
-  const fixture = fixtureTake({ take: label });
-  const source = fixture.manifest.instances.find(instance => instance.id === opening.id)!;
+  const [x, middle, z] = POSE[label];
   const height = Number(opening.outer.h);
   const sealed = await buildFrozenNativeTake({
-    projectId: fixture.manifest.source.projectId, sceneId: base.sceneId, ...takes[label],
+    projectId: 'fixture', sceneId: base.sceneId, ...takes[label],
   }, {
     version: 1, units: 'm', id: base.sceneId, revision: takes[label].sceneRevision,
     definitions: [{
@@ -23,23 +23,23 @@ async function q1(label: 'A' | 'B') {
       openingHeight: Number(opening.aperture[label].h),
     }],
     instances: [{
-      id: source.id, definitionId: opening.id, parentId: source.parentId,
-      position: [source.position_m.x, source.position_m.y - height / 2, source.position_m.z],
-      rotation: [source.rotation_deg.x, source.rotation_deg.y, source.rotation_deg.z],
+      id: opening.id, definitionId: opening.id, parentId: null,
+      position: [x, middle - height / 2, z],
+      rotation: [0, 90, 0],
       locked: false, materialOverrides: {},
     }],
   }, []);
   const compile = () => compileFrozenNativeTake(sealed.manifest, sealed.digest, async digest => sealed.files.get(digest) ?? null);
-  return { source, sealed, compile, result: await compile() };
+  return { sealed, compile, result: await compile() };
 }
 
-it('derives A/B aperture corners from Q1 dimensions and the historical fixture poses', async () => {
+it('derives A/B aperture corners from Q1 dimensions and the fixture poses', async () => {
   const { opening } = Q1_FIXTURE;
   const results = await Promise.all((['A', 'B'] as const).map(async label => {
-    const { source, sealed, compile, result } = await q1(label);
+    const { sealed, compile, result } = await q1(label);
     expect(result.bytes).toEqual((await compile()).bytes);
     const aperture = result.compiled.instances[0].openingCorners!;
-    expect(aperture.map(point => point[0])).toEqual(aperture.map(() => source.position_m.x));
+    expect(aperture.map(point => point[0])).toEqual(aperture.map(() => POSE[label][0]));
     expect(aperture[1][2] - aperture[0][2]).toBeCloseTo(-Number(opening.aperture[label].w), 12);
     expect(aperture[2][1] - aperture[1][1]).toBeCloseTo(Number(opening.aperture[label].h), 12);
     expect(sealed.manifest.definitions[0].volumeM3).toBeCloseTo(Number(opening.volume[label]), 12);

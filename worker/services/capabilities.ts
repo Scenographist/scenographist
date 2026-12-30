@@ -40,7 +40,6 @@ import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
 import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
-import { COMMAND_MODEL } from "./sceneCommands";
 import { machineReady } from "./fleet/registry";
 
 export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
@@ -61,7 +60,9 @@ export type CapabilityReason =
   | "runtime_not_permitted"
   | "no_machine"
   | "provider_ended"
-  | "provider_failing";
+  | "provider_failing"
+  /** An operator paused it (#1329, switches.ts). */
+  | "paused";
 
 export interface Capability {
   id: string;
@@ -130,6 +131,7 @@ const MESSAGE: Record<CapabilityReason, (label: string, manual?: string) => stri
   runtime_not_permitted: (l, manual = "write it by hand") => `${l} does not run here. You can still ${manual}.`,
   no_machine: (l, manual) => l === MACHINE ? "No render machine is ready here." : `${l} needs a machine we run, and none is ready here.${manual ? ` You can still ${manual}.` : ""}`,
   provider_ended: (l, manual) => `${l} has ended.${manual ? ` You can still ${manual}.` : ""}`,
+  paused: (l) => `${l} is paused.`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 
@@ -227,17 +229,8 @@ function specs(at: number): Spec[] {
       model: { id: BREAKDOWN_VISION_MODEL, role: "vision" },
       off: providerOff("workersai-vision", at),
     },
-    {
-      id: "analysis.commands",
-      area: "analysis",
-      label: "Editing by written command",
-      provider: "workersai",
-      requires: ["AI"],
-      bindings: ["AI"],
-      model: { id: COMMAND_MODEL, role: "structured-text" },
-      off: providerOff("workersai", at),
-      manual: "change objects directly",
-    },
+    // Read by fixed rules (ruleProposal.ts), so it needs no binding, model or setting.
+    { id: "analysis.commands", area: "analysis", label: "Reading simple written changes", provider: null, requires: [] },
     // Nothing takes a request for the next three yet (#391, #1112), with or without a machine.
     { id: "inference.first-party", area: "first-party", label: "Running our own models", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
     { id: "render.still", area: "first-party", label: "Rendering a still", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null }, manual: "frame the shot in the manual preview" },
@@ -305,6 +298,9 @@ export function evaluateCapabilities(
       [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
+    // A breakdown is charged like a Studio job (#1079).
+    else if (s.model && !studioJobs.approved) [state, reason] = ["disabled", "price_missing"];
+    else if (s.model && studioJobs.charge && !approvedCeiling()) [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
