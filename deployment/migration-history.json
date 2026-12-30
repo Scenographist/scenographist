@@ -194,15 +194,15 @@
       "sha256": "337eeed807132f967c93a712d29921a5033feb0da7b73cbe98e2ea6648a93223"
     },
     {
-      "name": "0085_account_deletions.sql",
+      "name": "0089_account_deletions.sql",
       "sha256": "49a3cfc89c0988bcd80519b12b8133d5dcc18030c060b3beaa446efc715c9a5c"
     },
     {
-      "name": "0086_storage_holds.sql",
+      "name": "0090_storage_holds.sql",
       "sha256": "c74e44d0703ea0b90b3d001f1c9e5367cac6ac24e13b99d21d8a59335a407519"
     },
     {
-      "name": "0087_account_protection.sql",
+      "name": "0091_account_protection.sql",
       "sha256": "4f038a8445c94bd47db779c7ef2470a8ad06d3bcd86d4fbb9f361ebd15d56cb5"
     }
   ],
