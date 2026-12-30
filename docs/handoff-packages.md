@@ -282,6 +282,7 @@ receiving tool has opened it.
 | Previs | Generated meshes | Built in | `models/{objectId}.glb` (copied from the object's stored GLB) | visual only |
 | Previs | Cameras and lights layers | Built in | `previs/cameras.usda` (`writeCamerasUsda`: the #15 camera prims under `/Scene/Cameras`, so a reference to the root's default prim keeps them) when cameras exist; `previs/lights.usda` (fixtures as `SphereLight` + `ShapingAPI`, aimed at focus) when fixtures exist | cameras: every visible object; lights: the fixtures |
 | Previs | Shot list PDF | Built in | `previs/shot-list.pdf` (`shotListPdf`, #15) when shots exist | every visible object |
+| Previs | Shot list CSV | Built in | `previs/shot-list.csv` (`shared/export/shot-list-csv.ts`, #563) when shots exist: one row per shot with its camera, frame range, focus, marks and notes. Text and IDs that could start a formula are written after an apostrophe. A package queued before this file existed does not gain it. | exact saved values |
 | Previs | Camera plan PDF | Built in | `previs/plan.pdf` (`filmPlanPdf`, #15) | every visible object |
 | Previs | World plate (PLY/SPZ) | Built in | `previs/world/{objectId}.{ply,spz}`, copied from the world's stored `splatKey` (#12). No glTF splat file. | visual only |
 | Stage | Layout DXF | Built in | `stage/layout.dxf` | per objects drawn |
@@ -322,7 +323,10 @@ readback evidence](s08-ifc-geometry.md).
 
 DXF still uses 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers, as boxes. A wall has its
 openings cut out, and those openings are not drawn; USD does the same with a closed mesh. The plan
-names any opening that is not cut. Packages queued before this keep whole walls. CAD/BIM
+names any opening that is not cut. Packages queued before this keep whole walls. A wall that its
+openings would cut into more than 10,000 pieces is written whole and named the same way.
+In the BIM package, `scene.dxf` also cuts openings that overlap each other or run past the wall's
+edge; `scene.ifc` does not, so the two files differ there. The plan names each of them. CAD/BIM
 files are Z up: scene `(x,y,z)` maps to `(x,-z,y)`; lengths remain metres. Generated
 visual-only geometry is never promoted to dimensionally verified engineering
 geometry. Export planning and the IFC properties preserve these limitations.
@@ -456,7 +460,7 @@ Every pack made from now on carries this file. It answers, without the app, what
 
 | Field | Contents |
 | --- | --- |
-| `source` | Scene, scene revision, take, and the SHA-256 of the frozen snapshot |
+| `source` | Scene, scene revision, take, and the SHA-256 of the frozen snapshot. To check it, take `snapshot` from `GET /api/takes/:id`, sort the keys of every object by name, write it as JSON without spaces, and hash its UTF-8 bytes |
 | `writer` | Application release and the profile version of each writer |
 | `package` | The kind of pack and the options that were asked for |
 | `files` | Each file's fidelity and units. For geometry files also metres per unit, up axis, handedness, how scene axes map to it, where object IDs are, and what the format leaves out |

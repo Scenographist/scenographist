@@ -60,7 +60,7 @@ export function auditUrl(filters: Filters, cursor: string | null): string {
 }
 
 /** Load more stays focusable while loading; at the end of history focus moves to the entries. */
-function LoadMore({ loading, onLoad, focusAfter }: { loading: boolean; onLoad: () => void; focusAfter: () => HTMLElement | null }) {
+export function LoadMore({ loading, onLoad, focusAfter }: { loading: boolean; onLoad: () => void; focusAfter: () => HTMLElement | null }) {
   const ref = useFocusHandOff<HTMLButtonElement>(focusAfter);
   return (
     <Button ref={ref} type="button" size="sm" variant="outline" {...busy(loading, onLoad)} className={busyClass}>

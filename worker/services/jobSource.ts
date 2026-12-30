@@ -56,7 +56,11 @@ export async function assertJobSource(
     job.sceneId,
     "/snapshot",
   );
-  if (!response.ok) throw new ApiError(409, "The source scene was removed");
+  // Only a scene that is gone stops the job. One that did not answer is asked again.
+  if (!response.ok)
+    throw response.status === 404
+      ? new ApiError(409, "The source scene was removed")
+      : new ApiError(503, "The source scene did not answer");
   const scene = (await response.json()) as Scene,
     target = scene.objects.find((object) => object.id === job.objectId);
   if (!target) throw new ApiError(409, "The source object was removed");

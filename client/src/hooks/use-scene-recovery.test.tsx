@@ -214,6 +214,36 @@ it("shows a newer revision made meanwhile and keeps the waiting values for a cho
   expect(result.current.conflict).toBeNull();
 });
 
+it("keeps an edit that meets somebody else's revision while online, for the same choice (#552)", async () => {
+  const { result } = open();
+  server.commit(rename("Theirs"), "user-c");
+  await act(() => result.current.edit(widen(2)));
+  expect(result.current).toMatchObject({ refused: null, conflict: { batches: [widen(2)] }, pending: false, unsaved: null, canUndo: false });
+  expect(result.current.data).toMatchObject({ revision: 2, objects: [{ name: "Theirs", size: { width: 1 } }] });
+  expect(server.scene.revision).toBe(2);
+  await act(() => result.current.resolveConflict());
+  expect(server.scene).toMatchObject({ revision: 3, objects: [{ name: "Theirs", size: { width: 2 } }] });
+  expect(result.current.conflict).toBeNull();
+});
+
+it("refuses an undo that meets somebody else's revision, and keeps their edit (#552)", async () => {
+  const { result } = open();
+  await act(() => result.current.edit(widen(2)));
+  server.commit(widen(7), "user-c");
+  await act(() => result.current.undo());
+  await waitFor(() => expect(width(result.current.data)).toBe(7));
+  expect(result.current).toMatchObject({ conflict: null, canUndo: false, refused: { message: "Scene revision changed; reload and retry" } });
+  expect(width(server.scene)).toBe(7);
+});
+
+it("does not offer to undo the same edit made by somebody else first (#552)", async () => {
+  const { result } = open();
+  server.commit(widen(2), "user-c");
+  await act(() => result.current.edit(widen(2)));
+  expect(result.current).toMatchObject({ conflict: null, refused: null, canUndo: false });
+  expect(server.scene.revision).toBe(2);
+});
+
 it("keeps the conflict when the object is gone, and drops it on request", async () => {
   const { result } = open();
   server.mode = "offline";

@@ -1,6 +1,6 @@
 # Creative workflow guides
 
-Commands → Find a task searches a public, versioned registry. The first-use entries are native part creation (C05), parameter changes (C06), choosing a visit viewpoint (C11) and preparing a take comparison (C13). Open the linked guide for the worked exhibition example. Its three chapters also open directly without an account.
+Commands → Find a task searches a public, versioned registry. The first-use entries are native part creation (C05), parameter changes (C06), choosing a visit viewpoint (C11) and preparing a take comparison (C13). Open the linked guide for the worked exhibition example. Its three chapters are part of public Help (`/knowledge`) and open directly without an account.
 
 The registry validates typed parameters, units and adjacent artifact types. Search uses exact aliases and whole indexed terms. It filters on the selected editorial scope and refuses queries whose terms would only partially match. Execution labels come from the current capability inventory. Finding or reading a card starts no work. The search index has no project rows, uploads, private reference assets or provider prompts.
 

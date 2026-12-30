@@ -5,17 +5,20 @@ import { sessionRoot, userRoot } from "../lib/storage-keys";
 import { copyOldPictures, filesUnder } from "../services/chatFiles";
 import { sweepDeleted } from "../services/deletions";
 import { insertJob } from "../services/jobs";
+import { priceTable, spendCeiling } from "../services/pricing";
 import { assertJobSource } from "../services/jobSource";
 import { WorkSessions, workSessionId } from "../services/sessions";
 import { requireStorageRoom } from "../services/storage-limit";
 import type { ChatMessage } from "../../shared/schema";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { fundWallet, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
+// Synthetic: no price is approved, and an image needs one, a confirmation and credits (#838).
+const PRICE = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 };
 let a: TestUser, b: TestUser, project: Record<string, string>, scene: Record<string, string>;
 const store = new WorkSessions(env);
 const chat = async (u: TestUser) => ((await (await requestAs(u, `/api/projects/${project[u.id]}/chats`, json("POST", { title: "x" }))).json()) as { id: string }).id;
-const say = (u: TestUser, id: string) => requestAs(u, `/api/chats/${id}/messages`, json("POST", { content: "a red wall" }));
+const say = (u: TestUser, id: string) => requestAs(u, `/api/chats/${id}/messages`, json("POST", { content: "a red wall", confirm: { credits: PRICE.credits, operationId: crypto.randomUUID() } }));
 const messages = async (u: TestUser, id: string) => (await (await requestAs(u, `/api/chats/${id}/messages`)).json()) as ChatMessage[];
 const under = (prefix: string) => filesUnder(env, prefix);
 const everything = () => under("users/");
@@ -31,11 +34,16 @@ beforeEach(async () => {
   await resetDatabase();
   for (const key of await everything()) await env.BUCKET.delete(key);
   [a, b] = [await registerUser("files-a@example.test"), await registerUser("files-b@example.test")];
+  priceTable.push(PRICE);
+  spendCeiling.approved = { accountCredits: 1000, totalCredits: 1000, days: 30 };
+  for (const u of [a, b]) await fundWallet(u.id, 100_000_000);
   [project, scene] = [{}, {}];
   for (const u of [a, b]) ({ projectId: project[u.id], id: scene[u.id] } = await createScene(u));
   vi.spyOn(env.AI, "run").mockImplementation((async (_m: string, input: object) => ("messages" in input ? { response: "a wall" } : { image: btoa("picture") })) as never);
 });
 afterEach(() => {
+  priceTable.splice(priceTable.indexOf(PRICE), 1);
+  spendCeiling.approved = null;
   vi.restoreAllMocks();
   delete (env as unknown as Record<string, unknown>).MESHY_API_KEY;
 });
@@ -128,7 +136,7 @@ describe("pictures from before", () => {
     expect([await text(a, output.url), await text(a, `/api/assets/${key}`)]).toEqual(["one", "one"]);
     expect(await copyOldPictures(env)).toEqual({ copied: 0, missing: 0 });
     // Three bytes, not six.
-    await requireStorageRoom({ BUCKET: env.BUCKET, ACCOUNT_STORAGE_LIMIT_BYTES: "3" }, a.id, 0);
+    await requireStorageRoom({ BUCKET: env.BUCKET, DB: env.DB, ACCOUNT_STORAGE_LIMIT_BYTES: "3" }, a.id, 0);
   });
 
   it("go on where a run stopped", async () => {

@@ -10,6 +10,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import app from "../index";
 import { answerWithModel } from "../services/sessionContext";
 import { handleQueueBatch, type QueueBody } from "../queue";
@@ -18,11 +19,11 @@ import { ALL_USERS, estimateRoot, userRoot } from "../lib/storage-keys";
 import { overrideProvider } from "../services/providers";
 import { assistanceModels, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
 import breakdowns from "../../evals/breakdown/cases.json";
-import { priceTable } from "../services/pricing";
+import { priceTable, spendCeiling } from "../services/pricing";
 import { PACK_KINDS } from "../services/export/registry";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
-import { TEST_ORIGIN, json, registerUser, resetDatabase, type TestUser } from "./helpers";
+import { TEST_ORIGIN, json, registerUser, resetDatabase, type TestUser, fundWallet } from "./helpers";
 
 const SETTINGS = {
   MESHY_API_KEY: "synthetic", TRIPO_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic",
@@ -107,9 +108,11 @@ async function work(user: TestUser, mark: string): Promise<Seen> {
   const chat = await post(`/api/projects/${project}/chats`, { title: mark }, 201);
 
   // Every path that reads this user's words or files into a model.
-  for (const n of [1, 2]) await post(`/api/chats/${chat.id}/messages`, { content: `${mark} message ${n}` }, 201);
-  await post("/api/generate", { prompt: mark, projectId: project, mode: "Image" }, 200);
-  await post("/api/iterate", { projectId: project, basePrompt: mark, changes: `${mark} taller`, mode: "Image" }, 200);
+  // A message makes an image, which needs a synthetic price and balance (#838).
+  await fundWallet(user.id, 10000000);
+  for (const n of [1, 2]) await post(`/api/chats/${chat.id}/messages`, { content: `${mark} message ${n}`, confirm: { credits: 1, operationId: crypto.randomUUID() } }, 201);
+  await post("/api/generate", { prompt: mark, projectId: project, mode: "Image", confirm: { credits: 1, operationId: crypto.randomUUID() } }, 200);
+  await post("/api/iterate", { projectId: project, basePrompt: mark, changes: `${mark} taller`, mode: "Image", confirm: { credits: 1, operationId: crypto.randomUUID() } }, 200);
   for (const referenceKeys of [[], [image.key]])
     await post("/api/breakdowns", { projectId: project, brief: `${mark}: a raised oak platform, two tall columns and a painted wall for the opening scene.`, discipline: "stage", referenceKeys }, 201);
   await post(`${own}/commands/propose`, { instruction: `Make ${mark} feel more hopeful` }, 200);
@@ -125,7 +128,7 @@ async function work(user: TestUser, mark: string): Promise<Seen> {
   await call(user, `/api/sessions/${session.id}/messages`);
 
   // Every path that sends them to a generation provider.
-  await post("/api/generate", { prompt: mark, projectId: project, mode: "3D" }, 202);
+  await post("/api/generate", { prompt: mark, projectId: project, mode: "3D" }, 503); // Not offered: it has no price (#838).
   await runQueue();
   for (const provider of ["tripo", "meshy"]) {
     await post(`${own}/dress`, { objectId: "deck", quality: "draft", provider, prompt: mark, referenceKey: provider === "meshy" ? image.key : null }, 202);
@@ -207,8 +210,10 @@ beforeAll(async () => {
     restore.push(overrideProvider(id, { termsStatus: "confirmed", checkedOn: "2026-12-23", doc: id }));
   // The models are refused today; allow them here, so that what they would be sent is seen.
   restore.push(overrideRuntimePolicy(workersAiAllowedPolicy), ...assistanceModels.map((m) => overrideAssistanceModel({ ...m, status: "available", retiredOn: null })));
-  // Test prices: these two kinds have none until the owner approves one.
-  for (const [kind, provider] of [["segmentation", "tripo"], ["image_layout", "sam3d"]]) {
+  // Test prices and spend ceiling: the owner has approved none.
+  spendCeiling.approved = { accountCredits: 1000, totalCredits: 1000, days: 30 };
+  restore.push(() => { spendCeiling.approved = null; }, pricePictures());
+  for (const [kind, provider] of [["segmentation", "tripo"], ["image_layout", "sam3d"], ["image", "workersai"]]) {
     const price = { kind, provider, quality: "draft" as const, credits: 1, minutes: 1 };
     priceTable.push(price);
     restore.push(() => priceTable.splice(priceTable.indexOf(price), 1));

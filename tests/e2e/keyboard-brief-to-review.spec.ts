@@ -2,6 +2,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { fixtureOwner } from './fixture-auth';
 import { briefDestinationKnown } from './brief-destination';
+import { blankButton } from './new-scene';
 
 // #137: one brief-to-review task with the keyboard alone. Signing in is fixture
 // setup; every later step uses key presses on focused controls. The run fails
@@ -52,9 +53,8 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
   await page.keyboard.press('ControlOrMeta+Enter');
 
   // 2. The New scene sheet: create an empty scene without a model call.
-  const createEmpty = page.getByRole('button', { name: 'Create empty scene' });
-  await expect(createEmpty).toBeVisible();
-  await activate(createEmpty);
+  await expect(blankButton(page)).toBeVisible();
+  await activate(blankButton(page));
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
 
@@ -106,6 +106,8 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
   await activate(sheet.getByTestId('share-access'));
   await activate(page.getByRole('option', { name: 'Comment and decide' }));
   await expect(sheet.getByTestId('share-access')).toContainText('Comment and decide');
+  // Off until the sheet has read the latest takes; a key pressed before that does nothing.
+  await expect(sheet.getByTestId('share-create')).toBeEnabled();
   await activate(sheet.getByTestId('share-create'));
   const url = await sheet.getByLabel('Created review link').inputValue();
   expect(url).toContain('/review/');

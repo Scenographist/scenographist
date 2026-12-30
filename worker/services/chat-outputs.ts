@@ -61,6 +61,11 @@ export async function removeOutputs(env: Bound, userId: string, scope: ChatScope
   const inFolders: string[] = [];
   for (const chat of chats) inFolders.push(...await filesUnder(env, sessionRoot(userId, chat)));
   const keys = await unused(env.DB, userId, scope, Array.from(new Set([...storedKeys(userId, rows), ...inFolders])));
+  if (!keys.length) return;
+  // Queue keeps the line and its charge, but no longer names a file that is going.
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET r2_key = NULL, output_keys = '[]' WHERE user_id = ? AND kind = 'image' AND r2_key IN (SELECT value FROM json_each(?))",
+  ).bind(userId, JSON.stringify(keys)).run();
   for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
 }
 
