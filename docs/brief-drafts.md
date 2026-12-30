@@ -135,7 +135,7 @@ has **Show source**.
 
 | Source | What is shown |
 | --- | --- |
-| Image crop | The picture with the area outlined |
+| Image crop | The picture with the area outlined. **Open picture** shows it large inside the app, and **Enlarge** moves to the outlined area |
 | PDF region | A blank page with the area outlined, and a link that opens the file at that page. The app does not draw PDF pages |
 | Brief excerpt | The words underlined in the saved brief, with up to 60 characters around them |
 | GLB frame | The part number and frame, in words |

@@ -35,7 +35,7 @@ At `b948c28b471fef461d707803ef2ed49e50c7c581` with this change, all five conform
 
 ## Limits
 
-- This is not receiving-application acceptance. No CAD, BIM, USD or lighting program opened these files, so the receipt has `receiver: null` and `oracle.independent: false`.
+- This is not receiving-application acceptance. No CAD, BIM, USD or lighting program opened these files (other CI jobs [read the exporters' files with third-party tools](audio-interop-oracles.md#format-conformance-and-independent-readers)), so the receipt has `receiver: null` and `oracle.independent: false`.
 - It covers boxes and rig transforms, not meshes, native CAD solids, worlds, cameras, materials, light output or site coordinates.
 - A box looks the same after a half turn or a mirror about its own middle. Placement and tilt catch a mirrored scene, but not a mirrored box alone.
 - DXF faces carry no object id, so boxes are matched by position.

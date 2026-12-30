@@ -6,21 +6,10 @@ import { chooseProject, listParts, openForm, openSceneButton, sheet } from './ne
 // One step from the parts to the scene (#353): what each size says about itself, and
 // that a size typed and never left is saved or stops the way on, at a desk and on a phone.
 type Size = { width: number; depth: number; height: number };
-type Row = { element: string; size: Size; assumedSize?: Partial<Size>; source?: unknown; assumed?: unknown };
+type Row = { element: string; size: Size; assumedSize?: Partial<Size> };
 const VIEWS = [[1440, 900], [390, 844]] as const;
 const newProject = async (page: Page, title: string) => await (await page.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
 const scenes = async (page: Page, id: string) => await (await page.request.get(`/api/projects/${id}/scenes`)).json() as { id: string }[];
-/** A recording of a server that keeps `assumedSize`: the marks are laid over this Worker's own answers, and never reach it. */
-async function recordMarks(page: Page, id: string, marks: (Partial<Size> | undefined)[]) {
-  await page.route(`**/api/breakdowns/${id}`, async (route) => {
-    const body = route.request().postDataJSON() as { rows?: Row[] } | null;
-    if (body?.rows) marks = body.rows.map((row) => row.assumedSize);
-    const response = await route.fetch(body?.rows ? { postData: { ...body, rows: body.rows.map(({ assumedSize: _mark, ...row }) => row) } } : {});
-    const json = await response.json() as { rows: Row[] };
-    await route.fulfill({ response, json: { ...json, rows: json.rows.map((row, i) => ({ ...row, assumedSize: marks[i] })) } });
-  });
-  return () => marks;
-}
 /** The project's unfinished list, as the sheet opens it again. */
 async function openList(page: Page, project: string, list: string) {
   await openForm(page);
@@ -43,8 +32,8 @@ for (const [width, height] of VIEWS) test(`a size still being typed is saved by 
   await listParts(page, 'manual');
   const wide = sheet(page).getByLabel('width 1', { exact: true });
   await expect(wide).toHaveValue('1');
-  // This version's server records nothing about a size, so nothing is said.
-  await expect(page.getByTestId('size-source')).toHaveText(/Not recorded$/);
+  // Nobody gave the starting box its size, and the server keeps that.
+  await expect(page.getByTestId('size-source').locator('p')).toHaveText(['Assumed']);
   await sound(page);
   const confirms: string[] = [];
   page.on('request', (r) => { if (r.url().endsWith('/confirm')) confirms.push(r.url()); });
@@ -65,11 +54,14 @@ for (const [width, height] of VIEWS) test(`a size still being typed is saved by 
   const made = await scenes(page, id);
   expect(made).toHaveLength(1);
   expect(confirms).toHaveLength(1);
-  const scene = await (await page.request.get(`/api/scenes/${made[0].id}`)).json() as { objects: { size: Size }[] };
+  const scene = await (await page.request.get(`/api/scenes/${made[0].id}`)).json() as { objects: { id: string; size: Size }[]; settings: Record<string, unknown> };
   expect(scene.objects.map((o) => o.size)).toEqual([{ width: 2.4, depth: 1, height: 1 }]);
+  // The typed width is given. The other two, and the room worked out from this one part, are not.
+  expect(scene.settings['assumed-sizes']).toEqual({ version: 1, room: { assumed: { width: 2.4, depth: 1, height: 1 } },
+    parts: [{ ids: [scene.objects[0].id], assumed: { depth: 1, height: 1 } }] });
 });
 
-for (const [width, height] of VIEWS) test(`recorded marks fill the column, hold nothing up, and the typed name is kept, at ${width}px`, async ({ page, context }) => {
+for (const [width, height] of VIEWS) test(`stored marks fill the column, hold nothing up, and the typed name is kept, at ${width}px`, async ({ page, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width, height });
   await fixtureOwner(context, `parts-marks-${width}`);
@@ -77,10 +69,9 @@ for (const [width, height] of VIEWS) test(`recorded marks fill the column, hold 
   const brief = 'A gallery with two oak benches, each 1.8 m wide, and a tall lamp by the way in.';
   const one = { type: 'prop', quantity: 1, material: 'oak' }, box = { width: 1, depth: 1, height: 1 };
   const made = await page.request.post('/api/breakdowns/manual', { data: { projectId: id, brief, discipline: 'stage', rows: [
-    { ...one, element: 'Bench', quantity: 2, size: { width: 1.8, depth: 0.45, height: 1 }, sourcePhrase: 'two oak benches' },
-    { ...one, element: 'Lamp', size: box, sourcePhrase: 'a tall lamp' }] } });
+    { ...one, element: 'Bench', quantity: 2, size: { width: 1.8, depth: 0.45, height: 1 }, sourcePhrase: 'two oak benches', assumedSize: { height: 1 } },
+    { ...one, element: 'Lamp', size: box, sourcePhrase: 'a tall lamp', assumedSize: box }] } });
   const draft = await made.json() as { id: string };
-  const marks = await recordMarks(page, draft.id, [{ height: 1 }, box]);
   await openList(page, id, draft.id);
   const from = page.getByTestId('size-source');
   await expect(from.nth(0).locator('p')).toHaveText(['Width: From your words', 'Depth: Set by you', 'Height: Assumed']);
@@ -95,7 +86,8 @@ for (const [width, height] of VIEWS) test(`recorded marks fill the column, hold 
   await sheet(page).getByLabel('Scene name', { exact: true }).fill('Bench study');
   await openSceneButton(page).click();
   await expect(page).toHaveURL(/\/studio\//);
-  expect(marks()).toEqual([{}, box]);
+  const kept = await (await page.request.get(`/api/breakdowns/${draft.id}`)).json() as { rows: Row[] };
+  expect(kept.rows.map((row) => row.assumedSize)).toEqual([{}, box]);
   const all = await scenes(page, id);
   expect(all).toHaveLength(1);
   expect(await (await page.request.get(`/api/scenes/${all[0].id}`)).json()).toMatchObject({ title: 'Bench study', objects: [{ name: 'Bench 1' }, { name: 'Bench 2' }, { name: 'Lamp' }] });
@@ -117,10 +109,9 @@ test('the first mouse press on Open the scene counts, right after typing a size 
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixtureOwner(context, 'parts-press');
   const { id } = await newProject(page, 'Synthetic gallery study');
-  const rows = [{ element: 'Plinth', type: 'prop', quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: 'oak', sourcePhrase: null }];
+  const rows = [{ element: 'Plinth', type: 'prop', quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: 'oak', sourcePhrase: null, assumedSize: { width: 1 } }];
   const draft = await (await page.request.post('/api/breakdowns/manual', { data: { projectId: id, brief: 'A gallery with one plinth.', discipline: 'stage', rows } })).json() as { id: string };
   // Taking the size also takes its Keep button away, so the page moves the other way.
-  await recordMarks(page, draft.id, [{ width: 1 }]);
   await openList(page, id, draft.id);
   const wide = sheet(page).getByLabel('width 1', { exact: true });
   await expect(page.getByRole('button', { name: 'Keep 1 m, element 1' })).toBeVisible();

@@ -58,6 +58,30 @@ const COOKIES = (() => {
   return new RegExp(`((?:${WORD}cookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
+// Cookies in other spellings: "cookie =", "=>" and "->", longer names, and the
+// flags -b and --cookie. A bare value must start with a "name=", because
+// "cookie = parse(h);" is code. Other commands have a -b too: there a bare one
+// counts only after "curl" on its line, or at the start of a line, where a
+// copied curl command goes on. Its value goes to the end of the line, so this
+// must stay last in PATTERNS: redactString runs it when the others are done.
+const COOKIE_VALUES = (() => {
+  const starts = (stop, first) => {
+    const char = (not) => `(?:(?!${stop})[^\\r\\n${not}])`;
+    return `(?=(?:\\[REDACTED:|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${first(char)})`;
+  };
+  const body = (stop, first) => `${starts(stop, first)}(?:(?!${stop})[^\\r\\n])+`;
+  const name = (char) => `${char('\\s=;')}{1,512}[ \\t]{0,8}=`;
+  const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]]
+    .map(([open, close]) => `(?<=${open}[ \\t]{0,8})(?![ \\t])${body(close, (char) => `${char('\\s=;')}{0,512};${char('=')}{0,512}=|${name(char)}`)}`);
+  const code = (char) => `${name(char)}(?![=>])`;
+  const bare = `(?![\\s\\\\"'])(?<!["'][ \\t]{0,8})${body('[\\r\\n]', code)}`;
+  const names = `${WORD}(?:[A-Za-z0-9]{1,32}[-_]|[A-Za-z0-9]{1,32}(?=C))?cookies?2?(?:[-_]?(?:header|string|str))?(?:\\\\?["'])?[ \\t]{0,8}(?::|=>?|->)`;
+  const flag = '(?<![\\w-])-[A-Za-z0-9#]{0,8}b';
+  const next = '(?:[ \\t]{0,64}\\\\\\r?\\n)?';
+  const flags = `(?:(?<![\\w-])--cookie(?=[ \\t=\\\\])=?|${flag}(?=${next}[ \\t]{0,64}(?:\\$?["']|\\\\["'])|(?=${next}[ \\t]{0,64}${starts('[\\r\\n]', code)})(?<=(?:\\bcurl\\b[^\\r\\n]{0,1000}|(?:^|[\\r\\n])[ \\t]{0,64})${flag})))${next}`;
+  return new RegExp(`((?:${names}|CURLOPT_COOKIE[ \\t]{0,8},|${flags})[ \\t]{0,64}(?:\\$?\\\\?["'][ \\t]{0,8})?)(?:${[...quoted, bare].join('|')})`, 'gi');
+})();
+
 // A credential's value in text. A quoted one goes to its closing quote. A bare
 // one goes to the next space, and past a "," ";" "&" or quote inside it, unless
 // what follows shows that the value is over: a space, the end, or another
@@ -115,7 +139,8 @@ function hideUserinfo(run) {
 
 /**
  * Ordered: specific shapes first, then header and URL credentials, then
- * generic "name = value" assignments, then e-mail addresses. Every quantifier
+ * generic "name = value" assignments, then e-mail addresses, then cookies in
+ * other spellings. Every quantifier
  * is bounded or anchored to a fixed prefix (a value is taken to its end: a cap
  * would leave the rest of a long one in clear), so a 256 KiB string is scanned in
  * linear time (redact.test.mjs measures it).
@@ -166,6 +191,7 @@ export const PATTERNS = Object.freeze([
     keep: 1,
   },
   { kind: 'email', re: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g },
+  { kind: 'cookie-value', re: COOKIE_VALUES, keep: 1 },
 ]);
 
 // Keys whose value is replaced whole, whatever its type: the last snake_case
@@ -181,21 +207,27 @@ export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));
  * Redacts one string. Returns { text, redactions: { kind: count } }. A mark left
  * by a later pattern can show an earlier one that its value goes on, so it reads
  * again until nothing changes: assertNoSecrets then agrees with it.
+ *
+ * The last pattern, cookie-value, takes the rest of a line, and with it a name
+ * that another one needs. So it starts on the text the others have finished: a
+ * secret that they hide is gone by then, and no mark brings one back.
  */
 export function redactString(text) {
   const redactions = {};
   let out = text;
-  for (let pass = 0; pass < 5; pass++) {
-    const before = out;
-    for (const { kind, re, keep, replace } of PATTERNS) {
-      out = out.replace(re, (...m) => {
-        const own = replace?.(m[0]);
-        if (own === null) return m[0];
-        redactions[kind] = (redactions[kind] ?? 0) + 1;
-        return own ?? (keep ? m[keep] : '') + (m.at(-1)?.open ?? '') + MARK(kind);
-      });
+  for (const patterns of [PATTERNS.slice(0, -1), PATTERNS]) {
+    for (let pass = 0; pass < 5; pass++) {
+      const before = out;
+      for (const { kind, re, keep, replace } of patterns) {
+        out = out.replace(re, (...m) => {
+          const own = replace?.(m[0]);
+          if (own === null) return m[0];
+          redactions[kind] = (redactions[kind] ?? 0) + 1;
+          return own ?? (keep ? m[keep] : '') + (m.at(-1)?.open ?? '') + MARK(kind);
+        });
+      }
+      if (out === before) break;
     }
-    if (out === before) break;
   }
   return { text: out, redactions };
 }

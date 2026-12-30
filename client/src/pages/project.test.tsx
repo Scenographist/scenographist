@@ -202,7 +202,7 @@ it("Instructions opens on the newest text, sends only what changed, and opens on
 
 it.each([
   ["the one its link names", "?chat=c1", "First ideas"],
-  ["the newest when no link names one", "", "Ring truss"],
+  ["the newest without a link", "", "Ring truss"],
 ])("conversations open %s", async (_, search, title) => {
   const says = (text: string) => [{ id: `m-${text}`, projectId: "p1", chatId: "c", role: "user", content: `Said in ${text}`, createdAt: at(1) }];
   open(`/projects/p1/conversations${search}`, {

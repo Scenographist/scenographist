@@ -2,7 +2,7 @@
 
 Status: configuration and local engineering checks, not a production deployment. No resources, DNS, paid jobs, GPU hosts or model access were created by this work. The dated [account observation](../deployment/audit-2026-12-08.json) found no identifiable Scenographist resources in the examined connected account. Other names/accounts remain unverified. The checked-in remote environments deliberately retain invalid IDs, an empty public origin and no public route. They cannot pass remote preflight.
 
-The project uses pinned Wrangler 4.171.1, a Worker at `worker/index.ts`, Workers Static Assets, D1, R2, one source Queue plus its DLQ, three SQLite Durable Object classes, and seven rate-limit bindings. The retained Express server is not the deployment target. Existing CI validates code and artifacts; it does not deploy. The deployment CI job has no Cloudflare credentials and runs only tests, dry-run packaging and disposable local services.
+The project uses pinned Wrangler 4.171.1, a Worker at `worker/index.ts`, Workers Static Assets, D1, R2, one source Queue plus its DLQ, four SQLite Durable Object classes, and seven rate-limit bindings. The retained Express server is not the deployment target. Existing CI validates code and artifacts; it does not deploy. The deployment CI job has no Cloudflare credentials and runs only tests, dry-run packaging and disposable local services.
 
 ## Preflight contract
 
@@ -18,7 +18,7 @@ Start an owner-reviewed intent from [intent.example.json](../deployment/intent.e
 
 Exit codes: **0** means local configuration passed, or selected remote metadata checks passed; **1** means blocked/invalid; **2** means configuration passed but remote readiness was not checked. JSON contains stable codes, fields and messages, never input values, secret values, raw API/parser errors or unrelated resource names. Migration content is represented by a SHA-256 digest. Unknown/malformed configuration is rejected against the installed Wrangler schema before project checks.
 
-`--online` requires `CLOUDFLARE_API_TOKEN` through a protected environment/key store, never an argument or committed file. Use account-scoped read access for Worker settings/secret **names**, D1, R2, Queues, Workers domains/subdomain and optional AI Gateway metadata. No inference or PUT/PATCH/DELETE request exists in the online checker. The one thing it sends besides GET is a fixed SELECT on the database's schema and its list of applied migrations, through `wrangler d1 execute`; it reads no table that holds people's data. Failed/unauthorized/incomplete inventories do not establish absence. API reads have per-request and overall time/JSON/page budgets. It verifies resources and deployed binding identities, not actual GPU access, performance, provider quality or complete disaster recovery.
+`--online` requires `CLOUDFLARE_API_TOKEN` through a protected environment/key store, never an argument or committed file. Use account-scoped read access for Worker settings/secret **names**, D1, R2, Queues, Workers domains/subdomain, Cloudflare Pages (when the intent names a `pagesProject`) and optional AI Gateway metadata. No inference or PUT/PATCH/DELETE request exists in the online checker. The one thing it sends besides GET is a fixed SELECT on the database's schema and its list of applied migrations, through `wrangler d1 execute`; it reads no table that holds people's data. Failed/unauthorized/incomplete inventories do not establish absence. API reads have per-request and overall time/JSON/page budgets. It verifies resources and deployed binding identities, not actual GPU access, performance, provider quality or complete disaster recovery.
 
 `--secret-names PATH` accepts a JSON array of known names or Wrangler's `{name,type}` records. It never accepts values. Online checks use actual API secret metadata plus keys in the planned protected upload; a stale names-only file cannot establish live presence. For an owner-authorized initial deployment, the intent must explicitly set `newWorker:true`; `--secrets-file PATH` must name a protected JSON object containing the actual nonempty secret strings. The tool retains only their names for reporting, and passes the **file path**, not values, to Wrangler. It never expands dotenv interpolation. Initial Worker absence is then a visible warning, not proof that a Worker exists. Existing Worker binding mismatches remain blocking; deliberate resource migrations need a separately reviewed transition rather than a force override. Clear `newWorker` after bootstrap and verify again.
 
@@ -73,6 +73,8 @@ The deploy entrypoint builds then invokes only the explicit config/environment/W
 
 ## Production deployment
 
+Production's front end is a Pages project that passes `/api` to the Worker, so the Worker has no route and `workers_dev` stays off. Name that project in the intent as `"pagesProject": "scenographist"`. The online check then confirms that the reviewed origin is active on that project, that its production branch is `main`, that its live deployment has Functions and that its production `SCENOGRAPHIST_API` binding names this Worker. It refuses an origin that a Worker has as its own domain, and a config that gives the Worker a route, which would take traffic away from Pages. The first release has its own steps in [first-release-runbook.md](first-release-runbook.md).
+
 Start with a reviewed, clean commit whose CI passes. Review pending security integration evidence (#87–#89) before enabling paid provider jobs; this preflight does not merge those PRs. Use production-specific resources/secrets and an independently reviewed production intent. Reconcile desired config with existing dashboard state before deployment; Wrangler can replace vars/routes. Do not modify production DNS or create paid resources under this runbook without explicit owner authorization.
 
 Record the existing Worker version, D1 bookmark/export, asset manifest and in-flight provider-job inventory. Reconcile/hold jobs before changing credentials or code that might resume queued work. Run the same preview smoke first, then the production preflight and explicit operator deployment:
@@ -82,6 +84,8 @@ npm run preflight -- --target production --intent deployment/production.local.js
 npm run deploy -- --target production --intent deployment/production.local.json --online
 npm run smoke:deployment -- https://OWNER_APPROVED_PRODUCTION_ORIGIN production
 ```
+
+A production deploy gives its build the origin from the intent, and only then does the build write `sitemap.xml` ([help-articles.md](help-articles.md#what-is-public)). `client/public/_redirects` moves `/guides` to `/knowledge` with a permanent redirect, which browsers remember: after a rollback to a build without `/knowledge`, people who followed it signed out see the sign-in form there.
 
 Use `--secrets-file` only for an explicitly reviewed secret change/initial Worker. A read-scoped token passing preflight does not prove deployment write permission. CI does not contain such a token or a deploy trigger. GET-only smoke checks health's environment, anonymous API denial, the application shell, the build id, the entry script and a hydrated deep link (see "Runtime smoke" below); it does **not** register users, write data, call models, submit provider tasks or establish complete binding/provider functionality. Owner-approved authenticated preview acceptance is separate. Review error rates, queue state and resource telemetry before ending the change window.
 
@@ -104,6 +108,7 @@ The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits,
 | health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
+| the root's answer carries the content policy and the other security headers (#1266) | `SMOKE_PAGE_HEADERS` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
 | the shell and the deployed `build.json` name the expected entry exactly (no query or fragment), and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
 | the entry is served 200 as JavaScript and is not empty; in the browser, no uncaught error occurs while the page loads, even when something was rendered | `SMOKE_BROKEN_SCRIPT` |
@@ -118,11 +123,11 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 ### Deep readiness check
 
-`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job has worked in the last 2 hours 10 minutes. Each check has a 2 second limit. One deleted item that cannot be removed makes every deletion sweep count as failed, so after that time the endpoint reports a failure until the item is fixed, although the app itself works.
 
 - It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
 - The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
-- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, `checks.schedule`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
 - It spends the ordinary request limit, so probe it about once a minute, not faster.
 - Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
 
@@ -139,6 +144,14 @@ node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_
 Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Voice in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Attach, Voice, Draw and Clear on the brief, including tool selection, the note before the first recording and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
 The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
+
+### Public Help readback
+
+```bash
+node --import tsx scripts/deployment/guide-links.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
+```
+
+Without an account, it presses Help in the header and the footer, opens every exhibition chapter and checks its heading, at 1440 × 900 and 390 × 844. It also checks that `/help` leads to `/knowledge`. It first compares the build with the public manifest, and lets through only reads from that origin. It does not check Help after signing in.
 
 ## Reviewer connections during rollout
 
@@ -221,11 +234,11 @@ npx wrangler d1 migrations list DB --remote --env preview --config wrangler.toml
 npx wrangler d1 execute DB --remote --env preview --config wrangler.toml --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
 ```
 
-**The release that adds `v3` cannot be rolled back past.** Deploy it with `WITHDRAWAL_RECORD = "off"` and turn recording on in a later release; see [withdrawal-record.md](withdrawal-record.md#turning-it-on). The same holds for `v5`, the storage of work sessions: apply `0049_work_sessions.sql` first, and fix problems afterwards with a new version. See [sessions.md](sessions.md#where-it-is-kept).
+**The release that adds `v3` cannot be rolled back past.** Deploy it with `WITHDRAWAL_RECORD = "off"` and turn recording on in a later release; see [withdrawal-record.md](withdrawal-record.md#turning-it-on). The same holds for `v5`, the storage of work sessions: apply `0078_work_sessions.sql` first, and fix problems afterwards with a new version. See [sessions.md](sessions.md#where-it-is-kept).
 
 **Order: migrate, then deploy.** `npm run deploy` (`operate.ts deploy`) builds and uploads the Worker only; it never applies D1 migrations, and a deployment preflight test pins that. Run `npm run db:migrate:remote` for the same target first and confirm with `wrangler d1 migrations list` that nothing is pending. In particular, migration `0013_admin.sql` must be applied before a Worker that includes the super admin code (#126 to #128) is deployed: every sign-in writes the session columns it adds, so the new Worker against the old schema fails sign-in. See [super-admin.md](super-admin.md#release-and-rollback). Likewise `0021_review_comment_operations.sql` goes before a Worker with review comment retries (#138): against the old schema, a reviewer's comment sent with an `Idempotency-Key` fails with 500 (comments without the header still work). Rolling that Worker back needs no schema change; see [review-links.md](review-links.md#retrying-a-comment-whose-acknowledgement-was-lost-138). `0022_take_publications.sql` goes before a Worker with take Publish (#316): against the old schema only `/api/takes/:id/publication` fails (500), and nothing else reads the table. Rolling that Worker back needs no schema change; published bytes stay in R2 under `users/{userId}/publications/` and the rows in D1. To withdraw Publish but keep receipts readable, remove only the POST route; see [take-publication.md](take-publication.md#publish-route-316). `0025_export_dispatch.sql` goes before a Worker with export dispatch recovery (#469): against the old schema creating a handoff package fails with 500. Rolling that Worker back needs no schema change; see [handoff-packages.md](handoff-packages.md#dispatch-and-repair-469-470-471). `0026_export_take_source_cleanup.sql` goes before a Worker with take identity and upload cleanup for packages (#488, #489): against the old schema creating a handoff package fails with 500. Rolling that Worker back needs no schema change, but the previous Worker closes open upload-cleanup records without deleting their objects; see [handoff-packages.md](handoff-packages.md#take-identity-and-cancelled-uploads-488-489) before rolling back.
 
-Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob, `v2` SceneGraph, `v3` WithdrawalLog and `v5` WorkSession SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
+Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob, `v2` SceneGraph, `v3` WithdrawalLog, `v4` UserFeed and `v5` WorkSession SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
 
 ## Database backup and restoration
 
@@ -288,7 +301,9 @@ These are owner operations. Verify the target, preserve the incident/change reco
 
 ## Rotating SESSION_SECRET
 
-`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+Every secret, how to change it and what to do if it leaks: [outside-parties.md](outside-parties.md#secrets).
+
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and keep working when this secret changes.
 
 The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
 

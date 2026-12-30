@@ -39,8 +39,8 @@ describe("robots.txt", () => {
       expect(blocked(url), url).toBe(true);
   });
 
-  it("leaves the landing page, guides and legal pages open", () => {
-    for (const url of ["/", "/guides", "/guides/visitor-reveal", "/about.html", "/support.html", "/tos.html",
+  it("leaves the landing page, Help and legal pages open", () => {
+    for (const url of ["/", "/guides", "/guides/visitor-reveal", "/knowledge", "/knowledge/exhibition/visitor-reveal", "/about.html", "/support.html", "/tos.html",
       "/privacy-policy.html", "/cookie-policy.html", "/favicon.png", "/landing/hero.webp", "/assets/index.js"])
       expect(blocked(url), url).toBe(false);
   });

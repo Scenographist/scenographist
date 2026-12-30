@@ -20,9 +20,19 @@ scene from inside at eye height without leaving Guided: walls, stairs and ramps
 stop or lift you, doors let you through, and Esc or Stop walking puts the camera
 back. While walking, the scene cannot be selected or edited. Windows, native assets
 and anything steeper than 45° (a game's own slope limit) stop you; generated models
-and stepped platforms are solid boxes. It saves nothing and is not an access or
-egress check. Game's Blockout
-keeps its own walk controls, with player metrics and markers. Export opens the existing frozen-revision dialog and returns
+and stepped platforms are solid boxes. "Stand at" moves you to a room or a saved
+view, and Seated lowers the eyes to 1.20 m without changing how you move. It saves
+nothing unless you choose "Save this view for reviewers", which adds a review stop
+(see `review-links.md`) and leaves the scene as it is. It is not an access or
+egress check. Dragging the scene,
+or Page Up and Page Down, looks round; F names what is ahead within 2.5 m. P plays the scene's
+cues and G is Go when it has any (`docs/playback.md`). *Start walks here* keeps the
+place and the way somebody faces with the scene, and *Check what can be reached* names
+the rooms and loose objects a visitor cannot get to, or cannot leave again
+(`docs/lenses.md`). Walking
+off a deck is a fall, and in a game scene J or Space jumps by the game's own
+settings. Game's Blockout uses the same controller (`shared/lens/games/play.ts`)
+and adds a minimap, a route and markers. Export opens the existing frozen-revision dialog and returns
 focus to its opener. No generation or
 quote is fabricated. Rehearse opens the existing score dock and focuses its
 contents at desktop and phone widths. A score with playable cues remains a
@@ -60,19 +70,32 @@ fields are in Precision.
 **Precision** is one panel beside the scene, opened from the header, with More, with
 Shift+K, with O (at the object list) or with I (at all fields). It has the selection's
 sizes, moves with an arrow step of 10 mm, 50 mm or 0.1 m, and its lock; then one row open
-at a time: what Field left, the object list with the outliner's groups, hide and lock,
-the whole Inspector, and what a visitor sees. Below are Takes, Export, Build sheet, Field
-mode, New scene and Display units, and links that open the full workspace (Advanced)
-already on Dress, Light, Rehearsal, Shoot, Blockout, Console or Scene JSON. A line in
-amber names a model that did not load, or rigging outside the playing area.
+at a time: what Field left, the object list with the outliner's groups, hide and lock, the
+whole Inspector, Finish, Lights and cues, and what a visitor sees. Below are Takes,
+Export, Build sheet, Field mode, New scene and Display units, and links that open the full
+workspace (Advanced) already on Dress, Light, Rehearsal, Shoot, Blockout, Console or Scene
+JSON. A line in amber names a model that did not load, or rigging outside the playing
+area.
+
+**Finish** has the full workspace's Dress controls for the one selected object (its prompt,
+provider, price, candidates and Retry), Dress all and the scene's budget. Shift+D opens Dress
+all while the row is open. Nothing is priced until it is open, and nothing starts until Draft,
+Final or Start is pressed. **Lights and cues** has the light plot, patch and sightlines of a
+stage scene, or the daylight of architecture and interior, then what the selected bar or
+fixture does, and Rehearsal. A bar that moves takes its fixtures along, and their focus points
+stay. Beams, the sun and a seat's view are drawn only while the row is open, and a rehearsal
+stops with it. Camera shots stay in the full workspace, because Film uses the visit's [ and ].
 
 - Opening it folds the app's rail, and closing brings the rail back unless the person
   opened it meanwhile. Menu in the header does both.
 - Close, or Escape, returns the focus to what opened it. Enter on a row of the list goes
   to Width, and Escape comes back to the row.
 - When 3D is lost it opens at the object list by itself and leaves the focus alone.
-- A CAD part's draft, and the place in a visit that plays, are kept while their row is
-  closed. The panel and the guided path are not open together.
+- A CAD part's draft, a typed prompt, a daylight setting, a cue that is not saved and the place
+  in a visit that plays are kept while their row is closed, also in a phone's Scene tools and
+  when the device is turned. A prompt (for each object), a daylight setting and a cue also stay
+  over Field mode and the full workspace, until the page is left or reloaded. The panel and the
+  guided path are not open together.
 - The visit's keys, [ and ], and play or pause in Commands open Precision at What a
   visitor sees when the visit is closed, then act.
 - A size or a name that is typed and not saved goes on, with the focus, when a tablet is
@@ -93,8 +116,8 @@ The header, the scene, the object list, sheets and a row at the bottom: Adjust, 
 Redo, Scene tools, Ask. No sheet is open on entry.
 
 - **Ask** opens the ask bar as a sheet; so does C. It stays as it was while it is closed:
-  the text, a running request and a proposal. A proposal that waits is counted on the
-  button ("Ask · 1 waiting"), and so is a request or an Apply that failed ("Ask · failed");
+  the text, a running request and a proposal. A proposal, a question or examples that wait
+  are counted on the button ("Ask · 1 waiting"), and so is a request or an Apply that failed ("Ask · failed");
   both are announced. An empty scene has Place a platform there instead.
 - **Scene tools** has the next action, then Precision's rows (O and I open theirs), Measure
   and Note, which open Field on that tool, Share, and every way into the full workspace. A
