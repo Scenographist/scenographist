@@ -52,12 +52,6 @@ async function setup(page: Page, context: BrowserContext, name: string) {
 }
 
 test("a preview is drawn, compared with the original and rejected without a change", async ({ page, context }, info) => {
-  // Rules read simple changes here, so an unavailable service has to be recorded.
-  await page.route("**/api/capabilities", async (route) => {
-    const answer = await route.fetch(), body = await answer.json() as { capabilities: { id: string; state: string }[] };
-    for (const c of body.capabilities) if (c.id === "analysis.commands") c.state = "unavailable";
-    await route.fulfill({ response: answer, json: body });
-  });
   const { bar, command, ask, undo, sent, said, x } = await setup(page, context, "reject");
   await expect(page.getByTestId("guided-save-state")).toHaveText(/All changes saved/);
   await page.keyboard.press("c");
