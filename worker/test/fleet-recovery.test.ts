@@ -14,7 +14,7 @@ const runtime = "a".repeat(64), bytes = new TextEncoder().encode("{}");
 
 async function rig(now = at) {
   const code = generateToken();
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), now + MINUTE).run();
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, 'gpu')").bind(await hashToken(code), now + MINUTE).run();
   const { credential } = await enrollFleetNode(env, { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: runtime }, now);
   const node = await authenticateFleetNode(env, `Bearer ${credential}`, now);
   await beat(node, now);
