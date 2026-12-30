@@ -144,7 +144,7 @@
       "id": "files-filter-all",
       "issue": 154,
       "control": "Filters sheet, \"File type\" radio group",
-      "expected": "All, radio button, checked when active (one of 4)",
+      "expected": "All, radio button, checked when active (one of 5)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
@@ -152,7 +152,7 @@
       "id": "files-filter-images",
       "issue": 154,
       "control": "Filters sheet, \"File type\" radio group",
-      "expected": "Images, radio button, checked when active (one of 4)",
+      "expected": "Images, radio button, checked when active (one of 5)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
@@ -160,7 +160,7 @@
       "id": "files-filter-docs",
       "issue": 154,
       "control": "Filters sheet, \"File type\" radio group",
-      "expected": "Docs, radio button, checked when active (one of 4)",
+      "expected": "Docs, radio button, checked when active (one of 5)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
@@ -168,7 +168,7 @@
       "id": "files-filter-cad",
       "issue": 154,
       "control": "Filters sheet, \"File type\" radio group",
-      "expected": "3D & CAD, radio button, checked when active (one of 4)",
+      "expected": "3D & CAD, radio button, checked when active (one of 5)",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },

@@ -40,7 +40,7 @@ export const STEPS = [
  * from their status).
  */
 export const ANNOUNCEMENTS = [
-  ...[['all', 'All'], ['images', 'Images'], ['docs', 'Docs'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `files-filter-${id}`, name, issue: 154, route: 'files', control: `Filters sheet, "File type" radio group`, expected: `${name}, radio button, checked when active (one of 4)` })),
+  ...[['all', 'All'], ['images', 'Images'], ['docs', 'Docs'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `files-filter-${id}`, name, issue: 154, route: 'files', control: `Filters sheet, "File type" radio group`, expected: `${name}, radio button, checked when active (one of 5)` })),
   ...[['all', 'All'], ['images', 'Images'], ['videos', 'Videos'], ['cad', '3D & CAD']].map(([id, name]) => ({ id: `apps-category-${id}`, name, issue: 154, route: 'apps', control: `Filters sheet, "App categories" radio group`, expected: `${name}, radio button, checked when active (one of 4)` })),
   // Settings became one page: these rows replaced Account, Appearance, Behavior and Data Controls. Needs the owner's text approval again.
   ...[['plan', 'Plan and tokens'], ['connections', 'Connections'], ['preferences', 'Preferences'], ['data', 'Files and data'], ['version', 'App version']].map(([id, name]) => ({ id: `settings-section-${id}`, name, issue: 154, route: 'settings', control: `"Settings sections" navigation (phones)`, expected: `${name}, button` })),
