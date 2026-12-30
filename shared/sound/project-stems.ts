@@ -5,7 +5,7 @@
  * version can be placed in a scene or played by a reviewer.
  */
 import { z } from "zod";
-import type { ReleasedAssetReference } from "./ports";
+import { releasedAssetReferenceSchema, type ReleasedAssetReference } from "./ports";
 
 export const STEM_MEDIA_TYPE = "audio/wav";
 /** What browsers call a WAV file. */
@@ -49,6 +49,10 @@ export const projectStemSchema = z.object({
   url: z.string().min(1),
 });
 export type ProjectStem = z.infer<typeof projectStemSchema>;
+
+/** A sound a review link may play now. It says nothing about the project or the other sounds in it. */
+export const reviewStemSchema = releasedAssetReferenceSchema.omit({ projectId: true });
+export type ReviewStem = z.infer<typeof reviewStemSchema>;
 
 /** The stem as the sound module names a released asset. */
 export const stemReference = (s: ProjectStem): ReleasedAssetReference => ({

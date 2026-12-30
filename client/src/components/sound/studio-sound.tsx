@@ -3,9 +3,10 @@ import { useSyncExternalStore, type ComponentProps } from "react";
 import * as THREE from "three";
 import type { Scene, SceneOp } from "@shared/scene";
 import { floorMap } from "@shared/equipment/coverage";
-import { SOUND_KEY, emptySoundLayout, placeEmitters, soundLayoutOf } from "@shared/sound/layout";
+import { SOUND_KEY, emptySoundLayout, placeEmitters, soundLayoutOf, type SoundLayout } from "@shared/sound/layout";
 import type { ViewportExtras } from "@/components/studio/viewport";
 import { livePose } from "@/lib/live-pose";
+import { SoundLibrary, useProjectSounds } from "./sound-library";
 import { onDemand } from "@/components/on-demand";
 import type { SoundPanel as SoundPanelPart } from "./sound-panel";
 
@@ -79,11 +80,15 @@ const useLivePose = () => useSyncExternalStore(livePose.subscribe, livePose.get)
 function OpenPanel({ scene, onEdit }: { scene: Scene; onEdit: (ops: SceneOp[]) => void }) {
   const pose = useLivePose(), sound = soundLayoutOf(scene), layout = sound.state === "present" ? sound.layout : emptySoundLayout();
   const at = (v?: { x: number; y: number; z: number }): [number, number, number] => (v ? [v.x, v.y, v.z] : [0, 1.6, 0]);
+  const sounds = useProjectSounds(scene.projectId, layout), save = (next: SoundLayout) => onEdit([{ type: "set scene setting", key: SOUND_KEY, value: next }]);
   if (sound.state === "invalid") return <p role="alert">The saved sound cannot be read, so it is not shown or changed.</p>;
   return <>
-    {!layout.emitters.length && <p>This scene has no sound source yet. Uploading sound to Studio is not available.</p>}
-    <SoundPanel layout={layout} objects={scene.objects} stemFor={() => null} onChange={(next) => onEdit([{ type: "set scene setting", key: SOUND_KEY, value: next }])}
+    {!layout.emitters.length && <p>This scene has no sound source yet. Place one of the project's sounds below.</p>}
+    {sounds.loading && layout.emitters.length > 0 && <p role="status">Loading the scene's sounds…</p>}
+    {sounds.failed && <p role="alert">Some of the scene's sounds could not be loaded. <button type="button" onClick={sounds.retry}>Try again</button></p>}
+    <SoundPanel layout={layout} objects={scene.objects} stemFor={sounds.stemFor} confirm={sounds.confirm} onChange={save} onRemove={(id) => save({ ...layout, emitters: layout.emitters.filter((e) => e.id !== id) })}
       camera={{ position: at(pose?.position), target: pose ? at(pose.target) : [0, 1.6, -1] }} />
+    <SoundLibrary projectId={scene.projectId} layout={layout} sounds={sounds} onAdd={(source) => save({ ...layout, emitters: [...layout.emitters, source] })} />
   </>;
 }
 export function StudioSound({ scene, view, onView, open, onOpen, onEdit }: { scene: Scene; view: SoundView; onView: (v: SoundView) => void; open: boolean; onOpen: (open: boolean) => void; onEdit: (ops: SceneOp[]) => void }) {

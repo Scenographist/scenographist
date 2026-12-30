@@ -203,9 +203,16 @@ class ScatterVoice {
     this.live.clear();
   }
 }
+/** Sources that play the same recording share one copy of it. */
+const buffers = new WeakMap<AudioContextLike, Map<ResolvedStem, ReturnType<AudioContextLike["createBuffer"]>>>();
 function bufferOf(ctx: AudioContextLike, stem: ResolvedStem) {
+  const held = buffers.get(ctx) ?? new Map<ResolvedStem, ReturnType<AudioContextLike["createBuffer"]>>();
+  buffers.set(ctx, held);
+  const known = held.get(stem);
+  if (known) return known;
   const buffer = ctx.createBuffer(stem.channels, stem.frames, stem.sampleRate);
   stem.samples.forEach((data, c) => buffer.copyToChannel(data, c));
+  held.set(stem, buffer);
   return buffer;
 }
 function pannerAt(ctx: AudioContextLike, distance: DistanceModel, p: Vec3, panningModel: string) {
@@ -279,6 +286,15 @@ export class Preview {
     v.panner.positionZ.setValueAtTime(p.z, now);
   }
 
+  /** Takes one source out before the preview starts. */
+  drop(emitterId: string) {
+    const v = this.voices.get(emitterId);
+    v?.source?.disconnect();
+    v?.gain.disconnect();
+    v?.panner?.disconnect();
+    this.voices.delete(emitterId);
+  }
+
   /** Stops every source, disconnects every node and closes the context. Safe to call twice. */
   async dispose() {
     if (this.disposed) return;
@@ -301,6 +317,7 @@ export class Preview {
   }
 }
 
+export const UNCONFIRMED = "Nothing plays: it could not be checked that these sounds may still be used. Try again.";
 /**
  * Builds and starts the preview. `activation` must be the trusted event of
  * the user's click or key press. Emitters whose stem is not ready, or whose
@@ -316,6 +333,12 @@ export async function startPreview(options: {
   stems: (emitter: Emitter) => ResolvedStem | ResolvedStem[] | null;
   listener: ListenerPose;
   loop?: boolean;
+  /**
+   * Asks which sources may still play. The audio is opened first, because a
+   * browser only allows that right after the click, and stays silent until the
+   * answer is in. Without an answer nothing plays.
+   */
+  confirm?: () => Promise<(emitter: Emitter) => boolean>;
 }): Promise<PreviewStart> {
   if (!options.activation?.isTrusted)
     return {
@@ -368,6 +391,19 @@ export async function startPreview(options: {
   } catch {
     await preview.dispose();
     return { state: "unavailable", message: SILENT_PREVIEW };
+  }
+  if (options.confirm) {
+    try {
+      const may = await options.confirm();
+      for (const v of Array.from(voices.values())) if (!may(v.emitter)) preview.drop(v.emitter.id);
+    } catch {
+      await preview.dispose();
+      return { state: "unavailable", message: UNCONFIRMED };
+    }
+    if (!voices.size) {
+      await preview.dispose();
+      return { state: "unavailable", message: "None of these sounds may be played any more." };
+    }
   }
   // Fade every voice in from silence, then start them together.
   preview.setSolo([]);

@@ -5,7 +5,7 @@ import { ApiError, badRequest, notFound } from "../lib/errors";
 import { cleanFileName, projectFilePrefix, putProjectFile, usableProjectFile } from "./projectFiles";
 import { sha256Hex } from "../../shared/export/take-publication";
 import { revokedProjectFiles } from "./file-scan";
-import { MAX_PROJECT_STEMS, STEM_MEDIA_TYPE, stemRightsSchema, type ProjectStem, type StemRights } from "../../shared/sound/project-stems";
+import { MAX_PROJECT_STEMS, STEM_MEDIA_TYPE, stemRightsSchema, type ProjectStem, type ReviewStem, type StemRights } from "../../shared/sound/project-stems";
 import { readWavInfo, type WavProblem } from "../../shared/sound/wav";
 import { soundLayoutOf, stemsOf } from "../../shared/sound/layout";
 import type { Scene } from "../../shared/scene";
@@ -141,6 +141,15 @@ export async function ownerStemKey(env: Env, userId: string, projectId: string, 
   const row = await versionRow(env, userId, projectId, assetId, version);
   if (row.withdrawn_at || !(await available(env, row))) throw notFound("Sound not found");
   return projectFilePrefix(userId, projectId) + row.sha256;
+}
+
+/** What a review link may play now: the sounds its frozen take uses that are released. The others are left out without a word. */
+export async function reviewStems(env: Env, userId: string, projectId: string, take: Pick<Scene, "settings">): Promise<ReviewStem[]> {
+  const layout = soundLayoutOf(take), used = new Set(layout.state === "present" ? layout.layout.emitters.flatMap(stemsOf).map((s) => `${s.assetId} ${s.version} ${s.sha256}`) : []);
+  if (!used.size) return [];
+  return (await listStems(env, userId, projectId))
+    .filter((s) => s.state === "released" && s.available && used.has(`${s.assetId} ${s.version} ${s.sha256}`))
+    .map(({ assetId, version, sha256, mediaType, byteLength }) => ({ assetId, version, sha256, mediaType, byteLength }));
 }
 
 /**
