@@ -2,6 +2,7 @@ import { expect, test, type APIResponse } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { encodeWav16 } from '../../shared/sound/wav';
 import { fixtureOwner } from './fixture-auth';
+import { simpleStudio, toAdvanced, toolsButton } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } });
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
@@ -23,7 +24,8 @@ test('a sound placed in Studio survives a reload, stays in its take, and plays i
   await page.goto(`/studio/${scene.id}`);
   const sound = page.getByTestId('studio-sound');
   const openSound = async () => {
-    await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+    await expect(sound.or(toolsButton(page)).first()).toBeVisible();
+    if (await simpleStudio(page).isVisible()) await toAdvanced(page);
     if (!(await sound.evaluate((d) => (d as HTMLDetailsElement).open))) await sound.getByText('Sound', { exact: true }).first().click();
   };
   await openSound();
