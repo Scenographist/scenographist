@@ -11,7 +11,7 @@ for p in sorted(glob.glob(root+"/*/*.glb")):
     out[os.path.relpath(p,root)]={"objects":rows,"empties":[[o.name,o.get("id"),o.get("opensWall")] for o in bpy.data.objects if o.type=="EMPTY"]}
 cases={c["name"]:c for c in json.load(open(sys.argv[-2]))}; wrong=[]
 for path,row in out.items():
-    c=cases[os.path.dirname(path)]; s=c["holes"][0][1]; want={"cut":c["cutVolume"],"whole":c["wholeVolume"],"recess":c["wholeVolume"]-s[0]*s[1]*c["wall"][2]}[c["engine"]]
+    c=cases[os.path.dirname(path)]; want=c["solids"][os.path.basename(path)[:-4]]["volume"]
     got=sum(o["volume"] for o in row["objects"] if o["id"]=="wall")
     if abs(got-want)>1e-4*want*(50 if max(map(abs,c["wpos"]))>1000 else 1): wrong.append([path,got,want])
 print("blender",bpy.app.version_string,len(out),"files, wrong volumes:",wrong or 0)

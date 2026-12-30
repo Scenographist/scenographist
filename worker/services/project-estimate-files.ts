@@ -5,13 +5,18 @@ import { estimateRoot } from "../lib/storage-keys";
 
 export const estimatePrefix = (user: string, project: string) => `${estimateRoot(user)}${project}/`;
 
+/** Beside the versions and not among them, so an earlier release does not list a decision as an estimate. */
+export const decisionPrefix = (user: string, project: string) => `${estimateRoot(user)}${project}.decisions/`;
+
 export async function deleteProjectEstimates(env: Pick<Env, "BUCKET">, user: string, project: string) {
-  let cursor: string | undefined;
-  do {
-    const objects = await env.BUCKET.list({ prefix: estimatePrefix(user, project), cursor });
-    if (objects.objects.length) await env.BUCKET.delete(objects.objects.map(object => object.key));
-    cursor = objects.truncated ? objects.cursor : undefined;
-  } while (cursor);
+  for (const prefix of [estimatePrefix(user, project), decisionPrefix(user, project)]) {
+    let cursor: string | undefined;
+    do {
+      const objects = await env.BUCKET.list({ prefix, cursor });
+      if (objects.objects.length) await env.BUCKET.delete(objects.objects.map(object => object.key));
+      cursor = objects.truncated ? objects.cursor : undefined;
+    } while (cursor);
+  }
 }
 
 export async function clientEstimatePdf(estimate: ReturnType<typeof clientEstimate>) {

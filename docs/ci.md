@@ -217,8 +217,8 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   - It never fails the gate: the script exits 0 on every path, the step has
     `continue-on-error: true` and a 3-minute bound, and the script stops
     building after 2 minutes. `continue-on-error` does not cover the job's own
-    25-minute bound: with the slowest finished `validate` run (14.6 min) the
-    step leaves at least 7.4 min. Rollback: remove the step.
+    35-minute bound: with the slowest finished `validate` run (24.9 min) the
+    step leaves at least 7.1 min. Rollback: remove the step.
   - `scripts/ci/build-size.test.mjs` runs in `workflow-lint` with synthetic
     manifests and the manifest shape of `c629d6e`. It also runs the `ci`
     subcommand end to end in a synthetic git repository with stand-ins for
@@ -237,7 +237,7 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
 
   | Job | Max | Bound |
   |---|---|---|
-  | `validate` | 14.6 min (106 successful runs, 22 to 24 December 2026) | 25 |
+  | `validate` | 24.9 min (45 successful runs, 27 and 28 December 2026) | 35 |
   | `sam3d-cpu` | 0.32 min | 5 |
   | `sam3d-container-check` | 0.45 min | 5 |
 
@@ -509,7 +509,25 @@ Waits varied with load, not with the change. Heads created between 15:00 and
 18:00 UTC mostly waited more than 20 minutes for their first job; those created
 after 18:00 waited under two.
 
-**Decision, 25 December 2026: three shards, still 35 minutes each.** Owner
+**Weights measured again, 29 December 2026: 24:20:25:31.** Still four shards of 35
+minutes. Tests added since 27 December fell mostly into the first shard: on eight
+complete runs of 29 December (869 to 890 cases) it had 30 to 33 minutes of tests
+and the others 22 to 28. In one of those runs all 248 of its cases passed, and
+the job was cancelled at 35 minutes. Replayed from the times of the same eight
+runs, the new weights put the slowest shard at 29 minutes at most. All shards
+together are about 108 minutes of tests, so weights cannot go much below 28: when
+the suite grows further, it needs another shard, a longer limit or faster tests.
+
+**Decision, 27 December 2026: four shards, still 35 minutes each.** Owner
+approved. On eight pull requests of 26 December the first two of the three shards
+took 27 to 34 minutes and the third 23 to 28, and one shard was cancelled at 35
+with no failed test, 241 of its 249 cases passed. Replayed from the test times of
+nine complete runs (721 to 724 cases), 28:19:25:28 puts the slowest shard at 23
+minutes of tests; an even split gives 28. The cost is one more runner for each
+full run and its set-up, in the same queue. Not yet measured: the effect on gate
+time.
+
+**Earlier decision, 25 December 2026: three shards, 35 minutes each.** Owner
 approved. The reason is the limit, not the time a pull request waits. By then
 both shards took 31 to 34 minutes, evenly split, and several runs were cancelled
 at 35 with no failed test. Replayed from measured times, 34:34:32 puts the

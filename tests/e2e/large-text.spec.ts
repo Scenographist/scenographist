@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { studioActions, toolsButton } from './simple-studio';
 
 // Text at twice the usual size on a phone (#137, WCAG 1.4.4). Synthetic scene only.
 test.use({ storageState: { cookies: [], origins: [] }, hasTouch: true });
@@ -34,7 +35,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
   const seeded = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [box('a', 'Bench 1', 0), box('b', 'Bench under the north window', -3), box('c', 'Case C', 3), ...Array.from({ length: 6 }, (_, i) => box(`d${i}`, `Stool ${i + 1}`, (i % 3) * 3 - 3, i < 3 ? 2 : -2))] } });
   expect(seeded.status(), await seeded.text()).toBe(200);
   const shot = (name: string) => page.screenshot().then((body) => info.attach(`${name}-${size.width}`, { body, contentType: 'image/png' }));
-  const top = page.getByRole('banner').first(), actions = page.getByRole('navigation', { name: 'Guided actions' });
+  const top = page.getByRole('banner').first(), actions = studioActions(page);
   const show = page.getByRole('button', { name: 'Show plan, 3D', exact: true }), view = page.getByTestId('guided-scene'), rows = page.getByRole('option');
   const undo = page.getByRole('button', { name: 'Undo scene edit' });
 
@@ -63,11 +64,11 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
 
   // An edit in the sheet, with the scene still folded.
   await rows.first().tap();
-  const length = page.getByRole('textbox', { name: 'Length', exact: true });
+  const length = page.getByRole('textbox', { name: 'Width', exact: true });
   await expect(length).toBeVisible();
   await expect(view).toBeHidden();
   await length.fill('3');await length.press('Enter');
-  await expect(page.getByTestId('guided-applied')).toContainText('Length 3.00 m applied');
+  await expect(page.getByTestId('guided-applied')).toContainText('Width 3.00 m applied');
   await shot('sheet');
   const sheet = page.getByTestId('guided-sheet'), fits = () => sheet.evaluate((el) => el.scrollWidth <= el.clientWidth);
   expect(await fits()).toBe(true);
@@ -132,12 +133,13 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) t
   const tools = page.getByRole('button', { name: 'Scene tools', exact: true });
   await tools.tap();
   expect(await fits()).toBe(true);
-  await page.getByRole('button', { name: /^Open Advanced/ }).tap();
-  await expect(page.getByRole('button', { name: 'Guided', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Guided', exact: true }).tap();
+  await page.getByRole('button', { name: /^Full workspace/ }).tap();
+  await expect(page.getByRole('button', { name: 'Simple', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Simple', exact: true }).tap();
   await expect(tools).toBeFocused();
 
   // A walk is in the scene.
+  await tools.tap();
   await page.getByRole('button', { name: 'Walk the stage', exact: true }).tap();
   await expect(view).toBeVisible();
   const pads = page.getByTestId('scene-walk').getByRole('button');
@@ -168,7 +170,7 @@ test('Commands gives the focus back to where it was opened', async ({ page, cont
   const project = await (await context.request.post('/api/projects', { data: { title: 'Focus', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Focus' } })).json() as Scene;
   await page.goto(`/studio/${scene.id}?workspace=guided`);
-  const tools = page.getByRole('button', { name: 'Scene tools', exact: true }), find = page.getByPlaceholder('Find a command'), open = page.getByRole('button', { name: /^Open commands/ });
+  const tools = toolsButton(page), find = page.getByPlaceholder('Find a command'), open = page.getByRole('button', { name: /^Open commands/ });
   await tools.focus();await page.keyboard.press('Control+k');await expect(find).toBeFocused();
   await page.keyboard.press('Escape');await expect(tools).toBeFocused();
   await open.click();await expect(find).toBeFocused();await page.keyboard.press('Escape');await expect(open).toBeFocused();
@@ -181,10 +183,10 @@ test('Settings, the queue and Export keep their words on a 320 px phone at 200%'
   /** Nothing wider than what it is in, so nothing is cut or needs a pan. */
   const wide = (where: Locator) => where.evaluate((el) => [el, ...Array.from(el.querySelectorAll('*'))].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis' && !e.classList.contains('overflow-x-auto') && !e.closest('.sr-only')).map((e) => e.outerHTML.slice(0, 160)));
   await page.goto('/settings');await textSize(page, 200);
-  await expect(page.getByTestId('settings-modal')).toBeVisible();
+  await expect(page.getByTestId('settings-page')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Try loading prices/ }).or(page.getByText('Current Plan')).first()).toBeAttached();
-  expect(await wide(page.getByTestId('settings-modal'))).toEqual([]);
-  await page.goto('/queue');await textSize(page, 200);
+  expect(await wide(page.getByTestId('settings-page'))).toEqual([]);
+  await page.goto('/queue');await textSize(page, 200);await page.getByRole('button', { name: 'All job details' }).tap();
   await expect(page.getByText('No failed jobs to retry')).toBeVisible();
   expect(await wide(page.getByRole('main'))).toEqual([]);
   await page.goto(`/studio/${scene.id}?workspace=guided`);await textSize(page, 200);

@@ -3,14 +3,39 @@ import * as THREE from 'three';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { RefusedEdit } from '@/hooks/use-scene';
-import { duplicate, groupWith, linkedCopies, ungroup, withChildren, type Dimensions, type Placement } from '@/lib/native-edits';
+import { duplicate, groupWith, linkedCopies, removePiece, ungroup, withChildren, type Dimensions, type Placement } from '@/lib/native-edits';
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY, type NativeComposition } from '@shared/native/composition';
 import { compileNativeRecipe, nativeRecipeSchema, type NativeRecipe } from '@shared/native/recipe';
+import { isProductionKind, type ProductionKind, type ProductionMesh } from '@shared/native/production';
 import { blockoutSettings, paletteOf, type Scene, type SceneOp } from '@shared/scene';
+import { NativeBrief } from './native-brief';
+import { NativeLayouts } from './native-layouts';
 import { NativeSharedEdit, type SharedEdit } from './native-shared-edit';
 
 type Instance = NativeComposition['instances'][number];
 const starterKinds = ['panel', 'frame', 'platform'] as const;
+const SIZES: [string, string][] = [['width', 'Width'], ['height', 'Height'], ['depth', 'Depth']];
+/** Exact production shapes (#1157): what a new one measures, and its own fields. */
+const production: Record<ProductionKind, { label: string; start: Record<string, number | string>; fields: [string, string, string?][] }> = {
+  truss: { label: 'truss', start: { width: 3, height: 0.3, depth: 0.3, form: 'straight', section: 'square' }, fields: [] },
+  pipe: { label: 'pipe', start: { width: 3, height: 0.048, depth: 0.048 }, fields: [] },
+  drape: { label: 'drape', start: { width: 3, height: 4, depth: 0.15, folds: 15, thickness: 0.002 }, fields: [['folds', 'Folds', ''], ['thickness', 'Cloth thickness']] },
+  cyclorama: { label: 'cyclorama', start: { width: 10, height: 5, depth: 2, thickness: 0.002 }, fields: [['thickness', 'Cloth thickness']] },
+  deck: { label: 'deck', start: { width: 2, height: 0.4, depth: 1, topThickness: 0.1, legSize: 0.05 }, fields: [['topThickness', 'Top thickness'], ['legSize', 'Leg width']] },
+  seating: { label: 'seating', start: { width: 5.5, height: 1.45, depth: 3.6, rows: 4, seatsPerRow: 10, rise: 0.2 }, fields: [['rows', 'Rows', ''], ['seatsPerRow', 'Seats in a row', ''], ['rise', 'Rise per row']] },
+  led_panels: { label: 'LED panels', start: { width: 4, height: 2, depth: 0.1, columns: 8, rows: 4 }, fields: [['columns', 'Cabinets across', ''], ['rows', 'Cabinets high', '']] },
+  curved_screen: { label: 'curved screen', start: { width: 6, height: 3, depth: 0.1, arc: 90 }, fields: [['arc', 'Arc', ' (degrees)']] },
+};
+const productionKinds = Object.keys(production) as ProductionKind[];
+/** The shape's own triangles, for the viewport. */
+function meshGeometry({ positions, normals, uvs, indices }: ProductionMesh, center: readonly number[]) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions.map((v, i) => v - center[i % 3]), 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
+}
 
 function savedComposition(scene: Scene): NativeComposition | undefined {
   return scene.settings[NATIVE_COMPOSITION_KEY] as NativeComposition | undefined;
@@ -30,16 +55,18 @@ export function nativeCompositionMeshes(scene: Scene) {
   const recipes = new Map(world.definitions.map(recipe => [recipe.id, compileNativeRecipe(recipe)]));
   const palette = new Map(paletteOf(scene)?.materials.map(material => [material.id, material]) ?? []);
   const root = new THREE.Group();
-  const geometry = new Map<string, THREE.BoxGeometry>();
+  const geometry = new Map<string, THREE.BufferGeometry>();
   for (const instance of instances) {
     if (instance.definitionId === null) continue;
     const group = new THREE.Group();
     group.matrix.fromArray(instance.worldMatrix);
     group.matrixAutoUpdate = false;
-    for (const feature of recipes.get(instance.definitionId)!.features) {
+    const compiled = recipes.get(instance.definitionId)!;
+    for (const [index, feature] of Array.from(compiled.features.entries())) {
       let box = geometry.get(feature.id);
       if (!box) {
-        box = new THREE.BoxGeometry(...feature.size);
+        const shape = compiled.meshes?.[index].mesh;
+        box = shape ? meshGeometry(shape, feature.center) : new THREE.BoxGeometry(...feature.size);
         geometry.set(feature.id, box);
       }
       const materialId = instance.materialOverrides[feature.id];
@@ -89,14 +116,15 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
   const refusedNativeEdit = refused?.ops.some(op => op.type === 'set scene setting' && op.key === NATIVE_COMPOSITION_KEY);
 
   const write = (world: NativeComposition) => onEdit([{ type: 'set scene setting', key: NATIVE_COMPOSITION_KEY, value: world }]);
-  function add(kind: NativeRecipe['kind']) {
+  function add(kind: NativeRecipe['kind'], stated: Record<string, number> = {}) {
     const world = saved ?? { version: 1, id: crypto.randomUUID(), units: 'm', revision: -1, definitions: [], instances: [] };
     const id = crypto.randomUUID();
     const dimensions = kind === 'platform' ? { width: 2, height: 0.25, depth: 2 } :
       { width: 3, height: 2, depth: kind === 'frame' ? 0.1 : 0.2 };
+    const exact = isProductionKind(kind) ? production[kind] : undefined, label = exact?.label ?? kind;
     const definition: NativeRecipe = {
-      version: 1, units: 'm', id, revision: 0, kind, name: `${kind[0].toUpperCase()}${kind.slice(1)} ${items.length + 1}`,
-      ...dimensions, ...(kind === 'frame' ? { openingWidth: 2, openingHeight: 1.5 } : {}),
+      version: 1, units: 'm', id, revision: 0, kind, name: `${label[0].toUpperCase()}${label.slice(1)} ${items.length + 1}`,
+      ...(exact?.start ?? dimensions), ...(kind === 'frame' ? { openingWidth: 2, openingHeight: 1.5 } : {}), ...stated,
     } as NativeRecipe;
     const placed: Instance = {
       id: crypto.randomUUID(), definitionId: id, parentId: null,
@@ -118,6 +146,17 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
         {starterKinds.map(kind => <Button key={kind} size="sm" variant="outline" disabled={disabled || structuralLock || atCapacity}
           className="capitalize" onClick={() => add(kind)}>Add {kind}</Button>)}
       </div>
+      <NativeBrief disabled={disabled || structuralLock || atCapacity} onAdd={({ kind, sizes }) => add(kind, sizes)} />
+      <details className="text-sm">
+        <summary className="cursor-pointer py-2">Production shapes</summary>
+        <p className="mb-2 text-xs text-muted-foreground">Exact shapes made by Scenographist from your measurements. They are for planning, not fabrication or load.</p>
+        <div className="flex flex-wrap gap-2">
+          {productionKinds.map(kind => <Button key={kind} size="sm" variant="outline" disabled={disabled || structuralLock || atCapacity}
+            onClick={() => add(kind)}>Add {production[kind].label}</Button>)}
+        </div>
+      </details>
+      {!items.length && <NativeLayouts scene={scene} disabled={disabled || structuralLock}
+        onAdd={(ops, rootId) => { onEdit(ops); setSelected(rootId); }} />}
       {saved && instance && <>
         <label className="grid gap-1 text-sm">Native instance
           <select ref={picker} className="rounded border bg-background p-2" value={instance.id} onChange={event => { setSelected(event.target.value); setShared(null); }}>
@@ -142,6 +181,10 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
           onCancel={endPreview} onApply={composition => { write(composition); endPreview(); }} />}
         <NativeCopies key={`copies:${instance.id}:${saved.revision}`} saved={saved} instance={instance} name={name} disabled={off}
           onApply={(composition, id) => { setShared(null); write(composition); setSelected(id); }} />
+        <Button size="sm" variant="ghost" className="justify-self-start" disabled={off}
+          onClick={() => { picker.current?.focus(); setShared(null); write(removePiece(saved, instance.id)); }}>
+          Remove {instance.definitionId === null ? 'group' : 'this piece'}
+        </Button>
         {recipe && <NativePartEditor key={`parts:${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
           materials={paletteOf(scene)?.materials ?? []} disabled={off}
           onApply={updated => write({ ...saved, revision: saved.revision + 1,
@@ -163,9 +206,9 @@ function NativeDimensions({ recipe, instance, disabled, previewing, onApply }: {
   onApply: (dimensions: Dimensions | null, placement: Placement) => void;
 }) {
   const [error, setError] = useState('');
-  const dimensions = !recipe ? [] : recipe.kind === 'frame'
-    ? [['width', 'Width'], ['height', 'Height'], ['depth', 'Depth'], ['openingWidth', 'Opening width'], ['openingHeight', 'Opening height']] as const
-    : [['width', 'Width'], ['height', 'Height'], ['depth', 'Depth']] as const;
+  const dimensions: [string, string, string?][] = !recipe ? [] : recipe.kind === 'frame'
+    ? [...SIZES, ['openingWidth', 'Opening width'], ['openingHeight', 'Opening height']]
+    : isProductionKind(recipe.kind) ? [...SIZES, ...production[recipe.kind].fields] : SIZES;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -185,8 +228,8 @@ function NativeDimensions({ recipe, instance, disabled, previewing, onApply }: {
     <fieldset className="grid grid-cols-2 gap-2" disabled={disabled}>
       <legend className="mb-2 text-sm">{recipe ? 'Geometry and placement' : 'Group placement'}</legend>
       {instance.parentId && <p className="col-span-2 text-xs text-muted-foreground">Position and yaw are relative to its group.</p>}
-      {dimensions.map(([key, label]) => <label key={key} className="grid gap-1 text-xs">{label} (m)
-        <input className="w-full rounded border bg-background p-2" name={key} type="number" step="any" min="0.001" max="100" required
+      {dimensions.map(([key, label, unit = ' (m)']) => <label key={key} className="grid gap-1 text-xs">{label}{unit}
+        <input className="w-full rounded border bg-background p-2" name={key} type="number" step="any" min={key === 'rise' ? 0 : unit ? 0.001 : 1} max={unit === ' (degrees)' ? 360 : unit ? 100 : 200} required
           defaultValue={recipe?.[key as keyof NativeRecipe]} />
       </label>)}
       {['x', 'y', 'z', 'yaw'].map((key, index) => <label key={key} className="grid gap-1 text-xs">

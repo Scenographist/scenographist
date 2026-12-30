@@ -1,5 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { drawingDocument, withDrawing } from "../../shared/drawing/document";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { registerAdapter, type ProviderAdapter } from "../services/adapters";
@@ -77,6 +79,7 @@ afterEach(() => {
   delete (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY;
 });
 
+const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQkAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
 const dressOne = (objectId: string, body: Record<string, unknown> = {}) =>
   requestAs(user, `/api/scenes/${scene.id}/dress`, json("POST", { objectId, quality: "draft", provider: "tripo", ...body }));
 const jobRows = async () =>
@@ -188,6 +191,15 @@ describe("one job per object per run", () => {
 });
 
 describe("job lifecycle through the fake adapter", () => {
+  it("sends a drawing as its picture, without its strokes (#1231)", async () => {
+    onTestFinished(pricePictures());
+    const referenceKey = `users/${user.id}/ref/sketch.png`, start = vi.spyOn(fake, "start");
+    await env.BUCKET.put(referenceKey, withDrawing(PIXEL, drawingDocument([], null))!, { httpMetadata: { contentType: "image/png" } });
+    expect((await dressOne("deck", { referenceKey })).ok).toBe(true);
+    await run(sent[0]);
+    expect(start.mock.calls[0][1].imageUrl).toBe(`data:image/png;base64,${btoa(String.fromCharCode(...PIXEL))}`);
+  });
+
   it("runs with MESHY_API_KEY unset, stores every variant and keeps the box when chosen", async () => {
     const job = (await (await dressOne("deck")).json()) as GenerationJob;
     expect(await run(sent[0])).toEqual(["ack"]);
@@ -245,6 +257,22 @@ describe("job lifecycle through the fake adapter", () => {
     await env.DB.prepare("UPDATE generation_jobs SET superseded_by = 'job-newer' WHERE id = ?").bind(job.id).run();
     expect((await choose({})).status).toBe(409);
     expect((await getScene(user, scene.id)).objects.find((o) => o.id === "deck")!.asset).toBeNull();
+  });
+
+  it("putting a result in starts no job and charges nothing, and an ordinary edit takes it out again", async () => {
+    const job = (await (await dressOne("deck")).json()) as GenerationJob;
+    await run(sent[0]);
+    await complete(job.id);
+    const before = await getScene(user, scene.id), deck = before.objects.find((o) => o.id === "deck")!;
+    const spent = async () => ((await (await requestAs(user, `/api/scenes/${scene.id}/dress/jobs`)).json()) as { creditsSpent: number }).creditsSpent;
+    const rows = await jobRows(), charged = await spent(), queued = sent.length;
+    expect((await requestAs(user, `/api/jobs/${job.id}/choose`, json("POST", { baseRevision: before.revision }))).status).toBe(200);
+    expect(await jobRows()).toEqual(rows);
+    expect(await spent()).toBe(charged);
+    expect(sent).toHaveLength(queued);
+    expect((await edit(user, scene.id, [{ type: "set asset", id: "deck", asset: deck.asset }, { type: "set status", id: "deck", status: deck.status }])).status).toBe(200);
+    // Only what is known about it stays: a generated model was in it.
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "deck")).toEqual({ ...deck, provenance: "visual only" });
   });
 
   describe("files that arrive after the job ended (#547)", () => {
