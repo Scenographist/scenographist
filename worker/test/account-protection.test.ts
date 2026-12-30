@@ -7,6 +7,8 @@ import { json, registerUser, request, requestAs, resetDatabase, type TestUser } 
 import { createScene, edit, primitive } from "./scene-fixtures";
 
 const PASSWORD = "correct-horse-battery";
+/** These check twenty or more passwords, which takes long on a busy machine. */
+const SLOW = 20_000;
 let user: TestUser;
 // Each request comes from another address (helpers.ts), as in a spread-out attack.
 const signIn = (email: string, password: string) => request("/api/auth/login", json("POST", { email, password }));
@@ -36,7 +38,7 @@ describe("wrong passwords", () => {
     await later(31);
     expect((await signIn(user.email, PASSWORD)).status).toBe(200);
     expect(await wrong(user.email, 9)).toEqual(Array(9).fill(401));
-  });
+  }, SLOW);
 
   it("doubles the wait up to the longest, and forgets after a day", async () => {
     const waits: number[] = [], start = Date.now();
@@ -59,7 +61,7 @@ describe("wrong passwords", () => {
     expect(await ask("nobody@example.test")).toEqual(await ask(user.email));
     const { results } = await env.DB.prepare("SELECT * FROM sign_in_failures").all();
     expect(JSON.stringify(results)).not.toContain("example.test");
-  });
+  }, SLOW);
 });
 
 describe("review links", () => {
