@@ -25,7 +25,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (39)
+## Local and session storage (38)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |

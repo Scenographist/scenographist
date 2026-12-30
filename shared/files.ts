@@ -32,7 +32,7 @@ export const MAX_FILE_PAGE = 200;
 
 /** Something that still uses a file. Names are the owner's own. */
 export const fileReferenceSchema = z.object({
-  kind: z.enum(["scene", "take", "publication", "package", "breakdown", "message", "draft", "file", "job", "other"]),
+  kind: z.enum(["scene", "take", "publication", "package", "breakdown", "message", "draft", "file", "job", "plan", "other"]),
   id: z.string(),
   name: z.string().nullable(),
   /** In Recently deleted, so it can still be restored. */

@@ -182,7 +182,8 @@ const GATED: Case[] = [
   ["POST /api/tokens", "connector.kinds", () => post("/api/tokens", { label: "T", clientKind: "blender" })()],
   ["POST /api/scenes/:id/review-links", "review-link.count", () => post("/api/scenes/SCENE/review-links", { access: "comment" })()],
   ["POST /api/assets", "storage.bytes", () => requestAs(user, "/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
-  ["POST /api/projects/:id/files", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "a.png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
+  // A byte more than the picture that is already stored: the same bytes again would take no new space.
+  ["POST /api/projects/:id/files", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "a.png" }, body: Uint8Array.from(`${atob(calibratedPhotoPng)}\0`, (c) => c.charCodeAt(0)) })],
   ["PUT /api/projects/:id/files/:fileId/thumbnail", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files/${projectFile}/thumbnail`, { method: "PUT", headers: { "Content-Type": "image/png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
 ];
 /** Gated too, and tested on their own below or in the test file named. */

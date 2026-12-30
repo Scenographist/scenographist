@@ -15,6 +15,7 @@ type Kind = FileReference["kind"];
 interface Search { table: string; kind: Kind; columns: string[]; name?: string; id?: string; join?: string; project?: string; deleted?: string; owner?: string }
 
 const scene = "JOIN scenes s ON s.id = t.scene_id";
+const planScene = `LEFT ${scene}`;
 export const SEARCHES: readonly Search[] = [
   { table: "scenes", kind: "scene", columns: ["graph", "stage"], name: "t.title", project: "t.project_id", deleted: "t.deleted_at" },
   // Undo can bring back what an earlier edit removed.
@@ -29,6 +30,9 @@ export const SEARCHES: readonly Search[] = [
   { table: "breakdowns", kind: "breakdown", columns: ["reference_keys", "rows", "proposal", "creation_request", "brief"], project: "t.project_id" },
   { table: "chat_messages", kind: "message", columns: ["attachments", "outputs"], project: "t.project_id" },
   { table: "generation_jobs", kind: "job", columns: ["r2_key", "output_keys", "thumbnail_key", "request_json"], project: "t.project_id" },
+  // A step names the files it was given and the files it made.
+  { table: "generation_plans", kind: "plan", columns: ["plan_json"], join: planScene, project: "COALESCE(t.project_id, s.project_id)" },
+  { table: "generation_plan_steps", kind: "plan", columns: ["outputs_json"], id: "p.id", join: "JOIN generation_plans p ON p.id = t.plan_id LEFT JOIN scenes s ON s.id = p.scene_id", project: "COALESCE(p.project_id, s.project_id)" },
   { table: "project_files", kind: "file", columns: ["source_file_id"], name: "t.name", project: "t.project_id" },
   { table: "projects", kind: "other", columns: ["design_intent", "instructions"], name: "t.title", project: "t.id", deleted: "t.deleted_at" },
   { table: "users", kind: "other", columns: ["profile_image_url"], owner: "t.id" },
