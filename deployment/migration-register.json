@@ -88,6 +88,14 @@
       "workerRollback": "Safe, but the older Worker ignores every pause. End or replace pauses first."
     },
     {
+      "number": 76,
+      "name": "0076_fleet_node_bounds.sql",
+      "pr": 1567,
+      "summary": "Fleet fixture: the device kind a node was approved for, jobs that need checked outputs, and one upload per output. Needs the tables of 0044.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe for the schema. The older Worker does not enforce these limits."
+    },
+    {
       "number": 77,
       "name": "0077_sound_stem_versions.sql",
       "pr": 1563,
