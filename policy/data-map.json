@@ -16,6 +16,7 @@
     {"name": "credit_ledger", "holds": "Every credit movement of an account, under its opaque id", "readers": ["owner", "super admin (mismatches)"], "goesWith": [], "deletedIn": [], "note": "Append-only by a database trigger. It stays after its account is deleted."},
     {"name": "credit_lots", "holds": "Each amount of credits received, what is left of it and when it expires", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."},
     {"name": "credit_postings", "holds": "Which amount each credit movement added to or took from", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Append-only by a database trigger. It stays after its account is deleted."},
+    {"name":"dead_letters","holds":"IDs and kind of failed queue messages, and the time recorded; no prompt","readers":["super admin (counts)"],"goesWith":[],"deletedIn":[],"note":"No retention or delete operation is implemented."},
     {"name": "export_dispatches", "holds": "Packages waiting to be queued", "readers": ["the Worker only"], "goesWith": ["export_packages", "users"], "deletedIn": []},
     {"name": "export_files", "holds": "Files of a package, with status", "readers": ["owner"], "goesWith": ["export_packages"], "deletedIn": []},
     {"name": "export_packages", "holds": "Packages, with a snapshot of the scene", "readers": ["owner", "super admin (counts and status)"], "goesWith": ["scenes", "users"], "deletedIn": []},
@@ -93,7 +94,7 @@
   ],
   "queues": [
     {"name": "generation", "holds": "Render and package requests, with the prompt", "readers": ["the Worker only"], "note": "Removed when handled. After 3 failed tries a message moves to the dead-letter queue."},
-    {"name": "generation-dlq", "holds": "Requests that failed 3 times, with the prompt", "readers": ["an operator with Cloudflare access"], "deleter": "Cloudflare, 4 days after arrival, because nothing reads this queue", "source": "https://developers.cloudflare.com/queues/configuration/dead-letter-queues/", "note": "Deleting the scene or project does not remove a message from here."}
+    {"name": "generation-dlq", "holds": "Requests that failed 3 times, with the prompt", "readers": ["an operator with Cloudflare access"], "deleter": "Worker dead-letter consumer acknowledges after recording IDs; Cloudflare retention is the fallback", "source": "https://developers.cloudflare.com/queues/configuration/dead-letter-queues/", "note": "Only IDs are recorded in D1. Deleting the scene or project does not remove a pending message."}
   ],
   "logs": [
     {"name": "Workers logs", "holds": "What the Worker prints, with errors of the Worker and the browser, and each request's address and status", "readers": ["an operator with Cloudflare access"], "deleter": "Cloudflare, after at most 7 days", "source": "https://developers.cloudflare.com/workers/observability/logs/workers-logs/", "note": "Text of an unhandled error or a browser report is redacted and cut first (worker/lib/error-log.ts), which error-diagnostics.test.ts tests. No test checks what else is printed."},
