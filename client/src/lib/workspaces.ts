@@ -74,6 +74,7 @@ const ROUTE_LABELS: Record<string, string> = {
   tasks: "Tasks",
   draw: "Draw",
   settings: "Settings",
+  help: "Help",
 };
 
 /** The breadcrumb's last item: the workspace, or the page's own name. */

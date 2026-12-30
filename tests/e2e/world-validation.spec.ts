@@ -84,6 +84,7 @@ test('cancels a scan transfer then retries and renders an existing CC0 SPZ besid
 test('loads all five real splat formats through authenticated local R2 and Studio',async({page,context},info)=>{
   test.setTimeout(90_000);
   const {readFile}=await import('node:fs/promises');
+  // Six scenes use most of one account's requests for a minute, so the test before this one has its own account.
   await fixtureOwner(context,'world-formats');
   // One owner, independent projects/scenes. Avoid exhausting the production
   // registration rate limit when this runs after the full browser suite.

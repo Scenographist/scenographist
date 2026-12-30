@@ -1,6 +1,7 @@
 import "@shared/registrations";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { base, mount, obj, planAt, stubSvgGeometry } from "./lens-test-utils";
 
 beforeAll(() => {
@@ -90,4 +91,18 @@ it("games: R and the button drop waypoints at the player while walking", () => {
   expect(screen.getByText(/^Route · 2 waypoints/)).toBeTruthy();
   expect(screen.getByTestId("route-summary").textContent).toMatch(/^Route 0\.0 m/);
   fireEvent.click(screen.getByText("Stop walking"));
+});
+
+it("games: F selects what is ahead, and a jump comes back down", async () => {
+  const desk = obj({ id: "desk", kind: "box", name: "Desk", size: { width: 2, depth: 1, height: 2 }, position: { x: 0, y: 1, z: base("game").bounds.depth / 2 - 3 } });
+  mount(base("game", [desk]), "Blockout");
+  startWalking();
+  const y = viewportBridge.get().view!.position.y;
+  fireEvent.keyDown(window, { key: "f" });
+  expect(screen.getByText(/^Ahead: Desk, 1\.5 m away\. It is selected\.$/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Jump" }));
+  await waitFor(() => expect(viewportBridge.get().view!.position.y).toBeGreaterThan(y + 0.3));
+  await waitFor(() => expect(viewportBridge.get().view!.position.y).toBeCloseTo(y, 6));
+  fireEvent.click(screen.getByText("Stop walking"));
+  expect(viewportBridge.get().view).toBeNull();
 });

@@ -7,12 +7,14 @@
  * a file that ended failed meanwhile is taken back out through a durable
  * cleanup record (#489, cleanup.ts).
  */
+import { publishExport } from "../feed";
 import type { Env } from "../../env";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
 import "./package-info";
 import { contributor, parseTakeSource, type PackKind } from "./registry";
 import { recomputeStage } from "../stage";
+import { packageDependencies } from "../../../shared/export/portable-handoff";
 import { exportScene } from "./options";
 import { discardObject, failUnconfirmedStorage } from "./cleanup";
 import { servingApiBuild } from "../../lib/release";
@@ -32,6 +34,7 @@ interface PackageRow {
   status: string;
   cancelled_at?: string | null;
   take_source?: string | null;
+  created_at: string;
 }
 interface FileRow {
   id: string;
@@ -85,7 +88,7 @@ export async function handleExportMessage(
   // A failed file keeps no object, whichever delivery stored one (#489).
   if (file?.status === "failed") await discardObject(env, pkg.id, file, false);
   if (!file || file.status === "succeeded" || file.status === "failed") return "done";
-  const [started] = await env.DB.batch([
+  const [started, first] = await env.DB.batch([
     // Not once the package is cancelled, even if that happened since the read above.
     env.DB.prepare(
       "UPDATE export_files SET status = 'running', error = NULL WHERE id = ? AND status IN ('queued','running') AND EXISTS (SELECT 1 FROM export_packages WHERE id = ? AND cancelled_at IS NULL AND status IN ('queued','running'))",
@@ -95,6 +98,7 @@ export async function handleExportMessage(
     ).bind(now(), pkg.id),
   ]);
   if (!started.meta.changes) return "done";
+  if (first.meta.changes) await publishExport(env, pkg.id);
   const fail = (cause: string) =>
     env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
       .bind(cause, file.id)
@@ -114,12 +118,15 @@ export async function handleExportMessage(
       scene,
       // Every file of the package states the take as it was captured (#488).
       take: parseTakeSource(pkg.take_source),
+      day: pkg.created_at.slice(0, 10),
       kind: pkg.kind as PackKind,
       original,
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);
-    bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
+    const written = typeof output === "string" ? new TextEncoder().encode(output) : output;
+    await requireDependencies(env, pkg.id, file.path, written);
+    bytes = written;
   } catch (error) {
     // Writers are deterministic, so a failure is recorded at once, not retried.
     const message = error instanceof Error ? error.message : "The writer failed";
@@ -187,6 +194,20 @@ export async function handleExportMessage(
   return "done";
 }
 
+/**
+ * A file that needs another one is kept only when the package holds that one
+ * too (#560). Every file of a package has to be written before it reads as
+ * finished, so being on its list is enough.
+ */
+async function requireDependencies(env: Env, packageId: string, path: string, bytes: Uint8Array) {
+  const needed = packageDependencies(path, bytes);
+  if (!needed.length) return;
+  const { results } = await env.DB.prepare("SELECT path FROM export_files WHERE package_id = ?").bind(packageId).all<{ path: string }>();
+  const listed = new Set(results.map((row) => row.path)), absent = needed.filter((name) => !listed.has(name)).sort();
+  if (absent.length)
+    throw new Error(`it needs ${absent.slice(0, 3).join(", ")}${absent.length > 3 ? ` and ${absent.length - 3} more` : ""}, which ${absent.length > 1 ? "are" : "is"} not in this package`);
+}
+
 /** Error text on a cancelled package and on each file it left unwritten (#160). */
 export const CANCELLED_PACKAGE = "Cancelled by its owner. Files written before cancelling are still available.";
 export const CANCELLED_FILE = "Cancelled before it was written.";
@@ -229,6 +250,7 @@ export async function settlePackage(env: Env, packageId: string): Promise<boolea
   // Cancelled in the moment between its last file and this update: the limitations just saved go again.
   if (!failed.length && !settled.meta.changes) await discardLimitationsIfCancelled(env, packageId);
   if (!failed.length) await markHandedOff(env, packageId);
+  if (settled.meta.changes) await publishExport(env, packageId);
   return true;
 }
 
