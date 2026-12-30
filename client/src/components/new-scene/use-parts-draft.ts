@@ -20,11 +20,13 @@ import type { User } from "@shared/schema";
 import { NEW_PROJECT, refusal } from "./use-scene-creation";
 import { assumedAxes, type PartRow } from "./size-source";
 import type { AskFirst } from "./leave-question";
+import { paidRequest, priceChanged } from "@/lib/paid-request";
 import type { SceneForm } from "./new-scene-sheet";
 const breakdownTypes = ["set", "prop", "light", "people"] as const;
 /** GET /api/breakdowns/price: one model call, priced from the #9 table. */
 export interface BreakdownPrice {
   state: "known";
+  provider: string;
   credits: number;
   usd: number;
   unit: string;
@@ -240,13 +242,13 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
       return;
     }
     try {
-      const res = await apiRequest("POST", "/api/breakdowns", {
+      const res = await paidRequest("/api/breakdowns", {
         projectId: id,
         brief,
         discipline,
         referenceKeys: references,
         ...(roomSize ? { fixedDimensions: roomSize } : {}),
-      }, shownAccount(user?.id));
+      }, price, shownAccount(user?.id));
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
       remember(runKey(id), b.id);
@@ -254,6 +256,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
       const message = e instanceof Error ? e.message : "Breakdown failed";
       if (projectGone(errorText(message))) { chooseAgain(); return; }
       setError(errorText(message));
+      if (priceChanged(e)) void priceQuery.refetch();
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
       if (failedId) remember(runKey(id), failedId);
@@ -272,11 +275,12 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     ask(true);
     setError("");
     try {
-      const res = await apiRequest("POST", `/api/breakdowns/${latest.current.id}/retry`, {});
+      const res = await paidRequest(`/api/breakdowns/${latest.current.id}/retry`, {}, price);
       setBreakdown((await res.json()) as Breakdown);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
       setError(errorText(message));
+      if (priceChanged(e)) void priceQuery.refetch();
       await apiRequest("GET", `/api/breakdowns/${latest.current.id}`)
         .then((r) => r.json())
         .then((b: Breakdown) => setBreakdown(b))
@@ -284,7 +288,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     } finally {
       ask(false);
     }
-  }, [priceReady, assistanceAvailable]);
+  }, [priceReady, price?.credits, price?.provider, assistanceAvailable]);
   const startFree = async (method: "manual" | "deterministic") => {
     if (busy || (!freeRequest && partsSizeRefusal)) return;
     setError(""); setBusy(true);
