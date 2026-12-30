@@ -821,7 +821,7 @@ Planned maintenance shows from 7 days before it starts.
 | New accounts | Everyone | Nobody can sign up, by email, Google or X. Existing accounts sign in |
 | Saving changes | Everyone | **Read-only mode.** Work can be opened; everything that would save is refused, in open editors too |
 
-- The most specific setting applies: account, then plan, then everyone. To launch a generator to
+- The most specific setting applies: account, then plan, then everyone. The plan is the one the person has now, also when an operator gave it. To launch a generator to
   a few people, pause it for everyone and set it to on for their account ids. That does not lift a pause
   of all generation.
 - **Everyone can read the reason.** An email address or a link with a query is refused, but a name or a
