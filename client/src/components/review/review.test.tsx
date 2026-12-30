@@ -268,7 +268,7 @@ it("explains a view-only link instead of silently removing comment and decision 
   serve("view", [pin("a", 1)]);
   render(<ReviewPage token="t" />);
   expect(await screen.findByText("View-only link · comments are off")).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Decision" }).textContent).toBe("View-only link · approving and requesting changes are off");
+  expect(screen.getByRole("region", { name: "Decision" }).textContent).toBe("View-only link · approving and requesting changes are off. To comment or answer, ask for another link.");
   expect(screen.getByText("Note 1")).toBeTruthy();
   for (const name of ["Approve", "Request changes", "Reply", "Resolve"])
     expect(screen.queryByRole("button", { name })).toBeNull();
@@ -366,6 +366,113 @@ it("does not carry a failed Approve over to the change-request Retry label", asy
   fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
   expect(screen.getByRole("button", { name: "Send request" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+/** Serves one link and records each decision sent, answering it as the Worker does. */
+function serveAnswers(extra: Record<string, unknown> = {}, decisions: unknown[] = []) {
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      sent.push(body);
+      return respond(201, { note: null, ...body, createdAt: new Date(Date.UTC(2026, 11, 5, 10, sent.length)).toISOString() });
+    }
+    if (url.endsWith("/comments")) return respond(200, { threads: [], decisions });
+    return respond(200, { link: { ...link("comment"), ...extra }, scene, viewpoints: [], ar: {} });
+  }));
+  return sent;
+}
+
+it("never sends a cancelled change request with an approval", async () => {
+  const sent = serveAnswers();
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Kim" } });
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  fireEvent.change(screen.getByLabelText("Requested changes"), { target: { value: "Raise the rail" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(sent).toEqual([{ decision: "approved", reviewerName: "Kim" }]));
+});
+
+it("says what an approval covers, then lets the same person change it", async () => {
+  const sent = serveAnswers();
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Kim" } });
+  const bar = screen.getByRole("region", { name: "Decision" });
+  expect(bar.textContent).not.toContain("newest answer");
+  fireEvent.click(within(bar).getByRole("button", { name: "Approve" }));
+  const change = await within(bar).findByRole("button", { name: "Change my answer" });
+  expect(within(bar).getByRole("status").textContent).toBe("Approved by Kim. This is for Take 4 only; a later take needs a new answer.");
+  expect(within(bar).queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(document.activeElement).toBe(bar);
+  fireEvent.click(change);
+  expect(within(bar).getByText("The newest answer counts.")).toBeTruthy();
+  // Cancel keeps the answer already given.
+  fireEvent.click(within(bar).getByRole("button", { name: "Request changes" }));
+  fireEvent.click(within(bar).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(within(bar).getByRole("button", { name: "Change my answer" }));
+  fireEvent.click(within(bar).getByRole("button", { name: "Request changes" }));
+  fireEvent.change(within(bar).getByLabelText("Requested changes"), { target: { value: "Raise the rail" } });
+  fireEvent.click(within(bar).getByRole("button", { name: "Send request" }));
+  expect(await within(bar).findByText("“Raise the rail”")).toBeTruthy();
+  expect(within(bar).getByRole("status").textContent).toContain("Changes requested by Kim. This is for Take 4 only");
+  expect(sent).toEqual([
+    { decision: "approved", reviewerName: "Kim" },
+    { decision: "changes_requested", note: "Raise the rail", reviewerName: "Kim" },
+  ]);
+});
+
+it("lets another person answer after someone else, and says the newest answer counts", async () => {
+  serveAnswers({}, [{ decision: "approved", note: null, reviewerName: "Kim", createdAt: "2026-12-04T10:00:00Z" }]);
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Robin" } });
+  const bar = screen.getByRole("region", { name: "Decision" });
+  expect(await within(bar).findByText("The newest answer counts.")).toBeTruthy();
+  expect(within(bar).queryByRole("button", { name: "Change my answer" })).toBeNull();
+  expect((within(bar).getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("does not cancel a change request that is already being sent", async () => {
+  serve("comment", [], () => new Promise<Response>(() => {}));
+  render(<ReviewPage token="t" />);
+  fireEvent.change(await screen.findByLabelText("Your name"), { target: { value: "Kim" } });
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  fireEvent.change(screen.getByLabelText("Requested changes"), { target: { value: "Raise the rail" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+  expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("shows when the link ends, and says nothing for a link without an end date", async () => {
+  const end = new Date(new Date().getFullYear() + 1, 0, 1, 12);
+  serveAnswers({ expiresAt: end.toISOString() });
+  render(<ReviewPage token="t" />);
+  const until = await screen.findByText(/^This link works until/);
+  expect(until.textContent).toBe(`This link works until ${end.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`);
+  cleanup();
+  serveAnswers({ expiresAt: null });
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Main stage" });
+  expect(screen.queryByText(/This link works until/)).toBeNull();
+});
+
+it.each([
+  [410, "This review link has been revoked", true],
+  [410, "This review link has expired", true],
+  [404, "Review link not found", false],
+])("on a %i '%s' says answers are kept: %s", async (status, error, kept) => {
+  vi.stubGlobal("fetch", vi.fn(() => respond(status, { error })));
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("alert");
+  expect(!!screen.queryByText(/Comments and answers already given are kept\./)).toBe(kept);
+});
+
+it("promises nothing when an open link's scene is deleted", async () => {
+  serve("comment", []);
+  render(<ReviewPage token="t" />);
+  await screen.findByRole("heading", { name: "Main stage" });
+  act(() => FakeSocket.instances[0].onclose?.({ code: 4403, reason: "Review link not found" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("not found");
+  expect(screen.queryByText(/already given are kept/)).toBeNull();
 });
 
 it("labels a resolved pin resolved even when it is also out of date", async () => {

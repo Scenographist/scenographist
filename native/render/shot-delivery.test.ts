@@ -18,10 +18,10 @@ import { decodeReview, displayFramesFromMasters, encodeReview, probeReview, tool
 import { manifestDigestOf, renderSequence, sequenceManifest, type SequenceManifest, type SequenceRun } from './sequence';
 import { LocalShotPublications, MockSettlement, settleOnce } from './settlement';
 import { planDigest, ShotError } from './shot';
-import { readTake, TakeError, encodeBundle, manifestDigest } from './take-manifest';
-import { HDR_BEACON, PATCHES } from './testing/fixture';
+import { readTake } from './take-manifest';
+import { boxModel, chartPoint, frozenFixture, PATCHES, stored } from './testing/fixture';
 import { projectPoint } from './raster';
-import { cameraOf } from './still';
+import { cameraOf, renderStill } from './still';
 import { h2Plan, s12TransitionPlan } from './testing/shot-plan';
 
 const ENGINE = 'engine-a';
@@ -31,7 +31,7 @@ const needsFfmpeg = { skip: FFMPEG && FFPROBE ? false : 'ffmpeg/ffprobe not inst
 const meanAbs = (a: Uint8Array, b: Uint8Array) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
 const px = (rgb: Uint8Array, w: number, x: number, y: number) => Array.from(rgb.subarray((y * w + x) * 3, (y * w + x) * 3 + 3));
 
-const { take: takeFile, plan } = h2Plan(ENGINE);
+const { take: takeFile, plan } = await h2Plan(ENGINE);
 const take = readTake(takeFile.bundle, takeFile.digest);
 let dir = '', first: SequenceRun, second: SequenceRun, before12: Map<number, string>, after: Map<number, string>, cleanFrame12 = '';
 let manifest: SequenceManifest, masters: Uint8Array[] = [], display: ReturnType<typeof displayFramesFromMasters> = [], decoded: Uint8Array[] = [], reviewFile = '';
@@ -93,7 +93,7 @@ describe('81–90 Frame recovery and delivery', () => {
     assert.equal(after.get(12), cleanFrame12);
   });
   it('87: a resumed sequence refuses a different renderer build, and a manifest refuses mixed builds', async () => {
-    const other = h2Plan('engine-b').plan;
+    const other = (await h2Plan('engine-b')).plan;
     await assert.rejects(renderSequence(dir, take, other, 'engine-b'), (e: unknown) => e instanceof ShotError && /refusing to mix/.test((e as Error).message));
     const mixed: FrameMeta[] = second.frames.map((f, i) => (i === 5 ? { ...f, renderer: { ...f.renderer, engineDigest: 'engine-b' } } : f));
     assert.throws(() => sequenceManifest(plan, mixed), /mixes 2 renderer builds/);
@@ -152,7 +152,7 @@ describe('91–100 Film receiving evidence (local decoder only)', () => {
     const W = 320, H = 180, plane = W * H, f = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
     let maxR = 0;
     for (let i = 0; i < plane; i++) maxR = Math.max(maxR, f[2 * plane + i]);
-    assert.ok(Math.abs(maxR - HDR_BEACON[0]) < 0.01, `max R ${maxR} (beacon ${HDR_BEACON[0]})`);
+    assert.ok(maxR > 3.9 && Math.abs(maxR - img.linear.reduce((n, v, i) => (i % 3 ? n : Math.max(n, v)), 0)) < 1e-6, `max R ${maxR}`);
   });
   it('94: first and last frame composition match the reference render after decode', { ...needsFfmpeg }, () => {
     for (const i of [0, 23]) {
@@ -163,7 +163,7 @@ describe('91–100 Film receiving evidence (local decoder only)', () => {
   });
   it('95: at the midpoint every expected object is present with its colour; the mover sits on the marker', { ...needsFfmpeg }, () => {
     const meta = second.frames.find(f => f.index === 12)!, W = plan.render.width;
-    const expected = ['beacon', 'centre-marker', 'exhibit-1', 'exhibit-2', 'floor', 'graphic', 'opening', 'screen', 'speaker', 'stand'];
+    const expected = ['beacon', 'centre-marker', 'exhibit-1', 'exhibit-2', 'floor', 'graphic', ...['bottom', 'left', 'right', 'top'].map(side => `opening/native:opening:${side}`), 'screen', 'speaker', 'stand'];
     assert.deepEqual(Object.keys(meta.landmarks).sort(), expected, 'no omissions');
     for (const [id, l] of Object.entries(meta.landmarks)) {
       if (l.x === null || l.y === null) continue;
@@ -177,10 +177,10 @@ describe('91–100 Film receiving evidence (local decoder only)', () => {
     const chart = meta.landmarks.graphic; // the patch chart; sample each patch's quadrant centre from the master
     assert.ok(chart.x !== null);
     const img = readExr(masters[12]);
-    // Each patch's centre, projected with the shot camera (chart: 1.2 × 0.6 m at (2.2, 1.7), front face z = -2.89).
+    // Each patch's centre, projected with the shot camera.
     const camera = cameraOf(take, plan.camera.id, plan.camera.revision);
     for (const p of PATCHES) {
-      const q = projectPoint(camera, W, plan.render.height, [2.2 - 0.6 + p.uv[0] * 1.2, 1.7 + 0.3 - p.uv[1] * 0.6, -2.89])!;
+      const q = projectPoint(camera, W, plan.render.height, chartPoint(p.uv))!;
       const [x, y] = [Math.floor(q[0]), Math.floor(q[1])];
       const lin = Array.from(img.linear.subarray((y * W + x) * 3, (y * W + x) * 3 + 3));
       lin.forEach((v, c) => assert.ok(Math.abs(v - srgbDecode(p.srgb[c] / 255)) < 0.003, `${p.name} master channel ${c}: ${v}`));
@@ -195,7 +195,7 @@ describe('91–100 Film receiving evidence (local decoder only)', () => {
   it('97: cadence is 24 fps and the S12 hold lasts 13 frames at playback', { ...needsFfmpeg }, async () => {
     const p = probeReview(reviewFile);
     for (let i = 1; i < p.frameTimes.length; i++) assert.ok(Math.abs(p.frameTimes[i] - p.frameTimes[i - 1] - 1 / 24) < 1e-4);
-    const { take: t, plan: tp } = s12TransitionPlan(ENGINE), tt = readTake(t.bundle, t.digest);
+    const { take: t, plan: tp } = await s12TransitionPlan(ENGINE), tt = readTake(t.bundle, t.digest);
     const tdir = await mkdtemp(path.join(os.tmpdir(), 'transition-'));
     const run = await renderSequence(tdir, tt, tp, ENGINE);
     const ms = await Promise.all(run.frames.sort((a, b) => a.index - b.index).map(f => readFile(path.join(tdir, 'frames', f.file))));
@@ -211,12 +211,8 @@ describe('91–100 Film receiving evidence (local decoder only)', () => {
     assert.equal(held[11], false);
     assert.equal(held[24], false);
   });
-  it('98: an empty mesh is refused by the recipe, isolating it from receiver-side USD material issues (S08)', () => {
-    const raw = JSON.parse(Buffer.from(takeFile.bundle).toString('utf8'));
-    const empty = Buffer.from(JSON.stringify({ units: 'metres', positions: [], uvs: [], indices: [] }));
-    raw.files['meshes/stand.json'] = empty.toString('base64');
-    const entry = raw.manifest.files.find((f: { path: string }) => f.path === 'meshes/stand.json');
-    entry.bytes = empty.length; entry.sha256 = sha(empty);
-    assert.throws(() => readTake(encodeBundle(raw), manifestDigest(raw.manifest)), (e: unknown) => e instanceof TakeError && e.code === 'missing' && e.assetId === 'stand');
+  it('98: a model without triangles is refused by the recipe, isolating it from receiver-side USD material issues (S08)', async () => {
+    const model = boxModel([1.2, 0.9, 0.8], { skip: 12 }), t = await frozenFixture({ model, objects: xs => xs.map(o => (o.id === 'stand' ? { ...o, ...stored(model) } : o)) });
+    assert.throws(() => renderStill(t.bundle, { takeDigest: t.digest, cameraId: 'cam-1', profile: 'preview', seed: 7 }, ENGINE), (e: any) => e.code === 'proxy' && e.assetId === 'object:stand');
   });
 });

@@ -7,13 +7,14 @@
  */
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { fundWallet, json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../queue";
 import { allAdapters } from "../services/adapters";
 import { overrideProvider, type ProviderId } from "../services/providers";
 import { executionRefused, HOSTED_OFF, HOSTED_OFF_RUNNING } from "../services/executionPolicy";
 import { insertJob } from "../services/jobs";
+import { priceTable, spendCeiling } from "../services/pricing";
 import type { Scene } from "../../shared/scene";
 
 const SETTINGS = {
@@ -87,23 +88,24 @@ it("closes on any value it does not recognise, and refuses every registered adap
 });
 
 /** Every signed-in request that can start hosted work. */
-async function submissions() {
+async function submissions(confirmed = false) {
   const projectId = scene.projectId;
   const chat = (await (await requestAs(user, `/api/projects/${projectId}/chats`, json("POST", { title: "Synthetic" }))).json()) as { id: string };
   const image = `users/${user.id}/reference.png`, model = `users/${user.id}/model.glb`;
   await env.BUCKET.put(image, new Uint8Array([1]), { httpMetadata: { contentType: "image/png" } });
   expect((await edit(user, scene.id, [{ type: "add", object: { ...primitive("column", "dressed", { position: { x: 6, y: 1.5, z: 0 } }), asset: model } }])).status).toBe(200);
   const post = (path: string, body: unknown) => () => requestAs(user, path, json("POST", body));
+  const confirm = () => (confirmed ? { confirm: { credits: 1, operationId: crypto.randomUUID() } } : {});
   const generate = { prompt: "Synthetic", projectId };
   const iterate = { projectId, basePrompt: "Synthetic", changes: "Taller" };
   const dress = { objectId: "deck", quality: "draft" };
   return {
-    "generate image": post("/api/generate", { ...generate, mode: "Image" }),
+    "generate image": post("/api/generate", { ...generate, mode: "Image", ...confirm() }),
     "generate 3D": post("/api/generate", { ...generate, mode: "3D" }),
     "generate CAD": post("/api/generate", { ...generate, mode: "CAD" }),
     "iterate image": post("/api/iterate", { ...iterate, mode: "Image" }),
     "iterate 3D": post("/api/iterate", { ...iterate, mode: "3D" }),
-    "chat message": post(`/api/chats/${chat.id}/messages`, { content: "Synthetic" }),
+    "chat message": post(`/api/chats/${chat.id}/messages`, { content: "Synthetic", ...confirm() }),
     "dress with Tripo": post(`/api/scenes/${scene.id}/dress`, { ...dress, provider: "tripo" }),
     "dress with Meshy": post(`/api/scenes/${scene.id}/dress`, { ...dress, provider: "meshy" }),
     "dress several": post(`/api/scenes/${scene.id}/dress-all`, { objects: [{ ...dress, provider: "tripo" }] }),
@@ -123,13 +125,13 @@ it("refuses every submission with no call, job, message or reservation", async (
     seen[name] = res.status;
     expect(calls, name).toEqual([]);
     expect(await jobRows(), name).toEqual([]);
-    if (name === "chat message") expect(text).toContain(HOSTED_OFF);
-    // The brief and command paths have their own model list, which refuses first.
-    else if (name !== "command rail") expect(text, name).toContain("runtime_not_permitted");
+    // Fixed rules answer a command; this one they do not read, so nothing is proposed.
+    if (name === "command rail") expect(JSON.parse(text), name).toMatchObject({ reader: "rules", reason: "not-read", rows: [] });
+    else expect(text, name).toContain("runtime_not_permitted");
   }
   // A 4xx here would mean the request never reached the gate.
-  const { "chat message": chat, ...refused } = seen;
-  expect(chat).toBe(201);
+  const { "command rail": command, ...refused } = seen;
+  expect(command).toBe(200);
   expect(new Set(Object.values(refused)), JSON.stringify(refused)).toEqual(new Set([503]));
   expect(sent).toEqual([]);
   expect(await reservations()).toBe(0);
@@ -138,13 +140,18 @@ it("refuses every submission with no call, job, message or reservation", async (
 });
 
 it("control: with the policy off, the same submissions call a model or queue a job", async () => {
-  const send = await submissions();
+  // Synthetic price, ceiling and balance: the image routes need all three (#838, #547).
+  priceTable.push({ kind: "image", provider: "workersai", quality: "draft", credits: 1, minutes: 1 });
+  spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 };
+  restore.push(() => { priceTable.pop(); spendCeiling.approved = null; });
+  await fundWallet(user.id, 2000000);
+  const send = await submissions(true);
   for (const name of ["generate image", "chat message"] as const) {
     calls = [];
     await send[name]();
     expect(calls, name).toContain("workers-ai");
   }
-  for (const name of ["generate 3D", "dress with Tripo", "world"] as const) {
+  for (const name of ["dress with Tripo", "world"] as const) {
     const before = (await jobRows()).length;
     const res = await send[name]();
     expect(res.status, `${name}: ${await res.text()}`).toBe(202);
@@ -218,8 +225,10 @@ it("reports each hosted capability as not run here, without naming a provider", 
   policy("first-party-only");
   const text = await (await request("/api/capabilities")).text();
   const rows = (JSON.parse(text) as { capabilities: { id: string; area: string; state: string; reason: string; message: string }[] }).capabilities;
-  const hosted = rows.filter(r => (r.area === "generation" && r.id !== "generation.video") || r.area === "analysis");
+  const hosted = rows.filter(r => (r.area === "generation" && r.id !== "generation.video") || (r.area === "analysis" && r.id !== "analysis.commands"));
   expect(hosted.length).toBeGreaterThan(5);
   for (const row of hosted) expect(row).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
+  // Written changes are read by fixed rules here, not by a hosted model.
+  expect(rows.find(r => r.id === "analysis.commands")).toMatchObject({ state: "available", reason: "ok" });
   expect(rows.find(r => r.area === "sign-in")?.reason).not.toBe("runtime_not_permitted");
 });

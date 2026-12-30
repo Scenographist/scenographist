@@ -231,6 +231,29 @@ Classify the result exactly as the local drill does:
 | `incomplete` | Name each affected object as `missing in source`, `not restored` or `bytes differ`. |
 | `failed` | A read failed for any reason other than "the specified key does not exist". A failed read is never counted as a lost object. |
 
+### Reconcile before anyone signs in
+
+A restored copy also brings back deleted files, revoked access and old revision numbers.
+[project-restore-rehearsal.md](project-restore-rehearsal.md) says what must be undone, and the runner
+that does it has only been run locally. On staging, today, an operator can read and raise the live
+records through the [maintenance Worker](restore-maintenance.md), after the owner has approved it:
+
+```bash
+curl --fail-with-body -sS -X POST "https://<maintenance host>/restore-records" -H "Authorization: Bearer $MAINTENANCE_TOKEN" -H "Content-Type: application/json" --data '{"userId":"<throwaway user id>","sceneIds":["<scene id>"]}' -o <backup>/records.json
+```
+
+**Writes (highest revisions only).** Use a number one above `issuedRevisions` in that answer:
+
+```bash
+curl --fail-with-body -sS -X POST "https://<maintenance host>/raise-revisions" -H "Authorization: Bearer $MAINTENANCE_TOKEN" -H "Content-Type: application/json" --data '{"sceneRevisions":{"<scene id>":<number>}}'
+```
+
+Then run the first command again and check that `issuedRevisions` shows that number.
+
+**Stop here.** `scripts/drills/restore-run.ts` refuses every target but `local`. Its staging connection
+(D1, R2 and these two routes) is not written, because it needs an approved target to be tried on. Until
+it is, the restored origin may be opened only to the throwaway account, and #548 stays open.
+
 Finally, set the journal's `phase` to `finished` with `finishedAt`. Run the
 step 3 preflight again: it must refuse with `repeated_run` and
 `target_not_empty`.

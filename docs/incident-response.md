@@ -32,6 +32,16 @@ A second operator is unaffected and can revoke the lost grant. The last usable g
 
 An expired token is refused and the refusal is recorded. Revoking the connection in Connect ends its access and refresh tokens at once. Using an already-used refresh token revokes the whole grant.
 
+## A secret of the app leaks
+
+1. Find its row in [the list of secrets](outside-parties.md#secrets) and follow "If it leaked". Do not paste the value anywhere, this file and tickets included.
+2. Replace the value with `wrangler secret put NAME`, then check that the feature works again.
+3. Revoke the old value where it was issued, unless the row says to do that first.
+4. Look at the issuer's own log for use you do not recognise, from the time it may have leaked.
+5. Record the name, the times and what was found. Never the value.
+
+These steps have not been rehearsed.
+
 ## Monitoring goes quiet
 
 The operations overview says `degraded` with no figures when collection has stopped, never zero. Treat that as unknown, not healthy.

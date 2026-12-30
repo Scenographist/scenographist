@@ -30,6 +30,8 @@ export interface StillRequest {
   /** Proxy meshes the designer explicitly approved for a preview. */
   approvedProxies?: string[];
   frameIndex?: number;
+  /** Multiplies the light before the display transform; 1 when absent. Stage lights need far less than 1. */
+  exposure?: number;
 }
 
 export interface StillMetadata {
@@ -37,7 +39,8 @@ export interface StillMetadata {
   evidence: 'cpu-fixture';
   renderer: { name: string; version: string; engineDigest: string };
   backend: { kind: 'cpu-reference'; platform: string; arch: string; runtime: string; cpu: string };
-  take: { takeId: string; takeDigest: string; sceneRevision: number };
+  /** `takeDigest` is the compiled file's and `frozenTakeDigest` the take's it came from. */
+  take: { takeId: string; takeDigest: string; sceneRevision: number; frozenTakeDigest: string };
   camera: { id: string; revision: number };
   lights: { id: string; revision: number }[];
   materials: { id: string; version: number }[];
@@ -46,6 +49,9 @@ export interface StillMetadata {
   width: number; height: number; samples: number; seed: number;
   color: { configDigest: string; working: string; display: string; view: string };
   proxies: string[];
+  exposure?: number;
+  /** What the take holds and this renderer leaves out, with the reason. */
+  notShown?: { id: string; reason: string }[];
   elapsedMs: { verify: number; prepare: number; raster: number; encode: number; total: number };
   output: { mediaType: 'image/png'; bytes: number; sha256: string };
   /** SHA-256 of the canonical {take, camera, frame, output} tuple: the checksum binding the image to its take and camera. */
@@ -57,7 +63,11 @@ export function cameraOf(take: VerifiedTake, id: string, revision?: number): Cam
   if (!c) throw new TakeError('camera', `Camera ${id} is not in take ${take.manifest.source.takeId}`, id);
   if (revision !== undefined && c.revision !== revision) throw new TakeError('camera', `Camera ${id} is at revision ${c.revision} in this take, not ${revision}`, id);
   const v = (p: { x: number; y: number; z: number }): Vec3 => [p.x, p.y, p.z];
-  return { id: c.id, revision: c.revision, position: v(c.position_m), target: v(c.target_m), verticalFovDeg: c.verticalFovDeg, near: c.near_m };
+  return { id: c.id, revision: c.revision, position: v(c.position_m), target: v(c.target_m), verticalFovDeg: c.verticalFovDeg, near: c.near_m, ...(c.up ? { up: v(c.up) } : {}), ...(c.aspect ? { aspect: c.aspect } : {}) };
+}
+/** A camera with lens settings frames one shape of picture. Another shape would show more or less than it does. */
+export function checkAspect(c: CameraParams, width: number, height: number) {
+  if (c.aspect && Math.abs(width / c.aspect - height) > 1) throw new TakeError('camera', `Camera ${c.id} frames ${c.aspect.toFixed(2)}:1. At ${width} wide the picture must be ${Math.round(width / c.aspect)} high, not ${height}`, c.id);
 }
 
 export const bindingOf = (m: Pick<StillMetadata, 'take' | 'camera' | 'frameIndex' | 'output'>) =>
@@ -72,11 +82,14 @@ export function renderStill(bundle: Uint8Array, req: StillRequest, engineDigest:
   const take = prepared?.take ?? readTake(bundle, req.takeDigest);
   const t1 = performance.now();
   const camera = cameraOf(take, req.cameraId, req.cameraRevision);
+  checkAspect(camera, size.width, size.height);
+  const exposure = req.exposure ?? 1;
+  if (!(Number.isFinite(exposure) && exposure > 0)) throw new TakeError('number', 'The exposure must be more than 0');
   const allowProxies = size.profile === 'preview' ? req.approvedProxies ?? [] : [];
   const scene = prepared?.scene ?? resolveScene(take, { allowProxies });
   if (size.profile === 'final' && scene.instances.some(i => i.proxy)) throw new TakeError('proxy', 'A final still cannot use proxy geometry');
   const t2 = performance.now();
-  const raster = rasterize(scene, camera, { width: size.width, height: size.height, samples: size.samples, seed: req.seed });
+  const raster = rasterize(scene, camera, { width: size.width, height: size.height, samples: size.samples, seed: req.seed, exposure });
   const t3 = performance.now();
   const frameIndex = req.frameIndex ?? 0;
   const m = take.manifest;
@@ -85,11 +98,12 @@ export function renderStill(bundle: Uint8Array, req: StillRequest, engineDigest:
     'scenographist:take': `${m.source.takeId} ${take.digest}`, 'scenographist:camera': `${camera.id}@${camera.revision}`,
     'scenographist:frame': String(frameIndex), 'scenographist:renderer': `${RENDERER.name}@${RENDERER.version} ${engineDigest}`,
     'scenographist:color': `${COLOR_CONFIG.display}/${COLOR_CONFIG.view} ${COLOR_CONFIG_DIGEST}`,
+    ...(req.exposure === undefined ? {} : { 'scenographist:exposure': String(exposure) }),
   });
   const t4 = performance.now();
   const ms = (x: number) => Math.round(x * 10) / 10;
   const base = {
-    take: { takeId: m.source.takeId, takeDigest: take.digest, sceneRevision: m.source.sceneRevision },
+    take: { takeId: m.source.takeId, takeDigest: take.digest, sceneRevision: m.source.sceneRevision, frozenTakeDigest: take.frozenTakeDigest },
     camera: { id: camera.id, revision: camera.revision }, frameIndex,
     output: { mediaType: 'image/png' as const, bytes: png.length, sha256: sha(png) },
   };
@@ -103,6 +117,7 @@ export function renderStill(bundle: Uint8Array, req: StillRequest, engineDigest:
     profile: size.profile, width: size.width, height: size.height, samples: size.samples, seed: req.seed,
     color: { configDigest: COLOR_CONFIG_DIGEST, working: COLOR_CONFIG.working, display: COLOR_CONFIG.display, view: COLOR_CONFIG.view },
     proxies: scene.instances.filter(i => i.proxy).map(i => i.id),
+    ...(req.exposure === undefined ? {} : { exposure }), ...(take.notShown.length ? { notShown: take.notShown } : {}),
     elapsedMs: { verify: ms(t1 - t0), prepare: ms(t2 - t1), raster: ms(t3 - t2), encode: ms(t4 - t3), total: ms(t4 - t0) },
     binding: bindingOf(base),
   };

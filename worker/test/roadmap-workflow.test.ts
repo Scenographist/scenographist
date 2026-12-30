@@ -34,7 +34,9 @@ for(const fixture of fixtures.slice(0,5))it(`${fixture.discipline}: recorded bri
   const take=await requestAs(owner,`/api/scenes/${scene.id}/takes`,json('POST',{name:'Workflow review'}));expect(take.status).toBe(201);
   const linkResponse=await requestAs(owner,`/api/scenes/${scene.id}/review-links`,json('POST',{access:'comment'}));expect(linkResponse.status).toBe(201);
   const link=await linkResponse.json() as {token:string};
-  const review=await request(`/api/review/${link.token}`);expect(review.status).toBe(200);expect((await review.json() as {scene:Scene}).scene.objects).toEqual(scene.objects);
+  const review=await request(`/api/review/${link.token}`);expect(review.status).toBe(200);
+  // The same objects, without what the review does not show: the role, the notes, what a material is called and a deck's thickness.
+  expect((await review.json() as {scene:Scene}).scene.objects).toEqual(scene.objects.map(o=>({...o,params:o.kind==='platform'?{}:o.params,role:'',notes:null,locked:false,material:o.material&&expect.stringMatching(/^material-[0-9]+$/)})));
   expect((await request(`/api/review/${link.token}/decision`,json('POST',{decision:'approved',reviewerName:'Fixture reviewer'}))).status).toBe(201);
   for(const extension of ['pdf','csv','step']){const file=await requestAs(owner,`/api/scenes/${scene.id}/objects/${platform.id}/build-sheet.${extension}`);expect(file.status).toBe(200);expect((await file.arrayBuffer()).byteLength).toBeGreaterThan(100);}
   const messages:ExportMessage[]=[];

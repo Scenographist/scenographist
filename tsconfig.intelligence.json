@@ -3,8 +3,12 @@
   "include": ["scripts/intelligence/**/*.ts"],
   "exclude": ["node_modules", "dist"],
   "compilerOptions": {
+    // These checks read Worker code and plain .mjs modules, so they need the
+    // Workers types without the browser's, and the types that .mjs files imply.
+    "allowJs": true,
     "incremental": false,
+    "lib": ["es2022"],
     "target": "es2022",
-    "types": ["node"]
+    "types": ["@cloudflare/workers-types", "node"]
   }
 }

@@ -52,6 +52,7 @@ function seed(db: Database, tag: string) {
   for (let moved = true; moved && left.length;) {
     const before = left.length;
     left = left.filter(({ name, sql: definition }) => {
+      if (rows(db, name).length) return false; // A trigger on an earlier table filled it.
       const parents = db.prepare(`PRAGMA foreign_key_list("${name}")`).all();
       const row: Row = {};
       for (const c of db.prepare(`PRAGMA table_xinfo("${name}")`).all()) {
