@@ -10,8 +10,10 @@ const violations = async (page: Page) => (await new AxeBuilder({ page }).analyze
 const unnamed = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, header button')]
   .filter(b => b.offsetParent && !(b.getAttribute('aria-label') ?? b.textContent ?? '').trim() && !b.getAttribute('aria-labelledby')).map(b => b.outerHTML.slice(0, 120)));
 
+// All cases together pass one account's limit of 100 requests a minute, so every third one gets a new owner.
+let opened = 0;
 async function open(page: Page, stored?: string) {
-  await fixtureOwner(page.context(), 'composer');
+  await fixtureOwner(page.context(), `composer-${Math.floor(opened++ / 3)}`);
   const project = await (await page.context().request.post('/api/projects', { data: { title: 'Composer check', category: 'stage-design', chatType: 'concept' } })).json();
   const sent: string[] = [];
   await page.route('**/api/chats/*/messages', route => {
