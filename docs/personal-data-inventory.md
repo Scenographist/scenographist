@@ -210,7 +210,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
 | `oauth_refresh_tokens` | `migrations/0019_mcp_oauth.sql` | 1 | `token_id`, `expires_at`, `used_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
-| `plan_overrides` | `migrations/0076_plan_periods.sql` | 3 | `id`, `plan`, `entitlement`, `value`, `created_at`, `expires_at`, `removed_at` |
+| `plan_overrides` | `migrations/0083_plan_periods.sql` | 3 | `id`, `plan`, `entitlement`, `value`, `created_at`, `expires_at`, `removed_at` |
 | `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
@@ -237,7 +237,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `takes` | `migrations/0005_takes.sql` | 5 | `id`, `scene_id`, `parent_take_id`, `number`, `scene_revision`, `created_at` |
 | `tasks` | `migrations/0001_initial_schema.sql` | 5 | `id`, `project_id`, `sprint_id`, `status`, `priority`, `due_date`, `story_points`, `created_at`, `updated_at` |
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
-| `usage_counters` | `migrations/0076_plan_periods.sql` | 1 | `entitlement`, `period`, `used` |
+| `usage_counters` | `migrations/0083_plan_periods.sql` | 1 | `entitlement`, `period`, `used` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at`, `plan_period_start`, `plan_period_end`, `plan_ends_at`, `past_due_since`, `past_due_tier` |
 | `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
 | `workspace_credit_wallets` | `migrations/0073_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |

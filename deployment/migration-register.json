@@ -86,8 +86,8 @@
       "workerRollback": "Safe, but the older Worker ignores every pause. End or replace pauses first."
     },
     {
-      "number": 76,
-      "name": "0076_plan_periods.sql",
+      "number": 83,
+      "name": "0083_plan_periods.sql",
       "pr": 1500,
       "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
       "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
