@@ -1,7 +1,7 @@
 /**
  * What a project remembers for its sessions (#1383), as rules and an interface.
- * There is no storage and no route yet: whether memory belongs to a project
- * only, or also to an account, waits for the owner (#1412). Pins are separate:
+ * Memory belongs to one project only and is never used in another (owner,
+ * 28 December 2026). There is no storage and no route yet. Pins are separate:
  * they belong to one session and are stored with it.
  */
 import { z } from "zod";
