@@ -9,6 +9,7 @@ export const SIGN_IN_ERRORS = {
   twitter_unavailable: "X sign-in is not available here. Choose another way to sign in.",
   twitter_cancelled: "X sign-in was cancelled. Try again, or choose another way to sign in.",
   twitter_failed: "X sign-in did not finish. Try again, or choose another way to sign in.",
+  sign_ups_paused: "New accounts are paused for now. If you already have one, sign in the way you did before.",
 } as const;
 
 export type SignInError = keyof typeof SIGN_IN_ERRORS;

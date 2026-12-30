@@ -39,6 +39,7 @@
 // Exit: 0 written and consistent; 1 written with problems (check.ok false);
 // 2 nothing written (unreadable report, bad arguments, no tested commit).
 // Test failures are content, not problems: they do not change the exit code.
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -68,6 +69,7 @@ const MAX_FILES = 20_000;
 const MAX_ASSERTIONS = 200_000;
 const MAX_PROBLEMS = 200;
 const MAX_TITLE = 300;
+const MAX_RAW_TITLE = 20_000;
 const MAX_DEPTH = 20;
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -100,6 +102,24 @@ export function safeFile(name, root) {
 
 // isWellFormed: a lone UTF-16 surrogate cannot be encoded as UTF-8 JSON (#583 refuses it).
 const validTitle = (t) => typeof t === 'string' && t.length > 0 && t.length <= MAX_TITLE && t.isWellFormed() && !CONTROL.test(t);
+
+/**
+ * The text a title is published as, or null when it is not usable text. One
+ * unusual title must not cost the evidence of a whole suite, so an empty one is
+ * named, characters no reader accepts are spelled out, and a long one is cut
+ * with a digest of the whole, which keeps two long titles apart. Sensitive text
+ * is masked before the cut and the digest, so neither can carry a part of it.
+ */
+function publishedTitle(title) {
+  if (typeof title !== 'string' || title.length > MAX_RAW_TITLE || !title.isWellFormed()) return null;
+  if (title === '') return '(empty title)';
+  const visible = escapeForbidden(title).replace(new RegExp(CONTROL.source, 'g'), (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const text = redactTitle(visible);
+  if (text.length <= MAX_TITLE) return text;
+  // Not in the middle of a character that takes two units.
+  const cut = text.slice(0, 260).replace(/[\ud800-\udbff]$/, '');
+  return `${cut}\u2026 (${text.length} characters, ${createHash('sha256').update(text).digest('hex').slice(0, 16)})`;
+}
 
 /** The run identity from GitHub's environment, or null when it is not complete and valid. */
 export function runFromEnv(env) {
@@ -175,11 +195,7 @@ export function testEvents(report, { suite, testedSha, repository, run = null, r
         break;
       }
       const ancestors = Array.isArray(a?.ancestorTitles) ? a.ancestorTitles : null;
-      const titles = ancestors ? [...ancestors, a?.title] : null;
-      const titlePath = titles && titles.length <= MAX_DEPTH && titles.every(validTitle)
-        // Direction marks and zero-width spaces are fine in a title, but no evidence reader accepts them.
-        ? titles.map((title) => redactTitle(escapeForbidden(title)))
-        : null;
+      const titlePath = ancestors && ancestors.length < MAX_DEPTH ? [...ancestors, a?.title].map(publishedTitle) : null;
       if (!titlePath || !titlePath.every(validTitle)) {
         add({ code: 'invalid-title', file });
         continue;

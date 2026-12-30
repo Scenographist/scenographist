@@ -142,6 +142,20 @@ it("never retries a too-short brief through the model", async () => {
   expect(await stored(id)).toMatchObject({ status: "failed", rows: "[]" });
 });
 
+it("refuses a brief over the input limit by name, without the model or a charge, and takes the longest ordinary one", async () => {
+  const { app, state } = recorded([accepted.response]);
+  const words = `${accepted.brief} `, long = words.repeat(200).slice(0, 20_000);
+  const refused = await call(app, "/api/breakdowns", json("POST", body(accepted, words + "舞台".repeat((20_000 - words.length) / 2))));
+  expect(refused.status).toBe(422);
+  const { error, details } = (await refused.json()) as { error: string; details: { breakdownId: string } };
+  expect(error).toContain("too long");
+  expect(await stored(details.breakdownId)).toMatchObject({ status: "failed", error: expect.stringContaining("too long") });
+  expect(await count("workspace_credit_reservations")).toBe(0);
+  expect(state.calls).toBe(0);
+  await call(app, "/api/breakdowns", json("POST", body(accepted, long)));
+  expect(state.calls).toBe(1);
+});
+
 it("retries interrupted or malformed output once each, keeping a single run quote", async () => {
   const truncated = cases.find((c) => c.id === "output-truncated-mid-string")!.response;
   const abort = new DOMException("The provider stream was interrupted", "AbortError");

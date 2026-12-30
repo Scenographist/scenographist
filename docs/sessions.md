@@ -27,7 +27,7 @@ and its earlier use is not guessed.
 
 In code this is a **work session**: `sessions` and `X-Session-Id` already mean the sign-in.
 
-- **A row in `project_chats`** (migration `0049_work_sessions.sql`) with the names, dates, state, scene and whether a
+- **A row in `project_chats`** (migration `0078_work_sessions.sql`) with the names, dates, state, scene and whether a
   proposal waits. It is only the list. An old chat has origin `chat` there; it is not a work session yet and stays where it is.
 - **One Durable Object per session** (`WorkSession`), named by owner and session id, with everything else. It decides
   when the two differ. The row is put right the next time the session is opened.
@@ -98,6 +98,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `POST /api/sessions/:id/proposal/apply` | Applies it, for the `revision` the person saw it for |
 | `POST /api/sessions/:id/proposal/reject` | Turns it down. With `outcome: "set-aside"` it ends as set aside: the person changed the object by hand instead |
 
+- **Session routes are available on every plan.** They organise existing work and do not start a paid job. The quote, entitlement and spending controls remain in force for any paid work elsewhere.
 - **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. When several
   objects fit, the answer names them in its `refs`, and the pick comes back in `mentions` of a new question.
 - The same question sent again gives the saved answer. It is 202 with no answer while another request still works on it.

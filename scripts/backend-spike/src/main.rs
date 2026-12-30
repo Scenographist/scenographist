@@ -1,6 +1,6 @@
 //! #444 spike: draws the same jobs on one of two candidate backends and prints
 //! the raw buffers. `backend-spike <webgpu|vulkan> < jobs.json > results.json`
-//! With `kernels` as a second word it runs the twelve kernels of
+//! With `kernels` as a second word it runs the kernels of
 //! native/render/kernels/spec.json as compute shaders instead of drawing, and a
 //! third word `hardware` asks for a real GPU and accepts nothing else.
 mod vulkan;

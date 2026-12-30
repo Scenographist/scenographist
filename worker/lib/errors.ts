@@ -8,6 +8,7 @@
  */
 import type { Context } from "hono";
 import { routeGroup } from "./telemetry-dimensions";
+import { logError } from "./error-log";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export class ApiError extends Error {
@@ -67,6 +68,7 @@ export function onError(err: Error, c: Context): Response {
     );
   }
 
-  console.error("Unhandled API error", {correlationId:correlationId ?? null,routeGroup:routeGroup(c.req.path)});
+  // Class, redacted message and the top of the stack: enough to find the fault.
+  logError("Unhandled API error", err, {correlationId:correlationId ?? null,routeGroup:routeGroup(c.req.path)});
   return c.json({ error: "Internal server error", ...trace }, 500);
 }
