@@ -9,6 +9,7 @@ import { FleetView } from "@/components/admin/fleet";
 import { GrantsView } from "@/components/admin/grants";
 import { IncidentView, incidentReturn } from "@/components/admin/incident";
 import { NoticesView } from "@/components/admin/notices";
+import { SwitchesView } from "@/components/admin/switches";
 import { OverviewView } from "@/components/admin/overview";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,7 @@ const VIEWS = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/fleet", label: "Fleet" },
   { href: "/admin/notices", label: "Notices" },
+  { href: "/admin/switches", label: "Switches" },
   { href: "/admin/audit", label: "Audit history" },
   { href: "/admin/grants", label: "Grants" },
   { href: "/admin/credits", label: "Held credits" },
@@ -89,6 +91,8 @@ export default function AdminPage() {
               <FleetView onDenied={onDenied} />
             ) : path === "/admin/notices" ? (
               <NoticesView onDenied={onDenied} />
+            ) : path === "/admin/switches" ? (
+              <SwitchesView onDenied={onDenied} />
             ) : path === "/admin/audit" ? (
               <AuditView onDenied={onDenied} />
             ) : path === "/admin/grants" ? (
