@@ -199,7 +199,7 @@ auth.post("/api/auth/password/reset", async (c) => {
  * can treat "not logged in" as an ordinary state.
  */
 auth.get("/api/auth/user", async (c) => {
-  const session = await getSession(c);
+  const session = await getSession(c, { leaving: true });
   if (!session) return c.json({ message: "Not authenticated" }, 401);
   // True only for this session, not for the account: see services/admin/grants.ts.
   // requireSuperAdmin refuses any request carrying an Authorization header
@@ -207,7 +207,8 @@ auth.get("/api/auth/user", async (c) => {
   // it would advertise a console the same request cannot open.
   const isSuperAdmin =
     !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
-  return c.json({ ...session.user, isSuperAdmin });
+  // Set while the account waits to be deleted: every other route then refuses, and the app offers to cancel.
+  return c.json({ ...session.user, isSuperAdmin, ...(session.deleteAfter ? { deleteAfter: session.deleteAfter } : {}) });
 });
 
 auth.post("/api/logout", async (c) => {

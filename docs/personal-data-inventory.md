@@ -11,10 +11,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (155)
+## Columns that can hold personal data (156)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
+| `account_deletions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `admin_audit` | `actor_user_id` | links the row to an account or names a person | retention to be decided |
 | `admin_audit` | `target` | subject of an admin action (can name an account) | retention to be decided |
 | `admin_audit` | `reason` | free text typed by a person | retention to be decided |
@@ -171,10 +172,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (69)
+## Every table (70)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
+| `account_deletions` | `migrations/0089_account_deletions.sql` | 1 | `requested_at`, `delete_after`, `stage`, `stopped_subscriptions`, `finished_at` |
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
 | `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |

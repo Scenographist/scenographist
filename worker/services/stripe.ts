@@ -308,6 +308,14 @@ export async function getSubscription(
   return stripeRequest(secretKey, `/subscriptions/${subscriptionId}`);
 }
 
+/** Whether a subscription renews at the end of the period already paid for. Repeating it changes nothing. */
+export const setSubscriptionRenewal = (secretKey: string, subscriptionId: string, renews: boolean): Promise<StripeSubscription> =>
+  stripeRequest(secretKey, `/subscriptions/${encodeURIComponent(subscriptionId)}`, { method: "POST", body: { cancel_at_period_end: String(!renews) } });
+
+/** End a subscription at once, without a refund. */
+export const cancelSubscriptionNow = (secretKey: string, subscriptionId: string): Promise<StripeSubscription> =>
+  stripeRequest(secretKey, `/subscriptions/${encodeURIComponent(subscriptionId)}`, { method: "DELETE" });
+
 /**
  * Every subscription of one customer, cancelled ones included, newest first.
  * One page only: the caller refuses a customer with more than 100.
