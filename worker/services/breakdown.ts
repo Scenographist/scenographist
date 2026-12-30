@@ -224,6 +224,7 @@ export function breakdownPrice(referenceCount = 0) {
     vision = visionAvailable();
   return {
     state: "known" as const,
+    provider,
     credits: row.credits,
     usd: Math.round(row.credits * CREDIT.usd * 100) / 100,
     unit: CREDIT.name,
