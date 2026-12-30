@@ -17,6 +17,7 @@ import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { now } from "../lib/ids";
+import { paidAction } from "./dress";
 import { ownedScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob } from "../services/jobs";
@@ -41,6 +42,7 @@ const CAD_SPLIT = "A CAD part is changed through its recipe, so it cannot be spl
 
 const startSchema = z
   .object({ granularity: z.enum(GRANULARITIES).optional() })
+  .merge(paidAction)
   .strict();
 
 /** The approved product quote, separate from Tripo's published provider price. */
@@ -185,6 +187,8 @@ export function createPartRoutes() {
         projectId: scene.project_id,
         sceneId,
         objectId,
+        confirm: { prices: input.prices },
+        ...(input.operationId ? { operation: `action:${input.operationId}` } : {}),
         request: {
           kind: "segmentation",
           provider: SEGMENTATION_PROVIDER,

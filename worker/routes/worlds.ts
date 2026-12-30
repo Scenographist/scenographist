@@ -16,7 +16,7 @@ import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
-import { shownPriceSchema } from "../services/job-credits";
+import { requireStudioPrice, shownPriceSchema } from "../services/job-credits";
 import { confirmationSchema } from "../services/generation-authorization";
 import { requireAdapter } from "../services/adapters";
 import { assertProviderOpen } from "../services/providers";
@@ -137,14 +137,23 @@ worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
 /** Price for Draft and Final, in credits and dollars, from the price table. `?reference=1`: when it starts from a picture. */
 worlds.get("/api/scenes/:id/worlds/estimate", async (c) => {
   await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+  const reference = c.req.query("reference") === "1";
   const quote = estimate(
-    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality, reference: c.req.query("reference") === "1" })),
+    (["draft", "final"] as const).map((quality) => ({ objectId: quality, kind: "world", provider: PROVIDER, quality, reference })),
   );
   const row = (q: "draft" | "final") => {
     const o = quote.objects.find((x) => x.quality === q)!;
     return { credits: o.credits, usd: Math.round(o.credits * CREDIT.usd * 100) / 100, minutes: o.minutes };
   };
-  return c.json({ provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
+  let refusal: { message: string; reason: string | null } | null = null;
+  try {
+    for (const quality of ["draft", "final"] as const) requireStudioPrice({ kind: "world", provider: PROVIDER, quality, reference });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    refusal = { message: error.message, reason: (error.details as { reason?: string } | undefined)?.reason ?? null };
+  }
+  // #1110: whether the owner approved these prices. Until then a request for a world is refused.
+  return c.json({ approved: !refusal, refusal, provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
 });
 
 /** Generate a world: 202 with the job; 503 before any write when not configured. */

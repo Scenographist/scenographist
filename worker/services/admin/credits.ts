@@ -38,6 +38,8 @@ export type HeldOutcome = keyof typeof HELD_OUTCOMES;
 /** generation.image, and generation.{kind}.{provider} for Studio jobs. */
 const FIXED_PRICE = "generation.";
 const IMAGE = "generation.image";
+/** One model call without a job row; the rest of the id names the service. */
+const BREAKDOWN = "generation.breakdown.";
 const heldBefore = () => Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS;
 
 const PAGE = 50;
@@ -83,8 +85,8 @@ export async function listHeldCredits(env: Env, cursor?: { at: string; id: strin
         userId: r.user_id, jobId: r.job_id, reference: await requestReference(r.user_id, r.job_id),
         capability: r.quote_id, reserved: r.cap_microcredits,
         since: r.created_at === null ? null : new Date(r.created_at * 1000).toISOString(),
-        // What finds it in the provider's own records. An image has no id there that the app knows.
-        provider: r.provider ?? (r.quote_id === IMAGE ? "workersai" : null),
+        // What finds it in the provider's own records. An image or a breakdown has no id there that the app knows.
+        provider: r.provider ?? (r.quote_id === IMAGE ? "workersai" : r.quote_id.startsWith(BREAKDOWN) ? r.quote_id.slice(BREAKDOWN.length) : null),
         providerJobId: r.provider_job_id, status: r.status, startedAt: r.started_at, endedAt: r.finished_at,
         // Made and stored, but not in the scene: only this kind of finished job has an error.
         notPlaced: r.status === "succeeded" && r.error !== null,

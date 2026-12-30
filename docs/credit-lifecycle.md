@@ -123,6 +123,37 @@ order, as the page showed them. Without them, or when one is not the current pri
 nothing starts: 409 with `details.reason` `confirmation_required` or `price_changed`, and
 `details.prices` with what holds now. A retry repeats the job's own provider and quality.
 
+A split, a layout from an image and a breakdown also take `operationId`, a new id for each
+action. Send the same id again only when no answer arrived: the first job or breakdown comes
+back, and nothing is charged again.
+
+## Breakdowns and typed commands
+
+Reading a script into a breakdown is one call to a model, without a job row (#1079). Starting one
+and trying a failed one again both need `prices` and `operationId` wherever work is charged.
+Without an approved price and spend limit it is refused before anything is stored.
+
+| Ending | Credits |
+| --- | --- |
+| A usable breakdown | Full price |
+| An answer nobody can use, or a run that was replaced meanwhile | Zero, counts towards the limit |
+| Refused before the model was called | Zero |
+| No answer | **Held** |
+
+The same id for another brief is refused with `operation_reused`. An open reservation from a call
+that got no answer is under [Held credits](#held-credits), with the model service that has the record.
+
+A typed command is read by free rules. The model that could read the rest has no price and nothing
+charges for it, so it is never called while work is charged.
+
+## What Queue shows
+
+Each job in Queue carries `charge`, from its reservation: `none`, `reserved`, `settled` or
+`released`, with the credits and the reason (#1080). `none` means that there is no record, for
+example for a job from before reservations; it is not shown as free. An image gets its row when
+it has ended. It cannot be retried there. The row holds none of what the person wrote. Deleting its chat removes the
+file and keeps the row.
+
 ## Held credits
 
 - They stay reserved, and are never returned or
@@ -181,9 +212,8 @@ every unresolved job alone.
 
 Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
 
-- **Confirming a price.** An image request names the price and an id for the
-  action. A Studio request does neither, so pressing twice starts two jobs and
-  reserves twice.
+- **Sending the price** from the page for a split, a layout from an image and an assisted
+  breakdown. The server asks for it; until the page sends it, they are refused once charging is on.
 - **Resuming a held job** once an admin has settled it.
 
 Owner decisions:

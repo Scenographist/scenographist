@@ -9,7 +9,7 @@ import { sha256Hex } from "../../shared/export/take-publication";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateChatResponse } from "../services/generation";
-import { alreadySubmitted, confirmationSchema, imageOperation, runConfirmedImage } from "../services/generation-authorization";
+import { alreadySubmitted, confirmationSchema, imageJobId, imageKeys, runConfirmedImage } from "../services/generation-authorization";
 import { removeOutputs } from "../services/chat-outputs";
 
 const messages = new Hono<AppEnv>();
@@ -118,7 +118,7 @@ async function unseenExchange(c: Context<AppEnv>, chat: ProjectChatRow, body: Me
   }
   const open = await c.env.DB.prepare(
     "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL",
-  ).bind(userId, imageOperation(first.id.slice(prefix.length))).first();
+  ).bind(userId, await imageJobId(userId, first.id.slice(prefix.length))).first();
   if (open) throw alreadySubmitted();
   return null;
 }
@@ -217,7 +217,8 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   const earlier = seen === undefined || !confirm ? null : await unseenExchange(c, chat, request, seen);
   const { userMessage, assistantMessage, applied, replayed } = earlier ?? await runConfirmedImage(
     c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
-    () => exchange(c, chat, project, request, id), (saved) => !!saved.assistantMessage.outputs,
+    { projectId: project.id },
+    () => exchange(c, chat, project, request, id), (saved) => imageKeys(toChatMessage(saved.assistantMessage).outputs),
     () => savedExchange(c, id),
   );
 

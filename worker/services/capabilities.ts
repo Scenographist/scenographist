@@ -295,6 +295,9 @@ export function evaluateCapabilities(
       [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
+    // A breakdown is charged like a Studio job (#1079).
+    else if (s.model && !studioJobs.approved) [state, reason] = ["disabled", "price_missing"];
+    else if (s.model && studioJobs.charge && !approvedCeiling()) [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
