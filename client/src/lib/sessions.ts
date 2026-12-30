@@ -21,7 +21,7 @@ export const newSessionHref = (sceneId?: string) => `/sessions/new${sceneId ? `?
 
 /** Where a session opens: its scene in the Studio, or the page that says what became of it. */
 export function sessionHref(s: ListedSession): string {
-  if (s.origin === "chat") return `/projects/${encodeURIComponent(s.projectId)}?chat=${encodeURIComponent(s.id)}`;
+  if (s.origin === "chat") return `/projects/${encodeURIComponent(s.projectId)}/conversations?chat=${encodeURIComponent(s.id)}`;
   if (s.sceneDeleted) return "/recently-deleted";
   if (!s.sceneId || !s.sceneTitle) return `/projects/${encodeURIComponent(s.projectId)}`;
   return `/studio/${encodeURIComponent(s.sceneId)}?session=${encodeURIComponent(s.id)}`;

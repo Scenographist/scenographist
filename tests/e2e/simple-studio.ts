@@ -45,6 +45,14 @@ export async function nextAction(page: Page, name: string | RegExp) {
   if (!await button.isVisible()) await openTools(page);
   return button;
 }
+/** Into the scene at eye height: from the bar over the scene on a wide screen, from Scene tools on a phone.
+ * There it is called "Walk the stage" or "Walk the scene" while it is the next thing to do. */
+export async function startWalk(page: Page) {
+  const visitor = page.getByRole('button', { name: 'Visitor', exact: true });
+  await expect(visitor.or(toolsButton(page)).first()).toBeVisible();
+  if (await visitor.isVisible()) await visitor.click();
+  else await (await openTools(page)).getByRole('button', { name: /^Walk( the (stage|scene))?$/ }).first().click();
+}
 /** The switch is in the full workspace's header. In the simple Studio it is the last row of its tools, and the key. */
 export async function toAdvanced(page: Page) {
   await page.locator('body').press('Shift+G');
@@ -54,3 +62,33 @@ export const simpleButton = (page: Page) => page.getByRole('group', { name: 'Stu
 export const toSimple = (page: Page) => simpleButton(page).click();
 /** What has the focus after a change to the simple Studio. */
 export const simpleEntry = toolsButton;
+
+/** Share of the browser viewport where the scene canvas shows with nothing
+ * painted over it: the canvas is clipped to the window, and every visible
+ * overlay (a background, border, text, control or image), captions included,
+ * counts. Transparent layout wrappers do not. */
+export async function unobstructedScene(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector('[data-testid="guided-scene"] canvas')!;
+    const painted = (element: Element) => {
+      const style = getComputedStyle(element);
+      if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
+      const alpha = (colour: string) => colour === 'transparent' ? 0 : Number(colour.match(/rgba?\(([^)]+)\)/)?.[1].split(/[ ,/]+/)[3] ?? 1);
+      return alpha(style.backgroundColor) > 0 || parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderLeftWidth) > 0
+        || ['BUTTON', 'INPUT', 'IMG', 'svg', 'SELECT', 'TEXTAREA'].includes(element.tagName)
+        || [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent!.trim());
+    };
+    const overlays = [...document.querySelectorAll('body *')]
+      .filter(element => element !== canvas && !element.contains(canvas) && painted(element))
+      .map(element => element.getBoundingClientRect())
+      .filter(rect => rect.width > 0 && rect.height > 0);
+    const area = canvas.getBoundingClientRect();
+    let hits = 0, total = 0;
+    for (let y = 2.5; y < innerHeight; y += 5) for (let x = 2.5; x < innerWidth; x += 5) {
+      total++;
+      if (x < area.left || x > area.right || y < area.top || y > area.bottom) continue;
+      if (!overlays.some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) hits++;
+    }
+    return hits / total;
+  });
+}

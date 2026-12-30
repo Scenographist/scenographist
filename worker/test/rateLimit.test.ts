@@ -30,12 +30,13 @@ describe("rate limiting", () => {
         },
       });
 
-    const statuses: number[] = [];
-    for (let i = 0; i < BURST; i++) {
-      statuses.push((await attempt()).status);
-    }
+    const answers: Response[] = [];
+    for (let i = 0; i < BURST; i++) answers.push(await attempt());
 
-    expect(statuses).toContain(429);
+    const refused = answers.filter((res) => res.status === 429);
+    expect(refused.length).toBeGreaterThan(0);
+    // The refusal says when to try again (#1271); other answers do not.
+    for (const res of answers) expect(res.headers.get("Retry-After")).toBe(res.status === 429 ? "60" : null);
   });
 
   it("does not let a spoofed X-Forwarded-For buy a fresh bucket", async () => {

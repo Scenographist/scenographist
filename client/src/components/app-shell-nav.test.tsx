@@ -1,7 +1,7 @@
 // Focused shell (#149): rail, breadcrumb workspace chooser, More and Commands,
 // against synthetic users and empty fixture responses only.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { onlineManager } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import App from "@/App";
@@ -32,6 +32,9 @@ const open = (path: string) => {
   return render(<App />);
 };
 
+// App loads Studio on first use. Load it once here, so that no test's wait
+// includes compiling it: on a busy machine that alone can take longer than the wait.
+beforeAll(() => import("@/pages/studio"), 60_000);
 beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
 });
@@ -144,14 +147,15 @@ describe("rail", () => {
 
   it("does not go on saying that a job runs when Renders shows it finished", async () => {
     let status = "running";
-    const group = () => ({ sceneId: "s1", title: "Lobby", summary: { objectsDone: 0, objectsTotal: 1, credits: null, elapsedMs: 0, progress: 0 }, jobs: [{ id: "job-1", kind: "object", objectId: "o", objectName: "Sofa", provider: "meshy", quality: "draft", status, progress: null, durationMs: null, cost: null, retryCost: null, superseded: false, supersededBy: null, error: null, createdAt: "2026-12-04T12:00:00Z", triangleCount: null }] });
+    const group = () => ({ sceneId: "s1", title: "Lobby", summary: { objectsDone: 0, objectsTotal: 1, credits: null, elapsedMs: 0, progress: 0 }, jobs: [{ id: "job-1", kind: "object", objectId: "o", objectName: "Sofa", provider: "meshy", quality: "draft", status, progress: null, durationMs: null, cost: null, charge: { state: "none", credits: null, reason: null }, retryCost: null, superseded: false, supersededBy: null, error: null, createdAt: "2026-12-04T12:00:00Z", triangleCount: null }] });
     answer({
       "/api/generate/jobs": () => Response.json([{ status }]),
       "/api/jobs/tree": () => Response.json({ available: true, scenes: [group()], nextCursor: null, active: status === "running" }),
     });
     open("/queue");
     await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders1 running"));
-    await screen.findByTestId("count-line", {}, { timeout: 15_000 });
+    // All job details stays closed, as a person finds it.
+    await screen.findByText(/Sofa/, {}, { timeout: 15_000 });
     status = "succeeded";
     // The page's own timer, not one of the rail, finds out.
     await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders"), { timeout: 8_000 });
@@ -243,7 +247,7 @@ describe("rail", () => {
     expect(rail.innerHTML).not.toContain("scene-9");
   });
 
-  it.each([[404, "Scene not found"], [403, "Scene could not be opened"]])("forgets the last scene once Studio is told %i for it", async (status, heading) => {
+  it.each([404, 403])("forgets the last scene once Studio is told %i for it", async (status) => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -256,8 +260,7 @@ describe("rail", () => {
     open("/tasks");
     fireEvent.click(await screen.findByTestId("link-active-workspace"));
     await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-7"));
-    // The Studio page is loaded on first use.
-    await screen.findByRole("heading", { name: heading }, { timeout: 15_000 });
+    await screen.findByRole("heading", { name: "You cannot open this scene" }, { timeout: 15_000 });
     await waitFor(() => expect(window.localStorage.getItem("scenographist.shell.workspace")).toBeNull());
     expect(window.sessionStorage.getItem("scenographist.shell.open-scene")).toBeNull();
     act(() => { fireEvent.keyDown(window, { key: "g" }); fireEvent.keyDown(window, { key: "c" }); });

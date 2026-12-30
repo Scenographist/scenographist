@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
@@ -12,7 +12,10 @@ afterEach(() => {
 
 function withClient(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  // The tree and the table are under All job details.
+  fireEvent.click(screen.getByRole("button", { name: "All job details" }));
+  return view;
 }
 function serve(routes: Record<string, unknown>) {
   vi.stubGlobal(
@@ -34,6 +37,7 @@ const job = (over: Partial<JobChild>): JobChild => ({
   progress: null,
   durationMs: null,
   cost: 2,
+  charge: { state: "none", credits: null, reason: null },
   retryCost: 2,
   superseded: false,
   supersededBy: null,

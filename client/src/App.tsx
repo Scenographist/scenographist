@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { hideResetToken, readResetToken } from "@/lib/reset-token";
 import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
+import { ServiceNotices } from "@/components/service-notices";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
@@ -22,17 +23,14 @@ import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
-import RenderQueue from "@/pages/render-queue";
 import Projects from "@/pages/projects";
 import Sessions from "@/pages/sessions";
 import NewSession from "@/pages/session-new";
 import RecentlyDeleted from "@/pages/recently-deleted";
 import { ItemDialogs } from "@/components/lists/item-dialogs";
-import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
-import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
-import TasksPage from "@/pages/tasks";
+import PlansPage from "@/pages/plans";
 import { photoSource } from "@/lib/photo-source";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
@@ -40,22 +38,30 @@ import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
 import { ErrorBoundary, lazyRoute } from "@/components/error-boundary";
 import { NoIndex } from "@/components/no-index";
 import { useAuth } from "@/hooks/use-auth";
+import { useLiveFeed } from "@/hooks/use-live-feed";
 import { isSuperAdmin } from "@/components/admin/api";
+import { APP_TITLE } from "@shared/help-article";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
-const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
+// Each of these loads when it is opened, so the other pages do not carry it.
+const RenderQueue = lazyRoute(() => import("@/pages/render-queue"));
+const ProjectPage = lazyRoute(() => import("@/pages/project"));
+const ProjectDetail = lazyRoute(() => import("@/pages/project-detail"));
+const FilesPage = lazyRoute(() => import("@/pages/files"));
+const TasksPage = lazyRoute(() => import("@/pages/tasks"));
+const ProjectEstimates = lazyRoute(() => import("@/pages/project-estimates"));
 // The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
-const DrawPage = lazy(() => import("@/pages/draw"));
+const DrawPage = lazyRoute(() => import("@/pages/draw"));
 // Development-only component gallery (#4); tree-shaken from production builds.
-const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
+const GalleryPage = import.meta.env.DEV ? lazyRoute(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
-const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const FieldModePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/field-mode-prototype")) : null;
 const HelpPage = lazyRoute(() => import("@/pages/help"));
-const GuidesPage = lazy(() => import("@/pages/guides"));
-const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
+const KnowledgePage = lazyRoute(() => import("@/pages/knowledge"));
+const QueuePausePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
-const AdminPage = lazy(() => import("@/pages/admin"));
+const AdminPage = lazyRoute(() => import("@/pages/admin"));
 
 interface HeaderActions {
   title?: string;
@@ -94,8 +100,9 @@ function NewSceneRoute({ input }: { input?: NewSceneInput }) {
 }
 
 function Router() {
+  const [location] = useLocation();
   return (
-    <ErrorBoundary>
+    <ErrorBoundary resetKey={location}>
       <Switch>
         <Route path="/">
           <Redirect to="/dashboard" />
@@ -108,13 +115,14 @@ function Router() {
         <Route path="/projects" component={Projects} />
         <Route path="/projects/new"><NewSceneRoute /></Route>
         <Route path="/recently-deleted" component={RecentlyDeleted} />
-        <Route path="/queue" component={RenderQueue} />
+        <Route path="/queue"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening jobs…</p>}><RenderQueue /></Suspense></Route>
         <Route path="/sessions" component={Sessions} />
         <Route path="/sessions/new" component={NewSession} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
-        <Route path="/projects/:id" component={ProjectDetail} />
+        <Route path="/projects/:id/conversations"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectDetail /></Suspense></Route>
+        <Route path="/projects/:id"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectPage /></Suspense></Route>
         <Route path="/studio/:id">
           <Suspense
             fallback={
@@ -138,12 +146,13 @@ function Router() {
           </Suspense>
         </Route>
         <Route path="/apps" component={AppsPage} />
-        <Route path="/files" component={FilesPage} />
+        <Route path="/files"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening files…</p>}><FilesPage /></Suspense></Route>
         <Route path="/settings" component={SettingsPage} />
-        <Route path="/help">
-          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
+        <Route path="/settings/plans" component={PlansPage} />
+        <Route path="/help/:article?">{({ article }) =>
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage article={article} /></Suspense>}
         </Route>
-        <Route path="/tasks" component={TasksPage} />
+        <Route path="/tasks"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening tasks…</p>}><TasksPage /></Suspense></Route>
         {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}
         <Route path="/voice"><NewSceneRoute input={{ brief: "", speak: true }} /></Route>
         <Route path="/draw">{photoSource(window.location.search)
@@ -184,6 +193,7 @@ function AuthenticatedApp() {
   );
   // Palette-only, and only for operators; the server still decides access.
   const { user } = useAuth();
+  useLiveFeed(user?.id);
   const operator = isSuperAdmin(user);
   useEffect(() => {
     if (!operator) return;
@@ -262,6 +272,7 @@ function AuthenticatedApp() {
               <ShellCommands />
             </div>
           </header>
+          <ServiceNotices />
           <main className="flex-1 overflow-hidden flex flex-col">
             <Router />
             <NewSceneSheet />
@@ -292,14 +303,22 @@ function AppContent() {
   }, []);
   const [location] = useLocation();
 
-  // Public guides and review links are matched before the session and sidebar.
+  const knowledge = /^\/knowledge(?:\/(.+?))?\/?$/.exec(location);
+  const inHelp = !!knowledge;
+  // Public Help arrives with its article's title. Going back before the app has started
+  // opens another page here, and that one has to take the title back.
+  useEffect(() => { if (!inHelp) document.title = APP_TITLE; }, [inHelp]);
+
+  // Public Help and review links are matched before the session and sidebar.
+  // client/public/_redirects moves the old guide addresses too, but a step inside the app never reaches it.
   const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
-  if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+  if (guide) return <Redirect to={guide[1] ? `/knowledge/exhibition/${guide[1]}` : "/knowledge"} replace />;
+  if (knowledge) return <ErrorBoundary resetKey={location}><Suspense fallback={<p role="status">Opening help…</p>}><KnowledgePage article={knowledge[1]?.split("/").pop()} /></Suspense></ErrorBoundary>;
 
   const review = /^\/review\/([^/]+)\/?$/.exec(location);
   if (review) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary resetKey={location}>
         <NoIndex />
         <Suspense
           fallback={
@@ -344,6 +363,8 @@ function AppContent() {
   // a retry in place instead of a sign-in form (#355). The public pages stay.
   if (failed && location !== "/" && location !== "/login") {
     return (
+      <>
+      <ServiceNotices />
       <main className="min-h-screen flex items-center justify-center p-6">
         <div role="alert" className="max-w-md space-y-4" data-testid="account-check-failed">
           <h1 className="font-serif text-2xl">Your account could not be checked</h1>
@@ -354,6 +375,7 @@ function AppContent() {
           </div>
         </div>
       </main>
+      </>
     );
   }
 
@@ -361,6 +383,7 @@ function AppContent() {
   if (failed && location === "/") {
     return (
       <>
+        <ServiceNotices />
         <div role="alert" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b bg-card px-4 py-2 text-sm text-card-foreground" data-testid="account-check-notice">
           <p>Your account could not be checked. You may still be signed in.</p>
           <Button className="h-11" variant="outline" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
@@ -383,9 +406,10 @@ function AppContent() {
     // and every other path keep the existing sign-in form, so deep links still
     // land on login as before.
     if (location === "/" && !resetToken) return <LandingPage />;
-    // Help without an account is the public guides, not a sign-in form.
-    if (/^\/help\/?$/.test(location) && !resetToken) return <Redirect to="/guides" replace />;
-    return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
+    // Help without an account is the public pages, not a sign-in form.
+    const help = /^\/help(\/[a-z0-9-]+)?\/?$/.exec(location);
+    if (help && !resetToken) return <Redirect to={`/knowledge${help[1] ?? ""}`} replace />;
+    return <><ServiceNotices /><LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} /></>;
   }
 
   return (
@@ -401,10 +425,14 @@ function AppContent() {
 }
 
 function App() {
+  const [location] = useLocation();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <AppContent />
+        {/* The last net: whatever no closer boundary caught says so, instead of leaving a blank window. */}
+        <ErrorBoundary resetKey={location}>
+          <AppContent />
+        </ErrorBoundary>
       </ThemeProvider>
     </QueryClientProvider>
   );

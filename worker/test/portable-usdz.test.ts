@@ -2,7 +2,7 @@
 // (scripts/receiving/check_usdz.py); the others are altered copies of it.
 import { expect, it } from "vitest";
 import { approvePortable, portableFiles } from "../../tests/fixtures/exports/portable-handoff";
-import { verifyPortableHandoff } from "../../shared/export/portable-handoff";
+import { packageDependencies, verifyPortableHandoff } from "../../shared/export/portable-handoff";
 import { usdzMembers } from "../../shared/export/usdz";
 import { crc32 } from "../lib/zip";
 import nested from "../../tests/fixtures/exports/nested-usdz";
@@ -21,7 +21,7 @@ function usdz(files: [string, Uint8Array | string][], { method = 0, align = 64 }
     };
     n(parts, 4, 0x04034b50); shared(parts, extra); parts.push(...raw);
     if (extra) { n(parts, 2, 0x1986); n(parts, 2, extra - 4); for (let i = 4; i < extra; i++) parts.push(0); }
-    parts.push(...data);
+    for (let i = 0; i < data.length; i++) parts.push(data[i]);
     n(directory, 4, 0x02014b50); n(directory, 2, 20); shared(directory, 0); n(directory, 2, 0); n(directory, 2, 0); n(directory, 2, 0); n(directory, 4, 0); n(directory, 4, at); directory.push(...raw);
   }
   const start = parts.length;
@@ -86,4 +86,41 @@ it("holds any package whose bytes or headers were altered", () => {
   }
   expect(flipped.filter((i) => !inert.has(i))).toEqual([]);
   expect(() => usdzMembers(original.slice(0, -1))).toThrow("invalid USDZ");
+});
+
+it("stops an export whose USDZ copy names a file it does not hold", () => {
+  const needs = (...files: [string, Uint8Array | string][]) => () => packageDependencies("models/chair.usdz", usdz(files));
+  expect(packageDependencies("models/chair.usdz", original)).toEqual([]);
+  expect(needs(["scene.usda", layer("asset a = @./wood.png@")])).toThrow("models/chair.usdz[scene.usda]: it needs ./wood.png, which is not in this USDZ");
+  expect(needs(["scene.usda", layer("asset a = @../wood.png@")])).toThrow("unsafe");
+  expect(needs(["scene.usda", layer("asset a = @https://example.invalid/wood.png@")])).toThrow("unscoped");
+  expect(needs(["scene.usd", layer("asset a = @./wood.png@")])).toThrow("not in this USDZ");
+  expect(needs(["scene.usda", layer("asset a = @0/wood.png@")], ["0/wood.png", png])).not.toThrow();
+  expect(needs(["scene.usda", layer("asset a = @./wood.<UDIM>.png@")], ["wood.1001.png", png])).not.toThrow();
+  expect(needs(["scene.usda", layer("asset a = @./wood.<UDIM>.png@")])).toThrow("not in this USDZ");
+});
+
+it("passes on a USDZ it cannot follow, which the package names as unchecked", () => {
+  expect(packageDependencies("models/chair.usdz", usdz([["scene.usdc", "PXR-USDC"]]))).toEqual([]);
+  expect(packageDependencies("models/chair.usdz", usdz([["scene.usda", layer("asset a = @./wood.png@")]], { align: 1 }))).toEqual([]);
+  expect(packageDependencies("models/chair.usdz", new Uint8Array(20))).toEqual([]);
+});
+
+it("reads a layer in time that grows with its size, alone and inside a USDZ", () => {
+  const MB = 1024 * 1024, label = "asset scenographist:sourceMesh";
+  const hard: Record<string, string> = {
+    "blank lines": "\n".repeat(MB), "blank Windows lines": "\r\n".repeat(MB / 2), "lines of spaces": " \n".repeat(MB / 2), "one long gap": `${" ".repeat(MB)}def`,
+    "a gap after a label": `${label} = @../a.glb@${" ".repeat(MB)}`, "a gap inside a label": `${label}${" ".repeat(MB)}def`, "labels without a value": `${label}\n`.repeat(MB / 32),
+  };
+  for (const [name, body] of Object.entries(hard)) for (const [file, bytes] of [["a.usda", enc(`#usda 1.0\n${body}\n`)], ["a.usdz", usdz([["a.usda", `#usda 1.0\n${body}\n`]])]] as const) {
+    const start = performance.now();
+    expect(packageDependencies(file, bytes)).toEqual([]);
+    // It takes a few hundredths of a second. Reading each blank line again from every other took minutes.
+    expect(performance.now() - start, `${name} in ${file}`).toBeLessThan(2000);
+  }
+});
+
+it("reads past a very long text value", () => {
+  const long = "a".repeat(24 * 1024 * 1024);
+  for (const quote of ['"', "'"]) expect(packageDependencies("a.usda", enc(`#usda 1.0\nstring note = ${quote}${long}\\${quote} @no.png@${quote}\nasset a = @yes.png@\n`))).toEqual(["yes.png"]);
 });

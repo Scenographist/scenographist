@@ -6,38 +6,12 @@
  */
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
-import { BUILD_FILE, describeShell, parseBuildManifest, sha256Hex } from "./build-manifest.ts";
+import { openBuildPage, servedManifest, targetOrigin } from "./served-page.mjs";
 
 const originArg = process.argv[2];
 if (!originArg || process.argv.length > 4) {
   console.error("Usage: node --import tsx scripts/deployment/draw-voice-accessibility.mjs <origin> [expected-build-id]");
   process.exit(2);
-}
-
-function targetOrigin(value) {
-  const url = new URL(value);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
-    throw new Error("Use an HTTPS origin or a local loopback HTTP origin");
-  }
-  return url.origin;
-}
-
-function shellMatches(response, manifest, html, path, origin) {
-  assert.equal(response?.url(), origin + path, `Unexpected navigation for ${path}`);
-  assert.equal(response?.status(), 200, `The ${path} shell was unavailable`);
-  assert.deepEqual(describeShell(html), { mount: true, entry: manifest.entry, buildId: manifest.buildId }, `Build mismatch on ${path}`);
-}
-
-async function openBuildPage(page, origin, path, manifest) {
-  const [entry, response] = await Promise.all([
-    page.waitForResponse(res => res.url() === origin + manifest.entry && res.request().resourceType() === "script"),
-    page.goto(origin + path, { waitUntil: "domcontentloaded" }),
-  ]);
-  assert.equal(entry.status(), 200, "The application entry script was unavailable");
-  assert.equal(sha256Hex(await entry.body()), manifest.entrySha256, "The application entry script differs from the build manifest");
-  shellMatches(response, manifest, await response.text(), path, origin);
 }
 
 async function axButtons(page, selector) {
@@ -81,7 +55,7 @@ async function settled(locator) {
 
 /** `/draw` opens New scene with the sketch board over the brief (#155). */
 async function checkDraw(page, writes) {
-  const board = page.getByRole("dialog", { name: "Sketch a reference", exact: true });
+  const board = page.getByRole("dialog", { name: "Draw a reference", exact: true });
   const rail = page.locator(drawRail);
   const canvas = page.getByLabel("Drawing canvas", { exact: true });
   await expect(canvas).toBeVisible();
@@ -120,25 +94,30 @@ async function checkDraw(page, writes) {
 
 const briefTools = '[data-testid="brief-tools"]';
 
-/** `/voice` opens New scene on the brief, with Speak in focus (#155). */
+/** `/voice` opens New scene on the brief, with Voice in focus (#155). */
 async function checkSpeak(page, writes) {
   const sheet = page.getByRole("dialog", { name: "New scene", exact: true });
-  const brief = sheet.getByRole("textbox", { name: "Design brief or script page", exact: true });
+  const brief = sheet.getByRole("textbox", { name: "Brief", exact: true });
   const tools = sheet.locator(briefTools), status = sheet.getByTestId("brief-speech");
-  const speak = tools.getByRole("button", { name: "Speak", exact: true });
+  const speak = tools.getByRole("button", { name: "Voice", exact: true });
   await expect(brief).toBeVisible();
   await expect(speak).toBeFocused();
   const idle = await axButtons(page, briefTools);
-  assert.deepEqual(idle.map(button => button.name), ["Speak", "Sketch", "Use sample", "Clear"]);
+  assert.deepEqual(idle.map(button => button.name), ["Attach", "Voice", "Draw", "Clear"]);
   assert.ok(idle.find(button => button.name === "Clear")?.disabled, "Chrome did not expose Clear as disabled on an empty brief");
 
   await speak.press("Space");
+  // The first press says where speech goes, and listening waits for an answer.
+  const start = page.getByRole("alertdialog", { name: "Where your speech goes", exact: true }).getByRole("button", { name: "Start listening", exact: true });
+  await expect(start).toBeFocused();
+  await expect(page.getByTestId("brief-speech")).toHaveText("");
+  await start.press("Space");
   await expect(status).toContainText("Listening");
   const recording = await axButtons(page, briefTools);
   const stop = tools.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeFocused();
   // The name is the next action; a pressed state beside it would read "Stop, pressed".
-  assert.deepEqual(recording.map(button => [button.name, button.pressed]), [["Stop", undefined], ["Sketch", undefined], ["Use sample", undefined], ["Clear", undefined]]);
+  assert.deepEqual(recording.map(button => [button.name, button.pressed]), [["Attach", undefined], ["Stop", undefined], ["Draw", undefined], ["Clear", undefined]]);
   await stop.press("Space");
   await expect(speak).toBeFocused();
   await expect(status).toContainText("Stopped.");
@@ -158,10 +137,7 @@ async function audit(origin, expectedBuildId) {
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
     context.setDefaultTimeout(15_000);
-    const manifestResponse = await context.request.get(`${origin}/${BUILD_FILE}`, { maxRedirects: 0 });
-    assert.equal(manifestResponse.status(), 200, "The public build manifest was unavailable");
-    const manifest = parseBuildManifest(await manifestResponse.json());
-    if (expectedBuildId) assert.equal(manifest.buildId, expectedBuildId, "The served build is not the requested build");
+    const manifest = await servedManifest(context, origin, expectedBuildId);
 
     // Nothing here may write: every request that is not a read is recorded and stopped.
     const writes = [];
