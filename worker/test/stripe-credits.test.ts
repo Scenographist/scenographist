@@ -277,6 +277,14 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ available: 3 * M, debt: 0 });
   });
 
+  it("leaves more reserved than is left when reserved credits are refunded", async () => {
+    await send(paid());
+    expect(await reserveWorkspaceCredits(env.DB, user.id, "job-open", { id: "q", version: "v", capMicrocredits: 10 * M })).toBe("reserved");
+    await send(refund("re_1", 1000));
+    // Settings words this state from these figures (client/src/components/billing/token-balance.tsx).
+    expect(await account()).toMatchObject({ available: 0, reserved: 10 * M, debt: 0, lots: [] });
+  });
+
   it("records a refund and a lost dispute of an account that was deleted meanwhile", async () => {
     await send(paid()); await spend(4);
     await env.DB.prepare("DELETE FROM sessions").run();

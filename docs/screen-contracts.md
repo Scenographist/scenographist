@@ -90,6 +90,13 @@ command names (#1413) and context sizes (#1411). Do not build a screen on a gues
 | Read public help | `/help` and `/guides`, built into the app | `/knowledge`: articles, search and redirects | Static pages | public | Works signed out | #1424 to #1429 | 39 and Frontend |
 | Simple mode | None | A shorter path over the same routes | The same scenes | owner | One switch back to the full tools | #1430 | Frontend |
 
+## Settings: credits
+
+| Action | Now | Missing | Answer needed | Access | Loading and errors | Issue | Session |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| See the balance (also in More) | `GET /api/billing/credits` | The renewal date | `CreditAccount` | session | A failed read says so and shows no zero | #1078 | 38 |
+| See what changed it | `GET /api/billing/credits/history` | Nothing | `CreditHistoryPage` | session | Say when older changes exist | #1078 | 38 |
+
 ## Keeping this true
 
 `scripts/ci/screen-contracts.test.mjs` fails when a route written here as `METHOD /api/…` does not exist.
