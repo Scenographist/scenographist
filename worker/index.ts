@@ -72,7 +72,7 @@ import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
 import { currentNotices } from "./services/admin/notices";
 import { watched } from "./services/schedule";
-import { pauseGate, pausedBy, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
+import { pauseGate, pausedBy, personOf, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
 import { getSession } from "./auth/session";
 import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
@@ -205,7 +205,7 @@ export function createApp(
     const personal = switches.some((s) => s.scope !== "all");
     c.header("Cache-Control", personal ? "private, no-store" : "public, max-age=30");
     const user = personal ? (await getSession(c))?.user : undefined;
-    return c.json(publicInventory(withPauses(inventory, switches, user && { id: user.id, plan: user.subscriptionTier })));
+    return c.json(publicInventory(withPauses(inventory, switches, user && await personOf(c.env, switches, user.id))));
   });
 
   // #1323: what an operator tells customers about an incident; anyone may read it.
