@@ -177,7 +177,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
-| `account_deletions` | `migrations/0085_account_deletions.sql` | 1 | `requested_at`, `delete_after`, `stage`, `stopped_subscriptions`, `finished_at` |
+| `account_deletions` | `migrations/0089_account_deletions.sql` | 1 | `requested_at`, `delete_after`, `stage`, `stopped_subscriptions`, `finished_at` |
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
 | `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |
@@ -236,7 +236,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `service_switches` | `migrations/0075_service_switches.sql` | 3 | `scope`, `paused`, `changed_at` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
-| `storage_holds` | `migrations/0086_storage_holds.sql` | 1 | `id`, `bytes`, `expires_at` |
+| `storage_holds` | `migrations/0090_storage_holds.sql` | 1 | `id`, `bytes`, `expires_at` |
 | `stripe_events` | `migrations/0018_stripe_event_ledger.sql` | 0 | `id`, `type`, `created`, `processed_at`, `claim` |
 | `stripe_pending_events` | `migrations/0024_stripe_pending_events.sql` | 2 | `seq`, `event_id`, `created`, `tier`, `status`, `received_at`, `plan`, `period_start`, `period_end`, `ends_at` |
 | `take_publications` | `migrations/0022_take_publications.sql` | 2 | `take_id`, `scene_id`, `publication_id`, `digest`, `manifest`, `package_id`, `receipt`, `created_at` |
