@@ -85,7 +85,7 @@ for (const width of [1440, 390]) {
     });
 
     await page.route(`**/api/projects/${project.id}/scenes`, route => route.fulfill({ status: 503 }), { times: 1 });
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     const draft = page.getByTestId('textarea-message');
     await draft.fill('Keep the venue brief draft');
     const attach = page.getByRole('button', { name: 'Add attachment' });

@@ -79,8 +79,35 @@ export const emitterSchema = z.discriminatedUnion("kind", [
       muted: z.boolean(),
     })
     .strict(),
+  z
+    .object({
+      /** Many short calls from one source, such as birds in a tree (#1208). See scatter.ts. */
+      kind: z.literal("scatter"),
+      id,
+      name: z.string().min(1).max(200),
+      stems: z.array(stemReferenceSchema).min(1).max(16),
+      anchorObjectId: z.string().min(1).max(100).nullable(),
+      /** Middle of the region, as a point source's position. */
+      position: vec3Schema,
+      /** Size in metres of the box the calls come from. It turns with the anchor. */
+      region: z.object({ x: finite.min(0).max(1000), y: finite.min(0).max(1000), z: finite.min(0).max(1000) }).strict(),
+      /** Seconds from the start of one call to the start of the next. */
+      interval: z.object({ min: finite.min(0.1).max(3600), max: finite.min(0.1).max(3600) }).strict().refine((v) => v.max >= v.min, "The longest gap must not be shorter than the shortest"),
+      /** Each call is quieter by up to this much. */
+      gainVaryDb: finite.min(0).max(24),
+      /** Each call is higher or lower by up to this many semitones, which also makes it shorter or longer. */
+      pitchVary: finite.min(0).max(12),
+      seed: z.number().int().min(0).max(0xffffffff),
+      gainDb: finite.min(-96).max(12),
+      muted: z.boolean(),
+      distance: distanceModelSchema,
+    })
+    .strict(),
 ]);
 export type Emitter = z.infer<typeof emitterSchema>;
+export type ScatterEmitter = Extract<Emitter, { kind: "scatter" }>;
+/** Every recording a source uses. */
+export const stemsOf = (e: Emitter) => (e.kind === "scatter" ? e.stems : [e.stem]);
 export type PointEmitter = Extract<Emitter, { kind: "point" }>;
 
 export const soundLayoutSchema = z
@@ -227,11 +254,13 @@ export function validateTransform(
 
 export type PlacedEmitter =
   | { emitterId: string; state: "placed"; kind: "point"; position: Vec3 }
+  /** `turn` is the anchor's rotation, which the region follows. */
+  | { emitterId: string; state: "placed"; kind: "scatter"; position: Vec3; turn: Vec3 }
   | { emitterId: string; state: "ambient"; kind: "ambient" }
   | {
       emitterId: string;
       state: "anchor_missing";
-      kind: "point";
+      kind: "point" | "scatter";
       anchorObjectId: string;
       message: string;
     };
@@ -249,34 +278,30 @@ export function placeEmitters(
   return layout.emitters.map((e): PlacedEmitter => {
     if (e.kind === "ambient")
       return { emitterId: e.id, state: "ambient", kind: "ambient" };
-    if (!e.anchorObjectId)
-      return {
-        emitterId: e.id,
-        state: "placed",
-        kind: "point",
-        position: e.position,
-      };
+    const as = (position: Vec3, turn: Vec3): PlacedEmitter =>
+      e.kind === "scatter"
+        ? { emitterId: e.id, state: "placed", kind: "scatter", position, turn }
+        : { emitterId: e.id, state: "placed", kind: "point", position };
+    if (!e.anchorObjectId) return as(e.position, { x: 0, y: 0, z: 0 });
     const anchor = byId.get(e.anchorObjectId);
     if (!anchor)
       return {
         emitterId: e.id,
         state: "anchor_missing",
-        kind: "point",
+        kind: e.kind,
         anchorObjectId: e.anchorObjectId,
         message:
           "The object this source follows was removed. Choose a new object or a fixed position.",
       };
     const offset = rotate(e.position, anchor.rotation);
-    return {
-      emitterId: e.id,
-      state: "placed",
-      kind: "point",
-      position: {
+    return as(
+      {
         x: anchor.position.x + offset.x,
         y: anchor.position.y + offset.y,
         z: anchor.position.z + offset.z,
       },
-    };
+      anchor.rotation,
+    );
   });
 }
 
@@ -291,7 +316,7 @@ export function setEmitterPosition(
   const next = structuredClone(layout);
   const e = next.emitters.find((x) => x.id === emitterId);
   if (!e) throw new Error(`No emitter ${emitterId}`);
-  if (e.kind !== "point") throw new Error("An ambient bed has no position");
+  if (e.kind === "ambient") throw new Error("An ambient bed has no position");
   e.position = checked.value;
   return soundLayoutSchema.parse(next);
 }
@@ -306,4 +331,10 @@ export function setEmitterMuted(
   if (!e) throw new Error(`No emitter ${emitterId}`);
   e.muted = muted;
   return soundLayoutSchema.parse(next);
+}
+
+/** Changes how often a scatter source calls, or its seed; the rest of the layout is unchanged. */
+export function setScatter(layout: SoundLayout, emitterId: string, change: Partial<Pick<ScatterEmitter, "interval" | "seed">>): SoundLayout {
+  if (!layout.emitters.some((e) => e.id === emitterId && e.kind === "scatter")) throw new Error(`No scatter source ${emitterId}`);
+  return soundLayoutSchema.parse({ ...layout, emitters: layout.emitters.map((e) => (e.id === emitterId ? { ...e, ...change } : e)) });
 }
