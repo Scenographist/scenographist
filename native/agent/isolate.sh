@@ -52,7 +52,7 @@ cd "$work"
 echo 1 > /proc/sys/user/max_user_namespaces
 while read -r _ at _ options _; do
   at=$(printf '%b' "$at")
-  # /proc stays writable for the step below; its settings need privileges the recipe does not have.
+  # /proc stays writable for the last step below, which writes only about its own process. The rest of it follows.
   case $at in "$work"|/proc|/dev/*) continue;; esac
   flags=ro
   for flag in nosuid nodev noexec noatime nodiratime relatime; do
@@ -61,6 +61,12 @@ while read -r _ at _ options _; do
   # A mount hidden under another cannot be reached by path, so it needs no change.
   mount -o "remount,bind,$flags" "$at" 2>/dev/null || [ ! -w "$at" ] || { echo "isolate: $at stays writable" >&2; exit 1; }
 done < /proc/self/mounts
+# The kernel checks who owns a setting, not which rights a process has left. If root runs the
+# agent, the recipe is still root there, and could change settings of the whole machine.
+settings=$(find /proc -mindepth 1 -maxdepth 1 ! -name '[0-9]*' ! -type l \( -type d -o -perm /222 \))
+for at in $settings; do
+  { mount --bind "$at" "$at" && mount -o remount,bind,ro,nosuid,nodev,noexec "$at"; } || { echo "isolate: $at stays writable" >&2; exit 1; }
+done
 ulimit -c 0
 # An ordinary user with no capabilities, and no way to gain any.
 set -- unshare --user --map-user=65534 --map-group=65534 --keep-caps -- setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all "$@"

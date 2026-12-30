@@ -9,7 +9,9 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
+      "breaksPrevious": [
+        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
+      ]
     },
     {
       "number": 45,
@@ -86,20 +88,20 @@
       "workerRollback": "Safe, but the older Worker ignores every pause. End or replace pauses first."
     },
     {
-      "number": 79,
-      "name": "0079_dead_letters.sql",
-      "pr": 1505,
-      "summary": "Adds dead_letters: queue messages that failed every delivery, by id.",
-      "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails.",
-      "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
+      "number": 76,
+      "name": "0076_fleet_node_bounds.sql",
+      "pr": 1567,
+      "summary": "Fleet fixture: the device kind a node was approved for, jobs that need checked outputs, and one upload per output. Needs the tables of 0044.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe for the schema. The older Worker does not enforce these limits."
     },
     {
-      "number": 88,
-      "name": "0088_alert_state.sql",
-      "pr": 1514,
-      "summary": "Adds alert_state: what operators were last told about each section of the operations console.",
-      "workerFirst": "Each hour an alert says that the database could not be read, if a destination is set.",
-      "workerRollback": "Safe. The older Worker does not read the table."
+      "number": 79,
+      "name": "0079_dead_letters_and_alert_state.sql",
+      "pr": 1505,
+      "summary": "Adds dead_letters: queue messages that failed every delivery, by id. Adds alert_state: what operators were last told about each section of the operations console.",
+      "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails. Each hour an alert says that the database could not be read, if a destination is set.",
+      "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
     }
   ]
 }

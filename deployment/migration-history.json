@@ -186,12 +186,12 @@
       "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
     },
     {
-      "name": "0079_dead_letters.sql",
-      "sha256": "57d6c2f61dfbf67cfb8890850b590eed77f0ae80bb7e76923691ba2ac90bfaad"
+      "name": "0076_fleet_node_bounds.sql",
+      "sha256": "3aa2e550e2169a417a577ce8e2e88723123a8bccb19e502e15815c1bdc7400a2"
     },
     {
-      "name": "0088_alert_state.sql",
-      "sha256": "ae50988be08ded92219a08fe94ba37a63e5146b9b688a9e19536921d6b4eca87"
+      "name": "0079_dead_letters_and_alert_state.sql",
+      "sha256": "36d375254e02893a337a67f3911bec1a811e728e4c9b3b40443287934d7194bd"
     }
   ],
   "durableObjects": [

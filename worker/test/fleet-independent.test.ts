@@ -26,7 +26,7 @@ const beat = async (node: Node, now: number, digest = runtime) => heartbeatFleet
   { id: "slot-0", deviceId: "cpu", deviceClass: "cpu", vramBytes: 0, runtimeDigests: [digest], recipeDigests: [await fleetRecipeDigest(recipe, digest)] }] }, now);
 async function node(now = start, digest = runtime) {
   const code = generateToken();
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), now + MINUTE).run();
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, 'gpu')").bind(await hashToken(code), now + MINUTE).run();
   const { credential } = await enrollFleetNode(env, { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: digest }, now);
   const enrolled = await login(credential, now);
   await beat(enrolled, now, digest);
@@ -153,13 +153,13 @@ describe("results", () => {
     const rig = await node();
     await admitStill("tenant-a", "one");
     const work = await lease(rig);
-    // Both files are stored, so only the accepted result decides between them.
     await upload(rig, work, 1, start);
-    await upload(rig, work, 2, start);
+    // An attempt has one file for each output, so a second one is refused.
+    await expect(upload(rig, work, 2, start)).rejects.toMatchObject(notCurrent);
     const [first, ...again] = await Promise.all(Array.from({ length: 4 }, () => finish(rig, work, 1, start + SECOND)));
     again.push(await finish(rig, work, 1, start + HOUR));
     for (const reply of again) expect(reply).toEqual(first);
-    await expect(finish(rig, work, 2, start + 2 * SECOND)).rejects.toMatchObject(notCurrent);
+    await expect(finish(rig, work, 2, start + 2 * SECOND)).rejects.toMatchObject({ status: 422 });
     await expect(fail(rig, work, start + 2 * SECOND)).rejects.toMatchObject(notCurrent);
     expect(await attempts("one")).toEqual([{ node: rig.id, outcome: "succeeded", ms: SECOND }]);
     expect(new Uint8Array(await (await openRenderOutput(env, "tenant-a", "one", "still")).arrayBuffer())).toEqual(picture(1));
