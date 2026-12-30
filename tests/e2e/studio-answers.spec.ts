@@ -99,9 +99,10 @@ test('it goes back to Plan or Front as they were, and picking another view leave
     const canvas = page.locator('[data-testid="guided-scene"] canvas').first(), box = (await canvas.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, -400);
-    await page.waitForTimeout(700);
     const label = () => page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="canvas-names"] [data-name]')).filter((e) => e.style.display !== 'none').map((e) => `${e.dataset.name} ${e.style.transform}`).sort().join());
-    const were = await label();
+    // The zoom eases out, for longer on a slow machine: the names must stand still first.
+    let were = '';
+    await expect.poll(async () => { const before = were; were = await label(); return were !== '' && were === before; }, { intervals: [700] }).toBe(true);
     expect(were).toContain('translate');
     await show.click();
     await expect(look).toBeVisible();
