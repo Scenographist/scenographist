@@ -185,6 +185,8 @@ const GATED: Case[] = [
 const GATED_ELSEWHERE: Record<string, string> = {
   "POST /api/mcp": "connector.kinds, below",
   "POST /api/oauth/authorize": "connector.kinds, below",
+  "POST /api/connections": "connector.kinds, speckle-connections.test.ts",
+  "POST /api/connections/:id/previews": "connector.kinds, speckle-connections.test.ts",
   "POST /api/breakdowns/:id/retry": "generation.kinds, below",
   "POST /api/scenes/:sceneId/jobs/retry-failed": "jobs.open, below",
   "PUT /api/worlds/scans/upload": "storage.bytes, limits.test.ts",
@@ -270,6 +272,14 @@ const FREE = new Set([
   "PUT /api/tasks/:id/active-sprint",
   "DELETE /api/tokens/:id",
   "POST /api/live-links/proposals/:id/reject",
+  // Announce changes to a tool, read what it returned, and decide on it. The tool itself needs connector.kinds on every call.
+  "POST /api/live-links/:kind/push",
+  "POST /api/live-links/:kind/pull",
+  "POST /api/live-links/changes/:id/accept",
+  "POST /api/live-links/changes/:id/reject",
+  // Ends a connection, and decides on a version that was already read.
+  "DELETE /api/connections/:id",
+  "POST /api/connections/:id/previews/:previewId/decision",
   "PATCH /api/breakdowns/:id",
   "POST /api/breakdowns/:id/confirm",
   "POST /api/commands/:id/undo",

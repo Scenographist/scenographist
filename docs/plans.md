@@ -48,7 +48,7 @@ may start. That rule was already enforced, so it is the one decided entry.
 | `credits.monthly` | A paid invoice arrives ([credit-lifecycle.md](credit-lifecycle.md)) | |
 | `storage.bytes` | A person uploads a file. The lower of the plan and the setting applies | |
 | `export.kinds` | A package is requested. Packages already made can still be downloaded | |
-| `connector.kinds` | A token is made, an assistant is approved, and **every call** | |
+| `connector.kinds` | A token is made, an assistant is approved, a Speckle connection is added or read ("other apps"), and **every call** | |
 | `token.count`, `review-link.count` | One is made | In the insert |
 
 "Retry all failed jobs" is not one run: each job is tried by itself and reported by itself.

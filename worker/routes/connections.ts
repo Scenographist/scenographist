@@ -9,6 +9,9 @@
  *
  * Off by default. While off everything answers 503 connector_disabled, except
  * revoking: a person can always take back a token they gave.
+ *
+ * Adding a connection and reading a version need "other apps" in the plan
+ * (connector.kinds). Deciding on a preview that was already read does not.
  */
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -16,6 +19,7 @@ import type { AppEnv, Env } from "../env";
 import { ApiError } from "../lib/errors";
 import { rateLimit } from "../middleware/rateLimit";
 import { parseBody } from "./projects";
+import { requireEntitlement } from "../services/entitlements";
 import { finishPreview, startPreview } from "../services/speckle-exchange";
 import { speckleHosts, speckleImportEnabled, type Refusal, type RefusalReason, type SpeckleReadClient } from "../services/speckle-import";
 import { connectionToken, createConnection, exchangeDeps, listConnections, requireConnection, revokeConnection } from "../services/speckle-store";
@@ -89,6 +93,7 @@ export function createConnectionRoutes(clientFor: SpeckleClientFor) {
     requireOn(c);
     const { expiresInDays, connector: _connector, ...body } = await parseBody(await c.req.json().catch(() => null), createSchema);
     if (!speckleHosts(c.env).includes(body.host)) refused({ ok: false, status: 503, reason: "host_not_allowed", error: null });
+    await requireEntitlement(c.env, c.get("userId"), "connector.kinds", "other");
     return c.json(await createConnection(c.env, c.get("userId"), {
       ...body, expiresAt: expiresInDays ? new Date(Date.now() + expiresInDays * 86_400_000).toISOString() : null,
     }), 201);
@@ -104,6 +109,7 @@ export function createConnectionRoutes(clientFor: SpeckleClientFor) {
     const userId = c.get("userId");
     const connection = await requireConnection(c.env, userId, c.req.param("id"));
     const { sceneId, ...selection } = await parseBody(await c.req.json().catch(() => null), previewSchema);
+    await requireEntitlement(c.env, userId, "connector.kinds", "other");
     const result = await startPreview(exchangeDeps(c.env), sceneId, { ...selection, host: connection.host }, {
       userId, connection, enabled: true, allowedHosts: speckleHosts(c.env),
       client: clientFor(c.env, await connectionToken(c.env, userId, connection.connectionId)),

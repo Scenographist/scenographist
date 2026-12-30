@@ -12,7 +12,7 @@ import type { Env } from "../env";
 import { createApp } from "../index";
 import type { SpeckleReadClient, SpeckleVersionInfo } from "../services/speckle-import";
 import { sweepPreviews } from "../services/speckle-store";
-import { TEST_ORIGIN, json, registerUser, resetDatabase, type TestUser } from "./helpers";
+import { TEST_ORIGIN, json, registerUser, resetDatabase, setPlanValue, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 
 type Version = { info: SpeckleVersionInfo; closure: SpeckleObject[] };
@@ -232,5 +232,24 @@ describe("ownership, tokens and revocation", () => {
     expect(connections[0]).toMatchObject({ hasToken: false, lastSuccessfulExchange: { source: { versionId: V1.info.id } } });
     expect(connections[0].revokedAt).toBeTruthy();
     expect((await getScene(user, scene.id)).revision).toBe(2);
+  });
+});
+
+describe("a plan without other apps", () => {
+  it("adds no connection and reads no version, but can finish or end what it has", async () => {
+    const { connectionId } = await connect({ token: TOKEN });
+    const open = await body(await preview(connectionId, V1), 201);
+    reads.length = tokens.length = 0;
+    const back = setPlanValue("concept", "connector.kinds", ["blender"]);
+    try {
+      const refusal = { reason: "not_included", entitlement: "connector.kinds", plan: "concept" };
+      expect((await body(await call(user, "/api/connections", json("POST", { connector: "speckle", label: "Second", host: fixture.host })), 403)).details).toMatchObject(refusal);
+      expect((await body(await preview(connectionId, V2), 403)).details).toMatchObject(refusal);
+      expect([reads, tokens, await count("connector_connections"), await count("connector_previews")]).toEqual([[], [], 1, 1]);
+      expect(await body(await decide(connectionId, open.preview.previewId), 200)).toMatchObject({ status: "applied" });
+      expect((await call(user, `/api/connections/${connectionId}`, { method: "DELETE" })).status).toBe(204);
+      setPlanValue("concept", "connector.kinds", ["other"]);
+      await connect();
+    } finally { back(); }
   });
 });
