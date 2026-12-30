@@ -16,7 +16,7 @@
     { "route": "/projects/:id/conversations", "name": "Project conversations", "heading": "Synthetic project", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/estimates", "name": "Project estimates", "heading": "Project estimates", "who": "owner", "screenReader": null },
     { "route": "/recently-deleted", "name": "Recently deleted", "heading": "Recently deleted", "who": "owner", "screenReader": null },
-    { "route": "/queue", "name": "Render queue", "heading": "Render queue", "who": "owner", "screenReader": null },
+    { "route": "/queue", "name": "Render queue", "heading": "Renders", "who": "owner", "screenReader": null },
     { "route": "/apps", "name": "Connect", "heading": "Apps", "who": "owner", "screenReader": null },
     { "route": "/files", "name": "Files", "heading": "Files", "who": "owner", "screenReader": null },
     { "route": "/settings", "name": "Settings", "heading": "Settings", "who": "owner", "screenReader": null },
