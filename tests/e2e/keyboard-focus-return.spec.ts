@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { simpleEntry } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #543 (F7): closing a dialog opened by keyboard gives focus back to the
@@ -139,7 +140,8 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       const job = { id: 'job-focus-1', kind: 'object', objectId: 'o', objectName: 'Plinth', provider: 'meshy', quality: 'draft', status: 'running', progress: 0.5, durationMs: null, cost: 2, retryCost: 2, superseded: false, supersededBy: null, error: null, createdAt: '2026-12-04T12:00:00Z', triangleCount: null };
       const summary = { objectsDone: 0, objectsTotal: 1, credits: 2, elapsedMs: 1000, progress: 0.5 };
       await page.route('**/api/jobs/tree*', route => route.fulfill({ json: { available: true, active: true, nextCursor: null, scenes: [{ sceneId: 's1', title: 'Focus return hall', summary, jobs: [job] }] } }));
-      await page.goto('/queue');
+      // A status in the address opens All job details, where the queue and its keys are.
+      await page.goto('/queue?status=running');
       const group = page.getByRole('button', { name: 'Toggle Focus return hall' });
       await expect(group).toBeVisible();
       for (const [open, close] of [['?', 'Escape'], ['ControlOrMeta+k', 'Escape'], ['ControlOrMeta+k', 'ControlOrMeta+k']]) {
@@ -184,10 +186,10 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       };
       await roundTrip();
       await expect(entry).toBeFocused();
-      await page.getByRole('button', { name: 'Guided', exact: true }).press('Enter');
+      await page.getByRole('button', { name: 'Simple', exact: true }).press('Enter');
       await expect(page.getByTestId('guided-scene')).toBeVisible();
       await roundTrip();
-      await expect(page.getByRole('button', { name: 'Guided', exact: true })).toBeFocused();
+      await expect(simpleEntry(page)).toBeFocused();
     });
 
     test('undo and redo with nothing to undo leave earlier typing alone, and text fields keep their own undo', async ({ page, context }) => {

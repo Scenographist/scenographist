@@ -85,7 +85,7 @@ function Funded({ account, readAt }: { account: FundedCredits; readAt: number })
         {short ? "More credits are reserved than are left, because credits were taken back." : reserved > 0 ? "Every credit left is reserved for requests that are not settled yet." : "No credits are left."} Manual scene editing is available.
       </p>}
       {!!held?.count && <Note testId="text-held-credits">
-        {held.count === 1 ? "1 request" : `${held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. Nothing runs again.
+        {held.count === 1 ? "1 request" : `${held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. If a result could not be put in its scene, they can also go back by themselves after 7 days. Nothing runs again.
       </Note>}
       {!!lots?.length && <Lots lots={lots} includesReserved={reserved > 0 && !short} readAt={readAt} />}
     </>

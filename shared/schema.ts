@@ -1,17 +1,16 @@
 import { z } from "zod";
+import { PROJECT_MODES, planInfo, type ProjectMode } from "./plans";
 import type { ProjectParameters } from "./project-parameters";
 
 export * from "./models/auth";
 
-export type ChatType = "concept" | "studio" | "production";
+/** How a project is set up, not what the account subscribes to (plans.ts). */
+export type ChatType = ProjectMode;
 export type ProjectCategory = "set-design" | "stage-design" | "film-scenography" | "interior-design" | "architecture-concept";
 export type ProjectStatus = "draft" | "active" | "completed";
 
-export const chatTypeInfo: Record<ChatType, { name: string }> = {
-  concept: { name: "Concept" },
-  studio: { name: "Studio" },
-  production: { name: "Production" },
-};
+/** Only the name: what a plan includes is in plans.ts. */
+export const chatTypeInfo = Object.fromEntries(PROJECT_MODES.map((mode) => [mode, { name: planInfo[mode].name }])) as Record<ChatType, { name: string }>;
 
 export const categoryInfo: Record<ProjectCategory, { name: string; icon: string }> = {
   "set-design": { name: "Set Design", icon: "Clapperboard" },
@@ -201,7 +200,7 @@ export interface ProjectVersion {
 export const insertProjectSchema = z.object({
   title: z.string().min(1, "Title is required"),
   category: z.enum(["set-design", "stage-design", "film-scenography", "interior-design", "architecture-concept"]),
-  chatType: z.enum(["concept", "studio", "production"]),
+  chatType: z.enum(PROJECT_MODES),
   designIntent: z.object({
     styles: z.array(z.string()).default([]),
     mood: z.string().default(""),
@@ -298,6 +297,7 @@ export const generationMaterialOptions = Array.from(new Set([...Object.values(ma
 
 // --- Dashboard (#13) and render queue (#14) response shapes ---------------
 import type { Discipline as SceneDiscipline } from "./scene";
+import type { Page } from "./paging";
 export const sceneStages = ["brief", "blockout", "dressed", "lit", "handed_off"] as const;
 export type SceneStage = (typeof sceneStages)[number];
 export const stageLabels: Record<SceneStage, string> = {
@@ -308,6 +308,8 @@ export const stageLabels: Record<SceneStage, string> = {
   handed_off: "Handed off",
 };
 export type ReviewDecision = "approved" | "changes_requested" | "none";
+/** A take a scene's settings point at (#10). `thumbnailUrl` is null until the Takes panel has drawn its picture. */
+export interface SceneTakeRef { id: string; name: string; thumbnailUrl: string | null }
 export interface DashboardScene {
   id: string;
   projectId: string;
@@ -323,6 +325,12 @@ export interface DashboardScene {
   plan?: [number, number][][];
   /** Null until takes (#10) exist for the scene. */
   latestTake: string | null;
+  /** Every saved change adds one. This and the two takes are absent from older servers. */
+  revision?: number;
+  /** The take the scene is based on. */
+  currentTake?: SceneTakeRef | null;
+  /** The take its owner marked approved; a reviewer's answer is in `review`. */
+  approvedTake?: SceneTakeRef | null;
   stage: SceneStage;
   /** Null until review links (#19) exist. */
   latestReview: ReviewDecision | null;
@@ -335,6 +343,8 @@ export interface DashboardScene {
    */
   review?: SceneReviewStatus | null;
 }
+/** GET /api/dashboard/scenes?limit=: `formats` are the handoff formats of all scenes (with `project=`, of that project's), for the filter. */
+export interface DashboardScenePage extends Page<DashboardScene> { formats: string[] }
 /**
  * "in_review": a live link (not revoked or expired) with no decision yet.
  * "decided": no such link, but a reviewer decided. "no_link": neither.

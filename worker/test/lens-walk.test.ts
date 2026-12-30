@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Scene, SceneObject } from "../../shared/scene";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
 import { EXPERIENCE_KEY, newExperience } from "../../shared/lens/experience/saved";
-import { WALKER, walkerFor, walkSolids, walkStart, walkStep } from "../../shared/lens/games/walk";
+import { stuckIn, WALKER, walkerFor, walkSolids, walkStart, walkStep } from "../../shared/lens/games/walk";
 
 const bounds = { width: 20, depth: 12, height: 6 };
 const object = (over: Partial<SceneObject> & Pick<SceneObject, "id" | "kind">): SceneObject => ({ parentId: null, name: over.id, group: "set", role: "", params: {}, position: { x: 0, y: 0.5, z: 0 },
@@ -90,6 +90,42 @@ describe("walking a scene", () => {
     expect(walkStep(p, { x: 0.05, z: 0 }, dropped, WALKER, bounds)).toBe(p);
     expect(walkStep(p, { x: -0.05, z: 0 }, dropped, WALKER, bounds).x).toBeCloseTo(-0.05, 5);
   });
+  describe("somebody covered by things that appear", () => {
+    const ways = Array.from({ length: 8 }, (_, k) => ({ x: Math.cos((k * Math.PI) / 4) * 0.05, z: Math.sin((k * Math.PI) / 4) * 0.05 }));
+    /** Tries each of eight ways, and the one to its left or right where it stops; how many of them end outside of everything. */
+    const escapes = (list: ReturnType<typeof solids>, from: { x: number; z: number }) => ways.filter((_, k) => {
+      let p = { x: from.x, y: 0, z: from.z };
+      for (let i = 0; i < 400 && stuckIn(p, list, WALKER).length; i++) { const next = [k, k + 1, k + 7].map((w) => walkStep(p, ways[w % 8], list, WALKER, bounds)).find((n) => n !== p); if (!next) return false; p = next; }
+      return !stuckIn(p, list, WALKER).length;
+    }).length;
+    const crate = (id: string, x: number, z: number, width: number, depth: number, turn = 0) => object({ id, kind: "box", position: { x, y: 1, z }, size: { width, height: 2, depth }, rotation: { x: 0, y: turn, z: 0 } });
+    it("can walk out from between two that overlap", () => {
+      // Each one's nearest way out leads further into the other.
+      const list = solids([crate("a", -0.6, 0, 1.6, 3), crate("b", 0.6, 0, 1.6, 3)]);
+      expect(stuckIn({ x: 0, y: 0, z: 0 }, list, WALKER)).toHaveLength(2);
+      expect(escapes(list, { x: 0, z: 0 })).toBeGreaterThan(1);
+    });
+    it("can walk out in some way from any two or three, wherever they stand", () => {
+      let seed = 7, tried = 0;
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647, between = (a: number, b: number) => a + (b - a) * random();
+      for (let i = 0; i < 40; i++) {
+        const list = solids(Array.from({ length: 2 + (i % 2) }, (_, k) => crate(`c${k}`, between(-0.8, 0.8), between(-0.8, 0.8), between(0.5, 3), between(0.5, 3), between(0, 90))));
+        if (stuckIn({ x: 0, y: 0, z: 0 }, list, WALKER).length < 2) continue;
+        tried++;
+        expect(escapes(list, { x: 0, z: 0 }), `layout ${i}`).toBeGreaterThan(0);
+      }
+      expect(tried).toBeGreaterThan(30);
+    });
+    it("is let out beside a wall, never through it", () => {
+      const beside = [wall({ size: { width: 20, height: 3, depth: 0.1 } }), crate("c", 0, 0.9, 1.5, 1.6)], list = solids(beside);
+      for (const move of ways) {
+        let p = { x: 0.1, y: 0, z: 0.35 };
+        for (let i = 0; i < 100; i++) p = walkStep(p, move, list, WALKER, bounds);
+        expect(p.z).toBeGreaterThan(0.29);
+      }
+      expect(escapes(list, { x: 0.1, z: 0.35 })).toBeGreaterThan(0);
+    });
+  });
   it("is stopped by native assets, which are drawn from the composition and not from the objects", () => {
     const settings = { [NATIVE_COMPOSITION_KEY]: { version: 1, units: "m", id: "c", revision: 0, definitions: [{ version: 1, units: "m", id: "d", revision: 0, kind: "panel", name: "Panel", width: 3, height: 2, depth: 0.2 }],
       instances: [{ id: "i", definitionId: "d", parentId: null, position: [2, 0, 1], rotation: [0, 90, 0], locked: false, materialOverrides: {} }] } };
@@ -119,6 +155,28 @@ describe("walking a scene", () => {
     // A deck over the whole scene is stood on, also when a strip of floor is left in front of it.
     for (const [height, depth] of [[1, 12], [0.3, 12], [1, 11]])
       expect(start(scene([object({ id: "deck", kind: "platform", position: { x: 0, y: height / 2, z: 0 }, size: { width: 20, height, depth } })]))).toMatchObject({ x: 0, y: height, z: 5 });
+  });
+  it("starts at a chosen place instead, on the level it was saved from, or at the nearest free one", () => {
+    const route = { ...newExperience({ bounds }, "exhibition-event"), routes: [{ id: "r", name: "Route", points: [{ x: -8, z: 3 }, { x: -4, z: 3 }], targetWidthM: 1, assumedSpeedMps: null, waypointIds: ["a", "b"], segmentIds: ["s"], zoneIds: [], stopIds: [] }] };
+    const upper = object({ id: "upper", kind: "platform", position: { x: 0, y: 2.9, z: 0 }, size: { width: 6, height: 0.2, depth: 6 } }), crate = object({ id: "crate", kind: "box", position: { x: 6, y: 1, z: 0 }, size: { width: 1, height: 2, depth: 1 } });
+    const scene = { objects: [upper, crate], bounds, settings: { [EXPERIENCE_KEY]: route } }, list = walkSolids(scene);
+    const at = (place?: Parameters<typeof walkStart>[3]) => walkStart(scene, list, WALKER, place);
+    expect(at()).toMatchObject({ x: -8, z: 3 });
+    // A plain place is on the floor and looks upstage, not along the route.
+    expect(at({ x: 0, z: 0 })).toEqual({ x: 0, y: 0, z: 0, yaw: 0 });
+    // Standing, then seated, on the upper floor; under it; and far above, which is the floor again.
+    expect(at({ x: 0, z: 0, eye: 4.6, toward: { x: 3, z: 0 } })).toMatchObject({ y: 3, yaw: -90 });
+    expect(at({ x: 0, z: 0, eye: 4.2 })).toMatchObject({ y: 3 });
+    expect(at({ x: 0, z: 0, eye: 1.6 })).toMatchObject({ y: 0 });
+    expect(at({ x: 0, z: 0, eye: 20 })).toMatchObject({ y: 0 });
+    const beside = at({ x: 6, z: 0 })!;
+    expect(Math.hypot(beside.x - 6, beside.z)).toBeGreaterThan(0.7);
+    expect(at({ x: 40, z: 0 })).toMatchObject({ x: 10, z: 0 });
+  });
+  it("stays beside what fills a chosen place in a large scene too", () => {
+    const crate = object({ id: "crate", kind: "box", position: { x: 0, y: 1, z: 0 }, size: { width: 1, height: 2, depth: 1 } }), scene = { objects: [crate], bounds: { width: 100, depth: 100, height: 6 }, settings: {} };
+    const at = walkStart(scene, walkSolids(scene), WALKER, { x: 0, z: 0 })!;
+    expect(Math.hypot(at.x, at.z)).toBeLessThan(1.6);
   });
   it("uses the game's own player in a game scene", () => {
     expect(walkerFor({ discipline: "stage", settings: {} })).toBe(WALKER);

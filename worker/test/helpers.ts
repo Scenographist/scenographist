@@ -5,6 +5,7 @@
  * inserting rows, so every test exercises the actual auth path — including the
  * session cookie it issues.
  */
+import { planMatrix, type EntitlementKey, type PlanId, type PlanValue } from "../../shared/plans";
 import { env } from "cloudflare:test";
 import app from "../index";
 import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
@@ -53,9 +54,11 @@ export async function resetDatabase(): Promise<void> {
   await flushTelemetry();
   await resetAdminTables();
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
+  await env.DB.prepare("DELETE FROM scheduled_runs WHERE task <> '*'").run();
   const tables = [
     "credit_lots",
     "workspace_credit_wallets",
+    "service_notices",
     "request_rollups",
     "request_errors",
     "auth_events",
@@ -119,12 +122,13 @@ export async function sendStripeEvent(event: object, headers: Record<string, str
   return request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": `t=${timestamp},v1=${signature}`, ...headers }, body });
 }
 
-/** Make reservations look older. A settled one cannot change, so its guard is lifted for this statement only. */
-export async function ageReservations(seconds: number): Promise<void> {
+/** Make reservations look older, or without a date (null): all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
+export async function ageReservations(seconds: number | null, jobId: string | null = null): Promise<void> {
+  const guards = ["credit_reservation_final", "credit_reservation_agreed"];
   await env.DB.batch([
-    env.DB.prepare("DROP TRIGGER credit_reservation_final"),
-    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?").bind(seconds),
-    env.DB.prepare(migrationTrigger("credit_reservation_final")),
+    ...guards.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
+    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?1 WHERE ?2 IS NULL OR job_id = ?2").bind(seconds, jobId),
+    ...guards.map((name) => env.DB.prepare(migrationTrigger(name))),
   ]);
 }
 
@@ -215,7 +219,7 @@ export async function registerUser(
 /** Set a user's subscription tier directly, standing in for a Stripe webhook. */
 export async function setTier(
   userId: string,
-  tier: "concept" | "studio" | "production",
+  tier: PlanId,
 ): Promise<void> {
   await env.DB.prepare("UPDATE users SET subscription_tier = ? WHERE id = ?")
     .bind(tier, userId)
@@ -239,6 +243,10 @@ export async function googleSessionFor(user: TestUser, googleSub: string): Promi
   return { ...user, cookie: `${SESSION_COOKIE}=${token}` };
 }
 
+/** The admin services' actor for the session `user` holds, as the admin routes build it. */
+export const adminActor = async (user: TestUser, googleSub: string) =>
+  ({ userId: user.id, googleSub, sessionId: await hashToken(user.cookie.split(";")[0].slice(user.cookie.indexOf("=") + 1)) });
+
 /**
  * Make a user a super admin: links the Google identity, inserts an active
  * grant bound to it and returns a Google-authenticated session. No audit row
@@ -257,4 +265,11 @@ export async function makeSuperAdmin(user: TestUser, googleSub: string): Promise
     .bind(crypto.randomUUID(), user.id, googleSub, new Date().toISOString())
     .run();
   return session;
+}
+
+/** Give a plan a made-up value for one test file. Returns a function that restores it. */
+export function setPlanValue<K extends EntitlementKey>(plan: PlanId, key: K, value: PlanValue<K>): () => void {
+  const values = planMatrix[plan] as Record<EntitlementKey, unknown>, before = values[key];
+  values[key] = value;
+  return () => { values[key] = before; };
 }

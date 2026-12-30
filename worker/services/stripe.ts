@@ -5,6 +5,7 @@
  * dependency tree and its synchronous crypto path does not work in Workers.
  * Signature verification here uses WebCrypto.
  */
+import { planOf, type PlanId } from "../../shared/plans";
 import { ApiError } from "../lib/errors";
 
 const STRIPE_API = "https://api.stripe.com/v1";
@@ -321,15 +322,4 @@ export async function listCustomerSubscriptions(
  * the lookup key on each price in the Stripe dashboard. Anything unrecognised
  * falls back to the free tier rather than granting access by accident.
  */
-export function tierFromLookupKey(
-  lookupKey: string | null | undefined,
-): "concept" | "studio" | "production" {
-  switch (lookupKey) {
-    case "production":
-      return "production";
-    case "studio":
-      return "studio";
-    default:
-      return "concept";
-  }
-}
+export const tierFromLookupKey = (lookupKey: string | null | undefined): PlanId => planOf(lookupKey);

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import logoUrl from "@assets/logo-light@2x_1768752514901.webp";
 import {
-  DOCS_URL,
   FOOTER_LINKS,
   HERO,
   HERO_INTERVAL_MS,
@@ -12,8 +11,9 @@ import {
 } from "./landing-content";
 
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
+import { HELP_URL } from "@shared/help-article";
 import { planPriceText, type StripeProduct } from "@/lib/plan-checkout";
-import { PLANS, type PlanTier } from "@shared/plans";
+import { FREE_PLAN, PLANS, type PlanTier } from "@shared/plans";
 
 export interface PlanCard {
   tier: PlanTier;
@@ -32,10 +32,10 @@ export interface PlanCard {
  * card reads "Price unavailable" rather than showing a made-up figure.
  */
 export function plansFromProducts(products: StripeProduct[]): PlanCard[] {
-  return PLANS.map(({ id, name, description, open }) => ({
+  return PLANS.map(({ id, name, description, highlighted, open }) => ({
     tier: id,
     name,
-    highlighted: id === "studio",
+    highlighted,
     // Only a price checkout can sell: flat monthly, with the tier as lookup key.
     price: planPriceText(products, id),
     // The app's own words: a description kept in Stripe can promise what the app does not do.
@@ -190,9 +190,9 @@ function Plans() {
                 <div className="text-[13px] text-muted-foreground">Price unavailable</div>
               )}
               <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{plan.description}</p>
-              {plan.open && (plan.price || plan.tier === "concept") ? (
+              {plan.open && (plan.price || plan.tier === FREE_PLAN) ? (
                 <a
-                  href={plan.tier === "concept" ? "/login" : `/login?next=checkout&tier=${plan.tier}`}
+                  href={plan.tier === FREE_PLAN ? "/login" : `/login?next=checkout&tier=${plan.tier}`}
                   className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${
                     plan.highlighted
                       ? "border border-primary bg-primary text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--primary)/.2)]"
@@ -241,8 +241,8 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
           <a href="#plans" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
             Plans
           </a>
-          <a href={DOCS_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>
-            Docs
+          <a href={HELP_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>
+            Help
           </a>
         </nav>
         <div className="ml-auto flex items-center gap-2.5 text-[12.5px]">
@@ -314,7 +314,7 @@ export default function LandingPage({ signedIn = false }: { signedIn?: boolean }
             <span className="font-semibold">scenographist</span>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap gap-x-[22px] gap-y-2">
-            <a href={DOCS_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>Docs</a>
+            <a href={HELP_URL} className={`text-muted-foreground hover:text-primary ${focusRing}`}>Help</a>
             {FOOTER_LINKS.map((l) => (
               <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer" className={`text-muted-foreground hover:text-primary ${focusRing}`}>
                 {l.label}

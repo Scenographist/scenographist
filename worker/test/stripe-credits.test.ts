@@ -6,7 +6,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
-import { creditAccount, creditHistory, reconcileCredits } from "../services/credit-ledger";
+import { creditAccount, creditHistory, expireCredits, reconcileCredits } from "../services/credit-ledger";
+import { planMatrix } from "../../shared/plans";
 import { creditPolicy } from "../services/credit-policy";
 import { listPrices } from "../services/stripe";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "../services/workspace-credits";
@@ -24,7 +25,7 @@ const invoice = (id: string, extra: object = {}, line: object = {}) => event("in
 });
 const paid = (extra: object = {}, type = "checkout.session.completed") => event(type, {
   id: "cs_1", object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: "pi_top", customer: "cus_1",
-  client_reference_id: user.id, amount_subtotal: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra,
+  client_reference_id: user.id, amount_subtotal: 1000, amount_total: 1000, currency: "eur", metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra,
 });
 const refund = (id: string, amount: number, extra: object = {}) =>
   event("refund.updated", { id, object: "refund", amount, payment_intent: "pi_top", status: "succeeded", ...extra });
@@ -41,18 +42,23 @@ const spend = async (credits: number) => {
 };
 const logged = () => errors.mock.calls.map((call: unknown[]) => String(call[0]));
 
+const monthly = (studio: number | null, production: number | null) => {
+  planMatrix.studio["credits.monthly"] = studio; planMatrix.production["credits.monthly"] = production;
+};
+
 beforeEach(async () => {
   await resetDatabase();
   user = await registerUser("stripe-credits@example.test");
   errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  creditPolicy.monthly = { studio: 100, production: 400, lifetime: "period" };
+  creditPolicy.monthly = { lifetime: "period" };
+  monthly(100, 400);
   creditPolicy.topUps = {
     packs: [{ id: "ten", credits: 10, amount: 1000, currency: "eur", priceId: "price_ten" }, { id: "old", credits: 5, amount: 400, currency: "eur", priceId: "price_old", retired: true }],
     lifetime: "never", perDay: 2, maxBalanceCredits: 25,
   };
 });
 afterEach(async () => {
-  creditPolicy.monthly = null; creditPolicy.topUps = null;
+  creditPolicy.monthly = null; creditPolicy.topUps = null; monthly(null, null);
   vi.restoreAllMocks(); vi.unstubAllGlobals();
   expect((await reconcileCredits(env.DB)).differences).toEqual([]);
 });
@@ -71,7 +77,8 @@ describe("a plan's monthly credits", () => {
   it("are not granted until the owner approves an amount", async () => {
     creditPolicy.monthly = null;
     expect(await send(invoice("in_1"))).toBe(200);
-    creditPolicy.monthly = { studio: null, production: 400, lifetime: "period" };
+    creditPolicy.monthly = { lifetime: "period" };
+    monthly(null, 400);
     expect(await send(invoice("in_2"))).toBe(200);
     expect(await account()).toBeNull();
   });
@@ -217,6 +224,7 @@ describe("buying credits", () => {
 
   it.each([
     ["another amount", { amount_subtotal: 1 }], ["another currency", { currency: "usd" }], ["no payment", { payment_intent: null }],
+    ["no total", { amount_total: null }], ["a total of zero", { amount_total: 0 }],
     ["an unknown amount of credits", { metadata: { userId: "USER", packId: "million", purpose: "credit_top_up" } }],
     ["two different accounts", { client_reference_id: "someone-else" }],
   ])("grants nothing for %s, and says so in the log", async (_, extra) => {
@@ -284,7 +292,7 @@ describe("buying credits", () => {
   });
 
   it("still honours a payment for an amount that is no longer sold", async () => {
-    await send(paid({ amount_subtotal: 400, metadata: { userId: user.id, packId: "old", purpose: "credit_top_up" } }));
+    await send(paid({ amount_subtotal: 400, amount_total: 400, metadata: { userId: user.id, packId: "old", purpose: "credit_top_up" } }));
     expect(await rows()).toEqual([["top_up", 5]]);
   });
 });
@@ -375,6 +383,17 @@ describe("refunds and disputes", () => {
     expect(results).toEqual([{ total: -M, n: 3 }]);
   });
 
+  it("takes the same share of the credits as of the money when tax was charged", async () => {
+    // 10.00 and 2.00 tax. Half the money back is half the credits, and the rest of it is the rest.
+    await send(paid({ amount_total: 1200 }));
+    await send(refund("re_1", 600));
+    expect((await account())!.available).toBe(5 * M);
+    await send(refund("re_2", 599));
+    expect((await account())!.available).toBeGreaterThan(0);
+    await send(refund("re_3", 1));
+    expect(await account()).toMatchObject({ available: 0, debt: 0 });
+  });
+
   it("records what was already spent as debt", async () => {
     await send(paid()); await spend(7);
     await send(refund("re_1", 1000));
@@ -408,6 +427,19 @@ describe("refunds and disputes", () => {
     await send(refund("re_1", 2000, { payment_intent: "pi_in_1" }));
     expect(await account()).toMatchObject({ available: 0, debt: 0 });
     expect(await rows()).toEqual([["monthly_grant", 100], ["expiry", -100], ["refund", 0]]);
+  });
+
+  it("does not take credits again that expired after a failed refund gave them back", async () => {
+    await link("cus_1");
+    const end = NOW + 3600, of = { payment_intent: "pi_in_1" };
+    await send(invoice("in_1", {}, { period: { end } }));
+    await send(refund("re_1", 2000, of)); await send(refund("re_1", 2000, { ...of, status: "failed" }));
+    expect((await account())!.available).toBe(100 * M);
+    await expireCredits(env.DB, null, end + 1).run();
+    await send(invoice("in_2", {}, { period: { end: end + 30 * 86_400 } }));
+    await send(refund("re_2", 2000, of));
+    expect(await account()).toMatchObject({ available: 100 * M, debt: 0 });
+    expect((await rows()).at(-1)).toEqual(["refund", 0]);
   });
 
   it("waits for a pending refund, and gives the credits back when the bank rejects one", async () => {
@@ -457,6 +489,19 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ frozen: false, available: available * M, debt: 0 });
     expect((await rows()).filter(([kind]) => kind === "dispute_lost")).toHaveLength(taken);
   });
+
+  it.each([["prevented", "charge.dispute.closed"], ["prevented", "charge.dispute.updated"], ["a_new_status", "charge.dispute.closed"], ["warning_closed", "charge.dispute.closed"]])(
+    "does not leave the account stopped when a dispute ends as %s (%s)", async (status, type) => {
+      await send(paid());
+      await send(dispute("needs_response"));
+      expect((await account())!.frozen).toBe(true);
+      await send({ ...dispute(status), type }); await send(dispute("needs_response"));
+      expect(await account()).toMatchObject({ frozen: false, available: 10 * M, debt: 0 });
+      expect(logged()).toContain("Stripe credits: a payment dispute ended without a decision; check whether the money was returned");
+      // The buyer got the money back: its refund takes the credits, once.
+      await send(refund("re_1", 1000));
+      expect(await account()).toMatchObject({ available: 0, debt: 0 });
+    });
 
   it("understands a decision that arrives before the dispute, and ignores a bank's question", async () => {
     await send(paid());

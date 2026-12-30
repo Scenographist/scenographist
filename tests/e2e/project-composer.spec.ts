@@ -42,7 +42,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(grid).toHaveAttribute('aria-pressed', 'false');
     expect(await unnamed(page)).toEqual([]);
 
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     const message = page.getByRole('textbox', { name: 'Message' }), send = page.getByRole('button', { name: 'Send message' });
     for (const name of ['Add attachment', 'Send message', 'Dictate the message', 'Parameters', 'Project options']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     expect(await unnamed(page)).toEqual([]);
@@ -89,7 +89,7 @@ test('a priced image is confirmed once, can be declined, and a changed price ask
   const { project, sent } = await open(page);
   let price: number | undefined = 3;
   await declareImage(page, () => price);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
   await expect(page.getByTestId('composer-output-status')).toHaveText('1 output · Image · 3 credits, asked before it runs');
   await message.fill('A ring truss over an empty stage');
@@ -127,7 +127,7 @@ test('a priced image is confirmed once, can be declined, and a changed price ask
 test('Cancel stops a send whose price check is still running', async ({ page }) => {
   const { project, sent } = await open(page);
   await declareImage(page, () => 3);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
   await message.fill('A ring truss over an empty stage');
   await message.press('Enter');
@@ -159,7 +159,7 @@ test('Cancel stops a send whose price check is still running', async ({ page }) 
 test('text handed over from Draw or Voice waits in the composer and survives a reload', async ({ page }) => {
   const { project, sent } = await open(page, 'Generate a CAD file based on my attached sketch.');
   await page.addInitScript(key => { if (!sessionStorage.getItem('asked')) { sessionStorage.setItem('asked', '1'); sessionStorage.setItem(key, 'cad'); } }, `project_${project.id}_initial_output`);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), cad = page.getByRole('radiogroup', { name: 'Output' }).getByRole('radio', { name: 'CAD' });
   await expect(message).toHaveValue('Generate a CAD file based on my attached sketch.');
   await expect(cad).toBeChecked();
@@ -172,6 +172,39 @@ test('text handed over from Draw or Voice waits in the composer and survives a r
   await page.reload();
   await expect(message).toHaveValue('');
   expect(sent).toEqual([]);
+});
+
+test('dictation says where speech goes before it first listens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.starts = 0;
+    w.SpeechRecognition = class { onend: any; start() { w.starts++; } stop() { queueMicrotask(() => this.onend?.()); } };
+  });
+  const { project } = await open(page);
+  await page.goto(`/projects/${project.id}/conversations`);
+  const dictate = page.getByTestId('button-voice-record'), message = page.getByRole('textbox', { name: 'Message' });
+  const note = page.getByRole('alertdialog', { name: 'Where your speech goes' }), starts = () => page.evaluate(() => (window as any).starts);
+  await message.fill('A bare stage');
+  await dictate.click();
+  await expect(note.getByRole('button', { name: 'Start listening' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(note).toHaveCount(0);
+  await expect(dictate).toBeFocused();
+  expect(await starts()).toBe(0);
+  await dictate.click();
+  await note.getByRole('button', { name: 'Start listening' }).click();
+  await expect(dictate).toHaveAccessibleName('Stop dictation');
+  await expect(dictate).toBeFocused();
+  expect(await starts()).toBe(1);
+  await dictate.click();
+  await expect(dictate).toHaveAccessibleName('Dictate the message');
+  await expect(message).toHaveValue('A bare stage');
+  // Agreed once in a visit: the next press listens at once.
+  await dictate.click();
+  await expect(dictate).toHaveAccessibleName('Stop dictation');
+  await expect(note).toHaveCount(0);
+  expect(await starts()).toBe(2);
 });
 
 test('sending again after a lost answer repeats the operation; a new message starts another', async ({ page }) => {
@@ -187,12 +220,15 @@ test('sending again after a lost answer repeats the operation; a new message sta
     return answer === 'refused' ? route.fulfill({ status: 409, json: { error: 'This request was already submitted. It was not run again.' } })
       : route.fulfill({ status: 201, json: { userMessage: {}, assistantMessage: {} } });
   });
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), use = page.getByRole('button', { name: 'Use 3 credits' });
   const send = async (n: number) => { await message.press('Enter'); await use.click(); await expect.poll(() => ids.length).toBe(n); await expect(use).toHaveCount(0); };
   await message.fill('A ring truss over an empty stage');
   await send(1);
-  await expect(page.getByText('Generation failed', { exact: true }).first()).toBeVisible();
+  // Nobody knows yet how it ended, so the page does not call it failed.
+  await expect(page.getByText('Result not known yet', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Send it again to see its result\. It is not paid twice\./).first()).toBeVisible();
+  await expect(page.getByText('Generation failed')).toHaveCount(0);
   await expect(message).toHaveValue('A ring truss over an empty stage');
   answer = 'timeout';
   await send(2);
@@ -216,7 +252,7 @@ test('the first message of a project keeps its attachments, and repeating a lost
     bodies.push(route.request().postDataJSON());
     return route.abort();
   });
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), use = page.getByRole('button', { name: 'Use 3 credits' });
   await page.getByTestId('input-file-upload').setInputFiles({ name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 synthetic') });
   const attached = page.locator('[data-testid^="pending-attachment-"]');

@@ -34,13 +34,12 @@
 import { unusableCheckoutSettings, usableWebhookSecret } from "./stripe";
 import type { Env } from "../env";
 import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
-import { providerEntry, isProviderId, type ProviderId } from "./providers";
+import { providerEntry, providerEnded, isProviderId, type ProviderId } from "./providers";
 import { approvedCeiling, priceTable, studioJobs } from "./pricing";
 import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
 import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
-import { COMMAND_MODEL } from "./sceneCommands";
 import { machineReady } from "./fleet/registry";
 
 export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
@@ -60,6 +59,7 @@ export type CapabilityReason =
   | "model_not_allowed"
   | "runtime_not_permitted"
   | "no_machine"
+  | "provider_ended"
   | "provider_failing";
 
 export interface Capability {
@@ -128,12 +128,13 @@ const MESSAGE: Record<CapabilityReason, (label: string, manual?: string) => stri
   model_not_allowed: (l, manual = "write it by hand") => `${l} is not offered yet. You can still ${manual}.`,
   runtime_not_permitted: (l, manual = "write it by hand") => `${l} does not run here. You can still ${manual}.`,
   no_machine: (l, manual) => l === MACHINE ? "No render machine is ready here." : `${l} needs a machine we run, and none is ready here.${manual ? ` You can still ${manual}.` : ""}`,
+  provider_ended: (l, manual) => `${l} has ended.${manual ? ` You can still ${manual}.` : ""}`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 
 type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "missing"> & {
   /** Product decision that keeps it off, with the date it was recorded. */
-  off?: { reason: "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing" | "ceiling_missing"; since: string | null };
+  off?: { reason: "provider_ended" | "terms_blocked" | "terms_unconfirmed" | "not_offered" | "price_missing" | "ceiling_missing"; since: string | null };
   bindings?: string[];
   /** Model the binding would be asked for (assistanceModels.ts); checked once the binding is present. */
   model?: { id: string; role: AssistanceRole };
@@ -143,8 +144,9 @@ type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "m
   manual?: string;
 };
 
-function providerOff(id: ProviderId): Spec["off"] {
+function providerOff(id: ProviderId, at: number): Spec["off"] {
   const entry = providerEntry(id);
+  if (providerEnded(id, at)) return { reason: "provider_ended", since: entry.endsOn! };
   if (entry.termsStatus === "blocked") return { reason: "terms_blocked", since: entry.checkedOn };
   if (entry.termsStatus !== "confirmed" && !entry.shipped)
     return { reason: "terms_unconfirmed", since: entry.checkedOn };
@@ -157,7 +159,7 @@ function adapterRequires(a: ProviderAdapter): string[] {
   );
 }
 
-function specs(): Spec[] {
+function specs(at: number): Spec[] {
   const list: Spec[] = [
     { id: "billing.checkout", area: "billing", label: "Payment", provider: "stripe", requires: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"] },
     { id: "billing.webhook", area: "billing", label: "Subscription sync", provider: "stripe", requires: ["STRIPE_WEBHOOK_SECRET"] },
@@ -167,7 +169,7 @@ function specs(): Spec[] {
     const hosts = adaptersForKind(kind).sort((x, y) => x.provider.localeCompare(y.provider));
     for (const a of hosts) {
       const off =
-        providerOff(a.provider) ??
+        providerOff(a.provider, at) ??
         (PRICE_REQUIRED.has(kind) && !priceTable.some((r) => r.kind === kind && r.provider === a.provider)
           ? { reason: "price_missing" as const, since: null }
           : undefined);
@@ -179,6 +181,7 @@ function specs(): Spec[] {
         provider: a.provider,
         requires: adapterRequires(a),
         off,
+        ...(kind === "world" ? { manual: "add a scan of your own" } : {}),
       });
     }
   }
@@ -192,7 +195,7 @@ function specs(): Spec[] {
       provider: "workersai",
       requires: ["AI"],
       bindings: ["AI"],
-      off: providerOff("workersai") ?? (!imagePrice ? { reason: "price_missing", since: null } : approvedCeiling() ? undefined : { reason: "ceiling_missing", since: null }),
+      off: providerOff("workersai", at) ?? (!imagePrice ? { reason: "price_missing", since: null } : approvedCeiling() ? undefined : { reason: "ceiling_missing", since: null }),
       credits: imagePrice,
     },
     {
@@ -211,7 +214,7 @@ function specs(): Spec[] {
       requires: ["AI"],
       bindings: ["AI"],
       model: { id: BREAKDOWN_MODEL, role: "structured-text" },
-      off: providerOff("workersai"),
+      off: providerOff("workersai", at),
     },
     {
       id: "analysis.reference-images",
@@ -221,19 +224,10 @@ function specs(): Spec[] {
       requires: ["AI"],
       bindings: ["AI"],
       model: { id: BREAKDOWN_VISION_MODEL, role: "vision" },
-      off: providerOff("workersai-vision"),
+      off: providerOff("workersai-vision", at),
     },
-    {
-      id: "analysis.commands",
-      area: "analysis",
-      label: "Editing by written command",
-      provider: "workersai",
-      requires: ["AI"],
-      bindings: ["AI"],
-      model: { id: COMMAND_MODEL, role: "structured-text" },
-      off: providerOff("workersai"),
-      manual: "change objects directly",
-    },
+    // Read by fixed rules (ruleProposal.ts), so it needs no binding, model or setting.
+    { id: "analysis.commands", area: "analysis", label: "Reading simple written changes", provider: null, requires: [] },
     // Nothing takes a request for the next three yet (#391, #1112), with or without a machine.
     { id: "inference.first-party", area: "first-party", label: "Running our own models", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
     { id: "render.still", area: "first-party", label: "Rendering a still", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null }, manual: "frame the shot in the manual preview" },
@@ -282,7 +276,7 @@ export function evaluateCapabilities(
   machine = false,
 ): CapabilityInventory<CapabilityDetail> {
   const failing = failingProviders(runs, at.getTime());
-  const capabilities = specs().map((s): CapabilityDetail => {
+  const capabilities = specs(at.getTime()).map((s): CapabilityDetail => {
     const missing = s.id === "billing.checkout" ? unusableCheckoutSettings(env)
       : s.id === "billing.webhook" ? s.requires.filter(() => !usableWebhookSecret(env.STRIPE_WEBHOOK_SECRET))
       : s.requires.filter((n) => !present(env, n));
@@ -301,9 +295,9 @@ export function evaluateCapabilities(
       [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
-    // Nothing charges for a written command yet (sceneCommands.ts).
-    else if (s.model && (!studioJobs.approved || (s.id === "analysis.commands" && studioJobs.charge)))
-      [state, reason] = ["disabled", "price_missing"];
+    // A breakdown is charged like a Studio job (#1079).
+    else if (s.model && !studioJobs.approved) [state, reason] = ["disabled", "price_missing"];
+    else if (s.model && studioJobs.charge && !approvedCeiling()) [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];

@@ -58,7 +58,7 @@ it("says that an account was never funded, without a figure or a history", async
 it.each<[string, Partial<FundedCredits>, string, string | null, RegExp, string]>([
   ["zero", { spent: 5 * M }, "Available0Reserved0Spent5", "credit-none", /No credits are left/, "Credits 0"],
   ["all reserved", { reserved: 3 * M, lots: [lot("top_up", 3 * M)] }, "Available0Reserved3Spent0", "credit-none", /Every credit left is reserved/, "Credits 0 · 3 reserved"],
-  ["held", { available: M, reserved: 2 * M, held: { count: 2 } }, "Available1Reserved2Spent0", "text-held-credits", /2 requests did not finish/, "Credits 1 · 2 requests held for checking"],
+  ["held", { available: M, reserved: 2 * M, held: { count: 2 } }, "Available1Reserved2Spent0", "text-held-credits", /2 requests did not finish.*go back by themselves after 7 days/, "Credits 1 · 2 requests held for checking"],
   ["debt", { debt: 1_500_000 }, "Available0Reserved0Spent0Owed1.5", "credit-debt", /New credits cover what is owed first/, "Credits 0 · 1.5 owed"],
   ["disputed", { available: 8 * M, frozen: true }, "Available8Reserved0Spent0", "credit-disputed", /disputed. New paid work is paused/, "Credits 8 · payment disputed"],
 ])("names the case: %s", async (_name, state, shown, testId, words, more) => {

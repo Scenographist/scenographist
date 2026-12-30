@@ -201,15 +201,29 @@ When a request stops between reserving credits and settling them, or the image
 service fails without an answer, nobody here
 knows whether the provider ran, so the credits stay reserved (#547).
 
-- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
-  (at most 100, with the full count).
+- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first, 50 at a
+  time. `count` is the number of all of them; `nextCursor` is the `?cursor=` of the next page,
+  or null.
+- `reference` is the server's own name for a request, also in the audit target. `jobId` can be
+  chosen by the person's page, and the console hides one that is shaped like a secret.
+- `provider`, `providerJobId`, `startedAt` (accepted by the provider), `status` and `endedAt`
+  come from the job's row, and are null where it has none. For an image the app knows no
+  request id: use the provider and the time.
+- `waits` is null when an admin can settle it. Otherwise it still ends by itself: `reason` is
+  `ending`, `placing`, `used-elsewhere`, `scene-deleted` or `unanswered`, and `until` is when an
+  admin can settle it if it is still held, or null while that is not known.
+- `notPlaced` marks a result that was made
+  and stored but could not be put in the scene; `returnsAt` is when its credits go
+  back by themselves, and `returnPaused` says that its scene is in Recently deleted,
+  where that time does not count.
 - `POST /api/admin/credits/adjust` `{"userId","credits","operationId","reason"}` adds whole
   credits or takes unused ones back. Refused (503) until the owner approves the most one
   adjustment can move. Never your own account. The same operation id is one adjustment.
 - `GET /api/admin/credits/reconciliation` lists differences between the credit ledger, the
   balances, the reservations and the jobs. It changes nothing ([credit-lifecycle.md](credit-lifecycle.md#the-ledger)).
 - `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
-  settles one. First find the request in the provider's own records.
+  settles one. First find the request in the provider's own records. 409 with
+  `details.reason` while it still ends by itself.
 
 | `outcome`: what the provider's records show | Charged to the person | Counts towards the spend ceiling |
 | --- | --- | --- |
@@ -218,7 +232,8 @@ knows whether the provider ran, so the credits stay reserved (#547).
 | `delivered`: it ran, and the person has the result | the full price | yes |
 
 If the records do not answer, settle nothing: there is no outcome for that, and
-nothing releases the credits on its own. `evidence` says what was checked and
+nothing releases the credits on its own, except those of a `notPlaced` result, after
+[7 days of failed tries](credit-lifecycle.md#results-that-cannot-be-put-in-the-scene). `evidence` says what was checked and
 where, under the same rules as a grant `reason`. It is saved in the audit trail
 as `admin.settle-credits`, in the same transaction as the settlement. A
 settlement cannot be changed afterwards. An admin cannot settle their own
@@ -237,6 +252,10 @@ owner's decision: [settlement-approval.md](settlement-approval.md).
 everywhere and disconnects their apps, from their next request. It is one
 transaction with its `admin.end-access` audit row, so neither happens alone.
 
+- **It reaches a request already under way.** An admin change, a new connection
+  or a new review link that was let in just before is refused when it is written.
+  Other requests already running can still finish once: saving a scene, project,
+  task or take, uploads, exports and starting paid work. The next one is refused.
 - **It is not a ban.** The account and its projects stay, and the person can
   sign in again. Blocking sign-in is not built; see
   [Ended, suspended, deleted](#ended-suspended-deleted).
@@ -563,6 +582,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
   | `auth` | start of the newest `auth_events` minute |
   | `connectors` | newest creation, use or revocation of an MCP token |
   | `capabilities` | finish time of the newest provider run read (last 30 minutes); `null` when none, since settings are read live at `checkedAt` |
+  | `schedule` | newest recorded end, good or bad, of any hourly job; `null` before the first |
 
   Timestamps are whole seconds (or whole minutes for rollups), UTC, ISO 8601.
 - **Stale collection is not a measured zero.** When telemetry is on and rollups
@@ -589,6 +609,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
 | `auth` | `auth_events` and unexpired `sessions` | any sign-in attempt was rate limited in the last 24 hours, or at least 10 failed sign-ins outnumber the successful ones |
 | `connectors` | `api_tokens`; MCP errors from `request_rollups` | any 5xx on `/api/mcp` in the last 24 hours |
 | `capabilities` | the #132 inventory (`docs/capabilities.md`): settings and bindings present, provider register, price table, finished `generation_jobs` of the last 30 minutes | any capability is `unconfigured` here or `unavailable` (provider failing), or provider runs could not be read. `disabled` (a product decision) never degrades it |
+| `schedule` | `scheduled_runs` (#1323): when each hourly job last worked and last failed | a job has not worked for 2 hours 10 minutes, or its last run failed |
 
 `unavailable` reasons: `telemetry is switched off`, `no request telemetry
 recorded yet`, `no sign-in telemetry recorded yet`, `source query failed`.
@@ -638,6 +659,9 @@ Notes on individual numbers:
 
 `GET /api/admin/recovery` (#131) returns the read-only recovery report in the
 same section envelope, on demand only; see `docs/recovery-drills.md`.
+
+`GET` and `POST /api/admin/world-copies` (#1111) list the worlds whose files are still at the
+World API and copy them, once storage is approved; see `docs/world-copies.md`.
 
 `GET /api/admin/incidents/:correlationId` returns one sampled 5xx request with
 the job or export it concerned, by id, kind and status only; 404 when the id
@@ -755,6 +779,24 @@ type Grant = { userId: string; grantedAt: string; grantedBy: string | null;
 
 Errors are `{ "error": string, "correlationId": string }` with the status
 codes listed under "Granting and revoking".
+
+## Service notices (#1323)
+
+An operator can tell customers about a problem without a release. `/admin/notices` posts a
+notice with a severity (`info`, `maintenance`, `degraded`, `outage`), the affected area, a text of
+plain words and an optional start and end. It shows above every signed-in page, on the sign-in page
+and where an account could not be checked, within about 45 seconds at most. The landing page, the
+public guides and review links do not show it. In the app a person can hide it until the page is loaded again.
+Planned maintenance shows from 7 days before it starts.
+
+- Posting and ending need an active super admin grant. Both are written to the audit trail
+  (`notice.post` with the text, `notice.end`) in the same transaction as the change.
+- A posted text cannot be edited. End the notice and post a new one, so the record stays true.
+- `GET /api/notices` is public and holds only the notices that apply now, without who posted them.
+  It allows 100 requests a minute for each network address, counted apart from every other
+  request. An office with more than about 50 open tabs may see a new notice late, but can still sign in.
+- If the database is down, no notice can be read. Nothing here replaces a status page on
+  another host, which is an owner decision (#1323).
 
 ## What the console never shows
 

@@ -82,7 +82,7 @@ describe("component changes between revisions (#572)", () => {
     expect(left.sort()).toEqual(["figure", "part", "volume", "world"]);
     for (const [kind, spec] of Object.entries(COMPONENT_SPEC)) {
       const schema = kindRegistry.get(kind)!.params as unknown as { shape: Record<string, unknown> };
-      expect(Object.keys(schema.shape), kind).toEqual(expect.arrayContaining(Object.keys(spec)));
+      expect(Object.keys(schema.shape), kind).toEqual(expect.arrayContaining(Object.keys(spec).filter((k) => !spec[k]!.measured)));
     }
   });
   it("counts a recoloured palette entry on every component that uses it", () => {

@@ -8,17 +8,40 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const scalar = z.number().finite().min(-100).max(100);
 const point2 = z.tuple([scalar,scalar]);
 const point3 = z.tuple([scalar,scalar,scalar]);
-const loop = z.array(point2).min(4).max(65);
+/** Corners in one outline, openings and pockets in one part, and corners the triangulator takes on one face. */
+const MAX_CORNERS = 64, MAX_VOIDS = 8, MAX_FACE_CORNERS = 512;
+const loop = z.array(point2).min(4).max(MAX_CORNERS+1);
 export const planarCadSchema = z.object({
   version:z.literal(2), units:z.literal('m'), id,
   revision:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   tolerance:z.number().finite().min(1e-9).max(.001),
   workplane:z.object({origin:point3,u:point3,v:point3}).strict(),
-  profile:z.object({id,outer:loop,holes:z.array(z.object({id,loop}).strict()).max(8)}).strict(),
+  profile:z.object({id,outer:loop,holes:z.array(z.object({id,loop}).strict()).max(MAX_VOIDS)}).strict(),
   extrusion:z.object({id,distance:z.number().finite().min(.001).max(100)}).strict(),
-  pockets:z.array(z.object({id,loop,depth:z.number().finite().min(.001).max(100)}).strict()).max(8),
+  pockets:z.array(z.object({id,loop,depth:z.number().finite().min(.001).max(100)}).strict()).max(MAX_VOIDS),
 }).strict();
 export type PlanarCad = z.infer<typeof planarCadSchema>;
+/** What makes a planar recipe too large, and which feature. Null when its size is fine or it is not a planar recipe.
+ * Asked before the schema, which reports only that the input is invalid. */
+export function planarBudgetProblem(raw:unknown):string|null {
+  const spec=raw as {version?:unknown;profile?:{id?:unknown;outer?:unknown;holes?:unknown};pockets?:unknown}|null;
+  if(typeof spec!=='object' || spec?.version!==2) return null;
+  const name=(value:unknown,otherwise:string) => id.safeParse(value).data ?? otherwise;
+  const corners=(value:unknown,feature:string) => Array.isArray(value) && value.length>MAX_CORNERS+1
+    ? `${feature}: ${value.length-1} corners exceed the budget of ${MAX_CORNERS} for one outline` : null;
+  const outline=corners(spec.profile?.outer,name(spec.profile?.id,'outline'));
+  if(outline) return outline;
+  for(const [list,kind] of [[spec.profile?.holes,'opening'],[spec.pockets,'pocket']] as const) {
+    if(!Array.isArray(list)) continue;
+    for(let i=0;i<list.length;i++) {
+      const item=list[i],feature=name(item?.id,`${kind} ${i+1}`);
+      if(i>=MAX_VOIDS) return `${feature}: ${list.length} ${kind}s exceed the budget of ${MAX_VOIDS} for one part`;
+      const problem=corners(item?.loop,feature);
+      if(problem) return problem;
+    }
+  }
+  return null;
+}
 type P2 = [number,number];
 type P3 = [number,number,number];
 export interface BoundaryFace {id:string;featureId:string;vertices:number[]}
@@ -110,6 +133,8 @@ function separated(a:P2[],b:P2[],tol:number) {
 /** `saved` is for a recipe an earlier release accepted into a take: it skips the thin-outline rules
  * added in #378, so that a frozen take still exports. New and edited parts must pass them. */
 export function evaluatePlanarCad(raw:unknown,{saved=false}:{saved?:boolean}={}) {
+  const tooLarge=planarBudgetProblem(raw);
+  if(tooLarge) throw new Error(tooLarge);
   const spec=planarCadSchema.parse(raw),tol=spec.tolerance;
   const u=spec.workplane.u,v=spec.workplane.v,n=cross(u,v);
   if(Math.abs(dot(u,u)-1)>1e-10 || Math.abs(dot(v,v)-1)>1e-10 || Math.abs(dot(u,v))>1e-10) throw new Error('Workplane must be an orthonormal metric basis');
@@ -125,6 +150,9 @@ export function evaluatePlanarCad(raw:unknown,{saved=false}:{saved?:boolean}={})
     if(a.depth!==undefined && a.depth>=spec.extrusion.distance-tol) throw new Error(`${a.id}: pocket depth must be less than host thickness`);
     for(let j=0;j<i;j++) if(!separated(a.loop,voids[j].loop,tol) || within(a.loop[0],voids[j].loop) || within(voids[j].loop[0],a.loop)) throw new Error(`${a.id}: overlapping or touching operations are unsupported`);
   }
+  // Each opening costs its corners and the two ends of the cut that joins it to the outline.
+  let used=outer.length-1;
+  for(const a of voids) if((used+=a.loop.length+1)>MAX_FACE_CORNERS) throw new Error(`${a.id}: brings this face to ${used} corners, over the budget of ${MAX_FACE_CORNERS}`);
   if(spec.extrusion.distance<=tol || pockets.some(p=>p.depth<=tol)) throw new Error('Extrusion/pocket must exceed the explicit tolerance');
   const vertices:P3[]=[],localVertices:P3[]=[],vertexMap=new Map<string,number>(),faces:BoundaryFace[]=[];
   const vertex=(local:P3) => {
@@ -134,7 +162,9 @@ export function evaluatePlanarCad(raw:unknown,{saved=false}:{saved?:boolean}={})
   };
   const face=(points:P3[],featureId:string) => faces.push({id:`derived-face:${faces.length}`,featureId,vertices:points.map(vertex)});
   const cap=(outer:P2[],inner:P2[][],z:number,reverse:boolean,featureId:string) => {
-    for(const triangle of triangulateProfile(outer,inner,tol)) {
+    let cut:P2[][];
+    try {cut=triangulateProfile(outer,inner,tol);} catch(error) {throw new Error(`${featureId}: ${(error as Error).message}`);}
+    for(const triangle of cut) {
       const points=triangle.map(p=>[p[0],p[1],z] as P3);
       face(reverse?points.reverse():points,featureId);
     }

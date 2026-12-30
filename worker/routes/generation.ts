@@ -5,6 +5,7 @@ import type { AppEnv } from "../env";
 import { notFound, capabilityRefused, ApiError } from "../lib/errors";
 import { now } from "../lib/ids";
 import { liveJob } from "../db/deleted";
+import { CHARGE, RESERVATION, chargeOf, type JobRow } from "./jobs";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateImage } from "../services/generation";
@@ -60,7 +61,7 @@ generation.post("/api/generate", async (c) => {
   if (body.mode === "Image") {
     const { confirm, ...options } = body;
     const result = await runConfirmedImage(c, userId, { route: "generate", ...options }, confirm,
-      { prompt: options.prompt, projectId: options.projectId ?? null },
+      { projectId: options.projectId ?? null },
       () => generateImage(c, options), (r) => r.success ? imageKeys(r.output) : []);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
@@ -142,23 +143,13 @@ generation.get("/api/generate/jobs", async (c) => {
   const reasons = await hasColumns(c.env.DB, "generation_jobs", "status_reason");
   const { results } = await c.env.DB.prepare(
     scoped
-      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title${reasons ? ", j.status_reason" : ""}
-         FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id
+      ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.kind, j.scene_id, s.title AS scene_title${reasons ? ", j.status_reason" : ""}, ${CHARGE}
+         FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id ${RESERVATION}
          WHERE j.user_id = ? AND ${liveJob("j")} ORDER BY j.created_at DESC LIMIT 50`
       : "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
   )
     .bind(c.get("userId"))
-    .all<{
-      id: string;
-      mode: string;
-      status: string;
-      r2_key: string | null;
-      error: string | null;
-      created_at: string;
-      scene_id?: string | null;
-      scene_title?: string | null;
-      status_reason?: string | null;
-    }>();
+    .all<JobRow & { scene_title?: string | null }>();
 
   return c.json(
     results.map((row) => ({
@@ -170,6 +161,8 @@ generation.get("/api/generate/jobs", async (c) => {
       createdAt: row.created_at,
       sceneId: row.scene_id ?? null,
       sceneTitle: row.scene_title ?? null,
+      kind: row.kind ?? null,
+      charge: chargeOf(row),
       ...(row.status === "blocked" || row.status === "interrupted" || row.status === "cancelled"
         ? { reason: row.status_reason ?? null }
         : {}),
@@ -217,7 +210,7 @@ generation.post("/api/iterate", async (c) => {
 
   const { confirm, ...request } = body;
   // The version is part of the work: if it cannot be saved, the credits are released.
-  const { result, version } = await runConfirmedImage(c, userId, { route: "iterate", ...request }, confirm, { prompt: options.prompt, projectId: project.id }, async () => {
+  const { result, version } = await runConfirmedImage(c, userId, { route: "iterate", ...request }, confirm, { projectId: project.id }, async () => {
     const result = await generateImage(c, { ...options, colorPalette: "" });
     // Record the iteration as a version, as the Express build did.
     const version = result.success

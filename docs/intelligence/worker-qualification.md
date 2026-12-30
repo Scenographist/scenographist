@@ -27,8 +27,8 @@ lists are in it too.
 | of which `worker` | all but 3 | 2,196/2,365 (92.9%) | 9,148/9,557 (95.7%) |
 
 In sign-in, sessions, bearer tokens, review links, media access and the storage
-limit, every function runs. The exception is `requireTier` in
-`middleware/auth.ts`, which nothing uses. In billing, five functions with a name
+limit, every function ran. The exception was `requireTier` in
+`middleware/auth.ts`, which nothing used and #1273 removed. In billing, five functions with a name
 or a callback never run in `billing-checkout.ts` and `stripe.ts`, among them
 `getSubscription` and `getCheckoutSession`.
 

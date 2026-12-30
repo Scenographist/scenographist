@@ -1,3 +1,4 @@
+import { FREE_PLAN } from "@shared/plans";
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BillingStatus } from "@shared/billing-status";
@@ -14,7 +15,7 @@ export function useCheckoutConfirming(user: BillingUser | null | undefined): boo
   const { data } = useQuery<BillingStatus>({
     queryKey: BILLING_STATUS_KEY,
     // Only a free account can be waiting for its plan.
-    enabled: !!user && tier === "concept",
+    enabled: !!user && tier === FREE_PLAN,
     staleTime: 0,
     refetchInterval: (query) => (query.state.data?.pendingCheckout === "confirming" ? CONFIRMING_CHECK_MS : false),
   });

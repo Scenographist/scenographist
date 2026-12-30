@@ -1,6 +1,7 @@
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
 import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
+import { FREE_PLAN, paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus, PlanRenewal } from "../../shared/billing-status";
 import type { CreditOffers } from "../../shared/credit-account";
@@ -172,7 +173,7 @@ billing.get("/api/billing/plan", async (c) => {
   c.header("Cache-Control", "private, no-store");
   const { stripeCustomerId: customer, subscriptionTier } = c.get("user");
   const secret = c.env.STRIPE_SECRET_KEY?.trim();
-  if (subscriptionTier === "concept" || !customer || !CUSTOMER_ID.test(customer) || !secret || !usableStripeKey(secret)) return c.json(NO_RENEWAL);
+  if (!paidPlan(subscriptionTier) || !customer || !CUSTOMER_ID.test(customer) || !secret || !usableStripeKey(secret)) return c.json(NO_RENEWAL);
   try {
     const { tier, subscription } = await leadingSubscription(secret, customer);
     // Stripe is ahead of the plan recorded here: its date would stand beside the wrong plan.
@@ -380,7 +381,7 @@ export const STRIPE_EVENT_RETENTION_DAYS = 30;
 
 const WEBHOOK_PLAN_ATTEMPTS = 4;
 
-type Tier = "concept" | "studio" | "production";
+type Tier = PlanId;
 
 interface Fragment {
   sql: string;
@@ -425,7 +426,7 @@ const ACCOUNT_COLUMNS = "id, stripe_customer_id, subscription_tier, subscription
 
 /** Only a subscription that is actually paying grants a tier. */
 function tierFor(status: string | null | undefined, lookupKey: string | null | undefined): Tier {
-  return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : "concept";
+  return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : FREE_PLAN;
 }
 
 async function planEvent(db: D1Database, event: StripeEvent, readPlan: AuthoritativeReader): Promise<EventPlan> {
@@ -455,7 +456,7 @@ async function planEvent(db: D1Database, event: StripeEvent, readPlan: Authorita
       const state: SubscriptionState = {
         subscriptionId: typeof subscription.id === "string" ? subscription.id : null,
         // past_due, unpaid, incomplete and canceled all fall back to free.
-        tier: deleted ? "concept" : tierFor(status, subscription.items?.data?.[0]?.price?.lookup_key),
+        tier: deleted ? FREE_PLAN : tierFor(status, subscription.items?.data?.[0]?.price?.lookup_key),
         status,
         at: Number.isSafeInteger(event.created) ? (event.created as number) : null,
       };
@@ -584,7 +585,6 @@ async function planAccount(
 type AuthoritativeReader = (customer: string) => Promise<{ tier: Tier; status: string }>;
 
 const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
-const TIER_RANK: Record<Tier, number> = { concept: 0, studio: 1, production: 2 };
 
 /**
  * Read a customer's plan from all of their subscriptions, not only the one an
@@ -612,7 +612,7 @@ async function leadingSubscription(stripeKey: string, customer: string): Promise
   ranked.sort(
     (a, b) =>
       Number(b.paying) - Number(a.paying) ||
-      TIER_RANK[b.tier] - TIER_RANK[a.tier] ||
+      planRank(b.tier) - planRank(a.tier) ||
       b.created - a.created ||
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );

@@ -6,7 +6,7 @@ import { cases, judge } from '../../scripts/backend-spike/compare';
 import { GPU_RENDERERS, KERNELS, selectBackend } from './backend';
 import { rasterize } from './raster';
 
-const list = cases();
+const list = await cases();
 const reference = (name: string) => {
   const c = list.find(x => x.name === name)!, r = rasterize(c.scene, c.camera, { width: c.width, height: c.height, samples: 1, seed: 7 });
   const linear = Array.from({ length: c.width * c.height }, (_, i) => [...Array.from(r.linear.subarray(i * 3, i * 3 + 3)), 1]).flat();

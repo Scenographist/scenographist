@@ -8,7 +8,7 @@ import { AccountIdentity } from "@/components/settings/account-identity";
 import { FILES_LAST_PROJECT } from "@/components/settings/storage-usage";
 import { measuredBytes } from "@/lib/file-totals";
 import { displayNameFor } from "@/components/app-shell-nav";
-import { formatBytes } from "@/pages/files";
+import { formatBytes } from "@/lib/format-bytes";
 import App from "@/App";
 
 globalThis.ResizeObserver ??= class {

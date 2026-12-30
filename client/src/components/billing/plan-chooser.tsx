@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
 import type { PlanRenewal } from "@shared/billing-status";
-import { PLANS, type PlanTier } from "@shared/plans";
+import { FREE_PLAN, PLANS, type PlanTier } from "@shared/plans";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,7 +53,7 @@ export function PlanChooser({ className }: { className: string }) {
       case "current":
         return "Current Plan";
       case "portal":
-        return id === "concept" ? "Downgrade in billing" : "Change in billing";
+        return id === FREE_PLAN ? "Downgrade in billing" : "Change in billing";
       case "checkout":
         return `Choose ${name} · ${price} a month`;
       case "closed":
@@ -103,7 +103,7 @@ export function PlanChooser({ className }: { className: string }) {
                   ))}
                 </ul>
               )}
-              {isCurrentPlan && user && plan.id !== "concept" && <Renewal user={user} />}
+              {isCurrentPlan && user && plan.id !== FREE_PLAN && <Renewal user={user} />}
               <Button
                 variant={action.kind === "checkout" ? "default" : "outline"}
                 disabled={leaving || (action.kind !== "checkout" && action.kind !== "portal")}
