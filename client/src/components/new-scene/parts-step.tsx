@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DrawnRooms } from "@/components/drawn-rooms/drawn-rooms";
 import { formatLength } from "@/lib/units";
 import type { Breakdown } from "@shared/breakdown";
 import { refusalClass, useRefusal } from "./creation-panel";
@@ -8,14 +9,16 @@ import { PartsTable } from "./parts-table";
 import { touch } from "./scene-form";
 import { sizeCount } from "./size-source";
 import type { SceneForm } from "./new-scene-sheet";
+import type { useReferenceImages } from "./reference-images";
 import type { PartsDraft } from "./use-parts-draft";
 import type { useSceneCreation } from "./use-scene-creation";
 
 /** The last step (#353): the parts, their sizes and where each comes from, then the scene. An assumed size holds nothing up. */
-export function PartsStep({ form, creation, parts, breakdown, brief, blankNote, error }: {
+export function PartsStep({ form, creation, parts, images, breakdown, brief, blankNote, error }: {
   form: SceneForm;
   creation: ReturnType<typeof useSceneCreation>;
   parts: PartsDraft;
+  images: ReturnType<typeof useReferenceImages>;
   breakdown: Breakdown;
   brief: string;
   blankNote: string;
@@ -23,10 +26,11 @@ export function PartsStep({ form, creation, parts, breakdown, brief, blankNote, 
 }) {
   const id = useId();
   const { units, busy, setView, typedName, setTypedName } = form;
-  const { saving, unsaved, closeRefused, summary, typeCounts, change, table, leave, confirm } = parts;
+  const { saving, unsaved, closeRefused, summary, typeCounts, change, changeRooms, table, roomsBox, leave, confirm } = parts;
   const { canCreate, creationStart, firstReplyDue, empty } = creation;
   const { header, fixedDimensions } = breakdown;
   const open = useRef<HTMLButtonElement>(null);
+  const sketches = images.references.flatMap((key) => images.drawings[key] ? [{ key, name: images.pictureName(key), strokes: images.drawings[key].strokes }] : []);
   const refusal = useRefusal(form.error, busy, table);
   useLayoutEffect(() => { refusal.action.current = open.current; });
   // A sheet that will not close says why, each time. The alert takes the focus, not its button: a held Enter must not discard.
@@ -47,7 +51,7 @@ export function PartsStep({ form, creation, parts, breakdown, brief, blankNote, 
   /** The second click of a double click on the button that led here can land on these. It must not make a scene. */
   const press = (run: () => void) => (e: MouseEvent) => { if (e.detail < 2) run(); };
   /** Leaving a size field can move the button from under the pointer. The field is left by the click instead, in `takeSizes`. */
-  const hold = (e: MouseEvent) => { if (table.current?.contains(document.activeElement)) e.preventDefault(); };
+  const hold = (e: MouseEvent) => { if ([table, roomsBox].some(({ current }) => current?.contains(document.activeElement))) e.preventDefault(); };
   const setHeader = (patch: Partial<Breakdown["header"]>) => change({ ...breakdown, header: { ...header, ...patch } });
   const details = [header.period, header.mood].filter(Boolean).join(" · ");
   return (
@@ -66,6 +70,9 @@ export function PartsStep({ form, creation, parts, breakdown, brief, blankNote, 
         </p>
       </div>
       <PartsTable parts={parts} breakdown={breakdown} brief={brief} units={units} disabled={busy} />
+      <div ref={roomsBox}>
+        <DrawnRooms sketches={sketches} draft={breakdown} units={units} disabled={busy} onChange={changeRooms} />
+      </div>
       <details className="border p-3">
         <summary className="cursor-pointer py-3 leading-5 sm:py-0">
           Details <span className="ml-2 inline-flex flex-wrap items-center gap-2 text-muted-foreground" data-testid="confirm-header">

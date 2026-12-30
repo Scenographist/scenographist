@@ -91,11 +91,11 @@ afterEach(() => {
 });
 
 it("keeps a plan picked on the landing page through sign-in and says checkout follows", async () => {
-  window.history.replaceState(null, "", "/login?next=checkout&tier=production");
+  window.history.replaceState(null, "", "/login?next=checkout&tier=studio");
   serve(null);
   render(<App />);
-  expect((await screen.findByTestId("text-plan-intent")).textContent).toContain("continue to Production checkout");
-  expect(JSON.parse(sessionStorage.getItem("scenographist.plan-intent")!).tier).toBe("production");
+  expect((await screen.findByTestId("text-plan-intent")).textContent).toContain("continue to Studio checkout");
+  expect(JSON.parse(sessionStorage.getItem("scenographist.plan-intent")!).tier).toBe("studio");
   // The visitor can drop the plan before signing in.
   fireEvent.click(screen.getByTestId("button-skip-plan-intent"));
   expect(screen.queryByTestId("text-plan-intent")).toBeNull();
@@ -116,8 +116,8 @@ it("keeps the plan through a failed Google return but forgets it on a plain logi
   expect(sessionStorage.getItem("scenographist.plan-intent")).toBeNull();
 });
 
-it("does not remember the free plan or a plain login link", async () => {
-  window.history.replaceState(null, "", "/login?next=checkout&tier=concept");
+it.each(["concept", "production"])("does not remember the free plan or one that is not open (%s)", async (tier) => {
+  window.history.replaceState(null, "", `/login?next=checkout&tier=${tier}`);
   serve(null);
   render(<App />);
   await screen.findByText(/Sign in to continue/);
@@ -136,9 +136,9 @@ it("starts checkout for the remembered plan once a free user is signed in", asyn
 });
 
 it("sends a paying subscriber to the billing portal instead of a second subscription", async () => {
-  rememberPlanIntent("production");
+  rememberPlanIntent("studio");
   window.history.replaceState(null, "", "/dashboard");
-  serve(user("studio", "cus_1"));
+  serve(user("production", "cus_1"));
   render(<App />);
   await waitFor(() => expect(go).toHaveBeenCalledWith("https://billing.stripe.test/p"));
   expect(posts.map(([url]) => url)).toEqual(["/api/stripe/portal"]);
@@ -180,7 +180,7 @@ it("shows Confirming payment instead of a second checkout while Stripe confirms"
   window.history.replaceState(null, "", "/settings");
   serve(user("concept"));
   render(<App />);
-  await waitFor(() => expect(screen.getByTestId("button-plan-production").textContent).toBe("Confirming payment…"));
+  await waitFor(() => expect(screen.getByTestId("button-plan-studio").textContent).toBe("Confirming payment…"));
   expect((screen.getByTestId("button-plan-production") as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByTestId("button-plan-studio") as HTMLButtonElement).disabled).toBe(true);
 });
@@ -194,13 +194,13 @@ it("shows a payment made on another device, then its plan, without a reload", as
   render(<App />);
   // This browser has no note of its own.
   expect(localStorage.getItem("scenographist.checkout-pending")).toBeNull();
-  await waitFor(() => expect(screen.getByTestId("button-plan-production").textContent).toBe("Confirming payment…"));
+  await waitFor(() => expect(screen.getByTestId("button-plan-studio").textContent).toBe("Confirming payment…"));
   expect((screen.getByTestId("button-plan-studio") as HTMLButtonElement).disabled).toBe(true);
   tier = "studio";
   pendingCheckout = "none";
   await vi.advanceTimersByTimeAsync(CONFIRMING_CHECK_MS);
   await waitFor(() => expect(within(screen.getByTestId("plan-card-studio")).getByText("Current")).toBeTruthy());
-  expect(screen.getByTestId("button-plan-production").textContent).toBe("Change in billing");
+  expect(screen.getByTestId("button-plan-concept").textContent).toBe("Downgrade in billing");
   vi.useRealTimers();
 });
 
@@ -210,7 +210,7 @@ it.each(["none", "open"])("offers the plans again when the server says %s, whate
   window.history.replaceState(null, "", "/settings");
   serve(user("concept"));
   render(<App />);
-  await waitFor(() => expect(screen.getByTestId("button-plan-production").textContent).toBe("Upgrade"));
+  await waitFor(() => expect(screen.getByTestId("button-plan-studio").textContent).toBe("Choose Studio · $49 a month"));
 });
 
 it("does not start a remembered plan's checkout while a payment from another device is being confirmed", async () => {
@@ -246,16 +246,20 @@ it("Settings shows Stripe prices and the stored plan, and buys a plan through St
   window.history.replaceState(null, "", "/settings");
   serve(user("concept"));
   render(<App />);
-  await waitFor(() => expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("$49/mo"));
-  expect((screen.getByTestId("text-plan-price-production")).textContent).toContain("$99/mo");
+  await waitFor(() => expect((screen.getByTestId("text-plan-price-studio")).textContent).toContain("$49 a month"));
+  expect((screen.getByTestId("text-plan-price-production")).textContent).toContain("$99 a month");
   expect((screen.getByTestId("text-plan-price-concept")).textContent).toContain("Free");
   expect(within(screen.getByTestId("plan-card-concept")).getByText("Current")).toBeTruthy();
   expect((screen.getByTestId("button-plan-concept") as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByTestId("button-manage-billing") as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText("Available after your first subscription")).toBeTruthy();
+  // Production has a price in Stripe and is still not sold.
+  expect(screen.getByTestId("button-plan-production").textContent).toBe("Not open yet");
   fireEvent.click(screen.getByTestId("button-plan-production"));
+  expect(posts).toEqual([]);
+  fireEvent.click(screen.getByTestId("button-plan-studio"));
   await waitFor(() => expect(go).toHaveBeenCalledWith("https://checkout.stripe.test/s"));
-  expect(posts).toEqual([["/api/stripe/checkout", { priceId: "price_production" }]]);
+  expect(posts).toEqual([["/api/stripe/checkout", { priceId: "price_studio" }]]);
   expect(screen.queryByText(/Demo/)).toBeNull();
 });
 
@@ -263,7 +267,8 @@ it("Settings sends a subscriber's plan changes and Manage billing to the portal"
   window.history.replaceState(null, "", "/settings");
   serve(user("studio", "cus_1"));
   render(<App />);
-  await waitFor(() => expect((screen.getByTestId("button-plan-production")).textContent).toContain("Change in billing"));
+  // The portal is not offered as a way into a plan that is not open.
+  await waitFor(() => expect((screen.getByTestId("button-plan-production")).textContent).toBe("Not open yet"));
   expect(within(screen.getByTestId("plan-card-studio")).getByText("Current")).toBeTruthy();
   expect((screen.getByTestId("button-plan-concept")).textContent).toContain("Downgrade in billing");
   fireEvent.click(screen.getByTestId("button-manage-billing"));

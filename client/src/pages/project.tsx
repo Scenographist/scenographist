@@ -19,7 +19,7 @@ import { sortFiles } from "@/lib/file-sort";
 import { relativeTime } from "@/lib/relative-time";
 import { PROJECTS_HREF } from "@/lib/workspaces";
 import { bySavedTime } from "@/pages/dashboard";
-import { formatBytes } from "@/pages/files";
+import { formatBytes } from "@/lib/format-bytes";
 import type { ProjectFile } from "@shared/files";
 import type { DashboardScene, Project, ProjectChat } from "@shared/schema";
 

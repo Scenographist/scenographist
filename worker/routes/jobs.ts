@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
-import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/schema";
+import type { JobCharge, JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/schema";
 import type { Scene } from "../../shared/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene } from "../services/scene";
@@ -12,16 +12,19 @@ import { liveJob } from "../db/deleted";
 import { tableColumns } from "../lib/schema-probe";
 import { ApiError, notFound } from "../lib/errors";
 import { JOB_STATUSES } from "../../shared/dress";
-import { cancelJob, DEFAULT_CANCEL_REASON } from "../services/jobs";
+import { cancelJob, DEFAULT_CANCEL_REASON, itemReason, type Confirm, type planRetries } from "../services/jobs";
+import { shownPriceSchema } from "../services/job-credits";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { userRoot } from "../lib/storage-keys";
 
 /** #9's retryJob: new row from request_json, superseded_by on the old row, one queue message. */
-export type RetryJob = (env: Env, userId: string, jobId: string) => Promise<{ id: string }>;
+export type RetryJob = (env: Env, userId: string, jobId: string, confirm?: Confirm) => Promise<{ id: string }>;
 /** #9's estimate for re-running a stored job, in its credit unit; null when unpriced. */
 export type EstimateRetry = (env: Env, row: JobRow) => Promise<number | null>;
 export interface JobServices {
   retry?: RetryJob;
+  /** Checks a whole run of retries before the first one. */
+  plan?: typeof planRetries;
   estimate?: EstimateRetry;
 }
 export interface JobRow {
@@ -51,12 +54,38 @@ export interface JobRow {
   bbox_depth?: number | null;
   bbox_height?: number | null;
   status_reason?: string | null;
+  reserved_microcredits?: number | null;
+  settled_microcredits?: number | null;
+  settlement_event_id?: string | null;
+}
+export const CHARGE = "r.cap_microcredits AS reserved_microcredits, r.settled_microcredits, r.settlement_event_id";
+export const RESERVATION = "LEFT JOIN workspace_credit_reservations r ON r.user_id = j.user_id AND r.job_id = j.id";
+export function chargeOf(row: JobRow): JobCharge {
+  if (row.reserved_microcredits == null) return { state: "none", credits: null, reason: null };
+  if (row.settlement_event_id == null) {
+    const over = row.status !== "queued" && row.status !== "running";
+    return { state: "reserved", credits: row.reserved_microcredits / 1_000_000,
+      reason: over ? "The provider's records decide this charge. Nothing more is charged meanwhile." : null };
+  }
+  const credits = (row.settled_microcredits ?? 0) / 1_000_000;
+  if (credits > 0) return { state: "settled", credits, reason: null };
+  return { state: "released", credits: 0,
+    reason: row.status === "cancelled" ? "Stopped before it was made. Not charged." : "There was no usable result. Not charged." };
 }
 /** #159: statuses that stop a job with a reason. */
 const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
 /** Retried by the queue: failed, and interrupted (#159); never blocked or cancelled. */
 const RETRYABLE = new Set<string>(["failed", "interrupted"]);
 const cancelSchema = z.object({ reason: z.string().trim().min(1).max(200).optional() }).strict();
+/** The jobs a person confirmed, each with the price shown. Without `jobs`, every failed job of the scene. */
+const confirmedJobs = z.array(z.object({ id: z.string().min(1).max(100), price: shownPriceSchema.nullable() }).strict()).min(1).max(5000).optional();
+const retrySchema = z
+  .object({
+    jobs: confirmedJobs,
+    /** The rest of a run over several scenes: checked with these, and sent in requests of their own. */
+    later: confirmedJobs,
+  })
+  .strict();
 const filterSchema = z
   .object({
     scene: z.string().max(100).optional(),
@@ -120,7 +149,8 @@ export function createJobRoutes(services: JobServices = {}) {
       progress: row.progress ?? null,
       durationMs: duration(row),
       cost: row.cost_credits ?? null,
-      retryCost: RETRYABLE.has(row.status) && !requiresReconciliation(row) && services.estimate ? await services.estimate(env, row) : null,
+      charge: chargeOf(row),
+      retryCost: RETRYABLE.has(row.status) && row.kind !== "image" && !requiresReconciliation(row) && services.estimate ? await services.estimate(env, row) : null,
       superseded: !!row.superseded_by,
       supersededBy: row.superseded_by ?? null,
       error: row.error,
@@ -140,7 +170,7 @@ export function createJobRoutes(services: JobServices = {}) {
     if (filters.provider) (where.push("j.provider = ?"), args.push(filters.provider));
     if (filters.kind) (where.push("j.kind = ?"), args.push(filters.kind));
     const { results } = await env.DB.prepare(
-      `SELECT j.* FROM generation_jobs j WHERE ${where.join(" AND ")} ORDER BY j.created_at DESC LIMIT 5000`,
+      `SELECT j.*, ${CHARGE} FROM generation_jobs j ${RESERVATION} WHERE ${where.join(" AND ")} ORDER BY j.created_at DESC LIMIT 5000`,
     )
       .bind(...args)
       .all<JobRow>();
@@ -204,6 +234,8 @@ export function createJobRoutes(services: JobServices = {}) {
     const userId = c.get("userId"),
       sceneId = c.req.param("sceneId");
     await ownedScene(c.env.DB, sceneId, userId);
+    const run = retrySchema.safeParse((await c.req.json().catch(() => ({}))) ?? {});
+    if (!run.success) throw new ApiError(400, "Invalid retry request", run.error.flatten());
     if (!services.retry || !(await columns(c.env)).grouped)
       throw new ApiError(503, "Retry is unavailable until per-object jobs (#9) are deployed");
     const { results } = await c.env.DB.prepare(
@@ -211,18 +243,32 @@ export function createJobRoutes(services: JobServices = {}) {
     )
       .bind(userId, sceneId)
       .all<{ id: string }>();
-    // A job #9 refuses (no stored request, already retried, still running)
-    // is reported and skipped, so one old job does not stop the rest.
+    const failed = results.map((r) => r.id),
+      asked = run.data.jobs?.map((j) => j.id),
+      ids = asked ? failed.filter((id) => asked.includes(id)) : failed;
+    // A job #9 refuses (no stored request, already retried, still running, a
+    // file that may no longer be used) is reported and skipped, so one old job does not stop the rest.
+    const plan = services.plan ? await services.plan(c.env, userId, ids, run.data) : { ready: ids.map((id) => ({ id, price: null })), skipped: [] };
     const retried: string[] = [],
       created: string[] = [],
-      skipped: { id: string; reason: string }[] = [];
-    for (const row of results) {
+      skipped = [...(asked ?? []).filter((id) => !ids.includes(id)).map((id) => ({ id, reason: "This job was already retried, or no longer needs it." })), ...plan.skipped];
+    let stopped: unknown;
+    for (const { id, price } of plan.ready) {
+      if (stopped) {
+        skipped.push({ id, reason: "The run stopped before this one." });
+        continue;
+      }
       try {
-        created.push((await services.retry(c.env, userId, row.id)).id);
-        retried.push(row.id);
+        created.push((await services.retry(c.env, userId, id, price ? { prices: [price] } : undefined)).id);
+        retried.push(id);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) skipped.push({ id: row.id, reason: e.message });
-        else throw e;
+        // One whose generator is paused is skipped too; another generator may be running.
+        if (!(e instanceof ApiError && (e.status === 409 || e.status === 422 || (e.details as { reason?: string } | undefined)?.reason === "paused"))) {
+          // Nothing has started yet, so the refusal alone is the whole answer.
+          if (!created.length) throw e;
+          stopped = e;
+        }
+        skipped.push({ id, reason: itemReason(e) });
       }
     }
     return c.json({ retried, jobs: created, skipped });
@@ -247,7 +293,7 @@ export function createJobRoutes(services: JobServices = {}) {
     return c.json(await cancelJob(c.env, c.get("userId"), c.req.param("id"), parsed.data.reason ?? DEFAULT_CANCEL_REASON));
   });
   jobs.get("/api/generate/jobs/:id/detail", async (c) => {
-    const row = await c.env.DB.prepare("SELECT * FROM generation_jobs WHERE id=? AND user_id=?")
+    const row = await c.env.DB.prepare(`SELECT j.*, ${CHARGE} FROM generation_jobs j ${RESERVATION} WHERE j.id=? AND j.user_id=?`)
       .bind(c.req.param("id"), c.get("userId"))
       .first<JobRow>();
     if (!row) throw notFound("Job not found");
@@ -275,6 +321,7 @@ export function createJobRoutes(services: JobServices = {}) {
     }
     const body: JobDetail = {
       id: row.id,
+      charge: chargeOf(row),
       ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
       request,
       timeline: [

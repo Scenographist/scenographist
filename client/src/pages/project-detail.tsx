@@ -106,7 +106,8 @@ import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
+import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
@@ -147,6 +148,19 @@ import { useSpeechNote } from "@/components/speech-note";
 import { PROJECTS_HREF } from "@/lib/workspaces";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
+/** The price the person agreed to, and one id for that action (docs/capabilities.md). */
+interface SendConfirmation { credits: number; operationId: string }
+interface OutgoingMessage {
+  content: string;
+  attachments?: FileAttachment[];
+  confirm: SendConfirmation;
+  /** The newest message shown here, so that the server knows a repeat after a reload. */
+  seen?: string | null;
+}
+/** What the server compares when an operation is repeated. */
+const sameRequest = (a: Pick<OutgoingMessage, "content" | "attachments">, b: Pick<OutgoingMessage, "content" | "attachments">) =>
+  a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
+
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id/conversations");
   const [asked] = useState(() => new URLSearchParams(window.location.search));
@@ -167,7 +181,7 @@ export default function ProjectDetail() {
   const linkedChat = new URLSearchParams(useSearch()).get("chat");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<OutgoingMessage | null>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [output, setOutput] = useState<ComposerOutput>("image");
   const { gate, recheck } = useOutputGate(output);
@@ -273,41 +287,37 @@ export default function ProjectDetail() {
     },
   });
 
+  const unanswered = useRef<OutgoingMessage | null>(null);
   const sendMessageMutation = useMutation({
-    mutationFn: async ({ content, attachments }: { content: string; attachments?: FileAttachment[] }) => {
+    mutationFn: async ({ content, attachments, confirm, seen }: OutgoingMessage) => {
       const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
+        confirm,
+        seen,
       });
       return response.json();
     },
     onSuccess: () => {
+      unanswered.current = null;
       queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       setMessage("");
       setPendingAttachments([]);
     },
-    onError: (error: Error) => {
+    onError: (error: Error, sent) => {
+      // The image may exist. Sending the same message again repeats the
+      // operation: the server shows its result, and cannot charge for it twice.
+      const refusal = refusalDetails(error)?.reason;
+      const unknown = refusal === "already_submitted" || outcomeUnknown(error);
+      unanswered.current = unknown ? sent : null;
+      queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       toast({
-        title: "Generation failed",
-        description: serverReason(error.message),
-        variant: "destructive",
-      });
-    },
-  });
-
-  const { user: billingUser } = useAuth();
-  const confirming = useCheckoutConfirming(billingUser as BillingUser | null | undefined);
-  const { products: stripeProducts } = usePlanPrices();
-
-  // Checkout for a free user, the billing portal for a paid subscriber.
-  const checkoutMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () => {
-      toast({
-        title: "Stripe could not be opened",
-        description: "Nothing was charged. Please try again.",
+        title: unknown ? "Result not known yet" : "Not sent",
+        description: refusal || !unknown
+          ? serverReason(error.message)
+          : `${serverReason(error.message)} Your message may have arrived. Send it again to see its result. It is not paid twice.`,
         variant: "destructive",
       });
     },
@@ -341,7 +351,7 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
-      sendMessageMutation.mutate({ content: pendingMessage });
+      sendMessageMutation.mutate(pendingMessage);
       setPendingMessage(null);
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
@@ -612,17 +622,22 @@ export default function ProjectDetail() {
     setPendingAttachments(prev => prev.filter(a => a.id !== id));
   };
 
-  const dispatch = () => {
+  const dispatch = (credits: number) => {
+    const request = { content: message, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined };
+    const repeat = unanswered.current && sameRequest(unanswered.current, request) ? unanswered.current.confirm.operationId : null;
+    const outgoing: OutgoingMessage = {
+      ...request,
+      confirm: { credits, operationId: repeat ?? crypto.randomUUID() },
+      // Unknown while the conversation is still loading.
+      seen: messagesLoading ? undefined : messages.at(-1)?.id ?? null,
+    };
     if (!selectedChatId) {
-      setPendingMessage(message);
+      // Sent whole once the chat exists, attachments included.
+      setPendingMessage(outgoing);
       createChatMutation.mutate("New Chat");
       return;
     }
-    
-    sendMessageMutation.mutate({ 
-      content: message,
-      attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
-    });
+    sendMessageMutation.mutate(outgoing);
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
@@ -654,7 +669,7 @@ export default function ProjectDetail() {
         toast({ title: "The price changed", description: "Check it and confirm again. Nothing was used." });
       } else {
         setConfirmPrice(null);
-        dispatch();
+        dispatch(now.credits);
       }
     } finally {
       if (mine === attempt.current) submitting.current = false;
@@ -792,7 +807,6 @@ export default function ProjectDetail() {
     );
   }
 
-  const chatInfo = chatTypeInfo[project.chatType];
   const TierIcon = chatTypeIcons[project.chatType];
 
   return (
@@ -816,7 +830,7 @@ export default function ProjectDetail() {
             </Button>
           </div>
           <div className="px-3 py-2 text-sm text-muted-foreground">
-            Notes saved with this project. Generation does not read them yet.
+            Notes saved with this project. Image replies here read the first {INSTRUCTIONS_READ} characters.
           </div>
           
           <div className="border-b">
@@ -1270,45 +1284,9 @@ export default function ProjectDetail() {
                         </ul>
                         <Separator />
                         <div className="p-3">
-                          <div className="flex items-center justify-between p-2 rounded-md bg-muted">
-                            <div className="flex items-center gap-2">
-                              <Users className="h-4 w-4" />
-                              <div>
-                                <p className="text-sm font-medium">Production</p>
-                                <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
-                              </div>
-                            </div>
-                            <Button 
-                              size="sm" 
-                              variant="default" 
-                              data-testid="button-upgrade"
-                              disabled={checkoutMutation.isPending}
-                              onClick={() => {
-                                const action = planAction(
-                                  (billingUser ?? null) as BillingUser | null,
-                                  "production",
-                                  stripeProducts,
-                                  confirming,
-                                );
-                                const message = planActionMessage(action, "Production");
-                                if (message) {
-                                  toast({
-                                    title: "Production plan",
-                                    description: message,
-                                    variant: action.kind === "unavailable" ? "destructive" : "default",
-                                  });
-                                } else {
-                                  checkoutMutation.mutate(action);
-                                }
-                              }}
-                            >
-                              {checkoutMutation.isPending ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                "Upgrade"
-                              )}
-                            </Button>
-                          </div>
+                          <Button asChild variant="outline" className="w-full min-h-11 sm:min-h-9">
+                            <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                          </Button>
                         </div>
                       </PopoverContent>
                     </Popover>

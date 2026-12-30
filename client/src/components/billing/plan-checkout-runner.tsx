@@ -1,3 +1,4 @@
+import { FREE_PLAN, planInfo } from "@shared/plans";
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
@@ -21,7 +22,6 @@ import {
   type StripeProduct,
 } from "@/lib/plan-checkout";
 
-const PLAN_NAMES = { studio: "Studio", production: "Production" } as const;
 // Stripe's webhook records the plan shortly after the redirect back, sometimes
 // only after a retry; keep checking for about two minutes.
 export const REFRESH_AFTER_MS = [0, 3000, 8000, 15000, 30000, 60000, 120000];
@@ -40,7 +40,7 @@ export function PlanCheckoutRunner() {
     if (!user) return;
     const tier = takePlanIntent();
     if (!tier) return;
-    const name = PLAN_NAMES[tier];
+    const name = planInfo[tier].name;
     void (async () => {
       try {
         const products = await client.fetchQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], staleTime: PLAN_PRICES_FRESH_MS });
@@ -91,9 +91,9 @@ export function PlanCheckoutRunner() {
   // Once the webhook has recorded the plan, stop treating checkout as pending.
   const tier = currentTier(user as BillingUser | null | undefined);
   useEffect(() => {
-    if (tier === "concept" || !isCheckoutPending()) return;
+    if (tier === FREE_PLAN || !isCheckoutPending()) return;
     clearCheckoutPending();
-    toast({ title: `Your ${PLAN_NAMES[tier]} plan is active` });
+    toast({ title: `Your ${planInfo[tier].name} plan is active` });
   }, [tier, toast]);
 
   return null;

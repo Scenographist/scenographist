@@ -12,6 +12,7 @@ import { hashToken, SESSION_COOKIE } from "../auth/session";
 import { flushTelemetry } from "../middleware/telemetry";
 import { AUDIT_PAGE_SIZE } from "../services/admin/audit";
 import {
+  adminActor,
   googleSessionFor,
   json,
   makeSuperAdmin,
@@ -52,6 +53,13 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "POST", path: "/api/admin/grants", body: { userId: "someone", reason: "test" } },
   { method: "POST", path: "/api/admin/grants/someone/revoke", body: { reason: "test" } },
   { method: "POST", path: "/api/admin/users/someone/end-access", body: { reason: "test" } },
+  { method: "GET", path: "/api/admin/world-copies" },
+  { method: "POST", path: "/api/admin/world-copies", body: { digest: "0".repeat(64), reason: "test" } },
+  { method: "GET", path: "/api/admin/notices" },
+  { method: "GET", path: "/api/admin/switches" },
+  { method: "POST", path: "/api/admin/switches", body: { name: "checkout", scope: "all", paused: true } },
+  { method: "POST", path: "/api/admin/notices", body: { severity: "info", area: "Exports", body: "test" } },
+  { method: "POST", path: "/api/admin/notices/some-id/end", body: {} },
   { method: "GET", path: "/api/admin" },
   { method: "GET", path: "/api/admin/not-a-route" },
 ];
@@ -957,7 +965,7 @@ type Overview = {
     { status: string; asOf: string; sourceAsOf: string | null; reason: string | null; data?: any }
   >;
 };
-const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
+const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities", "schedule"];
 
 /** Strings no admin response may ever contain. */
 const PRIVATE = {
@@ -1861,7 +1869,7 @@ describe("actor authority inside each mutation", () => {
     // b revokes a. a's request has already passed requireSuperAdmin, so the
     // services are called directly, exactly as the route handler would.
     expect((await requestAs(b, `/api/admin/grants/${a.id}/revoke`, json("POST", { reason: "rotation" }))).status).toBe(200);
-    const stale = { userId: a.id, googleSub: "sub-a", correlationId: "in-flight" };
+    const stale = { ...(await adminActor(a, "sub-a")), correlationId: "in-flight" };
 
     await expect(grantAdmin(env, stale, target.id, "late grant")).rejects.toMatchObject({ status: 403 });
     await expect(revokeAdmin(env, stale, c.id, "late revoke")).rejects.toMatchObject({ status: 403 });
@@ -1895,10 +1903,10 @@ describe("actor authority inside each mutation", () => {
     ]);
 
     // A session subject other than the grant's is no authority either.
-    const wrongSubject = { userId: b.id, googleSub: "sub-not-b" };
+    const wrongSubject = await adminActor(b, "sub-not-b");
     await expect(grantAdmin(env, wrongSubject, target.id, "wrong subject")).rejects.toMatchObject({ status: 403 });
     // The same actor with the right subject succeeds.
-    expect((await grantAdmin(env, { userId: b.id, googleSub: "sub-b" }, target.id, "on call")).userId).toBe(target.id);
+    expect((await grantAdmin(env, await adminActor(b, "sub-b"), target.id, "on call")).userId).toBe(target.id);
   });
 
   it("serializes concurrent cross-revocations and leaves exactly one usable grant", async () => {

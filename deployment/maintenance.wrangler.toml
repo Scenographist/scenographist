@@ -13,6 +13,8 @@ routes = []
 
 [vars]
 RESTORE_READS = "off"
+# Also needed to raise the highest revision of restored scenes, the one thing this Worker can change.
+RESTORE_RAISES = "off"
 
 # The main Worker's own objects, read in place. This Worker has no classes and no migrations.
 [[durable_objects.bindings]]

@@ -4,6 +4,13 @@ import { untilAbort } from "./providerHttp";
 export const MAX_PROVIDER_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_UNSIZED_PROVIDER_BYTES = 8 * 1024 * 1024;
 
+/** The provider answered, but not with the file. */
+export class ProviderAssetError extends Error {
+  constructor(readonly status: number) {
+    super("Provider asset download failed");
+  }
+}
+
 /** Validate each redirect target before any request, without forwarding credentials. */
 export function providerAssetUrl(value: string, base?: URL) {
   let url: URL;
@@ -34,7 +41,14 @@ export async function copyProviderAsset(
   format: string,
   metadata: Record<string, string>,
   contentType: string,
-  options: { signal?: AbortSignal; maxBytes?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    maxBytes?: number;
+    /** Checked for the address and for every redirect, before it is contacted. */
+    allow?: (url: URL) => boolean;
+    /** SHA-256 (hex) of the bytes received, once they are all stored. */
+    onDigest?: (sha256: string) => void;
+  } = {},
 ) {
   const signal = options.signal
     ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)])
@@ -47,6 +61,7 @@ export async function copyProviderAsset(
     url = providerAssetUrl(value);
   for (let redirects = 0; redirects <= 3; redirects++) {
     signal.throwIfAborted();
+    if (options.allow && !options.allow(url)) throw new Error("Provider asset host is not allowed");
     response = await untilAbort(
       fetch(url.toString(), {
         redirect: "manual",
@@ -62,8 +77,10 @@ export async function copyProviderAsset(
       throw new Error("Invalid provider asset redirect");
     url = providerAssetUrl(location, url);
   }
-  if (!response?.ok || !response.body)
-    throw new Error("Provider asset download failed");
+  if (!response?.ok || !response.body) {
+    await response?.body?.cancel();
+    throw new ProviderAssetError(response?.status ?? 0);
+  }
   if (
     response.headers.get("Content-Encoding") &&
     response.headers.get("Content-Encoding") !== "identity"
@@ -134,6 +151,26 @@ export async function copyProviderAsset(
     const input = body instanceof Uint8Array ? new Blob([body]).stream() : body;
     body = await hostAssetBody(input, format, length);
   }
+  let digest: Promise<ArrayBuffer> | undefined;
+  if (options.onDigest) {
+    if (body instanceof Uint8Array) digest = crypto.subtle.digest("SHA-256", body);
+    else {
+      // Hashed as it passes. A tee would hold in memory whatever the slower side has not read.
+      const sum = new crypto.DigestStream("SHA-256"), writer = sum.getWriter();
+      writer.closed.catch(() => undefined);
+      digest = sum.digest;
+      body = body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          async transform(chunk, controller) {
+            await writer.write(chunk);
+            controller.enqueue(chunk);
+          },
+          flush: () => writer.close(),
+        }),
+      );
+    }
+    digest.catch(() => undefined);
+  }
   const transfer = new AbortController();
   let completion: Promise<void> = Promise.resolve();
   if (!(body instanceof Uint8Array)) {
@@ -167,6 +204,8 @@ export async function copyProviderAsset(
     const stored = outcomes[0].value;
     if (!stored) throw new Error("Provider output already exists");
     if (outcomes[1].status === "rejected") throw outcomes[1].reason;
+    if (digest)
+      options.onDigest!([...new Uint8Array(await digest)].map((b) => b.toString(16).padStart(2, "0")).join(""));
     return stored.size;
   } catch (error) {
     const partial = await env.BUCKET.head(key);

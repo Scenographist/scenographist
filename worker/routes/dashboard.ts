@@ -4,21 +4,30 @@
 // column exists, using the names on those issues' branches, and reported as
 // null or empty until then.
 import { Hono } from "hono";
+import { z } from "zod";
 import type { AppEnv } from "../env";
 import type {
   DashboardScene,
+  DashboardScenePage,
   NeedsYou,
   NeedsYouItem,
   ReviewDecision,
   SceneReviewStatus,
   SceneStage,
+  SceneTakeRef,
   UsageResponse,
 } from "../../shared/schema";
-import type { Discipline, Scene, SceneObject } from "../../shared/scene";
+import { disciplineSchema, type Discipline, type Scene, type SceneObject } from "../../shared/scene";
 import { hasColumns } from "../lib/schema-probe";
 import { footprint } from "../../shared/lens/geometry";
 import { liveJob, liveScene } from "../db/deleted";
+import { assetUrl } from "../db/rows";
+import { takesSettings } from "../../shared/takes";
+import { ownedProject } from "./projects";
 import { objectChanged } from "./review";
+import { badRequest } from "../lib/errors";
+import { pageQuery, readCursor, takePage, titleHas } from "../../shared/paging";
+import { sceneStages } from "../../shared/schema";
 
 interface SummaryRow {
   id: string;
@@ -26,14 +35,16 @@ interface SummaryRow {
   title: string;
   discipline: Discipline;
   bounds: string;
-  graph: string;
+  objects: number;
   revision: number;
+  /** scene.settings.takes as JSON; null before the first take. */
+  takes: string | null;
   stage: SceneStage;
   updated_at: string;
 }
 /** Outlines the Resume preview draws at most; the largest come first. */
 export const PLAN_OUTLINE_LIMIT = 200;
-/** The scene's visible boxes seen from above, from the graph already read for the list (#543). */
+/** The scene's visible boxes seen from above (#543). */
 export function planOutlines(objects: SceneObject[]): [number, number][][] {
   const cm = (v: number) => Math.round(v * 100) / 100;
   return objects
@@ -46,22 +57,24 @@ export function toDashboardScene(
   row: SummaryRow,
   extra: {
     latestTake: string | null;
+    currentTake: SceneTakeRef | null;
+    approvedTake: SceneTakeRef | null;
     latestReview: ReviewDecision | null;
     handoffFormats: string[];
     review?: SceneReviewStatus | null;
   },
-  withPlan = false,
+  /** The graph of the one scene that shows its plan. */
+  graph?: string,
 ): DashboardScene {
-  const graph = JSON.parse(row.graph) as Pick<Scene, "objects">;
   return {
     id: row.id,
     projectId: row.project_id,
     title: row.title,
     discipline: row.discipline,
     footprint: JSON.parse(row.bounds),
-    objectCount: graph.objects?.length ?? 0,
+    objectCount: row.objects,
     revision: row.revision,
-    ...(withPlan ? { plan: planOutlines(graph.objects ?? []) } : {}),
+    ...(graph === undefined ? {} : { plan: planOutlines((JSON.parse(graph) as Pick<Scene, "objects">).objects ?? []) }),
     stage: row.stage,
     updatedAt: row.updated_at,
     ...extra,
@@ -78,6 +91,22 @@ async function latestTakes(db: D1Database, userId: string) {
     .bind(userId)
     .all<{ scene_id: string; name: string }>();
   return new Map(results.map((r) => [r.scene_id, r.name]));
+}
+/** The current and approved take of each scene, by scene id. */
+async function pointedTakes(db: D1Database, userId: string, rows: SummaryRow[]) {
+  const pointers = new Map(rows.map((row) => [row.id, takesSettings({ bounds: JSON.parse(row.bounds), settings: { takes: JSON.parse(row.takes ?? "null") } })]));
+  const ids = Array.from(pointers.values()).flatMap((p) => [p.currentTakeId, p.approvedTakeId]).filter((id) => id !== null);
+  const { results } = await db
+    .prepare("SELECT id,scene_id,name,thumbnail_r2_key FROM takes WHERE user_id=? AND id IN (SELECT value FROM json_each(?))")
+    .bind(userId, JSON.stringify(ids))
+    .all<{ id: string; scene_id: string; name: string; thumbnail_r2_key: string | null }>();
+  const found = new Map(results.map((t) => [t.id, t]));
+  // Settings can be written through the API, so a take of another scene is not shown as this one's.
+  const ref = (sceneId: string, id: string | null): SceneTakeRef | null => {
+    const take = id === null ? undefined : found.get(id);
+    return take?.scene_id === sceneId ? { id: take.id, name: take.name, thumbnailUrl: assetUrl(take.thumbnail_r2_key) } : null;
+  };
+  return new Map(Array.from(pointers, ([id, p]) => [id, { currentTake: ref(id, p.currentTakeId), approvedTake: ref(id, p.approvedTakeId) }]));
 }
 /** D1's datetime('now') ("YYYY-MM-DD HH:MM:SS", UTC) or ISO, as ISO 8601. */
 export function toIso(at: string) {
@@ -145,7 +174,9 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
   const reason = (await hasColumns(db, "generation_jobs", "status_reason"))
     ? "substr(COALESCE(j.status_reason, j.error), 1, 140)"
     : "substr(j.error, 1, 140)";
-  const notCancelled = " AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')";
+  // A picture that failed was answered in its chat, and nothing here can retry or clear it.
+  const picture = (await hasColumns(db, "generation_jobs", "kind")) ? " AND j.kind IS NOT 'image'" : "";
+  const notCancelled = ` AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')${picture}`;
   const { results } = await db
     .prepare(
       capped(
@@ -194,14 +225,14 @@ async function latestReviews(db: D1Database, userId: string) {
   return out;
 }
 /** Formats of the scene's succeeded handoff packages (#20). */
-async function handoffFormats(db: D1Database, userId: string) {
+async function handoffFormats(db: D1Database, userId: string, projectId: string | null) {
   if (!(await hasColumns(db, "export_packages", "scene_id", "kind", "status"))) return null;
   const { results } = await db
     .prepare(
       `SELECT DISTINCT p.scene_id, p.kind FROM export_packages p JOIN scenes s ON s.id=p.scene_id
-       WHERE s.user_id=? AND p.status='succeeded' ORDER BY p.kind`,
+       WHERE s.user_id=?1 AND (?2 IS NULL OR s.project_id=?2) AND p.status='succeeded' ORDER BY p.kind`,
     )
-    .bind(userId)
+    .bind(userId, projectId)
     .all<{ scene_id: string; kind: string }>();
   const out = new Map<string, string[]>();
   for (const r of results) out.set(r.scene_id, [...(out.get(r.scene_id) ?? []), r.kind]);
@@ -416,31 +447,72 @@ const noReview: SceneReviewStatus = {
   outOfDatePins: 0,
 };
 
+const sceneListQuery = z.object({
+  ...pageQuery, discipline: disciplineSchema.optional(), stage: z.enum(sceneStages).optional(), format: z.string().max(60).optional(),
+  /** Only the scenes of this project. */
+  project: z.string().max(100).optional(),
+});
 const dashboard = new Hono<AppEnv>();
 dashboard.get("/api/dashboard/scenes", async (c) => {
   const userId = c.get("userId");
-  const { results } = await c.env.DB.prepare(
-    `SELECT id,project_id,title,discipline,bounds,graph,revision,stage,updated_at FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
+  const query = sceneListQuery.safeParse(c.req.query());
+  if (!query.success) throw badRequest(query.error.issues[0].message);
+  const { limit, q, discipline, stage, format, project, cursor } = query.data;
+  const after = cursor === undefined ? null : readCursor(cursor);
+  if (cursor !== undefined && !after) throw badRequest("Unknown cursor");
+  // 404 for another account's project and for one that does not exist, as on every project route.
+  if (project !== undefined) await ownedProject(c.env.DB, project, userId);
+  // Titles first and details for one page only, so a long list stays cheap.
+  // Matching happens here: SQLite ignores case for plain letters only.
+  const { results: all } = await c.env.DB.prepare(
+    `SELECT id,title,discipline,stage,updated_at AS at FROM scenes WHERE user_id=?1 AND (?2 IS NULL OR project_id=?2) AND ${liveScene("scenes.id")}`,
   )
-    .bind(userId)
-    .all<SummaryRow>();
-  const [takes, reviews, formats, statuses] = await Promise.all([
+    .bind(userId, project ?? null)
+    .all<{ id: string; title: string; discipline: Discipline; stage: SceneStage; at: string }>();
+  const formats = await handoffFormats(c.env.DB, userId, project ?? null);
+  const page = takePage(
+    all.filter((s) => titleHas(s.title, q) && (!discipline || s.discipline === discipline) && (!stage || s.stage === stage)
+      && (!format || !!formats?.get(s.id)?.includes(format))),
+    limit ?? all.length, after,
+  );
+  // Only the newest scene of the list carries its plan, for Resume.
+  const first = after ? undefined : page.items[0]?.id;
+  const [rows, plan] = await c.env.DB.batch<SummaryRow & { graph: string }>([
+    c.env.DB.prepare(
+      `SELECT id,project_id,title,discipline,bounds,COALESCE(json_array_length(graph,'$.objects'),0) AS objects,revision,
+         graph->'$.settings.takes' AS takes,stage,updated_at
+       FROM scenes WHERE user_id=? AND id IN (SELECT value FROM json_each(?)) AND ${liveScene("scenes.id")}`,
+    ).bind(userId, JSON.stringify(page.items.map((s) => s.id))),
+    c.env.DB.prepare("SELECT graph FROM scenes WHERE user_id=? AND id=?").bind(userId, first ?? ""),
+  ]);
+  const found = new Map(rows.results.map((row) => [row.id, row]));
+  const [takes, pointed, reviews, statuses] = await Promise.all([
     latestTakes(c.env.DB, userId),
+    pointedTakes(c.env.DB, userId, rows.results),
     latestReviews(c.env.DB, userId),
-    handoffFormats(c.env.DB, userId),
     reviewStatuses(c.env.DB, userId),
   ]);
-  return c.json(
-    results.map((row, index) =>
+  // A scene deleted since the first read has no row left.
+  const items = page.items.flatMap(({ id }) => found.get(id) ?? []).map((row) =>
       toDashboardScene(row, {
         latestTake: takes?.get(row.id) ?? null,
+        ...pointed.get(row.id)!,
         latestReview: reviews ? (reviews.get(row.id) ?? "none") : null,
         handoffFormats: formats?.get(row.id) ?? [],
         review: statuses ? (statuses.get(row.id) ?? noReview) : null,
-        // Newest first, so only the scene Resume shows carries its plan.
-      }, index === 0),
-    ),
+      }, row.id === first ? plan.results[0]?.graph : undefined),
   );
+  if (limit === undefined) return c.json(items);
+  return c.json({ ...page, items, formats: Array.from(new Set(Array.from(formats?.values() ?? []).flat())).sort() } satisfies DashboardScenePage);
+});
+/** Every scene by name, newest first, for the command palette. */
+dashboard.get("/api/dashboard/scene-titles", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT id,title FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC, id`,
+  )
+    .bind(c.get("userId"))
+    .all<{ id: string; title: string }>();
+  return c.json(results);
 });
 dashboard.get("/api/dashboard/needs-you", async (c) => {
   const userId = c.get("userId");

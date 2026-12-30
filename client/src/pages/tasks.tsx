@@ -661,11 +661,11 @@ export default function TasksPage() {
           <h1 className="text-xl font-semibold">Tasks</h1>
           <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")} className="hidden sm:block">
             <TabsList className="h-8">
-              <TabsTrigger value="kanban" className="text-xs gap-1.5 px-3" data-testid="tab-kanban">
+              <TabsTrigger value="kanban" className="text-xs gap-1.5 px-3" aria-controls="tasks-view" data-testid="tab-kanban">
                 <LayoutGrid className="h-3 w-3" />
                 Kanban
               </TabsTrigger>
-              <TabsTrigger value="scrum" className="text-xs gap-1.5 px-3" data-testid="tab-scrum">
+              <TabsTrigger value="scrum" className="text-xs gap-1.5 px-3" aria-controls="tasks-view" data-testid="tab-scrum">
                 <Target className="h-3 w-3" />
                 Scrum
               </TabsTrigger>
@@ -698,11 +698,11 @@ export default function TasksPage() {
       <div className="sm:hidden border-b px-4 py-2">
         <Tabs value={view} onValueChange={(v) => setView(v as "kanban" | "scrum")}>
           <TabsList className="w-full grid grid-cols-2">
-            <TabsTrigger value="kanban" className="gap-1.5" data-testid="tab-kanban-mobile">
+            <TabsTrigger value="kanban" className="gap-1.5" aria-controls="tasks-view" data-testid="tab-kanban-mobile">
               <LayoutGrid className="h-4 w-4" />
               Kanban
             </TabsTrigger>
-            <TabsTrigger value="scrum" className="gap-1.5" data-testid="tab-scrum-mobile">
+            <TabsTrigger value="scrum" className="gap-1.5" aria-controls="tasks-view" data-testid="tab-scrum-mobile">
               <Target className="h-4 w-4" />
               Scrum
             </TabsTrigger>
@@ -711,7 +711,7 @@ export default function TasksPage() {
       </div>
 
       {view === "kanban" ? (
-        <div className="flex-1 overflow-y-auto sm:overflow-x-auto">
+        <div id="tasks-view" role="tabpanel" aria-label="Kanban" tabIndex={0} className="flex-1 overflow-y-auto sm:overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2">
           <DndContext 
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -730,7 +730,7 @@ export default function TasksPage() {
           </DndContext>
         </div>
       ) : (
-        <ScrollArea className="flex-1">
+        <ScrollArea id="tasks-view" role="tabpanel" aria-label="Scrum" className="flex-1">
           {sprintState.kind === "active" ? (
             <SprintView tasks={filteredTasks} activeSprint={sprintState.sprint} searching={!!searchQuery.trim()} />
           ) : (

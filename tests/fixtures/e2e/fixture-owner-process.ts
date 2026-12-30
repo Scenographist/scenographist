@@ -6,6 +6,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { authSlot, fixtureOwner } from '../../e2e/fixture-auth';
 
+// The recorded `at` times come from the real clock. The pacer reads Date.now,
+// which seed() holds at the moment it seeded: a machine that pauses for longer
+// than the short wait would otherwise find the slot already free and get "now".
+const realNow = Date.now;
 const [file, age] = [process.argv[2], Number(process.argv[3])];
 const calls: { call: string; at: number }[] = [];
 const response = (status: number) => ({ status: () => status });
@@ -13,16 +17,21 @@ const response = (status: number) => ({ status: () => status });
 const context = {
   request: {
     post: async (url: string, options: { data: { email: string } }) => {
-      calls.push({ call: `POST ${url} ${options.data.email.replace(/-[0-9a-f-]{36}@/, '-<uuid>@')}`, at: Date.now() });
+      calls.push({ call: `POST ${url} ${options.data.email.replace(/-[0-9a-f-]{36}@/, '-<uuid>@')}`, at: realNow() });
       return response(201);
     },
-    get: async (url: string) => { calls.push({ call: `GET ${url}`, at: Date.now() }); return response(200); },
+    get: async (url: string) => { calls.push({ call: `GET ${url}`, at: realNow() }); return response(200); },
   },
   cookies: async () => [{ name: 'session', value: 'synthetic' }],
-  addCookies: async () => { calls.push({ call: 'addCookies', at: Date.now() }); },
+  addCookies: async () => { calls.push({ call: 'addCookies', at: realNow() }); },
 };
 const recorded = () => (JSON.parse(readFileSync(file, 'utf8')) as { last: number }).last;
-const seed = () => { const last = Date.now() - age; writeFileSync(file, JSON.stringify({ last })); return last; };
+const seed = () => {
+  const seededAt = realNow();
+  Date.now = () => seededAt;
+  writeFileSync(file, JSON.stringify({ last: seededAt - age }));
+  return seededAt - age;
+};
 
 const before = seed();
 await fixtureOwner(context as never, 'pacing-wiring');
@@ -31,4 +40,4 @@ await fixtureOwner(context as never, 'pacing-wiring'); // same group: reuses the
 const afterReuse = recorded();
 const beforeSlot = seed();
 const slot = await authSlot();
-process.stdout.write(JSON.stringify({ before, afterOwner, afterReuse, beforeSlot, slot, afterSlot: recorded(), slotReturnedAt: Date.now(), calls }));
+process.stdout.write(JSON.stringify({ before, afterOwner, afterReuse, beforeSlot, slot, afterSlot: recorded(), slotReturnedAt: realNow(), calls }));

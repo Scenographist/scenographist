@@ -45,11 +45,14 @@ const recheck = (env: Env, userId: string, { sceneId, words, mentions, selection
 
 /** What the rules make of a question, as the message that answers it. */
 function read(scene: Scene, { text, mentions, selection }: AskInput, attempt: string): Finish {
-  const { rows: [row], message, reason, examples } = proposeByRules(scene, { instruction: text, mentions, selection });
+  const { rows, message, reason, examples } = proposeByRules(scene, { instruction: text, mentions, selection });
+  const [row] = rows;
   const say = (answer: string, more: { refs?: SessionRef[]; question?: boolean; proposal?: SessionProposal } = {}): Finish => ({
     outcome: "succeeded", usage: {}, ...(more.proposal ? { proposal: more.proposal } : {}),
     message: { id: `answer-${attempt}`, role: "assistant", text: answer, refs: more.refs ?? [], files: [], ...(more.question ? { event: { kind: "question" as const } } : {}) },
   });
+  // The session proposal recheck is single-row; do not silently apply only the first of several edits.
+  if (rows.length > 1) return say("Ask for one change at a time in a session.", { question: true });
   if (!row) return say([message, ...examples.map((example) => `"${example}"`)].join("\n"), { question: reason !== "not-read" });
   // The objects to choose from are the message's refs. The answer comes back in `mentions`.
   if (row.kind === "choice") {
