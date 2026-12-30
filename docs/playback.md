@@ -23,6 +23,7 @@ Scene operations accept both score versions under `playback-score`. The native f
 
 ## Time
 - **Ticks:** project time is an integer number of ticks, 705,600,000 per second (`ticks.ts`). Every frame of 24, 25, 30, 48, 50, 60, 90 and 120 fps, and of the 1001-denominator rates, falls on a whole tick.
+- **Decision (owner, 29 December 2026):** Studio keeps this rate for saved scores, although #380 asks for 48,000 ticks per second. Saved scores and frozen takes stay as they are. At 48,000, a frame at 30,000/1,001 fps is 1,601.6 ticks, so it would have to be rounded. Scores of version 2, at 48,000, are still read, and one second is still 48,000 audio samples.
 - **Frame rates** are positive rationals `num/den`.
 - **Frame/tick conversion** uses BigInt arithmetic with explicit rounding (`floor`, `ceil` or `nearest`). Rounding matters only for rates that don't divide a tick.
 - **Venue time** (show start instant and IANA time zone, `venue.ts`) is display only and never reaches cue times. A daylight-saving change can move a clock label, never a cue.
@@ -188,7 +189,7 @@ interfaces require their own integration.
 
 ## Playing a visit in Guided (#543, #137)
 
-Under the object list, Guided plays the scene's stored score as written captions:
+Under the object list, or in Precision under What a visitor sees, Guided plays the scene's stored score as written captions:
 **Play visit**, a slider, the time and the total, and Previous and Next. It uses the
 same engine and clock as Rehearse (`client/src/components/rehearsal/transport-clock.ts`)
 and only reads: it saves nothing, makes no sound, and leaves the view and lights as they are.
@@ -198,6 +199,6 @@ about the stop of the last cue reached: the stop's number and room, then the bea
 `intent` and `viewpoint`. A cue without a stop shows its label. Cues at one time show
 together. A manual cue waits for **Go**; moving past one with the slider or Next counts as Go.
 Cues that do not play here are listed with the reason. The visit pauses when the page is
-left, falls more than a second behind, or is covered by the size panel, and when an edit
+left, falls more than a second behind, or is covered or closed, and when an edit
 changes the score; it keeps its time. Changing between Guided and Advanced, or between
 the phone and desktop layouts, starts it again.

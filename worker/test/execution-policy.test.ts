@@ -7,7 +7,7 @@
  */
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { fundWallet, json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../queue";
 import { allAdapters } from "../services/adapters";
@@ -125,11 +125,14 @@ it("refuses every submission with no call, job, message or reservation", async (
     seen[name] = res.status;
     expect(calls, name).toEqual([]);
     expect(await jobRows(), name).toEqual([]);
-    // The brief and command paths have their own model list, which refuses first.
-    if (name !== "command rail") expect(text, name).toContain("runtime_not_permitted");
+    // Fixed rules answer a command; this one they do not read, so nothing is proposed.
+    if (name === "command rail") expect(JSON.parse(text), name).toMatchObject({ reader: "rules", reason: "not-read", rows: [] });
+    else expect(text, name).toContain("runtime_not_permitted");
   }
   // A 4xx here would mean the request never reached the gate.
-  expect(new Set(Object.values(seen)), JSON.stringify(seen)).toEqual(new Set([503]));
+  const { "command rail": command, ...refused } = seen;
+  expect(command).toBe(200);
+  expect(new Set(Object.values(refused)), JSON.stringify(refused)).toEqual(new Set([503]));
   expect(sent).toEqual([]);
   expect(await reservations()).toBe(0);
   // A refused world leaves no half-made node in the scene.
@@ -141,7 +144,7 @@ it("control: with the policy off, the same submissions call a model or queue a j
   priceTable.push({ kind: "image", provider: "workersai", quality: "draft", credits: 1, minutes: 1 });
   spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 };
   restore.push(() => { priceTable.pop(); spendCeiling.approved = null; });
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 2000000)").bind(user.id).run();
+  await fundWallet(user.id, 2000000);
   const send = await submissions(true);
   for (const name of ["generate image", "chat message"] as const) {
     calls = [];
@@ -222,8 +225,10 @@ it("reports each hosted capability as not run here, without naming a provider", 
   policy("first-party-only");
   const text = await (await request("/api/capabilities")).text();
   const rows = (JSON.parse(text) as { capabilities: { id: string; area: string; state: string; reason: string; message: string }[] }).capabilities;
-  const hosted = rows.filter(r => (r.area === "generation" && r.id !== "generation.video") || r.area === "analysis");
+  const hosted = rows.filter(r => (r.area === "generation" && r.id !== "generation.video") || (r.area === "analysis" && r.id !== "analysis.commands"));
   expect(hosted.length).toBeGreaterThan(5);
   for (const row of hosted) expect(row).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
+  // Written changes are read by fixed rules here, not by a hosted model.
+  expect(rows.find(r => r.id === "analysis.commands")).toMatchObject({ state: "available", reason: "ok" });
   expect(rows.find(r => r.area === "sign-in")?.reason).not.toBe("runtime_not_permitted");
 });

@@ -4,10 +4,10 @@ The Apps page opens with a Connect directory: every connector, grouped by
 **Venue input**, **Scene automation** and **Handoff**, and each Live link token
 as a connection.
 
-From a project, open **Add attachment**, then **Connectors**. The sheet shows
-the project's name and grants scoped to the project or one of its scenes. The
-full list, including grants that cover all scenes, is available in Apps. If
-the scene list fails to load, project grants stay visible while scene-only
+From a project, choose **Open conversations**, then **Add attachment**, then
+**Connectors**. The sheet shows the project's name and grants scoped to the
+project or one of its scenes. The full list, including grants that cover all
+scenes, is available in Apps. If the scene list fails to load, project grants stay visible while scene-only
 grants wait for a successful retry. Closing the sheet returns focus to the
 attachment button and preserves the draft in the composer.
 

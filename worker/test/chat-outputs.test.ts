@@ -8,12 +8,12 @@ import { deleteWithOutputs } from "../services/chat-outputs";
 import { sweepDeleted } from "../services/deletions";
 import { priceTable, spendCeiling } from "../services/pricing";
 import { workspaceCreditBalance } from "../services/workspace-credits";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { fundWallet, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
 // Synthetic: no price is approved, and an image needs one, a confirmation and credits (#838).
 const PRICE = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 }, FUNDS = 100_000_000;
-const fund = (who: TestUser) => env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(who.id, FUNDS).run();
+const fund = (who: TestUser) => fundWallet(who.id, FUNDS);
 
 let user: TestUser, other: TestUser;
 afterEach(() => { priceTable.splice(priceTable.indexOf(PRICE), 1); spendCeiling.approved = null; });
@@ -35,10 +35,10 @@ const model = (during: () => Promise<unknown> = async () => {}) => ({
     return { image: btoa("synthetic image") };
   } },
 }) as unknown as Env;
-async function say(as: TestUser, chat: string, target = model()) {
+async function say(as: TestUser, chat: string, target = model(), operationId: string = crypto.randomUUID()) {
   const context = createExecutionContext();
   const res = await app.fetch(new Request(`https://test/api/chats/${chat}/messages`, {
-    ...json("POST", { content: "A synthetic hall", confirm: { credits: PRICE.credits, operationId: crypto.randomUUID() } }),
+    ...json("POST", { content: "A synthetic hall", confirm: { credits: PRICE.credits, operationId } }),
     headers: { "Content-Type": "application/json", Origin: "https://test", Cookie: as.cookie },
   }), target, context);
   await waitOnExecutionContext(context);
@@ -70,8 +70,23 @@ it("removes a deleted chat's images and rows, and no other chat's or person's", 
   expect(await files(user)).toEqual([kept]);
   expect(await files(other)).toEqual([foreignFile]);
   expect(await messages()).toBe(4);
+  // Queue keeps each line, and names a file only while it is there.
+  const lines = (await env.DB.prepare("SELECT r2_key, output_keys FROM generation_jobs WHERE user_id = ? ORDER BY r2_key").bind(user.id).all()).results;
+  expect(lines).toEqual([...gone.map(() => ({ r2_key: null, output_keys: "[]" })), { r2_key: kept, output_keys: JSON.stringify([kept]) }]);
   // What the deleted images cost stays on the account.
   expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 0, spent: 9_000_000 });
+});
+
+it("leaves nothing a person wrote behind in Queue, also for a picture that failed", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const going = await chat(await project());
+  await made(await say(user, going));
+  await say(user, going, model(async () => { throw new Error("no picture"); }));
+  expect(await remove(`/api/chats/${going}`)).toBe(204);
+  const { results } = await env.DB.prepare("SELECT * FROM generation_jobs WHERE user_id = ?").bind(user.id).all();
+  expect(results.map((r) => r.status).sort()).toEqual(["failed", "succeeded"]);
+  expect(JSON.stringify(results)).not.toContain("synthetic hall");
+  errors.mockRestore();
 });
 
 it("keeps a project's images while it can be restored, and removes them with it for good", async () => {
@@ -145,4 +160,68 @@ it("leaves no image when the chat is deleted while its reply is being made", asy
   expect(await files(user)).toEqual([]);
   expect(await messages()).toBe(0);
   errors.mockRestore();
+});
+
+/** The reply's INSERT ends without an answer, saved or not. `unreadable`: nor can the reply be looked up. */
+const answerLost = ({ saved = true, unreadable = false }) => ({
+  ...model(),
+  DB: {
+    batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+    prepare: (sql: string) => {
+      const real = env.DB.prepare(sql), insert = sql.includes("'assistant'"), lookUp = sql.includes("chat_messages WHERE id = ?");
+      if (!insert && !(lookUp && unreadable)) return real;
+      return { bind: (...values: unknown[]) => ({ first: async () => {
+        if (insert && saved) await real.bind(...values).first();
+        throw new Error("The answer was lost");
+      } }) };
+    },
+  },
+}) as unknown as Env;
+const replies = async () => (await env.DB.prepare("SELECT outputs FROM chat_messages WHERE role = 'assistant'").all<{ outputs: string }>()).results;
+const incurred = () => env.DB.prepare("SELECT incurred_microcredits AS n FROM workspace_credit_reservations").first("n");
+
+it("keeps the image of a saved reply when the answer to saving it was lost, and charges once", async () => {
+  const here = await chat(await project()), operation = crypto.randomUUID();
+  const res = await say(user, here, answerLost({}), operation);
+  const image = await made(res.clone() as Response);
+  expect(await files(user)).toEqual([image]);
+  expect(await (await requestAs(user, `/api/assets/${image}`)).text()).toBe("synthetic image");
+  expect(await replies()).toEqual([{ outputs: expect.stringContaining(image) }]);
+  const paid = { available: FUNDS - 3_000_000, reserved: 0, spent: 3_000_000 };
+  expect(await workspaceCreditBalance(env.DB, user.id)).toEqual(paid);
+  // The same request again: shows that reply, nothing made or charged.
+  const again = await say(user, here, model(), operation);
+  expect([again.status, await again.json()]).toEqual([200, { ...(await res.json()) as object, applied: null, replayed: true }]);
+  expect([await files(user), await messages(), await workspaceCreditBalance(env.DB, user.id)]).toEqual([[image], 2, paid]);
+});
+
+it("removes the image and charges nothing when the reply was not saved", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await say(user, await chat(await project()), answerLost({ saved: false }))).status).toBe(500);
+  expect([await files(user), await replies(), await incurred()]).toEqual([[], [], 3_000_000]);
+  expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: FUNDS, reserved: 0, spent: 0 });
+  errors.mockRestore();
+});
+
+it.each([true, false])("keeps the image and holds the credits when nobody can tell whether the reply was saved (it was: %s)", async (saved) => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const here = await chat(await project()), operation = crypto.randomUUID();
+  expect((await say(user, here, answerLost({ saved, unreadable: true }), operation)).status).toBe(500);
+  const held = { available: FUNDS - 3_000_000, reserved: 3_000_000, spent: 0 };
+  expect([(await files(user)).length, (await replies()).length, await workspaceCreditBalance(env.DB, user.id)]).toEqual([1, saved ? 1 : 0, held]);
+  // Once the database answers, a saved reply is shown; without one the outcome stays unknown.
+  expect((await say(user, here, model(), operation)).status).toBe(saved ? 200 : 409);
+  expect([(await files(user)).length, await workspaceCreditBalance(env.DB, user.id)]).toEqual([1, held]);
+  errors.mockRestore();
+});
+
+it("shows and charges a saved reply also when its chat cannot be marked as updated", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const here = await chat(await project());
+  await env.DB.prepare("CREATE TRIGGER refuse_touch BEFORE UPDATE ON project_chats BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+  try {
+    const key = await made(await say(user, here));
+    expect(await files(user)).toEqual([key]);
+  } finally { await env.DB.prepare("DROP TRIGGER refuse_touch").run(); vi.restoreAllMocks(); }
+  expect([await messages(), await workspaceCreditBalance(env.DB, user.id)]).toEqual([2, expect.objectContaining({ reserved: 0, spent: 3_000_000 })]);
 });

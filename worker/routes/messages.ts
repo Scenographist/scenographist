@@ -4,11 +4,12 @@ import type { AppEnv } from "../env";
 import { toChatMessage, type ChatMessageRow, type ProjectChatRow, type ProjectRow } from "../db/rows";
 import { historyPage, historyQuery } from "../db/history";
 import { notFound, ApiError } from "../lib/errors";
-import { messageId, now } from "../lib/ids";
+import { now } from "../lib/ids";
+import { sha256Hex } from "../../shared/export/take-publication";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateChatResponse } from "../services/generation";
-import { confirmationSchema, runConfirmedImage } from "../services/generation-authorization";
+import { alreadySubmitted, confirmationSchema, imageJobId, imageKeys, runConfirmedImage } from "../services/generation-authorization";
 import { removeOutputs } from "../services/chat-outputs";
 
 const messages = new Hono<AppEnv>();
@@ -35,8 +36,11 @@ const messageSchema = z
     content: z.string().min(1, "Message content is required").max(10_000),
     attachments: z.array(attachmentSchema).max(10).optional(),
     confirm: confirmationSchema.optional(),
+    /** The newest message this page shows, or null for none. It tells a repeat after a reload from a new request. */
+    seen: z.string().max(200).nullable().optional(),
   })
   .strict();
+type MessageRequest = Omit<z.infer<typeof messageSchema>, "confirm" | "seen">;
 
 /** Load a chat the caller owns, together with its project. */
 async function ownedChat(
@@ -79,12 +83,55 @@ messages.get("/api/chats/:chatId/messages", async (c) => {
   return c.json(results.map(toChatMessage));
 });
 
+/**
+ * A message's id names its operation, so a request sent again finds what the
+ * first one saved. The account is in it, because two accounts may use the same id.
+ */
+const operationPrefix = async (userId: string) => `msg-${(await sha256Hex(userId)).slice(0, 12)}-`;
+const replyId = (messageId: string) => `${messageId}-reply`;
+
+const savedMessage = (c: Context<AppEnv>, id: string) =>
+  c.env.DB.prepare("SELECT rowid AS place, * FROM chat_messages WHERE id = ? AND user_id = ?")
+    .bind(id, c.get("userId")).first<ChatMessageRow & { place: number }>();
+
+/** The message and its reply, once both are saved. */
+async function savedExchange(c: Context<AppEnv>, messageId: string) {
+  const [userMessage, assistantMessage] = [await savedMessage(c, messageId), await savedMessage(c, replyId(messageId))];
+  return userMessage && assistantMessage ? { userMessage, assistantMessage, applied: null, replayed: true } : null;
+}
+
+/**
+ * After a reload the page no longer knows the operation id. The same message
+ * again, while its page has not shown the first one's reply, is a repeat.
+ */
+async function unseenExchange(c: Context<AppEnv>, chat: ProjectChatRow, body: MessageRequest, seen: string | null) {
+  const userId = c.get("userId"), prefix = await operationPrefix(userId);
+  const first = await c.env.DB.prepare(
+    `SELECT * FROM chat_messages WHERE chat_id = ? AND user_id = ? AND role = 'user' AND content = ? AND attachments IS ?
+     ORDER BY rowid DESC LIMIT 1`,
+  ).bind(chat.id, userId, body.content, storedAttachments(body)).first<ChatMessageRow>();
+  if (!first?.id.startsWith(prefix)) return null;
+  const reply = await savedMessage(c, replyId(first.id));
+  if (reply) {
+    const shown = seen ? await savedMessage(c, seen) : null;
+    return shown && shown.chat_id === chat.id && shown.place >= reply.place ? null : savedExchange(c, first.id);
+  }
+  const open = await c.env.DB.prepare(
+    "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL",
+  ).bind(userId, await imageJobId(userId, first.id.slice(prefix.length))).first();
+  if (open) throw alreadySubmitted();
+  return null;
+}
+
+const storedAttachments = (body: MessageRequest) => (body.attachments ? JSON.stringify(body.attachments) : null);
+
 /** Save the message, make its image, and save the reply. */
 async function exchange(
   c: Context<AppEnv>,
   chat: ProjectChatRow,
   project: ProjectRow,
-  body: Omit<z.infer<typeof messageSchema>, "confirm">,
+  body: MessageRequest,
+  id: string,
 ) {
   const userId = c.get("userId");
   const timestamp = now();
@@ -95,12 +142,12 @@ async function exchange(
      RETURNING *`,
   )
     .bind(
-      messageId(),
+      id,
       chat.id,
       project.id,
       userId,
       body.content,
-      body.attachments ? JSON.stringify(body.attachments) : null,
+      storedAttachments(body),
       timestamp,
     )
     .first<ChatMessageRow>();
@@ -116,7 +163,7 @@ async function exchange(
      RETURNING *`,
   )
     .bind(
-      messageId(),
+      replyId(id),
       chat.id,
       project.id,
       userId,
@@ -125,8 +172,18 @@ async function exchange(
       now(),
     )
     .first<ChatMessageRow>()
-    // The chat may have been deleted meanwhile: its image must not outlive it.
     .catch(async (error) => {
+      // The reply may be saved with only the answer lost. Then it is a normal reply.
+      const saved = await c.env.DB.prepare("SELECT * FROM chat_messages WHERE id = ? AND user_id = ?")
+        .bind(replyId(id), userId)
+        .first<ChatMessageRow>()
+        .catch(() => {
+          // Nobody knows: a saved reply must not lose its image, and the credits stay held for an admin.
+          if (outputs) c.set("imageCall", "unknown");
+          throw error;
+        });
+      if (saved) return saved;
+      // The chat may have been deleted meanwhile: its image must not outlive it.
       await removeOutputs(c.env, userId, { chat: chat.id }, [{ outputs }])
         .catch((e) => console.error("The image of an unsaved reply was not removed:", e));
       await ownedChat(c.env.DB, chat.id, userId);
@@ -142,9 +199,11 @@ async function exchange(
     c.env.DB.prepare(
       "UPDATE projects SET status = CASE WHEN status = 'completed' THEN status ELSE 'active' END, last_message = ?, updated_at = ? WHERE id = ? AND user_id = ?",
     ).bind(body.content.slice(0, 200), now(), project.id, userId),
-  ]);
+  ])
+    // The reply is saved: a failure here must not call it failed, or give it away.
+    .catch((e) => console.error("The chat and project do not show their latest message:", e));
 
-  return { userMessage, assistantMessage, applied: aiResponse.applied };
+  return { userMessage, assistantMessage, applied: aiResponse.applied, replayed: false };
 }
 
 messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (c) => {
@@ -153,10 +212,14 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   const body = await parseBody(await c.req.json().catch(() => null), messageSchema);
 
   // Refused before the message is saved, so the composer still holds the text.
-  const { confirm, ...request } = body;
-  const { userMessage, assistantMessage, applied } = await runConfirmedImage(
+  const { confirm, seen, ...request } = body;
+  const id = `${await operationPrefix(userId)}${confirm?.operationId}`;
+  const earlier = seen === undefined || !confirm ? null : await unseenExchange(c, chat, request, seen);
+  const { userMessage, assistantMessage, applied, replayed } = earlier ?? await runConfirmedImage(
     c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
-    () => exchange(c, chat, project, request), (saved) => !!saved.assistantMessage.outputs,
+    { projectId: project.id },
+    () => exchange(c, chat, project, request, id), (saved) => imageKeys(toChatMessage(saved.assistantMessage).outputs),
+    () => savedExchange(c, id),
   );
 
   return c.json(
@@ -164,8 +227,10 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
       userMessage: toChatMessage(userMessage),
       assistantMessage: toChatMessage(assistantMessage),
       applied,
+      /** The first request's own result: nothing was made or charged this time. */
+      replayed,
     },
-    201,
+    replayed ? 200 : 201,
   );
 });
 

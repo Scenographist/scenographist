@@ -201,10 +201,29 @@ When a request stops between reserving credits and settling them, or the image
 service fails without an answer, nobody here
 knows whether the provider ran, so the credits stay reserved (#547).
 
-- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
-  (at most 100, with the full count).
+- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first, 50 at a
+  time. `count` is the number of all of them; `nextCursor` is the `?cursor=` of the next page,
+  or null.
+- `reference` is the server's own name for a request, also in the audit target. `jobId` can be
+  chosen by the person's page, and the console hides one that is shaped like a secret.
+- `provider`, `providerJobId`, `startedAt` (accepted by the provider), `status` and `endedAt`
+  come from the job's row, and are null where it has none. For an image the app knows no
+  request id: use the provider and the time.
+- `waits` is null when an admin can settle it. Otherwise it still ends by itself: `reason` is
+  `ending`, `placing`, `used-elsewhere`, `scene-deleted` or `unanswered`, and `until` is when an
+  admin can settle it if it is still held, or null while that is not known.
+- `notPlaced` marks a result that was made
+  and stored but could not be put in the scene; `returnsAt` is when its credits go
+  back by themselves, and `returnPaused` says that its scene is in Recently deleted,
+  where that time does not count.
+- `POST /api/admin/credits/adjust` `{"userId","credits","operationId","reason"}` adds whole
+  credits or takes unused ones back. Refused (503) until the owner approves the most one
+  adjustment can move. Never your own account. The same operation id is one adjustment.
+- `GET /api/admin/credits/reconciliation` lists differences between the credit ledger, the
+  balances, the reservations and the jobs. It changes nothing ([credit-lifecycle.md](credit-lifecycle.md#the-ledger)).
 - `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
-  settles one. First find the request in the provider's own records.
+  settles one. First find the request in the provider's own records. 409 with
+  `details.reason` while it still ends by itself.
 
 | `outcome`: what the provider's records show | Charged to the person | Counts towards the spend ceiling |
 | --- | --- | --- |
@@ -213,7 +232,8 @@ knows whether the provider ran, so the credits stay reserved (#547).
 | `delivered`: it ran, and the person has the result | the full price | yes |
 
 If the records do not answer, settle nothing: there is no outcome for that, and
-nothing releases the credits on its own. `evidence` says what was checked and
+nothing releases the credits on its own, except those of a `notPlaced` result, after
+[7 days of failed tries](credit-lifecycle.md#results-that-cannot-be-put-in-the-scene). `evidence` says what was checked and
 where, under the same rules as a grant `reason`. It is saved in the audit trail
 as `admin.settle-credits`, in the same transaction as the settlement. A
 settlement cannot be changed afterwards. An admin cannot settle their own
@@ -562,6 +582,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
   | `auth` | start of the newest `auth_events` minute |
   | `connectors` | newest creation, use or revocation of an MCP token |
   | `capabilities` | finish time of the newest provider run read (last 30 minutes); `null` when none, since settings are read live at `checkedAt` |
+  | `schedule` | newest recorded end, good or bad, of any hourly job; `null` before the first |
 
   Timestamps are whole seconds (or whole minutes for rollups), UTC, ISO 8601.
 - **Stale collection is not a measured zero.** When telemetry is on and rollups
@@ -588,6 +609,7 @@ zero; `unavailable` sections carry no `data`. The full shape is under
 | `auth` | `auth_events` and unexpired `sessions` | any sign-in attempt was rate limited in the last 24 hours, or at least 10 failed sign-ins outnumber the successful ones |
 | `connectors` | `api_tokens`; MCP errors from `request_rollups` | any 5xx on `/api/mcp` in the last 24 hours |
 | `capabilities` | the #132 inventory (`docs/capabilities.md`): settings and bindings present, provider register, price table, finished `generation_jobs` of the last 30 minutes | any capability is `unconfigured` here or `unavailable` (provider failing), or provider runs could not be read. `disabled` (a product decision) never degrades it |
+| `schedule` | `scheduled_runs` (#1323): when each hourly job last worked and last failed | a job has not worked for 2 hours 10 minutes, or its last run failed |
 
 `unavailable` reasons: `telemetry is switched off`, `no request telemetry
 recorded yet`, `no sign-in telemetry recorded yet`, `source query failed`.
@@ -757,6 +779,56 @@ type Grant = { userId: string; grantedAt: string; grantedBy: string | null;
 
 Errors are `{ "error": string, "correlationId": string }` with the status
 codes listed under "Granting and revoking".
+
+## Service notices (#1323)
+
+An operator can tell customers about a problem without a release. `/admin/notices` posts a
+notice with a severity (`info`, `maintenance`, `degraded`, `outage`), the affected area, a text of
+plain words and an optional start and end. It shows above every signed-in page, on the sign-in page
+and where an account could not be checked, within about 45 seconds at most. The landing page, the
+public guides and review links do not show it. In the app a person can hide it until the page is loaded again.
+Planned maintenance shows from 7 days before it starts.
+
+- Posting and ending need an active super admin grant. Both are written to the audit trail
+  (`notice.post` with the text, `notice.end`) in the same transaction as the change.
+- A posted text cannot be edited. End the notice and post a new one, so the record stays true.
+- `GET /api/notices` is public and holds only the notices that apply now, without who posted them.
+  It allows 100 requests a minute for each network address, counted apart from every other
+  request. An office with more than about 50 open tabs may see a new notice late, but can still sign in.
+- If the database is down, no notice can be read. Nothing here replaces a status page on
+  another host, which is an owner decision (#1323).
+
+## Pause switches and read-only mode (#1329)
+
+`/admin/switches` pauses something without a release. It applies to the next request.
+
+| Switch | For | While paused |
+| --- | --- | --- |
+| Generation | Everyone, a plan or an account | No breakdown, chat reply, image or 3D job starts. Accepted jobs finish |
+| `generation.<provider>` | The same | That generator only. `workersai` is images, chat replies, breakdowns and scene commands. Set through `POST /api/admin/switches`, not on the page |
+| Checkout | The same | No new payment starts, for a plan or for credits. Paid plans, the billing portal and Stripe's messages go on |
+| New accounts | Everyone | Nobody can sign up, by email, Google or X. Existing accounts sign in |
+| Saving changes | Everyone | **Read-only mode.** Work can be opened; everything that would save is refused, in open editors too |
+
+- The most specific setting applies: account, then plan, then everyone. To launch a generator to
+  a few people, pause it for everyone and set it to on for their account ids. That does not lift a pause
+  of all generation.
+- **Everyone can read the reason.** An email address or a link with a query is refused, but a name or a
+  phone number is not noticed.
+- A refusal is a 503 with the reason you typed. `GET /api/capabilities` says `paused`, and
+  read-only mode shows as a notice on every page.
+- Read-only mode also refuses connected tools and Stripe's messages; Stripe sends those
+  again for up to three days. It holds back the final deletion of things in Recently deleted and of private upload copies. Signing
+  in and out, this console, review passwords, accepted jobs with the results render machines send, and the
+  other hourly jobs still write. So do two reads: opening a review link counts the visit, and opening a
+  breakdown that stopped long ago marks it failed. So it is **not** the closed state that a [restore](restore-maintenance.md) needs.
+- A pause of `generation.workersai-vision` stops only breakdowns that read images.
+- Every change is in the audit trail (`switch.set`), in the same transaction.
+- A Worker from before this feature ignores every pause. Check them before going back.
+- If the table cannot be read, requests that change something fail instead of ignoring a pause.
+
+Any super admin may use every switch. Whether some should need a second person is an owner
+decision (#1329, #130).
 
 ## What the console never shows
 

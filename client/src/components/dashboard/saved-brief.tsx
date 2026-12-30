@@ -268,7 +268,7 @@ export function SavedBrief({ projectId, projectName, content, base, onDetails, o
               }} />
           </section>
         )}
-        <p className="text-xs text-muted-foreground">Saving a draft is free. Start breakdown is a separate action.</p>
+        <p className="text-xs text-muted-foreground">Saving a draft is free. So is the review, which is a separate action.</p>
         {pending && <p role="status">{pending === "save" ? "Saving draft…" : "Loading saved draft…"}</p>}
         {status && <p role="status">{status}</p>}
         {error && <p role="alert">{error}</p>}

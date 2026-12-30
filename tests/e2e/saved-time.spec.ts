@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { Scene, SceneLog, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { objectRow, openObjects } from './simple-studio';
 
 // When the scene was saved, and the take it came from (#5, #156, #543). Synthetic scene only.
 test.use({ storageState: { cookies: [], origins: [] }, locale: 'en-GB', timezoneId: 'Europe/Paris' });
@@ -45,7 +46,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   await expect(page.locator('[data-render-stats]').first()).toBeAttached();
   const now = await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
   expect((await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: now.revision, ops: [{ type: 'rename', id: 'bench', name: 'Bench one' }] } })).status()).toBe(200);
-  await expect(page.getByRole('option', { name: 'Bench one', exact: true })).toBeVisible();
+  await openObjects(page);
+  await expect(objectRow(page, 'Bench one')).toBeVisible();
   const next = await take();
   await expect(state).toContainText(said('All changes saved', (await last()).time, ` · from take ${next.number}`));
   expect(logs()).toHaveLength(1);

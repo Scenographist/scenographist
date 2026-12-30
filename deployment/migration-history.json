@@ -170,11 +170,27 @@
       "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
     },
     {
-      "name": "0064_connector_connections.sql",
+      "name": "0072_generation_plans.sql",
+      "sha256": "21157a03cc2cf5aaa418d518c3e1213c2983164e0f358ea6d4ca8337523e567e"
+    },
+    {
+      "name": "0073_credit_ledger.sql",
+      "sha256": "b448db0f2844a537d1f155cba42e7f19056a250ee14dec9fde14130ae03a9c81"
+    },
+    {
+      "name": "0074_service_operations.sql",
+      "sha256": "8be223c51ab4d8702798d4b2e96423e3abc12eb12f4e9d345a0b195c8706d2b3"
+    },
+    {
+      "name": "0075_service_switches.sql",
+      "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
+    },
+    {
+      "name": "0080_connector_connections.sql",
       "sha256": "eb666f4f4bcf11c0bfb092817dca668ef42bdc3bcf260b773b5a0717fd90e7a8"
     },
     {
-      "name": "0065_live_link_inbox.sql",
+      "name": "0081_live_link_inbox.sql",
       "sha256": "0cd7d56bf0a0e18fad0a867805b83ffdfe5f9f58aeaf2c5ddb9af7d0718134a7"
     }
   ],
