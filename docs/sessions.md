@@ -142,8 +142,8 @@ refusals, locks, rights and the plan. The server only adds to it. Each entry sta
 
 - **A pin** belongs to one session. Clear and archive leave it. A copy gets the pins up to its last message. At most 20, and
   8,000 bytes together. Limits per plan wait for the owner (#1411).
-- **Project memory** (`shared/project-memory.ts`) is rules and an interface, tested on a fixture. It has no storage and no route:
-  whether it belongs to a project only, or also to an account, waits for the owner (#1412). What a model or an imported file
+- **Project memory** (`shared/project-memory.ts`) is rules and an interface, tested on a fixture. It belongs to one
+  project only and is never used in another (owner, 28 December 2026). It has no storage and no route yet. What a model or an imported file
   proposes is used only after a person accepts it. Entries that contradict each other are both shown.
 
 ## Turns
