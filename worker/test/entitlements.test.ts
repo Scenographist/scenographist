@@ -264,6 +264,8 @@ const FREE = new Set([
   "DELETE /api/sessions/:id",
   "POST /api/sessions/:id/clear",
   "POST /api/sessions/:id/fork",
+  "POST /api/sessions/:id/pins", // Limits per plan wait for the owner (#1411).
+  "DELETE /api/sessions/:id/pins/:pinId",
   "POST /api/sessions/:id/turns/:operationId/cancel",
   "PUT /api/sessions/:id/draft",
   "POST /api/sessions/:id/ask",
