@@ -96,6 +96,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `POST /api/sessions/:id/proposal/apply` | Applies it, for the `revision` the person saw it for |
 | `POST /api/sessions/:id/proposal/reject` | Turns it down |
 
+- **Session routes are available on every plan.** They organise existing work and do not start a paid job. The quote, entitlement and spending controls remain in force for any paid work elsewhere.
 - **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. When several
   objects fit, the answer names them in its `refs`, and the pick comes back in `mentions` of a new question.
 - The same question sent again gives the saved answer. It is 202 with no answer while another request still works on it.
