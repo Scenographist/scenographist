@@ -186,15 +186,15 @@
       "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
     },
     {
-      "name": "0076_plan_periods.sql",
+      "name": "0083_plan_periods.sql",
       "sha256": "692837eeedf86325c19a86a94ea569158e2f9034c0d508bd90b9ae0f0b6e1cec"
     },
     {
-      "name": "0077_usage_events.sql",
+      "name": "0084_usage_events.sql",
       "sha256": "337eeed807132f967c93a712d29921a5033feb0da7b73cbe98e2ea6648a93223"
     },
     {
-      "name": "0078_account_deletions.sql",
+      "name": "0085_account_deletions.sql",
       "sha256": "49a3cfc89c0988bcd80519b12b8133d5dcc18030c060b3beaa446efc715c9a5c"
     }
   ],

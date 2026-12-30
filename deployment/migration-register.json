@@ -86,16 +86,16 @@
       "workerRollback": "Safe, but the older Worker ignores every pause. End or replace pauses first."
     },
     {
-      "number": 76,
-      "name": "0076_plan_periods.sql",
+      "number": 83,
+      "name": "0083_plan_periods.sql",
       "pr": 1500,
       "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
       "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
       "workerRollback": "Safe. The older Worker does not read the new columns or tables. Use is not counted, and plans given by an operator do not apply, while it runs."
     },
     {
-      "number": 77,
-      "name": "0077_usage_events.sql",
+      "number": 84,
+      "name": "0084_usage_events.sql",
       "pr": 1507,
       "summary": "Adds measured use per attempt, and the price version, priced units and project of each credit reservation.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
@@ -103,8 +103,8 @@
       "breaksPrevious": ["workspace_credit_reservations has a new or changed trigger, credit_reservation_terms"]
     },
     {
-      "number": 78,
-      "name": "0078_account_deletions.sql",
+      "number": 85,
+      "name": "0085_account_deletions.sql",
       "pr": 1515,
       "summary": "Adds account_deletions: accounts waiting to be deleted, and the record of finished deletions.",
       "workerFirst": "Every signed-in request, API token and review link fails.",
