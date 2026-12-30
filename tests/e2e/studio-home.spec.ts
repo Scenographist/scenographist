@@ -261,7 +261,8 @@ test('hundreds of projects and scenes open and are searched with few requests', 
   await atTop(page, 'Projects · 400');
   // One page of each list; the rail and Commands add no list of their own.
   expect(asked.sort()).toEqual(['/api/dashboard/scenes?limit=24', '/api/projects?limit=24']);
-  expect(calls.length, calls.join(' ')).toBeLessThanOrEqual(9);
+  // The notices of the service are one of them, on every page.
+  expect(calls.length, calls.join(' ')).toBeLessThanOrEqual(10);
   await projects.getByRole('searchbox').focus();
   const started = Date.now();
   await page.keyboard.type('hall 399');
