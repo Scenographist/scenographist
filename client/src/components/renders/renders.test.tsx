@@ -30,7 +30,7 @@ const tree = (jobs: JobChild[], over: Partial<JobTree> = {}): JobTree => ({
   scenes: jobs.length ? [{ sceneId: "s1", title: "Gallery A", summary: { objectsDone: 0, objectsTotal: 1, credits: 2, elapsedMs: 0, progress: 0 }, jobs }] : [],
   ...over,
 });
-let posts: { url: string; body: { confirm?: { credits: number; operationId: string } & Record<string, { credits: number; operationId: string }> } }[];
+let posts: { url: string; body: { prices?: { credits: number; provider: string }[] } }[];
 function open(data: { tree: JobTree | ((url: string) => JobTree | Response); list?: ListedJob[] | (() => ListedJob[] | Response); post?: () => Response; detail?: unknown }) {
   posts = [];
   const value = (v: unknown, url?: string) => (typeof v === "function" ? v(url) : v);
@@ -144,33 +144,31 @@ async function tryAgain() {
   return within(await screen.findByRole("alertdialog"));
 }
 
-it("Try again asks first, sends the price shown, and repeats the id only when no answer came", async () => {
-  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => answer(402, { error: "Not enough credits." }), () => answer(202, { id: "n" })];
+it("Try again asks first, sends the price shown, and says when no answer came", async () => {
+  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => answer(202, { id: "n" })];
   open({ tree: failed, post: () => answers.shift()!() });
-  for (let press = 1; press <= 3; press++) {
+  for (let press = 1; press <= 2; press++) {
     const dialog = await tryAgain();
     expect(dialog.getByText("Estimate · 20 credits")).toBeTruthy();
     expect(posts).toHaveLength(press - 1);
     fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(posts).toHaveLength(press));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    if (press === 1) expect(await screen.findByText("Result not known yet")).toBeTruthy();
   }
-  expect(posts.map((p) => p.url)).toEqual(Array(3).fill("/api/jobs/job-1/retry"));
-  const [a, b, c] = posts.map((p) => p.body.confirm!);
-  expect([a.credits, b.credits, c.credits]).toEqual([20, 20, 20]);
-  expect(b.operationId).toBe(a.operationId);
-  expect(c.operationId).not.toBe(b.operationId);
+  expect(posts).toEqual(Array(2).fill({ url: "/api/jobs/job-1/retry", body: { prices: [{ credits: 20, provider: "meshy" }] } }));
 });
 
-it("asks again with the new price when it changed, and starts nothing by itself", async () => {
-  const answers = [answer(409, { error: "The price changed.", details: { reason: "price_changed", credits: 30 } }), answer(202, { id: "n" })];
+it("asks again with the new price or provider when it changed, and starts nothing by itself", async () => {
+  const now = { credits: 30, provider: "tripo" };
+  const answers = [answer(409, { error: "The price changed.", details: { reason: "price_changed", credits: 30, prices: [now] } }), answer(202, { id: "n" })];
   open({ tree: failed, post: () => answers.shift()! });
   fireEvent.click((await tryAgain()).getByRole("button", { name: "Retry" }));
   await screen.findByText("Estimate · 30 credits");
   expect(screen.getByText("The price is now the one below. Nothing was sent or charged.")).toBeTruthy();
   expect(posts).toHaveLength(1);
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(posts.map((p) => p.body.confirm!.credits)).toEqual([20, 30]));
+  await waitFor(() => expect(posts.map((p) => p.body.prices)).toEqual([[{ credits: 20, provider: "meshy" }], [now]]));
 });
 
 it("shows the server's sentence when a retry is refused", async () => {
@@ -185,7 +183,7 @@ it("a scene's Retry all failed confirms the price of each job shown", async () =
   fireEvent.click(await screen.findByRole("button", { name: "Retry all failed" }));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(posts).toHaveLength(1));
-  expect(posts[0]).toEqual({ url: "/api/scenes/s1/jobs/retry-failed", body: { confirm: { x: { credits: 5, operationId: expect.any(String) } } } });
+  expect(posts[0]).toEqual({ url: "/api/scenes/s1/jobs/retry-failed", body: { jobs: [{ id: "x", price: { credits: 5, provider: "meshy" } }, { id: "y", price: null }] } });
 });
 
 it("reads the finished list again when a running job ends", async () => {

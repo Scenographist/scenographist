@@ -126,14 +126,14 @@ test('negative: unknown statuses and unusable titles are problems', () => {
   const r = report();
   r.testResults.find((f) => f.name.endsWith('mixed.test.ts')).assertionResults[0].status = 'flaky';
   r.testResults.find((f) => f.name.endsWith('after-all.test.ts')).status = 'weird';
-  r.testResults.find((f) => f.name.endsWith('same-title.test.ts')).assertionResults[0].title = 'bad\u0007title';
+  r.testResults.find((f) => f.name.endsWith('same-title.test.ts')).assertionResults[0].title = 7;
   const c = codes(events(r));
   for (const code of ['unknown-test-status', 'unknown-file-status', 'invalid-title']) assert.ok(c.includes(code), code);
   const lone = report();
   lone.testResults[0].assertionResults[0].title = 'half \ud83d pair';
   assert.ok(codes(events(lone)).includes('invalid-title'));
   const long = report();
-  long.testResults[0].assertionResults[0].title = 'x'.repeat(301);
+  long.testResults[0].assertionResults[0].title = 'x'.repeat(20_001);
   assert.ok(codes(events(long)).includes('invalid-title'));
 });
 
@@ -148,25 +148,46 @@ test('a title with invisible characters is written as visible text that the evid
   };
   // The title in worker/test/spatial-meaning.test.ts that made every main report unreadable.
   assert.deepEqual(written('ar \u200f\u0661\u066b\u0662\u200f is 1.2 m'), ['ar \\u200f\u0661\u066b\u0662\\u200f is 1.2 m']);
-  // Every character: what the reader refuses is either escaped or, for control characters, still an invalid title.
+  // Every character: what the reader or the closed schema refuses is spelled out.
   let escaped = 0;
   for (let c = 0; c < 0xd800; c++) {
     const ch = String.fromCharCode(c), control = c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
     let refused = false;
     try { checkString(ch); } catch { refused = true; }
-    if (control) continue;
-    if (refused) { escaped++; assert.deepEqual(written(ch), [`\\u${c.toString(16).padStart(4, '0')}`]); }
+    if (control) assert.deepEqual(written(`a${ch}b`), [`a\\u${c.toString(16).padStart(4, '0')}b`]);
+    else if (refused) { escaped++; assert.deepEqual(written(ch), [`\\u${c.toString(16).padStart(4, '0')}`]); }
   }
   assert.equal(escaped, 12);
   assert.deepEqual(written('\ufeff'), ['\\ufeff']);
-  assert.deepEqual(codes(events(titled('a\u0007b'), { suite: 'worker' })), ['invalid-title']);
   // A title that already spells the escape out stays a separate test.
   assert.deepEqual(written('\u200f', '\\u200f'), ['\\u200f', '\\u200f']);
   // Both rules apply to one title: the mark is escaped and the artifact-check marker is masked.
   const [both] = written('ar \u200f PRIVATE-CANARY');
   assert.ok(both.startsWith('ar \\u200f ') && !both.includes('PRIVATE-CANARY'), both);
-  // The escape may not take a title past the limit.
-  assert.deepEqual(codes(events(titled(`${'a'.repeat(299)}\u200f`), { suite: 'worker' })), ['invalid-title']);
+  // Two long titles that differ only at the end stay two tests, within the limit, and an escape can't push one past it.
+  const long = written(`${'a'.repeat(400)}1`, `${'a'.repeat(400)}2`, `${'a'.repeat(299)}\u200f`);
+  assert.equal(new Set(long).size, 3);
+  for (const title of long) assert.match(title, /^a{260}\u2026 \(\d+ characters, [0-9a-f]{16}\)$/);
+  assert.ok(long.includes(written(`${'a'.repeat(400)}1`)[0]));
+  // The cut never leaves half of a character, and what is masked stays masked.
+  assert.match(written(`${'a'.repeat(259)}${'\u{1f600}'.repeat(40)}`)[0], /^a{259}\u2026 /);
+  assert.ok(!written(`${'a'.repeat(250)} PRIVATE-CANARY ${'b'.repeat(100)}`)[0].includes('PRIVATE'));
+});
+
+test('an empty title, which it.each([""]) gives, is named and does not cost the whole report', () => {
+  // worker/test/request-grammar.test.ts has one since 25 December 2026; every Worker report after it was unusable.
+  const file = {
+    name: '/repo/client/src/x.test.ts', status: 'passed',
+    assertionResults: ['', 'a word', '(empty title)'].map((title) => ({ ancestorTitles: ['refuses', ''], title, status: 'passed', duration: 1 })),
+  };
+  const doc = events({ numTotalTests: 3, testResults: [file] });
+  assert.deepEqual(codes(doc), []);
+  assert.deepEqual(validateTestEvents(doc), []);
+  assert.equal(byTitle(doc, 'refuses', '(empty title)', 'a word').length, 1);
+  // A test really called that keeps its own ID.
+  const both = byTitle(doc, 'refuses', '(empty title)', '(empty title)');
+  assert.deepEqual(both.map((e) => e.occurrence).sort(), [1, 2]);
+  assert.notEqual(both[0].id, both[1].id);
 });
 
 test('closed check: unknown fields, conflicting IDs and inconsistent outcomes are rejected', () => {

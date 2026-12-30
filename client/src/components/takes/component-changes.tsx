@@ -50,7 +50,7 @@ function specChanges(a: Component, b: Component, kind: string) {
   return Object.entries(COMPONENT_SPEC[kind] ?? {}).filter(([k]) => a.spec[k] !== b.spec[k]).map(([k, what]) => {
     const { label, unit } = what!;
     if (unit === "digest") return `${label} changed`;
-    const said = (v: SpecValue | undefined) => (v === undefined ? "not set" : unit === "m" ? formatWorkshop(v as number) : unit === "m³" ? formatVolume(v as number) : unit === "mm" ? `${v} mm` : `${v}${unit ?? ""}`);
+    const said = (v: SpecValue | undefined) => (v === undefined ? "not set" : unit === "m" ? formatWorkshop(v as number) : unit === "m³" ? formatVolume(v as number) : unit === "mm" ? `${v} mm` : `${v}${unit === "lm" || unit === "K" ? " " : ""}${unit ?? ""}`);
     const [x, y] = [said(a.spec[k]), said(b.spec[k])];
     return x === y ? `${label} ${y}, changed by less than this shows` : `${label} ${x} → ${y}`;
   });

@@ -15,9 +15,11 @@ import { decompose } from './team.mjs';
 import { TeamStore } from './team-store.mjs';
 
 const load = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
-const evaluations = load('specialists/evaluations.json');
 const registry = load('local-runtime/registry.json');
 const fixtureModel = { id: 'fixture-echo', digest: registry.models[0].weights.sha256 };
+/** The recorded results as if this model had been measured in this runtime. A role may only run what was measured. */
+const measuredWith = (model, runtime) => { const doc = load('specialists/evaluations.json'); for (const e of doc.results) { e.model = { ...model, generation: null }; e.runtime = runtime; } return doc; };
+const evaluations = measuredWith(fixtureModel, { name: 'fixture-runtime', version: '1' });
 const FUNCTIONS = { geometry: ['opening_volume'], audio: ['tick_to_sample'] };
 const roles = load('specialists/roles.json');
 for (const role of roles.roles) if (FUNCTIONS[role.id]) role.tools.calculate = { maxSeconds: 5, functions: FUNCTIONS[role.id] };
@@ -394,4 +396,27 @@ test('no lease, no session', async (t) => {
   const out = await f.run(edit, { session: { registry, model: fixtureModel, adapter, killSwitch: () => false } });
   assert.deepEqual([out.status, out.reason], ['not-started', 'held']);
   assert.equal(adapter.prompts.length, 0);
+});
+
+test('a role runs only the model and the runtime it was measured with', async (t) => {
+  const f = setup(t);
+  const adapter = scripted([finish('Nothing to state.', [])]);
+  const measured = (edit) => { const decision = structuredClone(f.decision); decision.evidence.forEach(edit); return { decision }; };
+  const cases = [
+    [measured((e) => { e.model.digest = 'f'.repeat(64); }), /another model/], // the same name on other weights
+    [measured((e) => { e.model.id = 'fixture-other'; }), /another model/],
+    [measured((e) => { delete e.model; }), /another model/], // a decision from before models were recorded
+    [{ decision: { ...f.decision, evidence: [] } }, /another model/],
+    [{ decision: { ...f.decision, evidence: [...f.decision.evidence, { ...f.decision.evidence[0], model: { id: 'fixture-other', digest: 'f'.repeat(64), generation: null } }] } }, /another model/],
+    [{ adapter: { ...adapter, info: () => ({ name: 'fixture-runtime', version: '2', endpoint: 'inproc:script' }) } }, /another runtime/],
+    [{ adapter: { ...adapter, info: () => ({ name: 'other', version: '1', endpoint: 'inproc:script' }) } }, /another runtime/],
+    [{ ...measured((e) => { delete e.runtime; }), adapter: { ...adapter, info: () => ({ endpoint: 'inproc:script' }) } }, /another runtime/], // two gaps are no match
+  ];
+  for (const [over, message] of cases) await assert.rejects(f.run(adapter, over), (error) => error instanceof SessionError && message.test(error.message));
+  assert.equal(adapter.prompts.length, 0);
+  assert.equal(adapter.loads(), 0);
+  // The runtime that was checked is the one that is recorded, whatever it says later.
+  let asked = 0;
+  const { record } = await f.run({ ...scripted([finish('Nothing to state.', [])]), info: () => ({ name: 'fixture-runtime', version: String(++asked), endpoint: 'inproc:script' }) });
+  assert.deepEqual([record.runtime.version, asked], ['1', 1]);
 });

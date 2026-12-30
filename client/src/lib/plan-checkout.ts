@@ -8,9 +8,9 @@
  * assigns a subscriber's tier from the price's lookup key; the owner sets
  * both in Stripe (see the deployment handoff).
  */
-import { isMonthlyPlanPrice, planOnSale, type PaidPlan } from "@shared/billing-sale";
+import { isMonthlyPlanPrice, planOnSale } from "@shared/billing-sale";
+import { FREE_PLAN, paidPlan, planOf, type PaidPlan, type PlanTier } from "@shared/plans";
 import type { BillingStatus } from "@shared/billing-status";
-import type { PlanTier } from "@shared/plans";
 import { apiRequest } from "@/lib/queryClient";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 
@@ -43,14 +43,10 @@ export interface BillingUser {
 /** Statuses in which a subscription still exists and can bill (mirrors the server's checkout guard). */
 const LIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
 
-function isPaidTier(value: unknown): value is PaidPlan {
-  return value === "studio" || value === "production";
-}
 
 /** The plan the server has recorded for this user; anything else is the free tier. */
 export function currentTier(user: BillingUser | null | undefined): PlanTier {
-  const tier = user?.subscriptionTier;
-  return isPaidTier(tier) ? tier : "concept";
+  return planOf(user?.subscriptionTier);
 }
 
 /** The active product for a tier, by its metadata. */
@@ -92,7 +88,7 @@ export const PLAN_PRICES_FRESH_MS = 5 * 60 * 1000;
  */
 export function planPriceText(products: StripeProduct[], tier: PlanTier): string | null {
   const price = priceForTier(products, tier);
-  if (tier === "concept" && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
+  if (tier === FREE_PLAN && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
     return "Free";
   return price ? formatStripeUnitAmount(price.unit_amount, price.currency) : null;
 }
@@ -128,8 +124,8 @@ export function planAction(
 ): PlanAction {
   const current = currentTier(user);
   if (tier === current) return { kind: "current" };
-  if (tier !== "concept" && !planOnSale(tier)) return { kind: "closed" };
-  if (current !== "concept") return { kind: "portal" };
+  if (tier !== FREE_PLAN && !planOnSale(tier)) return { kind: "closed" };
+  if (current !== FREE_PLAN) return { kind: "portal" };
   // Recorded as free, but a subscription still exists (a payment problem or
   // one not yet confirmed): fix it in the portal rather than buy a second.
   if (user?.subscriptionStatus && LIVE_STATUSES.has(user.subscriptionStatus)) return { kind: "portal" };

@@ -15,7 +15,7 @@ const backup = { projectId: "p", revision: 9, sceneDigest: "b".repeat(64), histo
 const point: RestorePoint = { userId: "u", takenAt: day(10), closedAt: day(20), revisionsKeptSince: day(1) };
 const records = (entries: WithdrawalEntry[], more: Partial<RestoreRecords> = {}): RestoreRecords => ({
   readAt: day(21), history: { entries, prunedThrough: 3, through: 3 + entries.length },
-  coverage: { since: day(2), last: day(20) }, witnessedThrough: null, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, recentlyDeleted: null, ...more,
+  coverage: { since: day(2), last: day(20) }, witnessedThrough: null, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, liveNewest: null, recentlyDeleted: null, ...more,
 });
 const usual = [entry(4, "file", "a", { projectId: "p" }), entry(5, "review-link", "l")];
 const scenes = [{ id: "s", revision: 9, editedAt: day(9) as string | null }];
@@ -105,7 +105,14 @@ test("a coordinator that lost its number does not pass for an unedited scene", (
   assert.deepEqual(revision({ ...never, liveRevisions: { s: 12 } }, undefined, null),
     ["the highest revision of scene s: the replaced database has 12, and its coordinator has no number"]);
   assert.equal(revision({ liveRevisions: { s: 12 } }), 12);
-  assert.equal(revision({ liveRevisions: {} }), 12);
+  // Deleted there for good: the record must say so, or one of the two is not what it is taken for.
+  assert.deepEqual(revision({ liveRevisions: {} }), ["the real replaced database, or a complete withdrawal record: scene s is not in that database, and the record has no deletion of it"]);
+  const withEntry = (e: WithdrawalEntry) => run(records([...usual, e], { liveRevisions: {} }), {}, undefined, [{ id: "s", revision: 9, editedAt: day(9) }]);
+  for (const e of [entry(6, "scene", "s", { projectId: "p" }), entry(6, "project", "p")]) assert.equal(withEntry(e).state, "read");
+  // Nor does an upload back, or a person who says it was kept, explain why it is missing there.
+  assert.equal(withEntry(entry(6, "scene", "s", { projectId: "p", change: "returned" })).state, "held");
+  const kept = run(records([...usual, entry(6, "scene", "s", { projectId: "p", settledAt: null })], { liveRevisions: {} }), {}, { 6: "kept" }, [{ id: "s", revision: 9, editedAt: day(9) }]);
+  assert.match(kept.state === "held" ? kept.missing.join() : "", /^the real replaced database, or a complete withdrawal record/);
 });
 
 test("a person's number is used only when a coordinator lost its own, and never below what is known", () => {
@@ -130,9 +137,9 @@ test("stays closed while admin access that was revoked works again", () => {
   const restore = verified([...usual, entry(6, "admin-grant", "g")]);
   assert(restore.state === "verified");
   const state = (adminGrants: string[]): RestoredState => ({ scenes: [], chats: [], tasks: [], media: { [file("b")]: "x" }, grants: [], adminGrants,
-    unfinishedJobs: [], unfinishedExports: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
+    unfinishedJobs: [], unfinishedExports: [], fileChecks: [], proposals: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
   const plan = planReopen(restore, state(["g", "other"]), { [file("b")]: "x" },
-    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: out.adminGrants }, day(21));
+    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedChecks: [], revokedAdminGrants: out.adminGrants }, day(21));
   assert(plan.state === "ready");
   assert.deepEqual(reopenProblems(plan, state(["g", "other"])), ["admin grant g still works"]);
   assert.deepEqual(reopenProblems(plan, state(["other"])), []);

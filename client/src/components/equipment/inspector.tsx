@@ -4,12 +4,14 @@ import { type EquipmentFact, EQUIPMENT_NOTICE, TAG_EQUIPMENT, convertOps, equipm
 import { aimAt, linkSourceOp, pointSources } from "@shared/equipment/coverage";
 import { projectionFacts, surfaceFacts } from "@shared/equipment/projection-facts";
 import type { TypedEquipmentKind } from "@shared/equipment/kinds";
-import { loudspeakerTypes, paramsOf, surfaceTypes, type Figures, type TypedEquipmentParams } from "@shared/equipment/schema";
+import { standingLayout } from "@shared/lens/stage/sightlines";
+import { cableRuns, cableTotals, hoistLines } from "@shared/equipment/rigging";
+import { cableTypes, distributionTypes, hoistTypes, loudspeakerTypes, paramsOf, surfaceTypes, trussSections, trussTypes, type Figures, type TypedEquipmentParams } from "@shared/equipment/schema";
 import { experienceOf, experienceOp, type SavedExperiencePlan } from "@shared/lens/experience/saved";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDisplayUnits } from "@/lib/units";
-import type { DisplayUnits } from "@shared/units";
+import { formatLengthIn, type DisplayUnits } from "@shared/units";
 import type { InspectorSectionProps } from "@/components/studio/mode-panels";
 import { NumberField, newId } from "@/components/lens/common";
 
@@ -126,6 +128,93 @@ export const LedScreenInspector = (props: InspectorSectionProps) => (
     </div>;
   }}</EquipmentSection>
 );
+
+const TrussInspector = (props: InspectorSectionProps) => (
+  <EquipmentSection {...props} kind="truss">{(p, set, off) => <>
+    <Choice label="Truss piece" value={p.type} options={plain(trussTypes)} disabled={off} onChange={(type) => set({ type })} />
+    {p.type === "tower" && <Choice label="Section" value={p.section} options={plain(trussSections)} disabled={off} onChange={(section) => set({ section })} />}
+  </>}</EquipmentSection>
+);
+const RiggingPointInspector = (props: InspectorSectionProps) => <EquipmentSection {...props} kind="rigging_point">{() => null}</EquipmentSection>;
+const named = (scene: InspectorSectionProps["scene"], keep: (o: SceneObject) => boolean) => scene.objects.filter((o) => keep(o as SceneObject)).map((o) => ({ value: o.id, label: o.name }));
+/** An ID whose object is gone stays in the list, so the field does not silently show another choice. */
+const withMissing = (options: { value: string; label: string }[], id: string | null) => (id === null || options.some((o) => o.value === id) ? options : [...options, { value: id, label: "Missing object" }]);
+function hoistFacts(scene: InspectorSectionProps["scene"], object: InspectorSectionProps["object"], units: DisplayUnits): EquipmentFact[] {
+  const h = hoistLines(scene, object as SceneObject), len = (v: number) => formatLengthIn(v, units, 2);
+  if (!h) return [];
+  const name = (id: string) => scene.objects.find((o) => o.id === id)?.name ?? "Missing object";
+  return [
+    ...h.legs.map((l) => ({ label: `Up to ${name(l.pointId)}`, text: `${len(l.length)}, ${l.lean.toFixed(1)}° from upright` })),
+    ...(h.spread === null ? [] : [{ label: "Angle between legs", text: `${h.spread.toFixed(1)}°` }]),
+    ...(h.load ? [{ label: `Down to ${name(h.load.objectId)}`, text: h.load.aside > 0.01 ? `${len(h.load.length)}, ${len(h.load.aside)} to one side` : len(h.load.length) }] : []),
+    ...(h.missing.length ? [{ label: "Missing", text: `${h.missing.length} object${h.missing.length === 1 ? "" : "s"} it names` }] : []),
+  ];
+}
+const HoistInspector = (props: InspectorSectionProps) => (
+  <EquipmentSection {...props} kind="hoist" more={(units) => hoistFacts(props.scene, props.object, units)}>{(p, set, off) => {
+    const points = named(props.scene, (o) => o.kind === "rigging_point"), free = points.filter((o) => !p.pointIds.includes(o.value));
+    return <>
+      <Choice label="Hoist type" value={p.type} options={plain(hoistTypes)} disabled={off} onChange={(type) => set({ type })} />
+      {p.pointIds.map((id) => { const name = points.find((o) => o.value === id)?.label ?? "Missing object"; return (
+        <p key={id} className="flex items-center justify-between gap-2 text-xs"><span>Hangs from {name}</span>
+          <Button size="sm" variant="outline" disabled={off} aria-label={`Unhook ${name}`} onClick={() => set({ pointIds: p.pointIds.filter((q) => q !== id) })}>Unhook</Button></p>
+      ); })}
+      {p.pointIds.length < 4 && (free.length > 0
+        ? <Choice label={p.pointIds.length ? "Add a bridle leg to" : "Hang from"} value="" disabled={off} options={[{ value: "", label: "Choose a point" }, ...free]} onChange={(id) => id && set({ pointIds: [...p.pointIds, id] })} />
+        : !p.pointIds.length && <p className="text-xs">Add a rigging point to hang this from.</p>)}
+      <Choice label="Lifts" value={p.loadId ?? ""} disabled={off} onChange={(id) => set({ loadId: id || null })}
+        options={[{ value: "", label: "Nothing" }, ...withMissing(named(props.scene, (o) => o.id !== props.object.id && !["part", "world", "cable", "hoist", "rigging_point", "camera"].includes(o.kind)), p.loadId)]} />
+    </>;
+  }}</EquipmentSection>
+);
+const DistributionInspector = (props: InspectorSectionProps) => (
+  <EquipmentSection {...props} kind="distribution" more={() => {
+    const joined = cableRuns(props.scene).filter((r) => r.fromId === props.object.id || r.toId === props.object.id);
+    return [{ label: "Cables here", text: `${joined.filter((r) => r.fromId === props.object.id).length} out, ${joined.filter((r) => r.toId === props.object.id).length} in` }];
+  }}>{(p, set, off) => <>
+    <Choice label="Unit type" value={p.type} options={plain(distributionTypes)} disabled={off} onChange={(type) => set({ type })} />
+    <NumberField label="Power outlets (0 if unknown)" value={p.outlets ?? 0} step={1} min={0} max={1000} disabled={off} onCommit={(v) => set({ outlets: v >= 1 ? Math.round(v) : null })} />
+  </>}</EquipmentSection>
+);
+function cableFacts(scene: InspectorSectionProps["scene"], object: InspectorSectionProps["object"], units: DisplayUnits): EquipmentFact[] {
+  const runs = cableRuns(scene), run = runs.find((r) => r.id === object.id), len = (v: number) => formatLengthIn(v, units, 2);
+  if (!run) return [];
+  const all = cableTotals(runs).find((t) => t.type === run.type)!;
+  return [
+    ...(run.length === null ? [] : [{ label: "Length", text: `${len(run.length)} (${len(run.drawn!)} drawn)` }]),
+    ...run.problems.map((text) => ({ label: "Check", text })),
+    { label: `All ${run.type} cables`, text: `${all.count}, ${len(all.length)}${all.unmeasured ? `, ${all.unmeasured} not measured` : ""}` },
+  ];
+}
+const CableInspector = (props: InspectorSectionProps) => (
+  <EquipmentSection {...props} kind="cable" more={(units) => cableFacts(props.scene, props.object, units)}>{(p, set, off) => {
+    const ends = named(props.scene, (o) => !["part", "world", "cable"].includes(o.kind)), open = { value: "", label: "Not connected" };
+    return <>
+      <Choice label="Cable type" value={p.type} options={plain(cableTypes)} disabled={off} onChange={(type) => set({ type })} />
+      <Choice label="From" value={p.fromId ?? ""} disabled={off} options={[open, ...withMissing(ends, p.fromId)]} onChange={(id) => set({ fromId: id || null })} />
+      <Choice label="To" value={p.toId ?? ""} disabled={off} options={[open, ...withMissing(ends, p.toId)]} onChange={(id) => set({ toId: id || null })} />
+      <Choice label="Route" value={p.level === null ? "straight" : "level"} disabled={off} options={[{ value: "level", label: "Along one height" }, { value: "straight", label: "Straight" }]} onChange={(v) => set({ level: v === "level" ? 0 : null })} />
+      <div className="grid grid-cols-2 gap-2">
+        {p.level !== null && <NumberField quantity="length" label="Route height (m)" value={p.level} min={-50} max={200} disabled={off} onCommit={(level) => set({ level })} />}
+        <NumberField quantity="length" label="Allowance (m)" value={p.allowance} min={0} max={1000} disabled={off} onCommit={(allowance) => set({ allowance })} />
+      </div>
+      <label className="flex min-h-9 items-center gap-2 text-xs"><input type="checkbox" checked={p.bend} disabled={off} onChange={(e) => set({ bend: e.target.checked })} /> Pass through the cable's own position</label>
+    </>;
+  }}</EquipmentSection>
+);
+const StandingAreaInspector = (props: InspectorSectionProps) => (
+  <EquipmentSection {...props} kind="standing_area" more={() => {
+    const l = standingLayout(props.object);
+    return l ? [{ label: "People drawn", text: `${l.count}${l.count < l.asked ? `, thinned from ${l.asked}` : ""}` }] : [];
+  }}>{(p, set, off) => (
+    <div className="grid grid-cols-2 gap-2">
+      <NumberField label="People a square metre" value={p.density} step={0.1} min={0.05} max={6} disabled={off} onCommit={(density) => set({ density })} />
+      <NumberField quantity="length" label="Eye height (m)" value={p.eyeHeight} step={0.05} min={0.5} max={2.2} disabled={off} onCommit={(eyeHeight) => set({ eyeHeight })} />
+      <label className="col-span-2 block text-xs">Section<Input key={p.section} aria-label="Section" maxLength={20} defaultValue={p.section} disabled={off} onBlur={(e) => { const section = e.target.value.trim(); if (section && section !== p.section) set({ section }); }} /></label>
+    </div>
+  )}</EquipmentSection>
+);
+export const RIGGING_INSPECTORS = { standing_area: StandingAreaInspector, truss: TrussInspector, rigging_point: RiggingPointInspector, hoist: HoistInspector, distribution: DistributionInspector, cable: CableInspector };
 
 type Tag = SavedExperiencePlan["equipment"][number]["kind"];
 const TAG_NAMES: Record<Tag, string> = { graphics: "Graphics", projection: "Projection", "led-screen": "LED screen", audio: "Audio", av: "Audio and video", installation: "Installation" };

@@ -16,7 +16,7 @@ const toPlan = (p: { x: number; z: number }) => ({ x: p.x, y: -p.z });
 /** Every visible object as its plan footprint; generated objects dashed. */
 export function objectShapes(objects: SceneObject[]): Shape[] {
   return objects
-    .filter((o) => o.visible && o.kind !== "camera")
+    .filter((o) => o.visible && o.kind !== "camera" && o.kind !== "cable")
     .flatMap((o): Shape[] => [
       {
         type: "poly",
@@ -70,9 +70,10 @@ export function filmPlanShapes(scene: Scene, selectedCamera?: string): Shape[] {
   }
   return shapes;
 }
-export function filmPlanPdf(scene: Scene, selectedCamera?: string, scale = 100, paper?: PaperSize) {
+export function filmPlanPdf(scene: Scene, selectedCamera?: string, scale = 100, paper?: PaperSize, date?: string) {
   return drawingPdf({
     ...(paper ? { paper } : {}),
+    date,
     title: `${scene.title} — camera plan`,
     subtitle: `Frustums drawn to scale at each camera's focus distance (max ${formatLengthIn(30, displayUnitsFor(scene))})`,
     scale,
@@ -93,8 +94,9 @@ export function shotListRows(scene: Scene) {
     s.notes,
   ]);
 }
-export function shotListPdf(scene: Scene, thumbnails?: (Uint8Array | null)[]) {
+export function shotListPdf(scene: Scene, thumbnails?: (Uint8Array | null)[], date?: string) {
   return tablePdf({
+    date,
     title: `${scene.title} — shot list`,
     subtitle: `${filmSettings(scene).shots.length} shots`,
     columns: ["Shot", "Size", "Lens", "Height", "Movement", "Camera", "Notes"],
@@ -139,14 +141,15 @@ export function stagePlanShapes(scene: Scene): Shape[] {
     shapes.push({ type: "text", at: { x: bar.position.x + (bar.params as LightingPositionParams).length / 2 + 0.2, y: -bar.position.z }, text: (bar.params as LightingPositionParams).label, size: 7 });
   return shapes;
 }
-/** Plan scale and paper overrides from a package's options (#160). */
-export interface SheetOptions { scale?: number; paper?: PaperSize }
+/** Plan scale and paper overrides from a package's options (#160), and the day the sheet shows. */
+export interface SheetOptions { scale?: number; paper?: PaperSize; date?: string }
 export function stagePlanPdf(scene: Scene, sheet: SheetOptions = {}) {
   return drawingPdf({
     title: `${scene.title} — ground plan`,
     subtitle: "Ground plan with centre line (CL) and setting line (SL)",
     scale: sheet.scale ?? 50,
     ...(sheet.paper ? { paper: sheet.paper } : {}),
+    date: sheet.date,
     units: displayUnitsFor(scene),
     shapes: stagePlanShapes(scene),
     mark: provenanceMark(drawn(scene)),
@@ -186,6 +189,7 @@ export function stageSectionPdf(scene: Scene, sheet: SheetOptions = {}) {
     subtitle: "Section on CL, looking stage left; upstage at left",
     scale: sheet.scale ?? 50,
     ...(sheet.paper ? { paper: sheet.paper } : {}),
+    date: sheet.date,
     units: displayUnitsFor(scene),
     shapes: stageSectionShapes(scene),
     mark: provenanceMark(cutObjects),
@@ -259,7 +263,7 @@ export function archPlanShapes(scene: Scene, cut?: Cut | null): Shape[] {
   return shapes;
 }
 /** With `source` (a package's take and revision, #140) the subtitle also states the units and that source. */
-export function archPlanPdf(scene: Scene, cut?: Cut | null, source?: string) {
+export function archPlanPdf(scene: Scene, cut?: Cut | null, source?: string, date?: string) {
   const section = cut ? sectionCut(scene.objects, cut[0], cut[1]) : null;
   const basis = section ? "Dimensioned plan with section A-A' below; geometric drawing from the scene, not a survey" : "Dimensioned plan; geometric drawing from the scene, not a survey";
   return drawingPdf({
@@ -268,6 +272,7 @@ export function archPlanPdf(scene: Scene, cut?: Cut | null, source?: string) {
     scale: 50,
     units: displayUnitsFor(scene),
     shapes: archPlanShapes(scene, cut),
+    date,
     mark: provenanceMark(drawn(scene)),
   });
 }

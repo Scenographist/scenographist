@@ -26,3 +26,18 @@ export function fixCommits(root, before, after) {
   if (at <= 0) throw new Error('reproduction commit is outside the bounded fix lineage');
   return history.slice(0, at).reverse();
 }
+
+/** The two parents of a pull request's test merge, base first. Throws for any other commit. */
+export function testMerge(root, sha) {
+  exactCommit(root, sha);
+  const [, ...parents] = gitEvidence(root, ['rev-list', '--parents', '--max-count=1', sha, '--']).toString().trim().split(' ');
+  if (parents.length !== 2) throw new Error('not a pull request test merge');
+  return { baseSha: parents[0], headSha: parents[1] };
+}
+
+/** Whether `commit` is part of the history of `of`. */
+export function isAncestor(root, commit, of) {
+  exactCommit(root, commit);
+  exactCommit(root, of);
+  return gitEvidence(root, ['merge-base', commit, of]).toString().trim() === commit;
+}

@@ -1,3 +1,4 @@
+import { requireEntitlement } from "../services/entitlements";
 import { liveScene } from "../db/deleted";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -14,11 +15,13 @@ import {
   breakdownSummary,
   type Breakdown,
 } from "../../shared/breakdown";
+import { ASSUMED_SIZES_KEY, marksFromRows } from "../../shared/assumed-sizes";
 import { validateScene, type Scene } from "../../shared/scene";
 import { proposalIssues } from "../../shared/breakdown-proposal";
 import { parseBody, ownedProject } from "./projects";
 import { createScene } from "./scenes";
 import { sceneRequest, writeScene } from "../services/scene";
+import { ensureFirstTake } from "../services/takes";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import {
@@ -34,9 +37,9 @@ import {
   type BreakdownModel,
 } from "../services/breakdown";
 import { CREDIT } from "../services/pricing";
-import { callReserved, confirmCall, submitted } from "../services/job-credits";
-import { confirmationSchema } from "../../shared/confirmation";
+import { callReserved, confirmCall } from "../services/job-credits";
 import { canonicalJson } from "../../shared/export/take-publication";
+import { paidAction } from "./dress";
 import { rateLimit } from "../middleware/rateLimit";
 import { validateBreakdownReferences } from "../services/breakdown-references";
 import { DETERMINISTIC_BREAKDOWN, deterministicBreakdown } from "../../shared/deterministic-breakdown";
@@ -177,16 +180,17 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     return storeFree(c,{...input,...parsed},JSON.stringify(input),DETERMINISTIC_BREAKDOWN);
   });
   routes.post("/api/breakdowns", rateLimit("RL_GENERATION"), async (c) => {
-    const { confirm, ...input } = await parseBody(
+    const { prices, operationId, ...input } = await parseBody(
         await c.req.json().catch(() => null),
-        createBreakdownSchema.extend({ confirm: confirmationSchema.optional() }),
+        createBreakdownSchema.merge(paidAction),
       ),
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
     assertModel(c.env, input.referenceKeys.length);
-    const callId = await confirmCall(userId, breakdownJob(input.referenceKeys.length), confirm);
+    await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
+    const callId = await confirmCall(userId, "create", breakdownJob(input.referenceKeys.length), { prices, operationId });
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
-    // One press, one breakdown: the same confirmation always names the same one.
+    // One action, one breakdown: the same operation always names the same one.
     const id = `breakdown-${callId ?? crypto.randomUUID()}`,
       time = new Date().toISOString();
     const stored = await c.env.DB.prepare(
@@ -230,15 +234,16 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
    * click or a second tab gets 409 and is not charged twice.
    */
   routes.post("/api/breakdowns/:id/retry", rateLimit("RL_GENERATION"), async (c) => {
-    const { confirm } = await parseBody(await c.req.json().catch(() => ({})), z.object({ confirm: confirmationSchema.optional() }).strict());
+    const agreed = await parseBody(await c.req.json().catch(() => ({})), paidAction);
     const userId = c.get("userId"),
       current = await readBreakdown(c.env, c.req.param("id"), userId);
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
     assertModel(c.env, current.referenceKeys.length);
-    const callId = await confirmCall(userId, breakdownJob(current.referenceKeys.length), confirm);
-    // The same press again: it ran, and ended as the row says.
-    if (callId && (await callReserved(c.env, userId, callId))) throw submitted(confirm!.credits);
+    await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
+    const callId = await confirmCall(userId, current.id, breakdownJob(current.referenceKeys.length), agreed);
+    // The same action again: it ran, and ended as the row says.
+    if (callId && (await callReserved(c.env, userId, callId))) return c.json(response(current));
     const claimed = await c.env.DB.prepare(
       "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
     )
@@ -329,8 +334,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     if (current.status === "confirmed" && current.sceneId &&
       !(await c.env.DB.prepare(`SELECT ${liveScene("s.id")} AS live FROM scenes s WHERE s.id = ? AND s.user_id = ?`).bind(current.sceneId, userId).first<number>("live")))
       throw new ApiError(409, "This breakdown was already confirmed. Its scene is in Recently deleted; restore it there.");
-    if (current.status === "confirmed" && current.sceneId)
+    if (current.status === "confirmed" && current.sceneId) {
+      await ensureFirstTake(c.env, userId, current.sceneId);
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
+    }
     // Its scene was deleted after confirmation (scene_id is cleared). It is never rebuilt.
     if (current.status === "confirmed")
       throw new ApiError(
@@ -356,13 +363,19 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         e instanceof Error ? e.message : "Could not place objects",
       );
     }
+    // Without a given room, its size was worked out from the parts: nobody gave it.
+    const marks = marksFromRows(
+      current.rows,
+      layout.objects.map((o) => o.id),
+      current.fixedDimensions ? {} : layout.bounds,
+    );
     const check: Scene = {
       id: "pending",
       projectId: current.projectId,
       title: "Draft",
       discipline: current.discipline,
       revision: 0,
-      settings: {},
+      settings: marks ? { [ASSUMED_SIZES_KEY]: marks } : {},
       bounds: layout.bounds,
       objects: layout.objects.map((o) => ({ ...o, provenance: "exact" })),
     };
@@ -389,9 +402,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     let sceneId: string | undefined;
     try {
       const scene = await createScene(c.env, userId, current.projectId, {
-        title: current.header.period
-          ? `${current.header.period} scene`
-          : current.brief.slice(0, 80),
+        title: body.title
+          ?? (current.header.period
+            ? `${current.header.period} scene`
+            : current.brief.slice(0, 80)),
         discipline: current.discipline,
         bounds: layout.bounds,
       });
@@ -407,7 +421,11 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         scene.id,
         {
           baseRevision: 0,
-          ops: layout.objects.map((object) => ({ type: "add", object })),
+          ops: [
+            ...layout.objects.map((object) => ({ type: "add" as const, object })),
+            // With the objects, so the scene never has one without the other.
+            ...(marks ? [{ type: "set scene setting" as const, key: ASSUMED_SIZES_KEY, value: marks }] : []),
+          ],
         },
         "breakdown-confirm",
         "drawn",
@@ -428,7 +446,6 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       )
         .bind(scene.id, new Date().toISOString(), current.id, userId)
         .run();
-      return result;
     } catch (error) {
       if (sceneId)
         await sceneRequest(c.env, userId, sceneId, "/delete", "DELETE");
@@ -439,6 +456,11 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         .run();
       throw error;
     }
+    // After the block above, which deletes the scene on an error: a take that
+    // cannot be saved must not cost the scene. Making it current adds a
+    // revision, so the scene is read again.
+    await ensureFirstTake(c.env, userId, sceneId);
+    return sceneRequest(c.env, userId, sceneId, "/snapshot");
   });
   return routes;
 }

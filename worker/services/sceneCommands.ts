@@ -1,23 +1,28 @@
 /**
- * Command rail (#11). A natural-language request becomes tool calls from
- * shared/scene-tools.ts; planCommands checks and prices them without saving.
+ * Command rail (#11). A written request becomes tool calls from
+ * shared/scene-tools.ts, by fixed rules first (ruleProposal.ts) and by a model
+ * only where one may run; planCommands checks and prices them without saving.
  * Apply re-plans on the server against the scene as it is now, ignoring any
  * cost, before value or provenance the client sent, and sends the operations
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
+import { requireEntitlement, requireJobs } from "./entitlements";
 import { z } from "zod";
+import { historyPage } from "../db/history";
 import type { Env } from "../env";
-import { ApiError, badRequest, capabilityRefused, notFound, serviceUnavailable } from "../lib/errors";
+import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
+import { readByRules } from "./ruleProposal";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
-import { confirmedRun, type Priced } from "./job-credits";
-import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
-import { pricedJob } from "./jobs";
+import { candidatePrice, dressableObject, newCandidate } from "./dress";
+import { objectJobs, quoteJob, startRun } from "./jobs";
+import { requireBalance, requireShownPrices, type ShownPrice } from "./job-credits";
 import { studioJobs } from "./pricing";
 import {
   applyOps,
@@ -32,14 +37,17 @@ import {
   type SceneViolation,
 } from "../../shared/scene";
 import {
+  callRefs,
   callTarget,
+  findTool,
   parseToolCall,
-  sceneListing,
   sceneTools,
   type ToolCall,
 } from "../../shared/scene-tools";
+import { resized } from "../../shared/resize";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
+import { RECONCILIATION_REQUIRED, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
+import { pinPlacement, type PlaceInput } from "../../shared/equipment/place";
 
 /* ------------------------------------------------------------------ rows */
 
@@ -60,9 +68,15 @@ interface RowBase {
 export interface OperationRow extends RowBase {
   kind: "operation";
   op: SceneOp | null;
+  /** Every operation of this row, when it takes more than `op`. They are saved and undone together. */
+  ops?: SceneOp[];
   changes: Change[];
   credits: number;
   free: boolean;
+  /** Who a paid row is bought from. */
+  provider?: string;
+  /** The candidate starts from a picture, which has its own price. */
+  reference?: boolean;
   summary: string;
 }
 export interface BlockedRow extends RowBase {
@@ -83,6 +97,8 @@ export interface Ambiguity {
 export interface PlanContext {
   /** Credits for a regenerate call on an object at a quality. */
   regenerateCredits: (objectId: string, quality: Quality) => number;
+  regenerateProvider?: (objectId: string, quality: Quality) => string | undefined;
+  regenerateReference?: (objectId: string, quality: Quality) => boolean | undefined;
   newId?: () => string;
 }
 
@@ -98,6 +114,9 @@ export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "chan
   const changes = row.changes.map(describeChange).filter((s) => s !== "removed");
   return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
+
+/** What a row saves. Empty for a row that starts a job instead. */
+export const rowOps = (row: Pick<OperationRow, "op" | "ops">): SceneOp[] => row.ops ?? (row.op ? [row.op] : []);
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObject | undefined): Change[] {
@@ -124,7 +143,7 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
         {
           field: "added",
           before: null,
-          after: `${after!.kind} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
+          after: `${after!.kind.replace(/_/g, " ")} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
           unit: null,
         },
       ];
@@ -136,6 +155,12 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
   }
 }
 
+const PLACE = "place equipment";
+/** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
+const orderedOps = (rows: PlanRow[]) => {
+  const ops = rows.filter((r): r is OperationRow => r.kind === "operation");
+  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].flatMap(rowOps);
+};
 const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
 
 /**
@@ -143,7 +168,10 @@ const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
  * their tool schema are discarded; calls naming a missing object, or whose
  * result the shared validator refuses, become blocked rows carrying the typed
  * violation. Each call is checked on its own against the scene, so unchecking
- * one row never changes another.
+ * one row never changes another. Placed equipment is the exception: a piece may
+ * belong to one the request changes or places before it, such as a light on a bar
+ * it also moves, so it is checked last, on the scene those leave. Where it goes is then written into the call, so
+ * unchecking a row moves nothing, and a light whose bar was unchecked is refused.
  */
 export function planCommands(
   scene: Scene,
@@ -153,7 +181,7 @@ export function planCommands(
 ): { rows: PlanRow[]; discarded: number } {
   const rows: PlanRow[] = [];
   let discarded = 0;
-  const existing = new Set(validateScene(scene).map(violationKey));
+  let existing = new Set(validateScene(scene).map(violationKey));
   const byId = new Map(scene.objects.map((o) => [o.id, o]));
   const ambiguous = new Set<string>();
   if (ambiguity) {
@@ -168,9 +196,10 @@ export function planCommands(
     }
   }
   const newId = context.newId ?? newObjectId;
+  let placed = scene;
 
-  rawCalls.forEach((raw, index) => {
-    const parsed = parseToolCall(raw);
+  const calls = rawCalls.map(parseToolCall);
+  const plan = (parsed: ReturnType<typeof parseToolCall>, index: number) => {
     if (!parsed) {
       discarded++;
       return;
@@ -178,7 +207,8 @@ export function planCommands(
     const { tool, input } = parsed;
     const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
     const target = callTarget(input);
-    if (target && ambiguous.has(target)) {
+    const place = tool.name === PLACE ? (input as PlaceInput) : null, base = place ? placed : scene;
+    if (callRefs(input).some((ref) => ambiguous.has(ref))) {
       discarded++;
       return;
     }
@@ -227,13 +257,22 @@ export function planCommands(
         changes,
         credits,
         free: false,
+        provider: context.regenerateProvider?.(object.id, quality),
+        ...(context.regenerateReference?.(object.id, quality) ? { reference: true } : {}),
         summary: rowSummary(row),
       });
       return;
     }
 
-    const op = tool.toOp!(input, newId);
-    if (op.type === "add") call.input = { ...input, id: op.object.id };
+    let op: SceneOp;
+    try {
+      op = tool.toOp!(input, newId, base);
+    } catch (e) {
+      if (!(e instanceof SceneValidationError)) throw e;
+      return blocked(target ?? "", (input.name as string) ?? (input.type as string), e.violations[0]);
+    }
+    if (place && op.type === "add") call.input = { ...pinPlacement(place, op.object) };
+    else if (op.type === "add") call.input = { ...input, id: op.object.id };
     const opId = op.type === "add" ? op.object.id : target!;
     if (op.type !== "add" && !object)
       return blocked(opId, opId, {
@@ -241,12 +280,20 @@ export function planCommands(
         message: `Object not found: ${opId}`,
         objectIds: [opId],
       });
+    // An object the scene has and the request removes: one id for both would leave undo nothing to put back.
+    if (place && byId.has(opId))
+      return blocked(opId, byId.get(opId)!.name, { code: "duplicate-id", message: "Object id already exists", objectIds: [opId] });
+    let ops = [op];
+    if (op.type === "resize" && input.keepBase) {
+      const { position } = resized(object!, op.size);
+      if (position.y !== object!.position.y) ops = [op, { type: "move", id: opId, position }];
+    }
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(scene, [op]);
+      const full = carryMounted(base, ops);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
-      next = applyOps(scene, full);
+      next = applyOps(base, full);
     } catch (e) {
       if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
       return blocked(opId, object?.name ?? opId, {
@@ -260,6 +307,7 @@ export function planCommands(
       const own = added.find((v) => v.objectIds?.includes(opId)) ?? added[0];
       return blocked(opId, object?.name ?? (op.type === "add" ? op.object.name : opId), own);
     }
+    if (place) placed = next;
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
     const objectName = object?.name ?? after!.name;
@@ -271,12 +319,26 @@ export function planCommands(
       objectId: opId,
       objectName,
       op,
+      ...(ops.length > 1 ? { ops } : {}),
       changes,
       credits: 0,
       free: true,
       summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
     });
-  });
+  };
+  const places = (parsed: ReturnType<typeof parseToolCall>) => parsed?.tool.name === PLACE;
+  calls.forEach((c, i) => { if (!places(c)) plan(c, i); });
+  if (calls.some(places)) {
+    try {
+      placed = applyOps(scene, carryMounted(scene, orderedOps(rows)));
+    } catch {
+      // These changes cannot be made together, so applying them is refused whole.
+    }
+    existing = new Set(validateScene(placed).map(violationKey));
+    calls.forEach((c, i) => { if (places(c)) plan(c, i); });
+    const at = (r: PlanRow) => (r.kind === "choice" ? -1 : r.index);
+    rows.sort((a, b) => at(a) - at(b));
+  }
   return { rows, discarded };
 }
 
@@ -290,14 +352,23 @@ export interface CommandModelRequest {
     discipline: string;
     bounds: Scene["bounds"];
     structureLocked: boolean;
-    objects: ReturnType<typeof sceneListing>;
-  };
+  } & SceneInput;
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
 }
-export type CommandModel = (env: Env, request: CommandModelRequest) => Promise<unknown>;
+/** Who asks, about which revision. `signal` aborts when the person has gone. */
+export interface CommandRun {
+  userId: string;
+  sceneId: string;
+  projectId: string;
+  baseRevision: number;
+  signal?: AbortSignal;
+}
+export type CommandModel = (env: Env, request: CommandModelRequest, run?: CommandRun) => Promise<unknown>;
 
 export const modelOutputSchema = z.object({
   calls: z.array(z.unknown()).max(50),
+  /** Objects from "others" the model needs in full before it can answer. */
+  read: z.array(z.string().max(100)).max(20).optional(),
   ambiguity: z
     .object({ phrase: z.string().min(1).max(200), candidates: z.array(z.string().max(100)).max(20) })
     .nullable()
@@ -322,6 +393,7 @@ export const COMMAND_JSON_SCHEMA = {
         })),
       },
     },
+    read: { type: "array", maxItems: 20, items: { type: "string" } },
     ambiguity: {
       type: ["object", "null"],
       properties: {
@@ -335,21 +407,25 @@ export const COMMAND_JSON_SCHEMA = {
   required: ["calls"],
   additionalProperties: false,
 };
-const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
+export const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
 Reply with JSON only: {"calls":[{"tool":name,"input":{...}}],"ambiguity":null}.
 Use only the listed tools and object ids from the scene listing. Lengths are metres,
 rotations degrees. position is the box centre; "height" of an object usually means
 its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
 its position.y. Objects in "mentions" are the ones the designer picked with @.
+Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
+cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
-"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
+"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
+In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
+position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
+
+/** The model call has no price and nothing charges for it, so only the free rules read commands wherever work is charged (#1079). */
+const hostedModelAllowed = (env: Env) => !studioJobs.charge && !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
 
 export const defaultCommandModel: CommandModel = async (env, request) => {
-  if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
+  if (!hostedModelAllowed(env))
     throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
-  // This call has no price and nothing charges for it, so it stays off wherever work is charged.
-  if (studioJobs.charge)
-    throw capabilityRefused("Editing by written command has no approved price yet. Nothing was sent or charged.", "analysis.commands", "price_missing");
 
   const result = await env.AI.run(
     COMMAND_MODEL,
@@ -371,60 +447,100 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 
 /** Prices for every regenerate call, looked up before the pure planner runs. */
 export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
-  const prices = new Map<string, number>();
+  const prices = new Map<string, Awaited<ReturnType<typeof candidatePrice>>>();
+  const held = new Map<string, string>();
   for (const raw of calls) {
     const parsed = parseToolCall(raw);
     if (parsed?.tool.name !== "regenerate") continue;
     const target = callTarget(parsed.input);
     const quality = (parsed.input.quality as Quality) ?? "draft";
     if (!target || !scene.objects.some((o) => o.id === target)) continue;
+    // regenerateObject refuses this one, so it must not be approved as one part of a run.
+    const [latest] = await objectJobs(env, userId, scene.id, target);
+    if (latest?.kind === "object" && latest.reconciliationRequired) {
+      held.set(target, `${scene.objects.find((o) => o.id === target)!.name}: ${RECONCILIATION_REQUIRED}`);
+      continue;
+    }
     try {
-      prices.set(`${target}:${quality}`, await candidateCredits(env, userId, scene.id, target, quality));
+      prices.set(`${target}:${quality}`, await candidatePrice(env, userId, scene.id, target, quality));
     } catch {
       // Left unpriced; the planner blocks the row.
     }
   }
   return {
     regenerateCredits: (objectId, quality) => {
-      const credits = prices.get(`${objectId}:${quality}`);
-      if (credits === undefined) throw new Error("No price for this generation");
-      return credits;
+      const price = prices.get(`${objectId}:${quality}`);
+      if (!price) throw new Error(held.get(objectId) ?? "No price for this generation");
+      return price.credits;
     },
+    regenerateProvider: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.provider,
+    regenerateReference: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.reference,
   };
 }
+
+export interface CommandRequest {
+  instruction: string;
+  mentions?: string[];
+  selection?: string[];
+}
+const inScene = (scene: Scene, ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
+/** The fixed rules on one scene, planned with the scene's own checks. */
+export const proposeByRules = (scene: Scene, input: CommandRequest) =>
+  readByRules(scene, input.instruction, inScene(scene, input.mentions), inScene(scene, input.selection), (calls, ambiguity) =>
+    planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
 
 export async function proposeCommand(
   env: Env,
   userId: string,
   sceneId: string,
-  input: { instruction: string; mentions?: string[] },
+  input: CommandRequest,
   model: CommandModel = defaultCommandModel,
+  signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
-  const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
-  let raw: unknown;
-  try {
-    raw = await model(env, {
+  const mentions = inScene(scene, input.mentions);
+  // Rules first: they call no model and propose only free edits.
+  const rules = proposeByRules(scene, input);
+  if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
+    return { revision: scene.revision, ...rules };
+  await requireEntitlement(env, userId, "generation.kinds", "commands");
+  const ask = async (full: ReadonlySet<string>) => {
+    const request = {
       instruction: input.instruction,
       mentions,
-      scene: {
-        discipline: scene.discipline,
-        bounds: scene.bounds,
-        structureLocked: blockoutSettings(scene).structureLocked,
-        objects: sceneListing(scene.objects),
-      },
+      scene: { discipline: scene.discipline, bounds: scene.bounds, structureLocked: blockoutSettings(scene).structureLocked },
       tools: modelTools(),
-    });
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw serviceUnavailable("The command model is unavailable; try again");
-  }
-  const output = modelOutputSchema.safeParse(raw);
-  // A command never falls back to a guess.
-  if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
-  const context = await planContext(env, userId, scene, output.data.calls);
-  const plan = planCommands(scene, output.data.calls, output.data.ambiguity ?? null, context);
-  return { revision: scene.revision, ...plan };
+    };
+    const room = MODEL_INPUT_BYTES - inputBytes(COMMAND_SYSTEM) - inputBytes(COMMAND_JSON_SCHEMA) - inputBytes(request);
+    const shown = sceneInput(scene.objects, full, room);
+    let raw: unknown;
+    try {
+      raw = await model(
+        env,
+        { ...request, scene: { ...request.scene, ...shown } },
+        { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal },
+      );
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw serviceUnavailable("The command model is unavailable; try again");
+    }
+    const output = modelOutputSchema.safeParse(raw);
+    // A command never falls back to a guess.
+    if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
+    // Changes are absolute, so one for an object the model saw only by name would be a guess.
+    // So would a place on or beside one.
+    const seen = new Set(shown.objects.map((o) => o.id));
+    const targets = output.data.calls.flatMap((call) => callRefs(parseToolCall(call)?.input ?? {}));
+    const unseen = [...(output.data.read ?? []), ...targets].filter((id) => !seen.has(id) && scene.objects.some((o) => o.id === id));
+    return { ...output.data, unseen };
+  };
+  let output = await ask(new Set(mentions));
+  // One more look, with the objects it asked for or tried to change in full.
+  if (output.unseen.length) output = await ask(new Set([...mentions, ...output.unseen]));
+  if (output.unseen.length) throw inputTooLarge('This scene is too large to search in one request. Pick the objects to change with "@", then ask again.');
+  const context = await planContext(env, userId, scene, output.calls);
+  const plan = planCommands(scene, output.calls, output.ambiguity ?? null, context);
+  return { revision: scene.revision, reader: "model" as const, reason: null, message: null, examples: [], ...plan };
 }
 
 export interface CommandRecord {
@@ -458,7 +574,8 @@ const toCommand = (r: CommandRow): CommandRecord => ({
   creditsCharged: r.credits_charged,
   takeId: r.take_id,
   createdAt: r.created_at,
-  undoneAt: r.undone_at,
+  // Claimed is not yet undone: the scene may still hold the command's batch.
+  undoneAt: r.undo_revision === null ? null : r.undone_at,
 });
 
 async function sceneError(response: Response, fallback: string) {
@@ -466,50 +583,73 @@ async function sceneError(response: Response, fallback: string) {
   return new ApiError(response.status as 422, body.error ?? fallback, body.details);
 }
 
-/**
- * Apply the selected calls as one batch with source "rail" (or "mcp" when the
- * remote MCP server calls it, #21), start one job per regenerate row, save one
- * take and record the command.
- */
 export type CommandSource = "rail" | "mcp";
 /** A retried apply sends the same operation id, and the revision its preview was checked against (#552). */
 export interface CommandGuard {
   operationId: string;
   baseRevision: number;
-  /** The credits the preview showed. Needed when a call costs credits. */
-  credits?: number;
-  /** A stored proposal can be applied once, and is planned again when the scene has moved on. Never read from a request. */
-  commandId?: string;
 }
 export interface CommandInput {
   instruction: string;
   calls: ToolCall[];
   guard?: CommandGuard;
+  /** The price the person saw for each paid call, in order. */
+  prices?: ShownPrice[];
+}
+export interface ApplyOptions {
+  source?: CommandSource;
+  /** Counts a command that starts paid work against the limit for generation requests. */
+  admit?: () => Promise<void>;
+  /** Set once anything changed or started, so that a caller never offers all of it again. */
+  progress?: { started: boolean };
 }
 
 /** The same request always gets the same command id, so the primary key admits it once. */
-const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
-  input.guard?.commandId ?? `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
+const guardedId = async (userId: string, sceneId: string, { prices: _prices, ...input }: CommandInput) =>
+  `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
 
-async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
+export async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
   const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
   if (!response.ok) throw await sceneError(response, "Could not read the scene history");
   return (await response.json()) as SceneLog[];
 }
 
+export interface NotStartedCall {
+  index: number;
+  objectId: string;
+  objectName: string;
+  reason: string;
+  /** It may have started after all, so it must not simply be sent again. */
+  unknown?: true;
+}
 export interface AppliedCommand {
   command: CommandRecord;
   summary: string;
   takeId: string | null;
   takeName: string | null;
   jobs: string[];
+  /** What was done. */
   rows: Omit<OperationRow, "op">[];
+  /** Paid calls that did not start, by their index in the request. */
+  notStarted: NotStartedCall[];
+  /** The scene's revision now, its take included: what applying the rest starts from. Null when nothing is left. */
+  restRevision: number | null;
   /** An earlier delivery of the same request applied it; this one wrote nothing. */
   replayed: boolean;
 }
 
-/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. */
-async function appliedCommand(env: Env, userId: string, commandId: string): Promise<AppliedCommand | null> {
+/** The jobs a command started, oldest first. A retry keeps its batch, so it is left out. */
+async function commandJobs(env: Env, userId: string, commandId: string) {
+  return (await env.DB.prepare(
+    "SELECT id, object_id FROM generation_jobs WHERE batch_id = ? AND user_id = ? AND retry_of IS NULL ORDER BY created_at, id",
+  ).bind(commandId, userId).all<{ id: string; object_id: string | null }>()).results;
+}
+
+/** Long after any request has ended. Until then a paid call without a job may still be starting. */
+const STARTING_MS = 5 * 60_000;
+
+/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. `ended`: it is known to be over. */
+export async function appliedCommand(env: Env, userId: string, commandId: string, calls: ToolCall[], ended = false): Promise<AppliedCommand | null> {
   const row = await env.DB.prepare(
     `SELECT c.*, t.name AS take_name, t.summary AS take_summary FROM scene_commands c
      LEFT JOIN takes t ON t.id = c.take_id WHERE c.id = ? AND c.user_id = ?`,
@@ -517,28 +657,54 @@ async function appliedCommand(env: Env, userId: string, commandId: string): Prom
     .bind(commandId, userId)
     .first<CommandRow & { take_name: string | null; take_summary: string | null }>();
   if (!row) return null;
+  const jobs = await commandJobs(env, userId, commandId);
+  const left = [...jobs];
+  const missing = calls.flatMap((call, index) => {
+    if (findTool(call.tool)?.operation !== null) return [];
+    const objectId = callTarget(call.input) ?? "";
+    const at = left.findIndex((j) => j.object_id === objectId);
+    if (at < 0) return [{ index, objectId }];
+    left.splice(at, 1);
+    return [];
+  });
+  if (!ended && missing.length && !row.take_id && Date.now() - Date.parse(row.created_at) < STARTING_MS)
+    throw new ApiError(409, "This is still being started. Apply it again in a moment to see the result. Nothing is started twice.", { reason: "in_progress" });
+  const scene = missing.length ? await readScene(env, userId, row.scene_id) : null;
   return {
     command: toCommand(row),
     summary: row.take_summary ?? "",
     takeId: row.take_id,
     takeName: row.take_name,
-    jobs: [],
+    jobs: jobs.map((j) => j.id),
     rows: [],
+    notStarted: missing.map((m) => ({
+      ...m,
+      objectName: scene!.objects.find((o) => o.id === m.objectId)?.name ?? m.objectId,
+      reason: "It was not started by the earlier request.",
+    })),
+    restRevision: scene?.revision ?? null,
     replayed: true,
   };
 }
 
+/**
+ * Apply the selected calls as one batch with source "rail" (or "mcp" when the
+ * remote MCP server calls it, #21), start one job per regenerate row, save one
+ * take and record the command. It throws only while nothing was started or when
+ * the record itself fails; anything else that did not start is in `notStarted`.
+ */
 export async function applyCommand(
   env: Env,
   userId: string,
   sceneId: string,
   input: CommandInput,
-  source: CommandSource = "rail",
+  options: ApplyOptions = {},
 ): Promise<AppliedCommand> {
+  const { source = "rail", admit, progress = { started: false } } = options;
   const { guard } = input;
   const commandId = guard ? await guardedId(userId, sceneId, input) : id("cmd");
   if (guard) {
-    const earlier = await appliedCommand(env, userId, commandId);
+    const earlier = await appliedCommand(env, userId, commandId, input.calls);
     if (earlier) return earlier;
   }
   let scene = await readScene(env, userId, sceneId);
@@ -546,13 +712,12 @@ export async function applyCommand(
   // instead of applying the batch again.
   let batchRevision: number | null = null;
   if (guard && scene.revision !== guard.baseRevision) {
-    const log = await sceneLog(env, userId, sceneId, guard.baseRevision);
-    const next = guard.commandId ? log.find((entry) => entry.commandId === commandId) : log[0];
-    if (!guard.commandId && (next?.revision !== guard.baseRevision + 1 || next.commandId !== commandId))
+    const [next] = await sceneLog(env, userId, sceneId, guard.baseRevision);
+    if (next?.revision !== guard.baseRevision + 1 || next.commandId !== commandId)
       throw new ApiError(409, "The scene changed since this preview. Send the request again to check it.", {
         revision: scene.revision,
       });
-    batchRevision = next?.revision ?? null;
+    batchRevision = next.revision;
   }
   const resumed = batchRevision !== null;
   const context = await planContext(env, userId, scene, input.calls);
@@ -567,22 +732,33 @@ export async function applyCommand(
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
+  const ops = carryMounted(scene, orderedOps(rows));
   const regenerate = operations.filter((r) => !r.op);
-  // Refuse before any write when a provider is not configured, or the credits are not there.
-  const paid: Priced[] = [];
-  for (const r of regenerate) {
-    const object = dressableObject(scene, r.objectId);
-    const quality = (r.call.input.quality as Quality) ?? "draft";
-    paid.push(pricedJob(env, {
-      kind: "object",
-      provider: await candidateProvider(env, userId, scene.id, object.id, quality),
-      quality,
-    } as never));
-  }
-  const confirm = guard?.credits ? { credits: guard.credits, operationId: guard.operationId } : undefined;
-  return confirmedRun(env, userId, confirm, { commandId }, paid, async (run) => {
+  const quality = (r: OperationRow) => (r.call.input.quality as Quality) ?? "draft";
+  // Refuse before any write: a provider that is not configured, another price
+  // than the one shown, a plan or balance with too little left for all of it, or too many requests.
+  const check = async () => {
+    for (const r of regenerate) {
+      dressableObject(scene, r.objectId);
+      quoteJob(env, { kind: "object", provider: r.provider, quality: quality(r), referenceKey: r.reference } as never);
+    }
+    const jobs = regenerate.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference }));
+    await requireJobs(env, userId, jobs);
+    requireShownPrices(regenerate.map((r) => ({ credits: r.credits, provider: r.provider! })), input.prices);
+    await requireBalance(env, userId, jobs);
+    // An interrupted delivery was already counted before it wrote its batch.
+    if (regenerate.length && !resumed) await admit?.();
+  };
+  let refusal: unknown;
+  await check().catch((error) => {
+    // The free edits of a resumed command are in the scene already; only its paid part is refused.
+    if (!resumed) throw error;
+    refusal = error;
+  });
+
   if (ops.length && !resumed) {
+    // From here only a refusal proves that nothing changed; a lost answer does not.
+    progress.started = true;
     const response = await writeScene(
       env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn", guard && commandId,
     );
@@ -590,8 +766,11 @@ export async function applyCommand(
     // The revision has moved, so this call answers from what is recorded. A 409
     // at the same revision is a refusal, such as a direct edit of a CAD part.
     if (guard && response.status === 409 && (await readScene(env, userId, sceneId)).revision !== scene.revision)
-      return applyCommand(env, userId, sceneId, input, source);
-    if (!response.ok) throw await sceneError(response, "The scene refused the command");
+      return applyCommand(env, userId, sceneId, input, options);
+    if (!response.ok) {
+      progress.started = false;
+      throw await sceneError(response, "The scene refused the command");
+    }
     scene = (await response.json()) as Scene;
     batchRevision = scene.revision;
   }
@@ -603,38 +782,61 @@ export async function applyCommand(
   )
     .bind(commandId, sceneId, userId, input.instruction, batchRevision, now())
     .run();
-  if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId))!;
+  if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId, input.calls))!;
 
-  const jobs = [];
-  for (const r of regenerate) {
+  const run = await startRun(regenerate, async (r) => {
+    if (refusal) throw refusal;
     const object = scene.objects.find((o) => o.id === r.objectId);
-    if (!object) continue;
-    jobs.push(
-      await newCandidate(env, userId, scene, object, {
-        quality: (r.call.input.quality as Quality) ?? "draft",
-        ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
-      }, run),
-    );
-    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
-      .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
-      .run();
+    if (!object) throw new ApiError(409, "The object is no longer in the scene.");
+    const job = await newCandidate(env, userId, scene, object, {
+      quality: quality(r),
+      ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
+    }, {
+      batchId: commandId,
+      operation: `command:${commandId}:${r.index}`,
+      confirm: { prices: [{ credits: r.credits, provider: r.provider! }] },
+    });
+    progress.started = true;
+    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ? AND user_id = ?")
+      .bind(job.costCredits ?? 0, commandId, userId)
+      .run()
+      .catch(() => console.error(`Command ${commandId} does not show the price of ${job.id}`));
+    return job;
+  });
+  if (run.error && run.nothing && batchRevision === null) {
+    // Nothing was done, so the same request may be applied again.
+    await env.DB.prepare("DELETE FROM scene_commands WHERE id = ? AND user_id = ?").bind(commandId, userId).run();
+    throw run.error;
   }
-  const summary = operations.map((r) => r.summary).join("; ");
+  progress.started = true;
+  const named = (r: { index: number; objectId: string; objectName: string }) => ({ index: r.index, objectId: r.objectId, objectName: r.objectName });
+  const notStarted: NotStartedCall[] = [
+    // Only a resumed command gets here with a paid call that can no longer be planned.
+    ...blocked.filter((b) => findTool(b.tool)?.operation === null).map((b) => ({ ...named(b), reason: b.reason })),
+    ...run.notStarted.map(({ item, ...n }) => ({ ...named(item), ...n })),
+  ];
+  const done = operations.filter((r) => r.op || run.started.some((s) => s.item === r));
+  const summary = [...done.map((r) => r.summary), ...notStarted.map((n) => `not started: ${n.objectName}, ${n.reason}`)].join("; ");
+  // Everything that was going to start has started: a take that cannot be saved must not hide that.
   const take = await createTake(env, userId, sceneId, {
     name: input.instruction.slice(0, 200),
     summary: summary.slice(0, 300),
+  }).catch((error) => {
+    console.error(`No take was saved for command ${commandId}:`, error);
+    return null;
   });
-  await env.DB.prepare("UPDATE scene_commands SET take_id = ? WHERE id = ?").bind(take.id, commandId).run();
+  if (take) await env.DB.prepare("UPDATE scene_commands SET take_id = ? WHERE id = ?").bind(take.id, commandId).run();
   return {
     command: await getCommand(env, userId, commandId),
     summary,
-    takeId: take.id,
-    takeName: take.name,
-    jobs: jobs.map((j) => j.id),
-    rows: operations.map(({ op: _op, ...r }) => r),
+    takeId: take?.id ?? null,
+    takeName: take?.name ?? null,
+    jobs: run.started.map((s) => s.job.id),
+    rows: done.map(({ op: _op, ...r }) => r),
+    notStarted,
+    restRevision: notStarted.length ? await readScene(env, userId, sceneId).then((s) => s.revision, () => scene.revision) : null,
     replayed: false,
   };
-  }, async () => (await appliedCommand(env, userId, commandId))!);
 }
 
 async function commandRow(env: Env, userId: string, commandId: string) {
@@ -655,6 +857,11 @@ export async function listCommands(env: Env, userId: string, sceneId: string) {
     .all<CommandRow>();
   return results.map(toCommand);
 }
+/** Commands of a scene in pages, newest first (#1387). */
+export async function pageCommands(env: Env, userId: string, sceneId: string, page: { limit: number; cursor?: string }) {
+  const { rows, next, total } = await historyPage<CommandRow>(env.DB, "scene_commands", sceneId, userId, page);
+  return { commands: rows.map(toCommand), next, total };
+}
 
 /** Locks only refuse edits; replaying history ignores them. */
 function unlocked(scene: Scene): Scene {
@@ -669,7 +876,7 @@ export function replay(snapshot: Scene, entries: Pick<SceneLog, "ops">[]): Scene
   return scene;
 }
 
-const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
+export const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
 
 /** Object fields a command can change. */
 const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;
@@ -736,21 +943,32 @@ export function inverseOps(before: Scene, applied: Scene, current: Scene, batch:
  * it plus the #3 log, then send the inverse as one new batch with the batch's
  * own source ("rail", or "mcp" for a command applied through #21). If a later
  * edit changed what the command changed, the whole undo is refused (#552). A second undo returns 409, as does a batch that has left the log.
+ * An undo that stopped on the way is finished by the next one.
  * Credits spent on regenerate rows are not refunded and their jobs remain.
  */
 export async function undoCommand(env: Env, userId: string, commandId: string) {
   const row = await commandRow(env, userId, commandId);
-  if (row.undone_at) throw new ApiError(409, "Command was already undone");
+  const undone = new ApiError(409, "Command was already undone");
+  if (row.undone_at && row.undo_revision !== null) throw undone;
+  // A claim without a revision is an undo that stopped on the way, or one that
+  // still runs. Both may go on: the batch carries this id and the scene takes
+  // one batch per revision, so it is written at most once.
+  const undoId = `undo-${row.id}`;
   const claim = await env.DB.prepare(
-    "UPDATE scene_commands SET undone_at = ? WHERE id = ? AND user_id = ? AND undone_at IS NULL",
+    "UPDATE scene_commands SET undone_at = COALESCE(undone_at, ?) WHERE id = ? AND user_id = ? AND undo_revision IS NULL",
   )
     .bind(now(), row.id, userId)
     .run();
-  if (!claim.meta.changes) throw new ApiError(409, "Command was already undone");
+  if (!claim.meta.changes) throw undone;
   try {
     const current = await readScene(env, userId, row.scene_id);
     let undoRevision = current.revision;
-    if (row.batch_revision !== null) {
+    // Read after the scene, so it holds every batch that the scene above does.
+    const written = async () => row.batch_revision === null ? undefined
+      : (await sceneLog(env, userId, row.scene_id, row.batch_revision)).find((e) => e.commandId === undoId)?.revision;
+    const earlier = await written();
+    if (earlier !== undefined) undoRevision = earlier;
+    else if (row.batch_revision !== null) {
       const batchRevision = row.batch_revision;
       const take = await env.DB.prepare(
         "SELECT snapshot, scene_revision FROM takes WHERE scene_id = ? AND user_id = ? AND scene_revision < ? ORDER BY scene_revision DESC LIMIT 1",
@@ -780,17 +998,20 @@ export async function undoCommand(env: Env, userId: string, commandId: string) {
           { baseRevision: current.revision, ops },
           batch.source,
           "drawn",
+          undoId,
         );
-        if (!write.ok) throw await sceneError(write, "The scene refused the undo");
-        undoRevision = ((await write.json()) as Scene).revision;
+        // Another delivery of this undo may have written it since the read above.
+        const other = write.status === 409 ? await written() : undefined;
+        if (!write.ok && other === undefined) throw await sceneError(write, "The scene refused the undo");
+        undoRevision = other ?? ((await write.json()) as Scene).revision;
       }
     }
-    await env.DB.prepare("UPDATE scene_commands SET undo_revision = ? WHERE id = ? AND user_id = ?")
-      .bind(undoRevision, row.id, userId)
+    await env.DB.prepare("UPDATE scene_commands SET undo_revision = ?, undone_at = COALESCE(undone_at, ?) WHERE id = ? AND user_id = ?")
+      .bind(undoRevision, now(), row.id, userId)
       .run();
     return { command: await getCommand(env, userId, row.id), scene: await readScene(env, userId, row.scene_id) };
   } catch (error) {
-    await env.DB.prepare("UPDATE scene_commands SET undone_at = NULL WHERE id = ? AND user_id = ?")
+    await env.DB.prepare("UPDATE scene_commands SET undone_at = NULL WHERE id = ? AND user_id = ? AND undo_revision IS NULL")
       .bind(row.id, userId)
       .run();
     throw error;

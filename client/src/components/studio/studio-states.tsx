@@ -3,19 +3,19 @@
  * load, an edit the server refused and rolled back, and the Dress mode note
  * for a scene with nothing dressed yet.
  */
-import { useEffect, useRef } from "react";
 import { Link } from "wouter";
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import type { Scene, SceneOp } from "@shared/scene";
 import { dressableObjects, objectsToDress } from "@shared/dress";
-import { serverReason, type RefusedEdit } from "@/hooks/use-scene";
-import { errorStatus } from "@/lib/request-reason";
+import type { RefusedEdit } from "@/hooks/use-scene";
 import type { EditConflict } from "@/lib/scene-outbox";
+import { LoadFailed, noAccess } from "@/components/no-access";
 import { Button } from "@/components/ui/button";
 import { formatLength } from "@/lib/units";
 
 /** The open scene is gone or no longer this account's. Any other failed
  * refresh leaves the loaded scene, and edits not saved yet, on screen. */
-export const sceneGone = (error: Error | null) => [403, 404].includes(errorStatus(error) ?? 0);
+export const sceneGone = noAccess;
 
 export function SceneLoadFailed({
   error,
@@ -31,43 +31,29 @@ export function SceneLoadFailed({
   /** Edits to this scene are still held, usually for the account that made them. */
   unsaved?: boolean;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
-  const notFound = !error || /^404\b/.test(error.message);
   return (
-    <div className="p-8 space-y-4 font-mono text-sm" role="alert">
-      <h2 ref={heading} tabIndex={-1} className="font-serif text-2xl focus:outline-none">
-        {notFound ? (unsaved ? "Scene not open to this account" : "Scene not found") : "Scene could not be opened"}
-      </h2>
-      {notFound ? (
-        <p className="text-muted-foreground">
-          {unsaved
-            ? "Your changes that are not saved yet are kept on this page. Sign back in to the account that made them to see and save them."
-            : <>It may have been deleted, or the link belongs to another account. If you deleted it, restore it from <Link href="/recently-deleted" className="underline underline-offset-4">Recently deleted</Link>.</>}
+    <LoadFailed
+      thing="scene"
+      error={error}
+      onRetry={onRetry}
+      retrying={retrying}
+      kept={unsaved && (
+        <p className="max-w-prose">
+          Your changes that are not saved yet are kept on this page.{" "}
+          {sceneGone(error) ? "Sign back in to the account that made them to see and save them." : "Retrying usually works."}
         </p>
-      ) : (
-        <>
-          <p>{serverReason(error.message)}</p>
-          {errorStatus(error) === 401 && (
-            <a href="/login" target="_blank" rel="noopener" className="inline-flex items-center underline touch:min-h-11">Sign in in a new tab</a>
-          )}
-          <p className="text-muted-foreground">
-            Nothing was changed. Retrying usually works.
-          </p>
-        </>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button className="touch:min-h-11" onClick={onRetry} disabled={retrying}>
-          {retrying ? "Retrying…" : "Retry"}
-        </Button>
-        <Link href="/studio" className="inline-flex items-center underline touch:min-h-11">
-          All scenes
-        </Link>
-        <Button variant="outline" className="touch:min-h-11" onClick={onNewScene}>
-          New empty scene
-        </Button>
-      </div>
-    </div>
+      others={
+        <>
+          <Link href="/studio" className="inline-flex items-center underline touch:min-h-11">
+            All scenes
+          </Link>
+          <Button variant="outline" className="touch:min-h-11" onClick={onNewScene}>
+            New empty scene
+          </Button>
+        </>
+      }
+    />
   );
 }
 
@@ -79,6 +65,7 @@ export function describeOp(scene: Scene, op: SceneOp): string {
     const o = op.object;
     return `Add ${o.name} · ${formatLength(o.size.width)} × ${formatLength(o.size.depth)} at ${point(o.position.x, o.position.z)}`;
   }
+  if (op.type === "set scene setting" && op.key === ASSUMED_SIZES_KEY) return "Update assumed sizes";
   if (op.type === "set scene setting") return `Change scene setting ${op.key}`;
   const name = scene.objects.find((o) => o.id === op.id)?.name ?? op.id;
   switch (op.type) {
@@ -87,9 +74,13 @@ export function describeOp(scene: Scene, op: SceneOp): string {
     case "resize":
       return `Resize ${name} to ${formatLength(op.size.width)} × ${formatLength(op.size.depth)} × ${formatLength(op.size.height)}`;
     case "rotate":
-      return `Rotate ${name} to ${Math.round((op.rotation.y * 180) / Math.PI)}°`;
+      return `Rotate ${name} to ${Math.round(op.rotation.y)}°`;
     case "remove":
       return `Remove ${name}`;
+    case "set visible":
+      return `${op.visible ? "Show" : "Hide"} ${name}`;
+    case "set locked":
+      return `${op.locked ? "Lock" : "Unlock"} ${name}`;
     default:
       return `${op.type[0].toUpperCase()}${op.type.slice(1)} · ${name}`;
   }

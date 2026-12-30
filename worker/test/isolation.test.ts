@@ -88,6 +88,7 @@ describe("anonymous access", () => {
     ["GET", "/api/takes/take-1/diff/take-2"],
     // Command rail (#11)
     ["POST", "/api/scenes/scene-1/commands/propose"],
+    ["POST", "/api/scenes/scene-1/commands/recheck"],
     ["POST", "/api/scenes/scene-1/commands/apply"],
     ["GET", "/api/scenes/scene-1/commands"],
     ["POST", "/api/commands/cmd-1/undo"],

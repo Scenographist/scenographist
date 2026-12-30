@@ -8,6 +8,7 @@
  * but no approved product-price row exists: the start route answers 503 and
  * writes nothing until the owner records that separate quote in pricing.ts.
  */
+import { publishJob } from "../services/feed";
 import { glbJson, glbParts } from "../../shared/glb-parts";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -16,11 +17,10 @@ import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { now } from "../lib/ids";
+import { paidAction } from "./dress";
 import { ownedScene } from "../services/scene";
 import { readScene } from "../services/takes";
-import { confirmationSchema } from "../../shared/confirmation";
-import { confirmedRun } from "../services/job-credits";
-import { insertJob, jobsById, pricedJob } from "../services/jobs";
+import { insertJob } from "../services/jobs";
 import { findAdapter } from "../services/adapters";
 import { executionRefused, HOSTED_OFF } from "../services/executionPolicy";
 import { CREDIT, priceTable } from "../services/pricing";
@@ -28,6 +28,7 @@ import { toJob, type JobRow } from "../db/rows";
 import type { GenerationRequest, SegmentationMessage } from "../queue";
 import { recentTripoSource, SEGMENTATION_PROVIDER_QUOTE } from "../services/tripo";
 import { MAX_MODEL_BYTES } from "../queue";
+import { CAD_KIND } from "../../shared/native-cad/saved";
 
 export const SEGMENTATION_KIND = "segmentation";
 export const SEGMENTATION_PROVIDER = "tripo" as const;
@@ -36,8 +37,12 @@ export const GRANULARITIES = ["simple", "balanced", "detailed"] as const;
 export const SPLIT_NOTICE =
   "Parts are found by a segmentation model. Their boxes are visual only and their names are guesses: check them before building.";
 
+/** Its geometry comes from its recipe, so the scene would refuse the parts. */
+const CAD_SPLIT = "A CAD part is changed through its recipe, so it cannot be split";
+
 const startSchema = z
-  .object({ granularity: z.enum(GRANULARITIES).optional(), confirm: confirmationSchema.optional() })
+  .object({ granularity: z.enum(GRANULARITIES).optional() })
+  .merge(paidAction)
   .strict();
 
 /** The approved product quote, separate from Tripo's published provider price. */
@@ -113,7 +118,7 @@ export function createPartRoutes() {
     );
     return c.json({
       provider: SEGMENTATION_PROVIDER,
-      unavailable: splitUnavailable(c.env),
+      unavailable: object.kind === CAD_KIND ? CAD_SPLIT : splitUnavailable(c.env),
       price: splitPrice(),
       providerQuote: SEGMENTATION_PROVIDER_QUOTE,
       unit: CREDIT.name,
@@ -137,6 +142,7 @@ export function createPartRoutes() {
       const { object } = await target(c.env, userId, sceneId, objectId);
       if (object.kind === "part" || object.kind === "world")
         throw new ApiError(400, "Only a generated object can be split");
+      if (object.kind === CAD_KIND) throw new ApiError(400, CAD_SPLIT);
       if (!object.asset || !/\.glb$/i.test(object.asset))
         throw new ApiError(
           409,
@@ -176,7 +182,14 @@ export function createPartRoutes() {
         }
       }
       const scene = await ownedScene(c.env.DB, sceneId, userId);
-      const splitRequest = {
+      const job = await insertJob(c.env, {
+        userId,
+        projectId: scene.project_id,
+        sceneId,
+        objectId,
+        confirm: { prices: input.prices },
+        ...(input.operationId ? { operation: `action:${input.operationId}` } : {}),
+        request: {
           kind: "segmentation",
           provider: SEGMENTATION_PROVIDER,
           quality: "draft",
@@ -193,10 +206,8 @@ export function createPartRoutes() {
         } satisfies Omit<
           SegmentationMessage,
           "jobId"
-        > as unknown as GenerationRequest;
-      const job = await confirmedRun(c.env, userId, input.confirm, { split: objectId, sceneId, granularity: input.granularity ?? null }, [pricedJob(c.env, splitRequest)],
-        (run) => insertJob(c.env, { userId, projectId: scene.project_id, sceneId, objectId, run, request: splitRequest }),
-        async (ids) => (await jobsById(c.env, userId, ids))[0]);
+        > as unknown as GenerationRequest,
+      });
       return c.json({ job, notice: SPLIT_NOTICE }, 202);
     },
   );
@@ -241,6 +252,7 @@ export function createPartRoutes() {
       await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
         .fetch("https://do/cancel", { method: "POST" })
         .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+      await publishJob(c.env, userId, jobId);
       return c.json({ cancelled: true });
     },
   );
