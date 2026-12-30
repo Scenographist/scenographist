@@ -12,7 +12,7 @@ import { now } from "../lib/ids";
 import { EVERYONE_ONLY, SWITCHES, type ServiceSwitch, type SwitchId, type SwitchName } from "../../shared/service-switch";
 import type { PublicNotice } from "../../shared/service-notice";
 import { conditionalAuditStatement } from "./admin/audit";
-import { ACTOR_AUTHORIZED, type Actor } from "./admin/grants";
+import { ACTOR_AUTHORIZED, actorBinds, type Actor } from "./admin/grants";
 import type { CapabilityDetail, CapabilityInventory } from "./capabilities";
 
 type Database = Pick<Env, "DB">;
@@ -46,7 +46,7 @@ export function pausedBy(switches: ServiceSwitch[], id: SwitchId, person?: Perso
 
 function refusal(row: ServiceSwitch, capability: string): ApiError {
   const label = SWITCHES[row.name as SwitchName] ?? "This generator";
-  const saved = row.name === "changes" ? " Nothing was saved." : " Nothing was submitted or charged.";
+  const saved = row.name === "changes" ? " Nothing was saved." : " Nothing was sent or charged.";
   return new ApiError(503, `${label} is paused.${row.reason ? ` ${row.reason}` : ""}${saved}`, { capability, reason: "paused" });
 }
 
@@ -92,6 +92,9 @@ export const GENERATES: [RegExp, string?][] = [
   [/^\/api\/jobs\/[^/]+\/(retry|regenerate)$/],
 ];
 
+/** Requests that start a payment. */
+const PAYS = ["/api/stripe/checkout", "/api/billing/credits/top-up"];
+
 export async function pauseGate(c: Context<AppEnv>, next: Next) {
   const path = c.req.path;
   // Operators keep their console, or nobody could end a pause.
@@ -102,7 +105,7 @@ export async function pauseGate(c: Context<AppEnv>, next: Next) {
     const user = c.get("user");
     const person = user && { id: user.id, plan: user.subscriptionTier };
     if (path === "/api/auth/register") assertRunning(switches, "sign_ups");
-    if (path === "/api/stripe/checkout") assertRunning(switches, "checkout", person);
+    if (PAYS.includes(path)) assertRunning(switches, "checkout", person);
     const generates = GENERATES.find(([p]) => p.test(path));
     if (generates) assertRunning(switches, generates[1] ? `generation.${generates[1]}` : "generation", person);
   }
@@ -144,13 +147,13 @@ export async function setSwitch(env: Env, actor: Actor, input: SwitchInput): Pro
   const at = now();
   const change = input.paused === null
     ? env.DB.prepare(`DELETE FROM service_switches WHERE name = ? AND scope = ? AND ${ACTOR_AUTHORIZED}`)
-        .bind(input.name, input.scope, actor.userId, actor.googleSub)
+        .bind(input.name, input.scope, ...actorBinds(actor))
     : env.DB.prepare(
         `INSERT INTO service_switches (name, scope, paused, reason, changed_at, changed_by)
          SELECT ?, ?, ?, ?, ?, ? WHERE ${ACTOR_AUTHORIZED}
          ON CONFLICT (name, scope) DO UPDATE SET paused = excluded.paused, reason = excluded.reason,
            changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
-      ).bind(input.name, input.scope, input.paused ? 1 : 0, input.reason, at, actor.userId, actor.userId, actor.googleSub);
+      ).bind(input.name, input.scope, input.paused ? 1 : 0, input.reason, at, actor.userId, ...actorBinds(actor));
   const verb = input.paused === null ? "removed" : input.paused ? "paused" : "on";
   const [changed] = await env.DB.batch([
     change,

@@ -5,7 +5,7 @@ import { getQueryFn } from "@/lib/queryClient";
 import { BAKED_LIGHTING, defaultWorldParams, newWorldObject, type WorldParams } from "@shared/world";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
-import { WORLD_PRICING, WorldInspector, scanFileProblem } from "./world-inspector";
+import { WorldInspector, scanFileProblem } from "./world-inspector";
 import { Outliner } from "./outliner";
 
 afterEach(() => {
@@ -13,6 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const estimate = {
+  approved: false,
   provider: "worldlabs",
   unit: "credits",
   usdPerCredit: 0.02,
@@ -26,11 +27,13 @@ const world = (params: Partial<WorldParams>): SceneObject => ({
 });
 const sceneWith = (objects: SceneObject[]): Scene =>
   ({ id: "s1", projectId: "p1", title: "Lounge", discipline: "interior", revision: 3, settings: {}, bounds, objects }) as Scene;
-function mount(object: SceneObject, calls: string[] = [], priceFailure = false, unresolved = false) {
+function mount(object: SceneObject, calls: string[] = [], priceFailure = false, unresolved = false, capability?: object) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/api/capabilities" && capability)
+        return Response.json({ contract: "scenographist.capabilities/v1", capabilities: [{ id: "generation.world.worldlabs", ...capability }] });
       if (url.endsWith("/worlds/estimate")) return priceFailure
         ? new Response(JSON.stringify({ error: "price unavailable" }), { status: 503 })
         : Response.json(estimate);
@@ -81,8 +84,8 @@ it("keeps World generation off with 'price unavailable' while the World price is
 });
 
 describe("with a verified World price", () => {
-  beforeEach(() => { WORLD_PRICING.verified = true; });
-  afterEach(() => { WORLD_PRICING.verified = false; });
+  beforeEach(() => { estimate.approved = true; });
+  afterEach(() => { estimate.approved = false; });
 
   it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
     const calls: string[] = [];
@@ -95,6 +98,59 @@ describe("with a verified World price", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Generate · 124 credits/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("not configured");
     expect(calls).toContain("POST /api/scenes/s1/worlds");
+  });
+
+  it("sends the same request again after a lost answer, and a new one after a reply", async () => {
+    mount(world({}));
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    const sent: { operationId: string; prompt: string }[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method !== "POST") return answered(url, init);
+      sent.push(JSON.parse(String(init.body)));
+      if (sent.length === 1) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ error: "Refused" }), { status: 409 });
+    });
+    const prompt = screen.getByLabelText("World prompt");
+    fireEvent.change(prompt, { target: { value: "a city at dusk" } });
+    for (const n of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Generate · 13 credits/ })).toHaveProperty("disabled", false));
+      fireEvent.click(screen.getByRole("button", { name: /^Generate/ }));
+      await waitFor(() => expect(sent).toHaveLength(n));
+      if (n === 1) {
+        expect((await screen.findByRole("alert")).textContent).toContain("Generate again to see whether it started. It is not started twice.");
+        expect(prompt).toHaveProperty("disabled", true);
+      } else await screen.findByText("Refused");
+    }
+    expect(sent[1]).toEqual(sent[0]);
+    expect(prompt).toHaveProperty("disabled", false);
+    expect(sent[2].operationId).not.toBe(sent[0].operationId);
+  });
+
+  it("asks for a picture's own price, and sends the picture only for a source that uses it", async () => {
+    mount(world({}));
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    const sent: Record<string, unknown>[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/worlds/estimate?reference=1")) return Response.json({ ...estimate, draft: { credits: 41, usd: 0.82, minutes: 1 } });
+      if (String(url).startsWith("/api/assets")) return Response.json({ key: "users/u/ref.png" });
+      if (init?.method !== "POST") return answered(url, init);
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ error: "Refused" }), { status: 409 });
+    });
+    fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "a city at dusk" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Image" }));
+    fireEvent.change(screen.getByLabelText("Reference image"), { target: { files: [new File(["png"], "ref.png", { type: "image/png" })] } });
+    await screen.findByText("Uploaded");
+    fireEvent.click(await screen.findByRole("button", { name: /^Generate · 41 credits/ }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ source: "image", referenceKey: "users/u/ref.png", prices: [{ credits: 41, provider: "worldlabs" }] });
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Generate · 13 credits/ })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate/ }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ source: "text", prices: [{ credits: 13, provider: "worldlabs" }] });
+    expect(sent[1].referenceKey).toBeUndefined();
   });
 
   it("shows the provider's reason on failure and retries the failed run", async () => {
@@ -175,8 +231,8 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
 });
 
 it("does not allow generation when a verified price cannot be read", async () => {
-  WORLD_PRICING.verified = true;
-  onTestFinished(() => { WORLD_PRICING.verified = false; });
+  estimate.approved = true;
+  onTestFinished(() => { estimate.approved = false; });
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
   await screen.findByText("Estimate unavailable · price could not be read");
@@ -521,4 +577,37 @@ it("edits yaw by field and quarter-turn buttons without adding a shortcut key (#
   fireEvent.click(right);
   expect(lastParams(ops).yaw).toBe(-90);
   expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual([",", ".", "k", "shift+l"]);
+});
+
+it("does not call a run failed whose outcome nobody knows", async () => {
+  mount(world({ state: "failed", error: "Submission outcome is unknown" }), [], false, true);
+  expect(await screen.findByText("Result not known: Submission outcome is unknown")).toBeTruthy();
+  expect(screen.queryByText(/Generation failed/)).toBeNull();
+});
+
+describe("after the World API has ended", () => {
+  const ended = { state: "disabled", reason: "provider_ended", message: "World generation has ended. You can still add a scan of your own." };
+  it("offers only a scan, and says so, even with a verified price", async () => {
+    estimate.approved = true;
+    onTestFinished(() => { estimate.approved = false; });
+    const calls: string[] = [];
+    mount(world({ state: "failed", error: "Prompt was refused" }), calls, false, false, ended);
+    expect((await screen.findByTestId("world-ended")).textContent).toBe(ended.message);
+    expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Scan upload"]);
+    expect(screen.getByLabelText("Splat file")).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.endsWith("/w1/jobs"))).toBe(true));
+    expect(screen.queryByRole("button", { name: /Generate|Retry/ })).toBeNull();
+  });
+  it("keeps showing a finished world, and warns that a scan replaces it", async () => {
+    mount(world({ state: "succeeded", splatKey: "users/u/w.spz" }), [], false, false, ended);
+    expect((await screen.findByTestId("world-ended")).textContent).toContain("Adding a scan here replaces this world.");
+    expect(screen.getByLabelText("Scale")).toBeTruthy();
+  });
+  it("changes nothing while generation is merely not set up", async () => {
+    const calls: string[] = [];
+    mount(world({}), calls, false, false, { state: "unconfigured", reason: "setting_missing", message: "World generation is not set up here yet." });
+    await waitFor(() => expect(calls).toContain("GET /api/capabilities"));
+    expect(screen.queryByTestId("world-ended")).toBeNull();
+    expect(screen.getByLabelText("World prompt")).toBeTruthy();
+  });
 });

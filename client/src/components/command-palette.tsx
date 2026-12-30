@@ -1,6 +1,6 @@
-import { lazy, Suspense, useLayoutEffect, useState } from "react";
+import { Suspense, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { useShortcuts, handleShortcut, formatKey, groupShortcuts } from "@/lib/shortcuts";
+import { useShortcuts, handleShortcut, keysHeld, formatKey, groupShortcuts } from "@/lib/shortcuts";
 import {
   CommandDialog,
   CommandInput,
@@ -13,9 +13,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Command as CommandIcon } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ErrorBoundary, lazyRoute, PartUnavailable } from "@/components/error-boundary";
 import { CommandResults } from "@/components/command-names";
 
-const WorkflowSearch = lazy(() => import("./workflow-search"));
+const WorkflowSearch = lazyRoute(() => import("./workflow-search"));
 
 /** Keys the shell itself owns; listed first in the ? overlay and inert there. */
 export const GLOBAL_SHORTCUTS = [
@@ -57,6 +59,7 @@ export function CommandPalette({ className }: { className?: string }) {
       if (toggle) {
         e.preventDefault();
         if (tasks) { setTasks(false); return; }
+        if (keysHeld()) return;
         setOpen((v) => !(v || help));
         setHelp(false);
       } else if (
@@ -144,7 +147,19 @@ export function CommandPalette({ className }: { className?: string }) {
           )}
         </CommandList>
       </CommandDialog>
-      {tasks && <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={setTasks} /></Suspense>}
+      {tasks && (
+        <ErrorBoundary fallback={
+          <Dialog open onOpenChange={setTasks}>
+            <DialogContent>
+              <DialogTitle className="font-serif text-2xl">Find a task</DialogTitle>
+              <DialogDescription className="sr-only">Task search is not available.</DialogDescription>
+              <PartUnavailable part="Task search" back="Close" onBack={() => setTasks(false)} />
+            </DialogContent>
+          </Dialog>
+        }>
+          <Suspense fallback={null}><WorkflowSearch open={tasks} onOpenChange={setTasks} /></Suspense>
+        </ErrorBoundary>
+      )}
     </>
   );
 }

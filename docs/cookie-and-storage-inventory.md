@@ -25,13 +25,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (38)
+## Local and session storage (39)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
-| `breakdown-draft:<draft.projectId>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
-| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
-| `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
+| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | Where this tab keeps the last run of a project. | until the tab is closed |
+| `film-review-move:<sceneId>` | sessionStorage | `client/src/components/lens/film-review.tsx` | An unsaved move outlives the dialog, the panel and a reload of this tab. | until the tab is closed |
+| `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | purpose to be confirmed | until the tab is closed |
 | `free-scene-creation:<user?.id??'unknown'>` | sessionStorage | `client/src/lib/free-scene-recovery.ts` | purpose to be confirmed | until the tab is closed |
 | `project_<projectId>_initial_output` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |
 | `project_<projectId>_initial_prompt` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |
@@ -59,6 +59,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist.shell.workspace` | localStorage | `client/src/lib/workspaces.ts` | purpose to be confirmed | until the app or the person clears it |
 | `scenographist.studio-workspace` | localStorage (the only kind this file names) | `client/src/components/studio/guided-model.ts` | Browser-local; written only when the person chooses a workspace. | until the app or the person clears it |
 | `scenographist:ar-observation:<encodeURIComponent(takeId)>:<encodeURIComponent(record.id)>` | storage object passed in by the caller (kind to be confirmed) | `client/src/lib/ar-observations.ts` | purpose to be confirmed | depends on the kind of storage |
+| `scenographist:ar-survey:<encodeURIComponent(takeId)>` | localStorage | `client/src/components/review/site-review.tsx` | purpose to be confirmed | until the app or the person clears it |
 | `scenographist:brief:kept:<accountId>` | localStorage | `client/src/lib/kept-brief.ts` | purpose to be confirmed | until the app or the person clears it |
 | `scenographist:files:project` | localStorage | `client/src/lib/last-project.ts` | The project last chosen in Files. Tasks and Draw read it as their default. | until the app or the person clears it |
 | `scenographist:files:unconfirmed` | sessionStorage | `client/src/lib/unconfirmed-uploads.ts` | purpose to be confirmed | until the tab is closed |

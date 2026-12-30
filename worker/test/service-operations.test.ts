@@ -24,6 +24,32 @@ async function tick() {
   await waitOnExecutionContext(ctx);
 }
 
+describe("the limit on reading notices", () => {
+  const call = (path: string, limiter: (key: string) => boolean, init: RequestInit = {}) => {
+    const limit = async ({ key }: { key: string }) => ({ success: limiter(key) });
+    return worker.fetch(
+      new Request(`${TEST_ORIGIN}${path}`, { ...init, headers: { "cf-connecting-ip": "198.51.100.41" } }),
+      { ...env, RL_DEFAULT: { limit } } as unknown as Env,
+      createExecutionContext(),
+    );
+  };
+
+  it("does not spend the requests that sign-in and the account check need", async () => {
+    const keys: string[] = [];
+    const count = (key: string) => { keys.push(key); return true; };
+    expect((await call("/api/notices", count)).status).toBe(200);
+    expect((await call("/api/health", count)).status).toBe(200);
+    expect(keys).toEqual(["RL_DEFAULT:notices:ip:198.51.100.41", "RL_DEFAULT:ip:198.51.100.41"]);
+  });
+
+  it("still refuses too many, whatever the method", async () => {
+    const refuse = (key: string) => !key.includes(":notices:");
+    expect((await call("/api/notices", refuse)).status).toBe(429);
+    expect((await call("/api/notices", refuse, { method: "POST" })).status).toBe(429);
+    expect((await call("/api/health", refuse)).status).toBe(200);
+  });
+});
+
 describe("hourly jobs", () => {
   it("records every job of a real run", async () => {
     await watchFrom(0);

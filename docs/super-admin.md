@@ -195,12 +195,67 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
 
+### Credits left reserved
+
+When a request stops between reserving credits and settling them, or the image
+service fails without an answer, nobody here
+knows whether the provider ran, so the credits stay reserved (#547).
+
+- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first, 50 at a
+  time. `count` is the number of all of them; `nextCursor` is the `?cursor=` of the next page,
+  or null.
+- `reference` is the server's own name for a request, also in the audit target. `jobId` can be
+  chosen by the person's page, and the console hides one that is shaped like a secret.
+- `provider`, `providerJobId`, `startedAt` (accepted by the provider), `status` and `endedAt`
+  come from the job's row, and are null where it has none. For an image the app knows no
+  request id: use the provider and the time.
+- `waits` is null when an admin can settle it. Otherwise it still ends by itself: `reason` is
+  `ending`, `placing`, `used-elsewhere`, `scene-deleted` or `unanswered`, and `until` is when an
+  admin can settle it if it is still held, or null while that is not known.
+- `notPlaced` marks a result that was made
+  and stored but could not be put in the scene; `returnsAt` is when its credits go
+  back by themselves, and `returnPaused` says that its scene is in Recently deleted,
+  where that time does not count.
+- `POST /api/admin/credits/adjust` `{"userId","credits","operationId","reason"}` adds whole
+  credits or takes unused ones back. Refused (503) until the owner approves the most one
+  adjustment can move. Never your own account. The same operation id is one adjustment.
+- `GET /api/admin/credits/reconciliation` lists differences between the credit ledger, the
+  balances, the reservations and the jobs. It changes nothing ([credit-lifecycle.md](credit-lifecycle.md#the-ledger)).
+- `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
+  settles one. First find the request in the provider's own records. 409 with
+  `details.reason` while it still ends by itself.
+
+| `outcome`: what the provider's records show | Charged to the person | Counts towards the spend ceiling |
+| --- | --- | --- |
+| `not-run`: it never ran | no | no |
+| `made-not-delivered`: it ran, and the person did not get the result | no | yes |
+| `delivered`: it ran, and the person has the result | the full price | yes |
+
+If the records do not answer, settle nothing: there is no outcome for that, and
+nothing releases the credits on its own, except those of a `notPlaced` result, after
+[7 days of failed tries](credit-lifecycle.md#results-that-cannot-be-put-in-the-scene). `evidence` says what was checked and
+where, under the same rules as a grant `reason`. It is saved in the audit trail
+as `admin.settle-credits`, in the same transaction as the settlement. A
+settlement cannot be changed afterwards. An admin cannot settle their own
+credits, and only images and Studio jobs, which have one fixed price each, can be
+settled here. A Studio job that is still queued or running is not listed.
+[credit-lifecycle.md](credit-lifecycle.md) says which endings leave credits reserved.
+
+The console shows this under **Held credits**. It asks what the records show,
+says what that does to the person's balance, and asks once more before sending.
+Whether every admin may settle, and whether a second person must agree, is the
+owner's decision: [settlement-approval.md](settlement-approval.md).
+
 ### Ending a person's access
 
 `POST /api/admin/users/:userId/end-access` `{"reason"}` signs a person out
 everywhere and disconnects their apps, from their next request. It is one
 transaction with its `admin.end-access` audit row, so neither happens alone.
 
+- **It reaches a request already under way.** An admin change, a new connection
+  or a new review link that was let in just before is refused when it is written.
+  Other requests already running can still finish once: saving a scene, project,
+  task or take, uploads, exports and starting paid work. The next one is refused.
 - **It is not a ban.** The account and its projects stay, and the person can
   sign in again. Blocking sign-in is not built; see
   [Ended, suspended, deleted](#ended-suspended-deleted).
@@ -230,8 +285,8 @@ land in an append-only trail. One detector, `shared/admin.ts`
 (`findPrivateShape`, `redactPrivate`), defines what they must not contain. It
 is applied twice:
 
-1. **At input.** `POST /api/admin/grants` and `POST
-   /api/admin/grants/:userId/revoke` answer 400 with a message naming the
+1. **At input.** `POST /api/admin/grants`, `POST
+   /api/admin/grants/:userId/revoke` and `POST /api/admin/credits/settle` answer 400 with a message naming the
    shape, and write no grant and no audit row.
 2. **On readback.** `GET /api/admin/audit` (`reason` and `target`) and every
    grant in `GET /api/admin/grants` and the grant/revoke responses (`reason`)
@@ -605,6 +660,9 @@ Notes on individual numbers:
 `GET /api/admin/recovery` (#131) returns the read-only recovery report in the
 same section envelope, on demand only; see `docs/recovery-drills.md`.
 
+`GET` and `POST /api/admin/world-copies` (#1111) list the worlds whose files are still at the
+World API and copy them, once storage is approved; see `docs/world-copies.md`.
+
 `GET /api/admin/incidents/:correlationId` returns one sampled 5xx request with
 the job or export it concerned, by id, kind and status only; 404 when the id
 was not sampled (a 4xx, or older than the newest 500).
@@ -757,6 +815,8 @@ Planned maintenance shows from 7 days before it starts.
   (`notice.post` with the text, `notice.end`) in the same transaction as the change.
 - A posted text cannot be edited. End the notice and post a new one, so the record stays true.
 - `GET /api/notices` is public and holds only the notices that apply now, without who posted them.
+  It allows 100 requests a minute for each network address, counted apart from every other
+  request. An office with more than about 50 open tabs may see a new notice late, but can still sign in.
 - If the database is down, no notice can be read. Nothing here replaces a status page on
   another host, which is an owner decision (#1323).
 
@@ -767,8 +827,8 @@ Planned maintenance shows from 7 days before it starts.
 | Switch | For | While paused |
 | --- | --- | --- |
 | Generation | Everyone, a plan or an account | No breakdown, chat reply, image or 3D job starts. Accepted jobs finish |
-| `generation.<provider>` | The same | That generator only. `workersai` is images, chat replies, breakdowns and scene commands; a 3D job then uses the prompt as written. Set through `POST /api/admin/switches`, not on the page |
-| Checkout | The same | No new payment starts. Paid plans, the billing portal and Stripe's messages go on |
+| `generation.<provider>` | The same | That generator only. `workersai` is images, chat replies, breakdowns and scene commands. Set through `POST /api/admin/switches`, not on the page |
+| Checkout | The same | No new payment starts, for a plan or for credits. Paid plans, the billing portal and Stripe's messages go on |
 | New accounts | Everyone | Nobody can sign up, by email, Google or X. Existing accounts sign in |
 | Saving changes | Everyone | **Read-only mode.** Work can be opened; everything that would save is refused, in open editors too |
 
@@ -780,7 +840,7 @@ Planned maintenance shows from 7 days before it starts.
 - A refusal is a 503 with the reason you typed. `GET /api/capabilities` says `paused`, and
   read-only mode shows as a notice on every page.
 - Read-only mode also refuses connected tools and Stripe's messages; Stripe sends those
-  again for up to three days. It holds back the final deletion of things in Recently deleted. Signing
+  again for up to three days. It holds back the final deletion of things in Recently deleted and of private upload copies. Signing
   in and out, this console, review passwords, accepted jobs with the results render machines send, and the
   other hourly jobs still write. So do two reads: opening a review link counts the visit, and opening a
   breakdown that stopped long ago marks it failed. So it is **not** the closed state that a [restore](restore-maintenance.md) needs.

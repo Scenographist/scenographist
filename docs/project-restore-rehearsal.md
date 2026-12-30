@@ -30,9 +30,11 @@ Everything happens while the restored copy is closed to people, tools and queues
 3. **Plan.** `planReopen` (`scripts/drills/recovery-reopen.ts`) turns that into
    statements and object deletes. It holds, naming what is missing, if the highest
    issued revision is unknown or a kept file is absent or has other bytes.
-4. **Apply.** Run the statements in one D1 batch, then the object deletes.
-5. **Read back.** `reopenProblems` compares the stores with the plan. Open only
-   when it returns nothing. After an interruption, start again from the backup in
+4. **Apply.** First raise each coordinator to the revision its scene reopens at. Then run
+   the statements in one D1 batch, then the object deletes.
+5. **Read back.** `reopenProblems` compares the stores with the plan, and the live records are
+   read again: a deletion, an edit or a coordinator that is not as planned stops the run. Open only
+   when nothing is left. After an interruption, start again from the backup in
    an empty target; a second plan on a changed copy is held.
 
 | What | What the plan does |
@@ -43,6 +45,8 @@ Everything happens while the restored copy is closed to people, tools and queues
 | Deleted files, scenes, chats and tasks | Removed again, unless the file was uploaded again later. Any object the manifest does not list is removed too. |
 | Revoked review links and tokens | Revoked again. |
 | Sessions, sign-in codes, connector refresh tokens | All removed. Signing out leaves no withdrawal record, so none is trusted. Everyone signs in again. |
+| Files whose safety check was withdrawn | The check is withdrawn again. If the backup has no check for the file, the file is removed. |
+| Changes a connected tool proposed | Rejected. One approved since the backup would otherwise wait for approval again, and could start the same paid run twice. The tool can propose again. |
 | Unfinished generation jobs | `blocked`, which cannot be retried, until someone looks up the outcome at the provider. A job proven never sent becomes `interrupted`, which its owner can retry. |
 | Unfinished exports | Failed and cancelled. No provider is involved; export again. |
 
@@ -81,6 +85,24 @@ an admin grant that works again, and a record put back together with the backup.
 The rehearsal now reads the real record and coordinators instead of a history written by
 hand. It also deletes a chat and a task, and deletes a file and uploads it again.
 
+**Repeated on 27 December 2026** with the changes above, on a shared 4-core machine that ran other
+tests at the same time. All data is synthetic and local.
+
+| Exercise | Result | Time |
+| --- | --- | --- |
+| `npx vitest run worker/test/restore-rehearsal.test.ts --reporter=verbose` | 27 of 27 pass | |
+| Whole recovery of 10 accounts, 50 scenes, 30 files (in that file, line `RECOVERY`) | Ready to open. Lost: the 20 edits and 10 files made after the backup, nothing else. 0 deleted files back, 0 old edits accepted | D1 14 ms, files 125 ms, reconcile and read back 1,018 ms, 1,157 ms in all |
+| `restore-local.ts`: separate processes, one scene, 10 files | Complete, every file with the same SHA-256; a repeat is refused | 38.6 s from the first write until checked |
+| The same with `--interrupt-after-d1` | The rerun is refused; a new empty target completes | 115 s for the whole script |
+| The same with `--fail-migration` | Nothing of the failed migration stays, in the empty or the restored target | 151 s for the whole script |
+
+**Once more on 28 December 2026,** joined with `main` after the price check (#943): all 27 pass, the ten
+accounts were ready to open after 886 ms with the same 20 edits and 10 files lost, and `restore-local.ts`
+finished with every file checked 30.7 s after the first write. The other two exercises were not repeated.
+
+**Data loss is everything after the backup.** Nothing here shortens that: how old a backup may be is
+the owner's decision. A second restore opens above the first, and an interrupted one above both.
+
 ## Not run
 
 | Acceptance item | State |
@@ -105,12 +127,17 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 - **D1 Time Travel restores the whole database in place**, not one project, and does
   not touch R2. A deleted file returns only if R2 is also restored from a copy. The
   rehearsal restores both.
-- **A password reset after the backup is undone.** The old password works again, even if
-  it was stolen. Nothing outside the database records a reset, so decide before opening
-  whether everyone must choose a new one.
+- **A password or Google link changed after the backup is undone.** The old password works again,
+  even if it was stolen. Nothing outside the database records a change, so the runner holds until
+  `signInsCheckedBy` names the person who settled it.
 - **What was in Recently deleted is known only from the database being replaced.** If it cannot be
   read, a named person settles it for each account.
-- **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
+- **Subscriptions and Stripe events** go back with D1. The runner holds until `plansCheckedBy` names
+  the person who compared every account's plan with Stripe. It cannot check that they did.
+- **Files outside project folders,** such as generated models, are not compared with the backup.
+- **A deleted task without a project comes back** if its account has no project in the copy.
+- **Nothing shuts people out by itself.** The runner notices a change made while it ran, and stops.
+  It cannot prevent one.
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
 - **A review comment, decision or export made after the backup** is lost and is not counted.

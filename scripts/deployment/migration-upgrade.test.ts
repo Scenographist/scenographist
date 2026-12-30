@@ -41,7 +41,7 @@ function apply(db: Database, file: string) {
 }
 /** A row that a migration adds on purpose to a table that may already hold some. */
 const ADDED: Record<string, { by: string; column: string; value: string }> = {
-  scheduled_runs: { by: "0069_", column: "task", value: "sendAlerts" },
+  scheduled_runs: { by: "0093_", column: "task", value: "sendAlerts" },
 };
 const tables = (db: Database) => db.prepare(
   "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
@@ -56,6 +56,7 @@ function seed(db: Database, tag: string) {
   for (let moved = true; moved && left.length;) {
     const before = left.length;
     left = left.filter(({ name, sql: definition }) => {
+      if (rows(db, name).length) return false; // A trigger on an earlier table filled it.
       const parents = db.prepare(`PRAGMA foreign_key_list("${name}")`).all();
       const row: Row = {};
       for (const c of db.prepare(`PRAGMA table_xinfo("${name}")`).all()) {

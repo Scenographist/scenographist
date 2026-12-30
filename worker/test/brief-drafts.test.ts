@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../index";
 import { expireDeleted, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { breakdownRequestFromDraft, type BriefDraft } from "../../shared/brief-draft";
+import { validateBreakdownReferences } from "../services/breakdown-references";
 import cases from "../../evals/breakdown/cases.json";
 
 const png = Uint8Array.from(
@@ -340,4 +341,18 @@ describe("recovering a draft whose reference became unavailable (#134)", () => {
     projectId = original;
     expect((await get()).draft!.references[1].status).toBe("missing");
   });
+});
+
+it("treats a file whose safety check was withdrawn as missing, and refuses it as a new reference (#363)", async () => {
+  const fileId = await uploadFile(pngNamed("withdrawn"));
+  const ref = { kind: "file", fileId };
+  expect((await put(body(0, "withdrawn-check-1", { references: [ref] }))).status).toBe(201);
+  expect((await get()).draft?.references).toMatchObject([{ status: "ready" }]);
+  await env.DB.prepare(`INSERT INTO project_media_versions (project_id,tenant_id,source_id,revision,digest,byte_length,policy_version,verifier,state,created_at,updated_at)
+    VALUES (?,?,'project-file:synthetic:image/png',?,?,1,'v1','synthetic','revoked',1,1)`).bind(projectId, owner.id, fileId, fileId).run();
+  expect((await get()).draft?.references).toMatchObject([{ status: "missing" }]);
+  // The draft can still be saved with it, as with a deleted file; another project cannot start using it.
+  expect((await put(body(1, "withdrawn-check-2", { references: [ref] }))).status).toBe(200);
+  const key = `users/${owner.id}/projects/${projectId}/files/${fileId}`;
+  await expect(validateBreakdownReferences(env, owner.id, [key])).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
 });

@@ -20,6 +20,7 @@
  * unixepoch(column) rather than the text.
  */
 import { deadLettersSince } from "../dead-letters";
+import { PLAN_IDS, type PlanId } from "../../../shared/plans";
 import type { Env } from "../../env";
 import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { adminCapabilitySection } from "../capabilities";
@@ -472,7 +473,7 @@ export interface UsageData {
   jobsLast24h: number;
   creditsLast24h: number;
   creditsLast30d: number;
-  tiers: { concept: number; studio: number; production: number };
+  tiers: Record<PlanId, number>;
 }
 
 async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>> {
@@ -482,9 +483,7 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
       `SELECT COUNT(*) AS users,
               MAX(unixepoch(created_at)) AS newest,
               SUM(unixepoch(created_at) >= ?) AS new_users,
-              SUM(subscription_tier = 'concept') AS concept,
-              SUM(subscription_tier = 'studio') AS studio,
-              SUM(subscription_tier = 'production') AS production
+              ${PLAN_IDS.map((plan) => `SUM(subscription_tier = '${plan}') AS ${plan}`).join(", ")}
          FROM users`,
     ).bind(nowSeconds - 7 * DAY_SECONDS),
     env.DB.prepare(`SELECT COUNT(*) AS scenes, MAX(unixepoch(created_at)) AS newest FROM scenes WHERE ${liveScene("scenes.id")}`),
@@ -509,11 +508,7 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
       jobsLast24h: j.jobs_day ?? 0,
       creditsLast24h: j.credits_day ?? 0,
       creditsLast30d: j.credits_month ?? 0,
-      tiers: {
-        concept: u.concept ?? 0,
-        studio: u.studio ?? 0,
-        production: u.production ?? 0,
-      },
+      tiers: Object.fromEntries(PLAN_IDS.map((plan) => [plan, u[plan] ?? 0])) as Record<PlanId, number>,
     },
     sourceAsOf: newestOf(fromEpoch(u.newest), fromEpoch(sc.newest), fromEpoch(j.newest)),
   };

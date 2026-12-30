@@ -24,8 +24,12 @@ step khronos khronos & wait
 step walls-blender "$py" "$here/blender_read.py" "$walls/cases.json" "$walls" &
 step walls-godot godot & wait
 step exchange "$py" "$here/exchange_check.py" "$out/exchange"
+step random-write $tsx "$here/random_walls.ts" "$tree" "$out/random"
+step random-walls "$py" "$here/random_walls_check.py" "$out/random"
 step planar-write $tsx "$here/planar.ts" "$tree" "$out/planar.json"
 step planar "$py" "$here/planar_check.py" "$out/planar.json"
+step round-write $tsx "$here/round.ts" "$tree" "$out/round.json"
+step round "$py" "$here/round_check.py" "$out/round.json" --self-test
 step usdz-write "$py" "$here/usdz_make.py" "$out/usdz"
 step tamper $tsx "$here/tamper.ts" "$tree" "$out/usdz/package.usdz"
 ! grep -qv ' 0$' "$out/steps"

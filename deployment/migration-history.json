@@ -162,19 +162,35 @@
       "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
     },
     {
-      "name": "0050_service_operations.sql",
+      "name": "0047_project_media_versions.sql",
+      "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
+    },
+    {
+      "name": "0048_credit_reservation_time.sql",
+      "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
+    },
+    {
+      "name": "0072_generation_plans.sql",
+      "sha256": "21157a03cc2cf5aaa418d518c3e1213c2983164e0f358ea6d4ca8337523e567e"
+    },
+    {
+      "name": "0073_credit_ledger.sql",
+      "sha256": "b448db0f2844a537d1f155cba42e7f19056a250ee14dec9fde14130ae03a9c81"
+    },
+    {
+      "name": "0074_service_operations.sql",
       "sha256": "8be223c51ab4d8702798d4b2e96423e3abc12eb12f4e9d345a0b195c8706d2b3"
     },
     {
-      "name": "0051_service_switches.sql",
+      "name": "0075_service_switches.sql",
       "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
     },
     {
-      "name": "0068_dead_letters.sql",
+      "name": "0092_dead_letters.sql",
       "sha256": "57d6c2f61dfbf67cfb8890850b590eed77f0ae80bb7e76923691ba2ac90bfaad"
     },
     {
-      "name": "0069_alert_state.sql",
+      "name": "0093_alert_state.sql",
       "sha256": "ae50988be08ded92219a08fe94ba37a63e5146b9b688a9e19536921d6b4eca87"
     }
   ],
@@ -195,6 +211,12 @@
       "tag": "v3",
       "new_sqlite_classes": [
         "WithdrawalLog"
+      ]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": [
+        "UserFeed"
       ]
     }
   ]

@@ -8,6 +8,12 @@ import type { ResolvedScene, Triangle } from './scene';
 import './kernels/conformance-suite';
 import './kernels/qualify-suite';
 import './testing/take-numbers-suite';
+import './testing/compiled-take-suite';
+import './testing/scene-objects-suite';
+import './testing/upload-mesh-suite';
+import './testing/jpeg-suite';
+import './testing/meshopt-suite';
+import './testing/score-frames-suite';
 
 const camera: CameraParams = { id: 'kernel-camera', revision: 1, position: [0, 0, 0], target: [0, 0, -1], verticalFovDeg: 90, near: 0.1 };
 const options = { width: 8, height: 8, samples: 1, seed: 7 };
@@ -20,7 +26,7 @@ const triangle = (indices: [number, number, number], instance: number, z: number
 };
 const mat: ResolvedScene['materials'][number] = { id: 'white', version: 1, base: [1, 1, 1], texture: null, unlit: true };
 const scene = (triangles: Triangle[], materials = [mat]): ResolvedScene => ({
-  takeId: 'cpu-corpus', takeDigest: 'cpu-only', unitConversions: 0, lights: [], materials, triangles,
+  takeId: 'cpu-corpus', takeDigest: 'cpu-only', lights: [], materials, triangles,
   instances: [{ id: 'first', name: 'First', proxy: false }, { id: 'second', name: 'Second', proxy: false }],
 });
 

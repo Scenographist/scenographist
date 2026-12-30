@@ -22,7 +22,9 @@ import {
   type Recipe,
 } from "./example";
 import { canonical } from "./corpus";
-import { validateScene, type Discipline, type SceneObjectInput } from "../scene";
+import { validateScene, type Discipline, type SceneObject, type SceneObjectInput } from "../scene";
+import { placeComponent } from "../equipment/place";
+import { fixtureOnBar } from "../lens/stage/sightlines";
 import "../lens/film/schema";
 
 export const TICKS_PER_SECOND = 705_600_000; // S09 project ticks (T1, #380)
@@ -70,11 +72,33 @@ export function loadHeldOut(briefs: HeldOutBrief[], corpusFamilies: Iterable<str
 
 // ---------------------------------------------------------------- rules runner
 
-/** Authored lexicon: words a rule recognises, with the native kind and a default size (w, d, h metres). */
-const LEXICON: { words: string[]; kind: string; group: SceneObjectInput["group"]; size: [number, number, number]; params?: Record<string, unknown> }[] = [
-  { words: ["platform", "stage"], kind: "platform", group: "set", size: [4, 3, 0.6], params: { deckThickness: 0.1 } },
-  { words: ["seating", "seats", "rake"], kind: "volume", group: "set", size: [6, 3, 1.5] },
-  { words: ["tower", "truss"], kind: "column", group: "lights", size: [0.6, 0.6, 4] },
+type Size = [number, number, number];
+/** Authored lexicon: words a rule recognises. `place` is a production component, built and laid out by shared/equipment/place.ts; the rest are blockout shapes (w, d, h metres). */
+const LEXICON: ({ words: string[] } & ({ place: string; pair?: true } | { kind: string; group: SceneObjectInput["group"]; size: Size; params?: Record<string, unknown> }))[] = [
+  { words: ["platform", "platforms", "stage"], kind: "platform", group: "set", size: [4, 3, 0.6], params: { deckThickness: 0.1 } },
+  { words: ["seating", "seats", "rake"], place: "seating" },
+  { words: ["standing area", "standing audience", "standing crowd"], place: "standing-area" },
+  { words: ["tower", "towers"], place: "truss-tower" },
+  { words: ["truss", "trusses"], place: "truss" },
+  { words: ["lighting bar", "lighting bars"], place: "lighting-bar" },
+  { words: ["moving head", "moving heads", "moving light", "moving lights"], place: "light-moving-head" },
+  { words: ["fresnel", "fresnels"], place: "light-fresnel" },
+  { words: ["wash light", "wash lights"], place: "light-wash" },
+  { words: ["spotlight", "spotlights", "profile spot", "profile spots"], place: "light-profile" },
+  { words: ["loudspeaker", "loudspeakers", "speaker", "speakers"], place: "speaker-point", pair: true },
+  { words: ["line array", "line arrays"], place: "speaker-array", pair: true },
+  { words: ["subwoofer", "subwoofers", "sub", "subs"], place: "speaker-sub", pair: true },
+  { words: ["stage monitor", "stage monitors", "wedge", "wedges"], place: "speaker-monitor" },
+  { words: ["projection screen", "projection screens"], place: "projection-screen" },
+  { words: ["gauze", "scrim"], place: "projection-gauze" },
+  { words: ["projector", "projectors"], place: "projector" },
+  { words: ["led screen", "led screens", "video wall"], place: "led-screen" },
+  { words: ["rigging point", "rigging points"], place: "rigging-point" },
+  { words: ["hoist", "hoists", "chain motor", "chain motors"], place: "hoist" },
+  { words: ["dimmer", "dimmers"], place: "dimmer" },
+  { words: ["power distro", "power distribution"], place: "distro" },
+  { words: ["lighting console", "lighting desk"], place: "lighting-console" },
+  { words: ["sound console", "sound desk", "mixing desk"], place: "sound-console" },
   { words: ["door"], kind: "wall", group: "set", size: [2, 0.3, 2.4] },
   { words: ["crate", "crates"], kind: "box", group: "props", size: [1.2, 1.2, 1.2] },
   { words: ["terminal", "console", "desk"], kind: "box", group: "props", size: [1, 0.6, 1.1] },
@@ -83,35 +107,67 @@ const LEXICON: { words: string[]; kind: string; group: SceneObjectInput["group"]
   { words: ["panel", "wall"], kind: "wall", group: "set", size: [2, 0.2, 2.2] },
 ];
 const CAMERA = { sensorFormat: "Super 35", sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 35, focusDistance: 5, aperture: 2.8, aspect: "2.39:1" };
+const NUMBERS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** Layout order: what other pieces belong to comes first. */
+const FIRST = ["lighting-bar", "truss", "projection-screen", "projection-gauze"];
 
 /** The authored rules baseline: brief text in, native recipe out. Deterministic; reads no labels. */
-export function rulesPredict(brief: HeldOutBrief): Prediction {
+export function rulesPredict(brief: Pick<HeldOutBrief, "brief" | "discipline">): Prediction {
   const text = brief.brief.toLowerCase();
   const dims = /(\d+(?:\.\d+)?)\s*m\s*by\s*(\d+(?:\.\d+)?)\s*m/.exec(text);
   const bounds = { width: dims ? Number(dims[1]) : 10, depth: dims ? Number(dims[2]) : 10, height: 6 };
+  // Longer names first, and each word is read once: "stage monitors" is not a stage, nor "lighting desk" a desk.
+  const phrases = LEXICON.flatMap((entry) => entry.words.map((word) => ({ word, entry }))).sort((a, b) => b.word.length - a.word.length);
   const found: { at: number; word: string; entry: (typeof LEXICON)[number] | "camera" }[] = [];
-  for (const entry of LEXICON)
-    for (const word of entry.words) {
-      const at = text.search(new RegExp(`\\b${word}\\b`));
-      if (at >= 0 && !found.some((f) => f.entry === entry)) found.push({ at, word, entry });
-    }
+  let left = text;
+  for (const { word, entry } of phrases)
+    left = left.replace(new RegExp(`\\b${word}\\b`, "g"), (m, at: number) => {
+      const earlier = found.find((f) => f.entry === entry);
+      if (!earlier) found.push({ at, word, entry });
+      else if (at < earlier.at) Object.assign(earlier, { at, word });
+      return " ".repeat(m.length);
+    });
   const cam = text.search(/\bcamera\b/);
   if (cam >= 0) found.push({ at: cam, word: "camera", entry: "camera" });
   found.sort((a, b) => a.at - b.at);
-  const placed = found.filter((f) => f.entry !== "camera");
+  const placed = found.filter((f) => f.entry !== "camera" && "kind" in f.entry);
   const step = bounds.width / (placed.length + 1);
-  const objects: SceneObjectInput[] = found.map((f, i) => {
-    const base = { parentId: null, role: "", rotation: { x: 0, y: 0, z: 0 }, status: "blockout" as const, asset: null, material: null, notes: null, visible: true, locked: false };
+  const objects: SceneObjectInput[] = [], id = () => `rule-${objects.length}`;
+  const base = { parentId: null, role: "", rotation: { x: 0, y: 0, z: 0 }, status: "blockout" as const, asset: null, material: null, notes: null, visible: true, locked: false };
+  for (const f of found) {
     if (f.entry === "camera")
-      return { ...base, id: `rule-${i}`, name: "Camera", group: "cameras", kind: "camera", params: CAMERA, position: { x: 0, y: 1.5, z: bounds.depth / 2 - 1 }, size: { width: 0.5, depth: 0.5, height: 0.5 } };
-    const [w, d, h] = f.entry.size, k = placed.indexOf(f);
-    return { ...base, id: `rule-${i}`, name: f.word, group: f.entry.group, kind: f.entry.kind, params: f.entry.params ?? {}, position: { x: -bounds.width / 2 + step * (k + 1), y: h / 2, z: 0 }, size: { width: w, depth: d, height: h } };
-  });
+      objects.push({ ...base, id: id(), name: "Camera", group: "cameras", kind: "camera", params: CAMERA, position: { x: 0, y: 1.5, z: bounds.depth / 2 - 1 }, size: { width: 0.5, depth: 0.5, height: 0.5 } });
+    else if ("kind" in f.entry) {
+      const [w, d, h] = f.entry.size, k = placed.indexOf(f);
+      objects.push({ ...base, id: id(), name: f.word, group: f.entry.group, kind: f.entry.kind, params: f.entry.params ?? {}, position: { x: -bounds.width / 2 + step * (k + 1), y: h / 2, z: 0 }, size: { width: w, depth: d, height: h } });
+    }
+  }
+  const scene = () => ({ bounds, objects: objects.map((o) => ({ ...o, provenance: "exact" }) as SceneObject) });
+  const equipment = found.flatMap((f) => (f.entry !== "camera" && "place" in f.entry ? [{ ...f, entry: f.entry }] : []));
+  const rank = (type: string) => (FIRST.includes(type) ? 0 : 1);
+  for (const { at, word, entry } of equipment.sort((a, b) => rank(a.entry.place) - rank(b.entry.place) || a.at - b.at)) {
+    // "four fresnels", "2 line arrays"; speakers named in the plural come as a pair.
+    const said = /(\w+)\s+$/.exec(text.slice(0, at))?.[1] ?? "", n = /^\d+$/.test(said) ? Number(said) : NUMBERS.indexOf(said) + 1;
+    const many = Math.min(24, Math.max(1, n || (entry.pair && word.endsWith("s") ? 2 : 1)));
+    // A light with nothing to hang on brings its own bar.
+    if (entry.place.startsWith("light-") && !objects.some((o) => o.kind === "lighting_position")) objects.push(placeComponent(scene(), { type: "lighting-bar" }, id()));
+    for (let i = 0; i < many; i++) {
+      // Hoists lift the first bar or truss, spread evenly along it.
+      const bar = entry.place === "hoist" ? scene().objects.find((o) => o.kind === "lighting_position") : undefined;
+      const at = bar && fixtureOnBar(bar, ((i + 0.5) / many) * bar.size.width);
+      const object = placeComponent(scene(), {
+        type: entry.place,
+        ...(entry.pair && many === 2 ? { side: i ? "right" as const : "left" as const } : {}),
+        ...(bar && at ? { on: bar.id, position: { ...at, y: at.y + bar.size.height / 2 + 0.5 } } : {}),
+      }, id());
+      objects.push({ ...object, name: many > 1 ? `${word} ${i + 1}` : word });
+    }
+  }
   const cues = Array.from(text.matchAll(/at (\d+(?:\.\d+)?) seconds?/g), (m) => ({ label: "cue", ticks: Math.round(Number(m[1]) * TICKS_PER_SECOND) }));
   return { recipe: { discipline: brief.discipline, bounds, objects }, cues };
 }
 export const rulesRunner: Runner = {
-  id: "authored-rules/1",
+  id: "authored-rules/2",
   run: (brief) => ({ status: "predicted", evidence: "authored-rules", prediction: rulesPredict(brief), costUsd: 0, latencyMs: null }),
 };
 

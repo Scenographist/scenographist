@@ -492,6 +492,7 @@ const JOB_LABEL: Record<string, string> = {
   sweepDeleted: "Delete what is past its 30 days",
   pruneTelemetry: "Remove old request records",
   recoverExports: "Restart stuck exports",
+  sweepQuarantine: "Remove held uploads nobody needs",
   sweepRevocations: "Confirm withdrawn access",
   sendAlerts: "Send alerts to operators",
 };
@@ -506,7 +507,7 @@ function ScheduleSection({ data, now }: { data: ScheduleData; now: number }) {
   const rows = list(data.tasks);
   return (
     <DataTable
-      label="Hourly jobs"
+      label="Last runs of the hourly jobs"
       columns={["Job", "State", "Last worked", "Last failed"]}
       empty="No hourly jobs reported."
       rows={
