@@ -193,7 +193,7 @@ export async function restoreTake(env: Env, userId: string, id: string, baseRevi
   const snapshot = JSON.parse(take.snapshot) as Scene;
   const live = await readScene(env, userId, take.scene_id);
   if (baseRevision !== undefined && baseRevision !== live.revision)
-    throw new ApiError(409, "The working scene changed after you chose to restore", { revision: live.revision });
+    throw new ApiError(409, "The working scene changed after you chose this take", { revision: live.revision });
   const objects: SceneObjectInput[] = snapshot.objects.map(({ provenance: _p, ...o }) => o);
   const settings = { ...snapshot.settings, takes: takesSettings(live) };
   const response = await sceneRequest(
@@ -214,12 +214,12 @@ export async function restoreTake(env: Env, userId: string, id: string, baseRevi
   return readScene(env, userId, take.scene_id);
 }
 
-/** Restore the take, then save a new take as its child: a new branch. */
-export async function branchTake(env: Env, userId: string, id: string, name?: string) {
+/** Restore the take, then save a new take as its child: a new branch. `baseRevision` guards it as it does a restore. */
+export async function branchTake(env: Env, userId: string, id: string, input: { name?: string; baseRevision?: number }) {
   const take = await ownedTake(env, userId, id);
-  await restoreTake(env, userId, id);
+  await restoreTake(env, userId, id, input.baseRevision);
   return createTake(env, userId, take.scene_id, {
-    name,
+    name: input.name,
     summary: `branched from ${take.name}`,
   });
 }

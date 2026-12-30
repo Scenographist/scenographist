@@ -1,8 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { openObjects, toAdvanced, toSimple, toolsButton } from './simple-studio';
 import { projectName, trySample } from './new-scene';
+import { openObjects, toAdvanced, toSimple, toolsButton } from './simple-studio';
 
 // A new browser: no stored workspace, so Studio opens in Guided.
 test.use({ storageState: { cookies: [], origins: [] } });

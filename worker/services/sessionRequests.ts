@@ -47,11 +47,14 @@ const recheck = (env: Env, userId: string, { sceneId, words, mentions, selection
 /** What the rules make of a question, as the message that answers it. A change comes first, as in the command rail. */
 async function read(env: Env, userId: string, sessionId: string, scene: Scene, input: AskInput, attempt: string): Promise<Finish> {
   const { text, mentions, selection } = input;
-  const { rows: [row], message, reason, examples } = proposeByRules(scene, { instruction: text, mentions, selection });
+  const { rows, message, reason, examples } = proposeByRules(scene, { instruction: text, mentions, selection });
+  const [row] = rows;
   const say = (answer: string, more: { refs?: SessionRef[]; question?: boolean; event?: NewMessage["event"]; proposal?: SessionProposal } = {}): Finish => ({
     outcome: "succeeded", usage: {}, ...(more.proposal ? { proposal: more.proposal } : {}),
     message: { id: `answer-${attempt}`, role: "assistant", text: answer, refs: more.refs ?? [], files: [], ...(more.question ? { event: { kind: "question" as const } } : more.event ? { event: more.event } : {}) },
   });
+  // The session proposal recheck is single-row; do not silently apply only the first of several edits.
+  if (rows.length > 1) return say("Ask for one change at a time in a session.", { question: true });
   if (!row) {
     const known = await answerQuestion(env, userId, sessionId, scene, input, { reason, examples });
     const { answer, ask = [], question, read: from } = known ?? { answer: reason === "not-read" ? `${message} ${QUESTIONS}` : message!, ask: examples, question: reason !== "not-read" };

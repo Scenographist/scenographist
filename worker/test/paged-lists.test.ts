@@ -1,8 +1,10 @@
 /** Projects and scenes in pages, searched on the server (#1089), and a project's status (#1087). */
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { DashboardScene, DashboardScenePage, Project, ProjectListItem } from "../../shared/schema";
+import type { Take } from "../../shared/takes";
 import { PAGE_LIMIT, readCursor, writeCursor, type Page } from "../../shared/paging";
+import { priceTable, spendCeiling } from "../services/pricing";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 let user: TestUser, other: TestUser;
@@ -94,6 +96,71 @@ describe("scenes", () => {
     await same("q=nothing", () => false, 0);
   });
 
+  it("lists the scenes of one project, in pages and with the other filters", async () => {
+    const mine = await project("Mine", 1), second = await project("Second", 2), empty = await project("Empty", 3);
+    for (let n = 0; n < 5; n++) await scene(mine, `Room ${n}`, n, user, { objects: 1, stage: n < 2 ? "lit" : "brief" });
+    const elsewhere = await scene(second, "Room elsewhere", 9);
+    const packed = env.DB.prepare("INSERT INTO export_packages (id,user_id,scene_id,kind,status,snapshot,options,r2_prefix) VALUES (?,?,?,?,'succeeded','{}','{}','')");
+    await env.DB.batch([packed.bind("p1", user.id, elsewhere, "bim"), packed.bind("p2", user.id, "scene-room-0-0", "stage")]);
+    const path = `/api/dashboard/scenes?project=${mine}`;
+    const whole = await get<DashboardScene[]>(path);
+    expect(whole.map((s) => [s.title, s.projectId])).toEqual([4, 3, 2, 1, 0].map((n) => [`Room ${n}`, mine]));
+    const { all, pages, total } = await walk<DashboardScene>(path, 2);
+    expect(pages.map((p) => p.length)).toEqual([2, 2, 1]);
+    expect(all).toEqual(whole);
+    expect(total).toBe(5);
+    expect(all.map((s) => !!s.plan)).toEqual([true, false, false, false, false]); // its own newest scene
+    const lit = await get<DashboardScenePage>(`${path}&limit=50&stage=lit&q=room`);
+    expect([lit.items.map((s) => s.title), lit.total, lit.formats]).toEqual([["Room 1", "Room 0"], 2, ["stage"]]);
+    expect(await get(`/api/dashboard/scenes?project=${empty}&limit=5`)).toEqual({ items: [], next: null, total: 0, formats: [] });
+    // Without a project the list is as before.
+    expect(await get<DashboardScenePage>("/api/dashboard/scenes?limit=50")).toMatchObject({ total: 6, formats: ["bim", "stage"] });
+  });
+
+  it("answers 404 for a project of another account, a deleted one and one that never was", async () => {
+    const theirs = await project("Theirs", 1, other), gone = await project("Gone", 1);
+    await scene(theirs, "Secret", 1, other);
+    await scene(gone, "Old", 1);
+    expect((await requestAs(user, `/api/projects/${gone}`, { method: "DELETE" })).ok).toBe(true);
+    for (const id of [theirs, gone, "never", ""])
+      for (const paged of ["", "&limit=5"]) {
+        const res = await requestAs(user, `/api/dashboard/scenes?project=${id}${paged}`);
+        expect([res.status, await res.json()], id + paged).toMatchObject([404, { error: "Project not found" }]);
+      }
+    expect((await get<DashboardScene[]>(`/api/dashboard/scenes?project=${theirs}`, other)).map((s) => s.title)).toEqual(["Secret"]);
+  });
+
+  it("gives each scene's revision, current take and approved take", async () => {
+    const mine = await project("Mine", 1);
+    const made = async (title: string, as = user, projectId = mine) =>
+      (await (await requestAs(as, `/api/projects/${projectId}/scenes`, json("POST", { title, discipline: "stage" }))).json()) as { id: string };
+    const { id } = await made("Hall");
+    const card = async () => (await get<DashboardScene[]>(`/api/dashboard/scenes?project=${mine}`)).find((s) => s.id === id)!;
+    const { takes: [first] } = await get<{ takes: Take[] }>(`/api/scenes/${id}/takes`);
+    expect(await card()).toMatchObject({ currentTake: { id: first.id, name: "Take 1", thumbnailUrl: null }, approvedTake: null });
+    expect((await requestAs(user, `/api/takes/${first.id}/approve`, json("POST", {}))).status).toBe(200);
+    const key = `users/${user.id}/takes/one.png`;
+    const second = (await (await requestAs(user, `/api/scenes/${id}/takes`, json("POST", { name: "Wider" }))).json()) as Take;
+    await env.DB.prepare("UPDATE takes SET thumbnail_r2_key = ? WHERE id = ?").bind(key, second.id).run();
+    const now = await card();
+    expect(now).toMatchObject({ currentTake: { id: second.id, name: "Wider", thumbnailUrl: `/api/assets/${key}` }, approvedTake: { id: first.id, name: "Take 1", thumbnailUrl: null } });
+    expect(now.revision).toBe((await get<{ revision: number }>(`/api/scenes/${id}`)).revision);
+    // The current take can be an older one than the newest.
+    expect((await requestAs(user, `/api/takes/${first.id}/restore`, json("POST", {}))).status).toBe(200);
+    expect(await card()).toMatchObject({ latestTake: "Wider", currentTake: { id: first.id } });
+
+    // Pointers at takes of another account or another scene, or at none, name nothing.
+    const { id: foreign } = await made("Secret", other, await project("Theirs", 1, other)), { id: sibling } = await made("Sibling");
+    const point = (currentTakeId: string, approvedTakeId: string) => env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.takes.currentTakeId', ?, '$.settings.takes.approvedTakeId', ?) WHERE id = ?").bind(currentTakeId, approvedTakeId, id).run();
+    const takeOf = async (sceneId: string, as = user) => (await get<{ takes: Take[] }>(`/api/scenes/${sceneId}/takes`, as)).takes[0].id;
+    await point(await takeOf(foreign, other), await takeOf(sibling));
+    expect(await card()).toMatchObject({ currentTake: null, approvedTake: null });
+    for (const change of ["json_set(graph, '$.settings.takes', 'not pointers')", "json_remove(graph, '$.settings.takes')"]) {
+      await env.DB.prepare(`UPDATE scenes SET graph = ${change} WHERE id = ?`).bind(id).run();
+      expect(await card(), change).toMatchObject({ currentTake: null, approvedTake: null });
+    }
+  });
+
   it("lists every title for the palette, and nothing else", async () => {
     const mine = await project("Mine", 1), a = await scene(mine, "First", 1), b = await scene(mine, "Second", 2);
     await scene(await project("Theirs", 1, other), "Secret", 9, other);
@@ -128,10 +195,15 @@ describe("projects", () => {
     expect([await listed("draft"), await listed("active"), await listed("completed")]).toEqual([[empty], [worked], [done]]);
     expect((await get<Project>(`/api/projects/${worked}`)).status).toBe("active");
     expect((await get<Page<Project>>("/api/projects?limit=50&category=set-design&q=don")).items.map((p) => p.id)).toEqual([done]);
-    // A chat message is work too, and does not undo "completed".
+    // A chat message is work too, and does not undo "completed". It needs a price, a spend limit and credits.
+    const price = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 1, minutes: 1 };
+    priceTable.push(price);
+    spendCeiling.approved = { accountCredits: 100, totalCredits: 100, days: 30 };
+    onTestFinished(() => { priceTable.splice(priceTable.indexOf(price), 1); spendCeiling.approved = null; });
+    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 100000000)").bind(user.id).run();
     for (const [id, status] of [[empty, "active"], [done, "completed"]]) {
       const chat = (await (await requestAs(user, `/api/projects/${id}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string };
-      expect((await requestAs(user, `/api/chats/${chat.id}/messages`, json("POST", { content: "Hello" }))).status).toBe(201);
+      expect((await requestAs(user, `/api/chats/${chat.id}/messages`, json("POST", { content: "Hello", confirm: { credits: 1, operationId: crypto.randomUUID() } }))).status).toBe(201);
       expect((await get<Project>(`/api/projects/${id}`)).status).toBe(status);
     }
     await set(done, "active");

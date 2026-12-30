@@ -9,6 +9,7 @@
  */
 import { MARK_EQUIPMENT } from "../../equipment/kinds";
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY } from "../../native/composition";
+import { isProductionKind, productionBlocks, type ProductionRecipe } from "../../native/production";
 import { compileNativeRecipe } from "../../native/recipe";
 import { partVisible } from "../../part-tree";
 import { SEATED_EYE_HEIGHT_M } from "../../xr/navigation";
@@ -16,6 +17,7 @@ import { stairSteps, type Scene, type SceneObject } from "../../scene";
 import { experienceOf } from "../experience/saved";
 import { openingType, rotate, unrotate, type Vec3 } from "../geometry";
 import { gamesSettings } from "./schema";
+import { playStartOf } from "./play-start";
 
 /** A standing adult, unhurried; a game scene uses its own player metrics. */
 export const WALKER = { capsuleHeight: 1.8, capsuleRadius: 0.25, stepHeight: 0.25, eyeHeight: 1.6, slopeLimit: 45, speed: 1.4, fast: 3 };
@@ -134,11 +136,14 @@ function nativeSolids(settings: Scene["settings"]): WalkSolid[] {
   if (!settings[NATIVE_COMPOSITION_KEY]) return [];
   try {
     const { world, instances } = composeNativeWorld(settings[NATIVE_COMPOSITION_KEY]);
-    const features = new Map(world.definitions.map((recipe) => [recipe.id, compileNativeRecipe(recipe).features]));
+    const features = new Map(world.definitions.map((recipe) => [recipe.id, isProductionKind(recipe.kind) ? productionBlocks(recipe as ProductionRecipe) : compileNativeRecipe(recipe).features.map((f) => ({ ...f, yaw: 0 }))]));
     return instances.flatMap((instance) => {
       const m = instance.worldMatrix, column = (i: number, by: number): Vec3 => ({ x: m[i] * by, y: m[i + 1] * by, z: m[i + 2] * by });
-      return (instance.definitionId === null ? [] : features.get(instance.definitionId) ?? []).flatMap(({ size: [w, h, d], center: [x, y, z] }) =>
-        solidOf([column(0, x), column(4, y), column(8, z)].reduce(add, { x: m[12], y: m[13], z: m[14] }), [column(0, w / 2), column(4, h / 2), column(8, d / 2)]) ?? []);
+      return (instance.definitionId === null ? [] : features.get(instance.definitionId) ?? []).flatMap(({ size: [w, h, d], center: [x, y, z], yaw }) => {
+        const c = Math.cos((yaw * Math.PI) / 180), s = Math.sin((yaw * Math.PI) / 180);
+        return solidOf([column(0, x), column(4, y), column(8, z)].reduce(add, { x: m[12], y: m[13], z: m[14] }),
+          [add(column(0, (c * w) / 2), column(8, (-s * w) / 2)), column(4, h / 2), add(column(0, (s * d) / 2), column(8, (c * d) / 2))]) ?? [];
+      });
     });
   } catch { return []; } // What cannot be composed is not drawn either.
 }
@@ -182,6 +187,54 @@ function stand(x: number, y: number, z: number, list: WalkSolid[], who: Walker, 
   return head ? { by: head } : { y: ground };
 }
 
+/** Every height somebody can stand at over a point in plan, lowest first. */
+export function levelsAt(x: number, z: number, list: WalkSolid[], who: Walker): number[] {
+  const tops = list.flatMap((s) => { const at = nearest(s, x, z); return at.away < who.capsuleRadius - EPS ? [tooSteep(s, who) ? highest(s) : at.top] : []; });
+  const levels = [0, ...tops].flatMap((y) => { const ground = stand(x, y, z, list, who); return "y" in ground ? [ground.y] : []; });
+  return levels.sort((a, b) => a - b).filter((y, i, all) => !i || y - all[i - 1] > 1e-4);
+}
+
+/** What somebody is inside of: something put, or moved, onto them. */
+export const stuckIn = (p: Vec3, list: WalkSolid[], who: Walker): WalkSolid[] => list.filter((s) => {
+  const at = nearest(s, p.x, p.z);
+  return at.away < who.capsuleRadius - EPS && s.low < p.y + who.capsuleHeight - EPS && (tooSteep(s, who) ? highest(s) : at.top) - p.y > who.stepHeight + EPS;
+});
+const WAYS = Array.from({ length: 32 }, (_, k) => ({ x: Math.cos((k * Math.PI) / 16), z: Math.sin((k * Math.PI) / 16) }));
+/**
+ * The nearest free place straight ahead in some direction, through nothing but
+ * what somebody is stuck in: a wall only when that wall was itself put on them.
+ */
+export function wayOut(p: Vec3, stuck: WalkSolid[], list: WalkSolid[], who: Walker, bounds: Scene["bounds"]): { x: number; z: number } | null {
+  const reach = stuck.reduce((r, s) => r + 2 * Math.hypot(s.halfU, s.halfV), 0) + 2 * who.capsuleRadius, inside = new Set(stuck);
+  const close = solidsNear(p, reach, list, who), others = close.filter((s) => !inside.has(s));
+  // What can be in the way at this height; the rest is stood on or passed under.
+  const inTheWay = others.filter((s) => highest(s) > p.y + who.stepHeight && s.low < p.y + who.stepHeight + who.capsuleHeight);
+  const at = (way: { x: number; z: number }, r: number) => ({ x: p.x + way.x * r, z: p.z + way.z * r });
+  // Nobody is out of a thing before they have come as far as they are inside it.
+  const past = (to: { x: number; z: number }) => Math.max(0.05, ...stuck.map((s) => who.capsuleRadius - nearest(s, to.x, to.z).away));
+  const clear = (way: { x: number; z: number }, from: number) => {
+    let r = from, to = at(way, r);
+    while (r <= reach && "by" in stand(to.x, p.y, to.z, stuck, who)) to = at(way, (r += past(to)));
+    return r;
+  };
+  let best: { x: number; z: number } | null = null, nearestYet = reach + EPS;
+  // The rest is looked at only on the way to the nearest places, so a large thing among many is quick.
+  for (const { way, r: first } of WAYS.map((way) => ({ way, r: clear(way, 0.05) })).sort((a, b) => a.r - b.r)) {
+    if (first >= nearestYet) break;
+    for (let r = 0.05, out = first; r < nearestYet; ) {
+      const to = at(way, r);
+      if (Math.abs(to.x) > bounds.width / 2 || Math.abs(to.z) > bounds.depth / 2 || "by" in stand(to.x, p.y, to.z, others, who)) break;
+      if (r >= out) {
+        if ("y" in stand(to.x, p.y, to.z, close, who)) { best = to; nearestYet = r; break; }
+        out = clear(way, r + 0.05);
+      }
+      const room = inTheWay.reduce((least, s) => Math.min(least, nearest(s, to.x, to.z).away - who.capsuleRadius), Infinity);
+      r = Math.min(Math.max(out, r + 0.01), r + Math.max(0.05, room));
+    }
+  }
+  return best;
+}
+
 const within = (bounds: Scene["bounds"], p: { x: number; z: number }) => ({
   x: Math.min(bounds.width / 2, Math.max(-bounds.width / 2, p.x)), z: Math.min(bounds.depth / 2, Math.max(-bounds.depth / 2, p.z)) });
 
@@ -205,11 +258,20 @@ export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSoli
   const far = Math.hypot(move.x, move.z);
   if (!far) return p;
   const close = solidsNear(p, far, list, who);
+  let stuck = stuckIn(p, close, who);
   // Short enough that no wall is thin enough to be stepped over.
   const n = Math.ceil(far / Math.max(0.01, Math.min(0.05, who.capsuleRadius / 2)));
   let at = p;
   for (let i = 0; i < n; i++) {
     let dx = move.x / n, dz = move.z / n, next: Vec3 | null = null;
+    // Between two things, or one and a wall, leaving one can mean going further into the other.
+    if (stuck.length) {
+      const out = wayOut(at, stuck, list, who, bounds), to = within(bounds, { x: at.x + dx, z: at.z + dz });
+      if (out && Math.hypot(out.x - to.x, out.z - to.z) < Math.hypot(out.x - at.x, out.z - at.z) - EPS) {
+        const ground = stand(to.x, at.y, to.z, close.filter((s) => !stuck.includes(s)), who);
+        if ("y" in ground) next = { ...to, y: air ? p.y : ground.y };
+      }
+    }
     for (let tries = 0; tries < 3 && !next; tries++) {
       const to = within(bounds, { x: at.x + dx, z: at.z + dz });
       if (Math.hypot(to.x - at.x, to.z - at.z) < EPS) break;
@@ -225,6 +287,7 @@ export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSoli
     }
     if (!next) break;
     at = next;
+    if (stuck.length) stuck = stuckIn(at, close, who);
   }
   return at;
 }
@@ -234,17 +297,19 @@ export interface WalkStart extends Vec3 { yaw: number }
 export interface WalkPlace { x: number; z: number; eye?: number; toward?: { x: number; z: number } }
 const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => (Math.atan2(from.x - to.x, from.z - to.z) * 180) / Math.PI;
 /**
- * Where a walk begins: at the start of the visitor route, looking along it;
+ * Where a walk begins: at the start point kept with the scene; without one at
+ * the start of the visitor route, looking along it;
  * without a route at the middle of the front edge, looking in. On the floor,
  * or on the deck that covers it. When something stands there, the nearest free
  * place; null when there is none. A chosen `place` takes the route's part.
  */
 export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">, list: WalkSolid[], who: Walker, place?: WalkPlace): WalkStart | null {
-  const { bounds } = scene;
+  const { bounds } = scene, kept = place ? null : playStartOf(scene);
+  if (kept) place = { x: kept.x, z: kept.z, eye: kept.y + who.eyeHeight, toward: { x: kept.x - Math.sin((kept.yaw * Math.PI) / 180), z: kept.z - Math.cos((kept.yaw * Math.PI) / 180) } };
   const route = place ? undefined : (() => { try { return experienceOf(scene)?.routes.find((r) => r.points.length > 1)?.points; } catch { return undefined; } })();
   const first = within(bounds, place ?? route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
   const ahead = place?.toward ?? route?.find((q) => Math.hypot(q.x - first.x, q.z - first.z) > 0.01) ?? { x: first.x, z: first.z - 1 };
-  const reach = Math.hypot(bounds.width, bounds.depth), ring = Math.max(0.5, reach / 60);
+  const reach = Math.hypot(bounds.width, bounds.depth), ring = place ? 0.5 : Math.max(0.5, reach / 60);
   // Where the feet were when a view was saved from here, standing or seated: on a stair or an upper floor too.
   const feet = place?.eye === undefined ? [] : [place.eye - who.eyeHeight, place.eye - SEATED_EYE_HEIGHT_M];
   const standing = (x: number, z: number): Vec3 | null => {

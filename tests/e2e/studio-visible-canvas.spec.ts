@@ -94,8 +94,12 @@ test('an open row below the scene takes the full width and keeps its height', as
     for (const id of ['equipment-palette', 'studio-sound']) {
       const row = area.getByTestId(id), at = `${id} at ${width}×${height}`;
       const wide = () => row.evaluate(e => e.getBoundingClientRect().width);
-      if (width < 768) expect((await room()).height, `${at}, closed`).toBeGreaterThanOrEqual(96);
-      expect(await wide(), `${at}, closed`).toBeLessThan((await room()).inner - 20);
+      // The page changes its layout after the resize.
+      await expect(async () => {
+        const { height: tall, inner } = await room();
+        if (width < 768) expect(tall, `${at}, closed`).toBeGreaterThanOrEqual(96);
+        expect(await wide(), `${at}, closed`).toBeLessThan(inner - 20);
+      }).toPass({ timeout: 5_000 });
       await row.locator('summary').click();
       await expect(async () => {
         const { height: tall, inner } = await room();
@@ -103,6 +107,23 @@ test('an open row below the scene takes the full width and keeps its height', as
         expect(tall, `${at}: height of the area`).toBeGreaterThanOrEqual(96);
       }).toPass({ timeout: 5_000 });
       await row.locator('summary').click();
+    }
+  }
+  // So does From image, which is not a <details>.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await area.getByRole('button', { name: 'From image', exact: true }).click();
+  await expect(async () => {
+    const { height: tall, inner } = await room();
+    expect(await area.getByRole('region', { name: 'From image' }).evaluate(e => e.getBoundingClientRect().width), 'From image, open').toBeGreaterThanOrEqual(inner - 1);
+    expect(tall, 'From image: height of the area').toBeGreaterThanOrEqual(96);
+  }).toPass({ timeout: 5_000 });
+  await area.getByRole('button', { name: 'From image', exact: true }).click();
+  // Closed rows are all in sight, also where they need two lines.
+  for (const mode of ['Blockout', 'Dress', 'Shoot']) {
+    await page.getByRole('button', { name: new RegExp(`^${mode}`) }).first().click();
+    for (const [width, height] of [[768, 1024], [1024, 768], [1280, 720], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => area.evaluate(e => e.scrollHeight - e.clientHeight), { message: `${mode} at ${width}×${height}: closed rows out of sight` }).toBeLessThanOrEqual(1);
     }
   }
   // Light has no closed state.

@@ -22,13 +22,13 @@ import { renderSequence, sequenceManifest, type SequenceRun } from './sequence';
 import { planDigest } from './shot';
 import { renderStill, type StillResult } from './still';
 import { readTake } from './take-manifest';
-import { fixtureTake, PATCHES } from './testing/fixture';
+import { COLOURS, frozenFixture, PATCHES, REVISION } from './testing/fixture';
 import { h2Plan } from './testing/shot-plan';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const PIN = JSON.parse(await readFile(path.join(here, 'fixtures', 'reference-still.json'), 'utf8'));
-const takeA = fixtureTake();
+const takeA = await frozenFixture();
 const still = (profile: 'preview' | 'final', engine = 'pinned-reference', take = takeA) => renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', profile, seed: 7 }, engine);
 const BG = RENDER_DEFAULTS.background.map(displayByte) as [number, number, number];
 const present: DeviceProbe = async () => ({ state: 'available', value: { adapter: 'synthetic-adapter', device: 'Synthetic GPU', driver: '000.00' } });
@@ -100,8 +100,9 @@ describe('#391 GPU recipe adapter seam (tasks 51–60)', () => {
     const a = materialBindings(resolveScene(take)), b = materialBindings(resolveScene(readTake(takeA.bundle, takeA.digest)));
     assert.deepEqual(a, b);
     assert.deepEqual(a.map(x => x.id), [...a.map(x => x.id)].sort());
-    assert.deepEqual(a.find(x => x.id === 'patch-chart'), { slot: 5, id: 'patch-chart', version: 1, source: 'texture×base', lighting: 'unlit' });
-    assert.equal(a.filter(x => x.source === 'base-constant' && x.lighting === 'lambert').length, 7);
+    assert.deepEqual(a.filter(x => x.source === 'texture×base').map(({ id, version, lighting }) => [id.slice(-2), version, lighting]), [['#0', 7, 'unlit']]);
+    assert.deepEqual(a.map(x => x.slot), a.map((_, i) => i));
+    assert.equal(a.filter(x => x.source === 'base-constant' && x.lighting === 'lambert').length, Object.keys(COLOURS).length + 1, 'the palette, and the grey of a part without a material');
   });
   it('60: output metadata records a CPU fallback and cannot claim device execution', async () => {
     const r = still('preview');
@@ -120,7 +121,7 @@ describe('#391 image comparison (tasks 61–70)', () => {
   const compare = (ref: StillResult, png: Uint8Array, meta: StillResult['metadata'], expected = takeA.digest) =>
     compareStills({ reference: ref.png, referenceMeta: ref.metadata, candidate: png, candidateMeta: meta, expectedTakeDigest: expected, background: BG });
 
-  it('61: pins the source and decoded RGB everywhere and compressed bytes on recorded runtimes', () => {
+  it('61: pins the source and decoded RGB everywhere and compressed bytes on the recorded runtime', () => {
     assert.equal(takeA.digest, PIN.takeDigest);
     const recorded = (runtime: Record<string, string>) => Object.entries(runtime).every(([key, value]) =>
       ({ node: process.versions.node, platform: process.platform, arch: process.arch, zlib: process.versions.zlib } as Record<string, string>)[key] === value);
@@ -128,8 +129,7 @@ describe('#391 image comparison (tasks 61–70)', () => {
       const pin = PIN[profile];
       assert.equal(sha(decodeComparisonPng(image.png).rgb), pin.rgbSha256);
       assert.equal(sha(still(profile).png), sha(image.png), 'A repeated render on this runtime keeps identical bytes');
-      if (recorded(PIN.historicalRuntime)) assert.deepEqual([sha(image.png), image.png.length], [pin.sha256, pin.bytes]);
-      if (recorded(PIN.darwinRuntime)) assert.deepEqual([sha(image.png), image.png.length], [pin.observedDarwin.sha256, pin.observedDarwin.bytes]);
+      if (recorded(PIN.runtime)) assert.deepEqual([sha(image.png), image.png.length], [pin.sha256, pin.bytes]);
     }
     assert.deepEqual(preview.metadata.camera, PIN.preview.camera);
   });
@@ -170,11 +170,11 @@ describe('#391 image comparison (tasks 61–70)', () => {
     assert.ok(rec.metrics[2].value > 2 && rec.metrics[2].value <= 6, `interior mean ${rec.metrics[2].value}`);
     assert.equal(rec.status, 'rejected');
   });
-  it('69: a candidate from another take, camera or size is blocked before any pixel is scored', () => {
-    const takeB = fixtureTake({ take: 'B' }), other = still('final', 'pinned-reference', takeB);
+  it('69: a candidate from another take, camera or size is blocked before any pixel is scored', async () => {
+    const takeB = await frozenFixture({ take: 'B' }), other = still('final', 'pinned-reference', takeB);
     const rec = compare(final, other.png, other.metadata);
     assert.equal(rec.status, 'blocked');
-    assert.deepEqual(rec.blockers, ['candidate is not from the expected take']);
+    assert.deepEqual(rec.blockers, ['candidate is not from the expected take', `camera cam-1@${REVISION.B} differs from cam-1@${REVISION.A}`]);
     assert.deepEqual([rec.metrics, rec.sampleSet, rec.decoder], [[], null, null]);
     assert.match(compare(final, preview.png, preview.metadata).blockers.join(), /profiles differ/);
     assert.match(compare(final, final.png, { ...final.metadata, output: { ...final.metadata.output, sha256: '0'.repeat(64) } }).blockers.join(), /do not match their metadata/);
@@ -188,15 +188,16 @@ describe('#391 image comparison (tasks 61–70)', () => {
   });
 });
 
+const SHOT = await h2Plan('engine-a');
 describe('#392 frame recovery gaps (tasks 71–80)', () => {
-  const ENGINE = 'engine-a', { take: takeFile, plan } = h2Plan(ENGINE), take = readTake(takeFile.bundle, takeFile.digest);
+  const ENGINE = 'engine-a', { take: takeFile, plan } = SHOT, take = readTake(takeFile.bundle, takeFile.digest);
   let dir = '', first: SequenceRun;
   before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), 'shot-rec-')); first = await renderSequence(dir, take, plan, ENGINE); });
   const fresh = async () => { const d = await mkdtemp(path.join(os.tmpdir(), 'shot-rec-')); await cp(dir, d, { recursive: true }); return d; };
 
-  it('71–72: the pinned shot fixture identifies its plan, and every frame names the source take', () => {
+  it('71–72: the pinned shot fixture identifies its plan, and every frame names the source take', async () => {
     assert.match(planDigest(plan), /^[0-9a-f]{64}$/);
-    assert.equal(planDigest(h2Plan(ENGINE).plan), planDigest(plan));
+    assert.equal(planDigest((await h2Plan(ENGINE)).plan), planDigest(plan));
     for (const f of first.frames) assert.deepEqual(f.take, { takeId: plan.take.takeId, takeDigest: takeFile.digest });
   });
   it('73: the selected backend is recorded per frame and once for the sequence; mixed backends are refused', () => {
@@ -218,7 +219,7 @@ describe('#392 frame recovery gaps (tasks 71–80)', () => {
     for (const [file, digest] of beforeRun) assert.equal(afterRun.get(file), digest, file);
   });
   it('77: mismatched historical frame records are refused by default, or excluded on request and kept for audit', async () => {
-    const d = await fresh(), other = h2Plan('engine-b').plan;
+    const d = await fresh(), other = (await h2Plan('engine-b')).plan;
     await assert.rejects(renderSequence(d, take, other, 'engine-b'), /refusing to mix/);
     const run = await renderSequence(d, take, other, 'engine-b', { foreign: 'exclude' });
     assert.equal(run.excluded.length, 24);

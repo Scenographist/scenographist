@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type * as THREE from "three";
 import type { GeometryMeasurement } from "@/lib/geometry-measure";
+import type { ObjectCueState } from "@shared/playback/scene-state";
 
 export interface Pose {
   position: { x: number; y: number; z: number };
@@ -54,6 +55,7 @@ type ManagedOverlay = (
 ) => { object: THREE.Object3D; dispose: () => void };
 const state = {
   view: null as ViewOverride | null,
+  cues: null as ReadonlyMap<string, ObjectCueState> | null,
   overlays: new Map<string, Overlay>(),
   managedOverlays: new Map<string, ManagedOverlay>(),
   overlayVersion: 0,
@@ -93,6 +95,10 @@ export const viewportBridge = {
   setView(view: ViewOverride | null) {
     state.view = view;
     publish();
+  },
+  /** What cues do to the objects now (#1224). Read by the render loop only, so it is not a publish. Null puts the scene back. */
+  setCues(cues: ReadonlyMap<string, ObjectCueState> | null) {
+    state.cues = cues;
   },
   setOverlay(id: string, overlay: Overlay | null) {
     if (overlay) state.overlays.set(id, overlay);

@@ -25,7 +25,11 @@ view, and Seated lowers the eyes to 1.20 m without changing how you move. It sav
 nothing unless you choose "Save this view for reviewers", which adds a review stop
 (see `review-links.md`) and leaves the scene as it is. It is not an access or
 egress check. Dragging the scene,
-or Page Up and Page Down, looks round; F names what is ahead within 2.5 m. Walking
+or Page Up and Page Down, looks round; F names what is ahead within 2.5 m. P plays the scene's
+cues and G is Go when it has any (`docs/playback.md`). *Start walks here* keeps the
+place and the way somebody faces with the scene, and *Check what can be reached* names
+the rooms and loose objects a visitor cannot get to, or cannot leave again
+(`docs/lenses.md`). Walking
 off a deck is a fall, and in a game scene J or Space jumps by the game's own
 settings. Game's Blockout uses the same controller (`shared/lens/games/play.ts`)
 and adds a minimap, a route and markers. Export opens the existing frozen-revision dialog and returns

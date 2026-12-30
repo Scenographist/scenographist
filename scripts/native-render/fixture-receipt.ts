@@ -8,7 +8,7 @@ import { readExr } from '../../native/render/exr';
 import { manifestDigestOf, renderSequence, sequenceManifest } from '../../native/render/sequence';
 import { renderStill } from '../../native/render/still';
 import { readTake } from '../../native/render/take-manifest';
-import { fixtureTake } from '../../native/render/testing/fixture';
+import { frozenFixture } from '../../native/render/testing/fixture';
 import { h2Plan } from '../../native/render/testing/shot-plan';
 
 const target = process.argv[2];
@@ -30,7 +30,7 @@ try {
     return { width: measured[0], height: measured[1] };
   }
 
-  const stillTake = fixtureTake();
+  const stillTake = await frozenFixture();
   const stills = [];
   for (const profile of ['preview', 'final'] as const) {
     const still = renderStill(stillTake.bundle, { takeDigest: stillTake.digest, cameraId: 'cam-1', profile, seed: 7 }, 'pinned-reference');
@@ -40,7 +40,7 @@ try {
   }
 
   const engine = 'codex-19-imageio-fixture';
-  const { take, plan } = h2Plan(engine);
+  const { take, plan } = await h2Plan(engine);
   const verified = readTake(take.bundle, take.digest);
   const interrupted = await renderSequence(root, verified, plan, engine, { interrupt: i => i === 12 ? 'truncate' : undefined });
   const recovered = await renderSequence(root, verified, plan, engine);

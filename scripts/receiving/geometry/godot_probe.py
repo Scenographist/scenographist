@@ -7,8 +7,7 @@ for c in C:
     while len(pts)<200:
         l=np.array([rnd.uniform(-.6,.6)*x for x in w])
         if min([abs(abs(l[k])-w[k]/2) for k in range(3)]+[abs(abs(l[k]-ce[k])-s[k]/2) for ce,s in c["holes"] for k in range(3)])<5e-3: continue
-        ins=(np.abs(l)<w/2).all(); ks=[k for k in range(3) if c["engine"]!="recess" or k!=2]
-        if c["engine"] in("cut","recess"): ins=ins and not any(all(abs(l[k]-ce[k])<s[k]/2 for k in ks) for ce,s in c["holes"])
+        ins=(np.abs(l)<w/2).all() and not any(all(abs(l[k]-ce[k])<s[k]/2 for k in range(3)) for ce,s in c["solids"]["collision"]["holes"])
         pts.append((np.array(c["wpos"])+M@l).tolist()); want.append(bool(ins))
     P.append({"name":c["name"],"points":pts}); W[c["name"]]=want
 if mode=="w": json.dump(P,open(root+"/points.json","w"))

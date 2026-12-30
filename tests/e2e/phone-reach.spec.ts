@@ -1,8 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { sizePanel, studioActions } from './simple-studio';
 import { blankButton, form, sampleButton } from './new-scene';
+import { sizePanel, studioActions } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // #543 F9–F11: on a phone the status line, the primary actions and every

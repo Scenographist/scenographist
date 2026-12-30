@@ -109,8 +109,16 @@ function holdReserved(e: KeyboardEvent, key: string) {
   if (snapshot.some((c) => c.reserved && c.key === key)) e.preventDefault();
 }
 
+/** On a dialog's content: while it is open, no shortcut or command reaches the page behind it. */
+export const OWN_KEYS = { "data-own-keys": "" };
+export const keysHeld = () => !!document.querySelector('[data-own-keys][data-state="open"]');
+
 export function handleShortcut(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing) return;
+  if (keysHeld()) {
+    pendingSequence = null;
+    return holdReserved(e, shortcutKey(e));
+  }
   // A held key runs nothing again, but the browser would act on each repeat.
   if (e.repeat) return holdReserved(e, shortcutKey(e));
   // A key event can target window or document, which have no closest().

@@ -1,9 +1,10 @@
 # Review links (#19)
 
 A review link opens one take (#10) of a scene without an account. The owner
-picks the take; by default it is the latest, and a scene with no take gets one
-saved by `createTake` first. The link stores `take_id` and the take's name, and
-reviewers are served the take's snapshot from the `takes` table, so later edits
+picks the take. The Share sheet starts on the current take; a request without a
+take uses the latest, and a scene with no take gets one saved by `createTake`
+first. The link stores `take_id` and the take's name, and
+reviewers are served from the take's snapshot in the `takes` table, so later edits
 and later takes do not change what the link shows.
 
 ## Routes
@@ -12,11 +13,11 @@ Owner routes use the session cookie (deny-by-default, like every app route):
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/scenes/:id/review-links` | `{access: view\|comment, takeId?, expiresInHours?, password?}` → `{link, token, path}`. `takeId` must be a take of this scene (404 otherwise). The token is returned once; only its SHA-256 is stored. |
+| `POST /api/scenes/:id/review-links` | `{access: view\|comment, takeId?, expiresInHours?, password?}` → `{link, token, path}`. `takeId` must be a take of this scene (404 otherwise). The token is returned once; only its SHA-256 is stored. An optional `Idempotency-Key` header names the request: the same key with the same body answers 200 with the link already made and its token, which is worked out from `SESSION_SECRET`, the account, the scene, the key and the body. If that link has ended, the answer is 409. |
 | `GET /api/scenes/:id/review-links` | Links with visit count, last opened, state, latest decision, open comments. |
 | `DELETE /api/review-links/:id` | Revoke; open reviewer sockets are closed (code 4403). |
-| `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras}`: stored stops for the take (its own first, then scene-wide ones) and the take's film-lens cameras as stops. |
-| `PUT /api/scenes/:id/viewpoints` | `{takeId?, viewpoints}`: replaces the take's stops in order (no `takeId`: the scene-wide stops shown on every take). |
+| `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras, revision}`: stored stops for the take (its own first, then scene-wide ones), the take's film-lens cameras as stops, and the revision of the list a `PUT` for the same `takeId` replaces. |
+| `PUT /api/scenes/:id/viewpoints` | `{takeId?, revision, viewpoints}`: replaces the take's stops in order (no `takeId`: the scene-wide stops shown on every take). Answers 409 and changes nothing when `revision` is missing or is not that of the stored list. |
 | `GET /api/scenes/:id/review` | Decisions and comment threads for the scene, with "out of date" flags. |
 
 The dashboard (#13) reads the review tables directly: `latestReview` on
@@ -31,7 +32,7 @@ return 410; none returns scene data or assets.
 | Route | Limiter | Purpose |
 | --- | --- | --- |
 | `POST unlock` | RL_REVIEW_STRICT | `{password}` → `{grant, expiresAt}` |
-| `GET /` | RL_REVIEW | `{link, scene, viewpoints, ar}`: the take's snapshot, its stops (stored, then cameras), and `ar` (object id → USDZ key); counts a visit, sets last opened. |
+| `GET /` | RL_REVIEW | `{link, scene, viewpoints, ar}`: [what a reviewer needs of the take](#what-a-reviewer-receives), its stops (stored, then cameras), and `ar` (object id → USDZ key); counts a visit, sets last opened. |
 | `GET comments` | RL_REVIEW | Threads (with `outOfDate`) and decisions. |
 | `GET assets/<key>` | RL_REVIEW_ASSETS | Only R2 keys referenced by the take's objects (and their USDZ variants), under the owner's prefix. `Cache-Control: private, no-cache` with an `ETag`: a browser may keep the file but asks before each reuse, and the link is checked before any answer. On a live link a matching `If-None-Match` gets 304 with no body; after revocation or expiry the same request gets 410, so a reviewer's warm cache, a new profile and another signed-in account all lose the model (#480). |
 | `POST comments` | RL_REVIEW_STRICT | New pin `{authorName, body, objectId, anchor}` or reply `{authorName, body, parentId}`. Comment links only (403 on view links). |
@@ -46,6 +47,52 @@ the web app's. Limits (wrangler.toml): strict 10/60 s, reads 120/60 s, assets
 600/60 s. The assets floor is set by the acceptance case of a 60-mesh take opened
 by three reviewers behind one address (180 reads plus snapshots).
 
+## Sharing the scene as it is now (#10, #19)
+
+In Studio the Share sheet compares the open scene with its takes
+(`client/src/components/takes/working-take.ts`, the same rules as the Export
+sheet). When the scene has changed since the current take, and the chosen take
+does not hold it either, the Take list also has **The scene as it is now · saves
+Take N**. The button then reads **Save Take N and create its link**: it saves
+the take first and links to that take. When the chosen take leaves out newer
+work, the sheet says "Your newer changes are not in this link."
+
+- Off, with the reason, while an edit is being saved, not saved, refused or
+  waiting for a choice, or while the connection is lost. Saved takes can still
+  be shared.
+- Not offered for a Field comment, which needs an object in a saved take, or on
+  the project page, which has no open scene.
+- If the take is saved and the link fails, the sheet stays on that take, and
+  Retry links to it.
+- After a lost answer, trying again finds the take that was saved, and sends the
+  same `Idempotency-Key`, so there is no second take and no second link, also
+  when a try in between was refused or another link was revoked. If the lost
+  link itself has ended, a new one is made. Other settings, a password included,
+  make another link, and changing them after a failure turns Retry back into the
+  button for that link. The key is kept in the page's memory; after a reload a
+  lost link stays in the Links list, where it can be revoked.
+- If the sheet is closed while the take is being saved, the take stays and no
+  link is made.
+
+**Export files instead** closes the sheet and opens Export on the same take, or
+on the live scene. **Share a link instead** in Export does the reverse. Closing
+the second sheet returns focus to the control that opened the first.
+
+## What the reviewer is told
+
+- **After an answer** the page names who answered and says the answer is for that
+  take only. A request for changes also shows the words that were sent.
+- **Changing an answer.** Every decision is stored and the newest counts. The person
+  whose name is on the newest answer gets **Change my answer**; anyone else on the
+  link still gets both choices.
+- **Notes.** Only a request for changes carries a note. Cancel clears the typed
+  words, and the page sends no note with an approval.
+- **End date.** `link.expiresAt` is shown as "This link works until 1 Jan", with the
+  year when it is another year and the time when it is today. A link without an end
+  date says nothing.
+- **Ended link.** A revoked or expired link says that comments and answers already
+  given are kept. A link that was not found does not.
+
 ## Passwords
 
 The password is checked once, by `unlock`, with bcrypt (cost 10, roughly
@@ -58,6 +105,29 @@ not open another.
 Rotating `SESSION_SECRET` does not lock out a reviewer who already unlocked a
 link, as long as the old value is kept as `SESSION_SECRET_PREVIOUS` for the
 window described in [deployment.md](deployment.md#rotating-session_secret).
+
+## What a reviewer receives
+
+`GET /` does not send the stored take. `reviewScene` (`shared/review-scene.ts`)
+writes out, field by field, what the review page and its headset view use; the
+same goes for every link, view-only or comment, whenever it was made. The stored
+take, the owner's own views and exports are not changed.
+
+| Part of the take | Sent |
+| --- | --- |
+| Scene | id, revision, discipline, bounds. The title is on `link`; `title` and `projectId` are blank. |
+| Objects | id, parent, name, group, kind, position, size, rotation, asset, visibility, status, provenance, and only the params the kind is drawn from (`REVIEW_PARAMS`). An opening always says whether it is a door or a window. Role, notes and the lock are blank. |
+| Materials | the colours in use, under made-up ids. No material name. |
+| Blockout | centre line, setting line, north. |
+| Native parts | geometry, placing and colours. No names. |
+| Experience plan | venue, rooms (name and outline), routes, stops and what was written for each stop. No room notes, points of interest, equipment, sequence or assumed speed. |
+| Playback score | frame rate, length, and cues with their names and times. No tracks, levels, loop or what a cue changes. |
+| Any other setting | nothing |
+
+A new setting or field is therefore not sent until it is added there, with its
+line in `worker/test/review-private.test.ts`. A new kind of object needs an entry
+in `REVIEW_PARAMS`, empty if it is drawn from its size alone, and a new native
+shape one in `REVIEW_SHAPES`.
 
 ## Comments, pins and "out of date"
 
@@ -197,9 +267,12 @@ not where the view was saved. "Save this view for reviewers"
 (`client/src/components/studio/scene-walk.tsx`) adds one scene-wide stop through
 the same `PUT`. Scene-wide stops are read when a link is opened, so links already
 sent, and links to older takes, show it too; the form says so before saving. The
-`PUT` replaces the whole list and has no revision check. The walk reads the list
-just before and again just after, and says when its own view is missing, but two
-tabs saving at the same moment can still lose a stop the other added.
+`PUT` replaces the whole list, so it must name the `revision` that came with the
+list it was made from: a SHA-256 of that list's stops and their order, computed
+when it is read and not stored. An outdated save is refused, also when the other
+save lands at the same moment. The walk then keeps the name and offers to save
+again. `ViewpointEditor` keeps what was typed, names the stops that are stored
+now, and lets the owner load those or replace them.
 
 ## Presence
 

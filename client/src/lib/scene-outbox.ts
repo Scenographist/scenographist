@@ -92,6 +92,8 @@ export function holdReason(error: unknown): HoldReason | null {
 
 export class SceneOutbox {
   private items: Item[] = [];
+  /** Undo and redo steps among them. */
+  private steps = new WeakSet<Item>();
   /** The last scene the server confirmed; set while items wait. */
   private confirmed: Scene | null = null;
   private held: HoldReason | null = null;
@@ -214,6 +216,7 @@ export class SceneOutbox {
         this.items.push({ ops, asked, owner: this.account, saved, history: this.history });
         this.record(scene, ops, direction, unchanged);
         this.client.setQueryData(this.key, next);
+        if (direction !== "edit") this.steps.add(this.items[this.items.length - 1]);
       } catch (error) {
         const message = serverReason(error instanceof Error ? error.message : "Edit refused");
         this.refused = { ops, message, time: new Date().toISOString() };
@@ -329,9 +332,13 @@ export class SceneOutbox {
         return reason !== "signin" && !checking && (await this.reconcile(item)) === "settled";
       }
       // The revision moved between the check and the send: that may be this
-      // very edit, sent earlier and slow to arrive.
-      if (checking && errorStatus(error) === 409) {
+      // very edit, sent earlier and slow to arrive. Without a check somebody
+      // else's came first, and the edit waits for a choice (#552). An undo
+      // does not: its values are from before theirs.
+      if (errorStatus(error) === 409 && (checking || !this.items.some((waiting) => this.steps.has(waiting)))) {
         const outcome = await this.reconcile(item);
+        // The same edit, but theirs: not for this person to undo.
+        if (!checking && outcome === "settled") this.history = null;
         if (outcome !== "send") return outcome === "settled";
       }
       this.refuse(message);

@@ -39,6 +39,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
 import type { XrStage } from "@/lib/xr-present";
+import { cueStage } from "./cue-stage";
 import {
   useViewportBridge,
   viewportBridge,
@@ -1148,6 +1149,7 @@ export function Viewport({
       return renderer.domElement.toDataURL("image/png");
     });
     if (xrStage) xrStage.current = { renderer, world };
+    const showCues = cueStage(roots, scene.objects);
     // Where the camera was before a view that gives it back.
     let before: { position: THREE.Vector3; quaternion: THREE.Quaternion } | null = null;
     const render = () => {
@@ -1158,6 +1160,7 @@ export function Viewport({
       if (!isolatedPreview) syncBridge();
       // A picture from its own camera (take thumbnails, Compare) is of the take, not of what Studio is showing.
       const view = isolatedPreview || cameraPose ? null : activeView();
+      showCues(isolatedPreview || cameraPose || isolatedId || plan ? null : viewportBridge.get().cues);
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         if (view.restore) before ??= { position: camera.position.clone(), quaternion: camera.quaternion.clone() };

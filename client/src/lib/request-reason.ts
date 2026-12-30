@@ -4,6 +4,18 @@ export function errorStatus(error: unknown): number | undefined {
   return status ? Number(status) : undefined;
 }
 
+/** What a refusal says besides its sentence, or undefined. */
+export function refusalDetails(error: unknown): Record<string, unknown> | undefined {
+  try {
+    return (JSON.parse((error as Error).message.replace(/^\d{3}:\s*/, "")) as { details?: Record<string, unknown> } | null)?.details;
+  } catch {
+    return undefined;
+  }
+}
+
+/** No reply, or one from in between: nobody can tell from here whether the request was carried out. */
+export const outcomeUnknown = (error: unknown) => (errorStatus(error) ?? 500) >= 500 && !refusalDetails(error)?.reason;
+
 const TRANSPORT = /^(failed to fetch|load failed|networkerror\b.*|network error|fetch failed)$/i;
 
 /** The server's own sentence, or plain words: never raw JSON, a page of HTML or the browser's "Failed to fetch". */

@@ -85,7 +85,7 @@ export function buildGpuVisualReceipt(o: BuildOptions) {
     { area: 'physical-gpu-execution', reason: claims.gpuExecution
       ? 'The run reports a GPU, but nothing in this record proves it. See device-attestation.'
       : 'No observed GPU run is recorded here. GPU_RENDERERS is empty on this revision.' },
-    { area: 'shader-validation', reason: 'No shader or GPU kernel source exists in native/render to validate.' },
+    { area: 'shader-validation', reason: 'native/render holds no shader source, and this receipt compiles none. The WGSL in scripts/backend-spike ran on a software device outside CI (docs/backend-spike.md), which is not evidence for this run.' },
     { area: 'driver-compatibility', reason: 'No driver was exercised; any driver string is a probe self-report.' },
     { area: 'vram-and-timing', reason: 'Peak VRAM and GPU timings need a GPU run on authorised hardware (#479, #415), against a stable workload budget (#477).' },
     { area: 'localised-error', reason: 'The colour metric is a mean over the interior, so a small patch with a large error can pass. A maximum or tile limit needs calibrated baselines (#477).' },
