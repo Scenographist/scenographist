@@ -22,6 +22,7 @@ import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
 import { StudioSound, joinExtras, soundExtras, type SoundView } from "@/components/sound/studio-sound";
 import { livePose } from "@/lib/live-pose";
+import { refreshEdits } from "@/lib/edit-lists";
 import { StageInventory } from "@/components/equipment/inventory";
 import { EquipmentPalette } from "@/components/equipment/palette";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
@@ -472,12 +473,7 @@ export default function Studio() {
   const restored = useRef<string | null>(null);
   useKeptSelection(account?.id, scene, selected, setSelected, guided && !fieldMode ? restored : undefined);
   useEffect(() => {
-    if (scene)
-      void client.invalidateQueries({
-        predicate: (q) =>
-          typeof q.queryKey[0] === "string" &&
-          q.queryKey[0].startsWith(`/api/scenes/${scene.id}/ops?`),
-      });
+    if (scene) void refreshEdits(client, scene.id);
   }, [scene?.revision, scene?.id, client]);
   // Objects by name in Commands (#149): read only once a name is typed.
   const objects = scene?.objects;

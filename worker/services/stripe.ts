@@ -34,12 +34,29 @@ export interface StripeSubscription {
   customer: string;
   /** Unix seconds when the subscription was created. */
   created?: number;
-  /** Newer Stripe versions give the period on the item instead. */
+  /** Since the API of March 2025 the paid period is on each item instead. */
   current_period_start?: number;
   current_period_end?: number;
-  cancel_at_period_end?: boolean;
   cancel_at?: number | null;
-  items: { data: Array<{ price: { id: string; lookup_key?: string | null; product: string }; current_period_start?: number; current_period_end?: number }> };
+  cancel_at_period_end?: boolean;
+  /** Set when a later change of plan, or an end, is already planned. */
+  schedule?: unknown;
+  /** Set while no invoice is collected. */
+  pause_collection?: unknown;
+  discount?: unknown;
+  discounts?: unknown[];
+  automatic_tax?: { enabled?: boolean };
+  items: {
+    data: Array<{
+      quantity?: number;
+      current_period_start?: number;
+      current_period_end?: number;
+      price: {
+        id: string; lookup_key?: string | null; product: string; unit_amount?: number | null; currency?: string;
+        recurring?: { interval?: string; interval_count?: number } | null;
+      };
+    }>;
+  };
 }
 
 export interface StripeEvent {
@@ -58,12 +75,12 @@ const STRIPE_TIMEOUT_MS = 15_000;
  * One request to Stripe. A read is tried a second time when Stripe did not answer
  * or was at fault. A write is not: its caller repeats it with the same
  * idempotency key. Stripe's own message is never passed on: it can name the
- * customer.
+ * customer. `missing` is the answer when Stripe has no such record.
  */
 async function stripeRequest<T>(
   secretKey: string,
   path: string,
-  init: { method?: string; body?: Record<string, string>; idempotencyKey?: string } = {},
+  init: { method?: string; body?: Record<string, string>; idempotencyKey?: string; missing?: T } = {},
 ): Promise<T> {
   const method = init.method ?? "GET";
   const attempts = method === "GET" ? 2 : 1;
@@ -89,6 +106,7 @@ async function stripeRequest<T>(
       console.error("Stripe did not answer", { attempts: attempt });
       throw new ApiError(504, "The payment provider did not answer. Try again in a moment.");
     }
+    if (response.status === 404 && init.missing !== undefined) return init.missing;
     const failure = (await response.json().catch(() => null)) as { error?: { type?: unknown; code?: unknown } } | null;
     const name = (value: unknown) => (typeof value === "string" && /^[a-z_]{1,60}$/.test(value) ? value : null);
     console.error("Stripe request failed", { status: response.status, type: name(failure?.error?.type), code: name(failure?.error?.code) });
@@ -260,10 +278,19 @@ export async function invoicePayment(secretKey: string, invoiceId: string): Prom
   return typeof intent === "string" ? intent : intent?.id ?? null;
 }
 
+/** A new customer record, for an account that has none. */
+export async function createCustomer(secretKey: string, params: { userId: string; email: string | null; idempotencyKey: string }): Promise<string> {
+  return (await stripeRequest<{ id: string }>(secretKey, "/customers", {
+    method: "POST",
+    idempotencyKey: params.idempotencyKey,
+    body: { "metadata[userId]": params.userId, ...(params.email ? { email: params.email } : {}) },
+  })).id;
+}
+
 /** A one-off purchase of credits. The operation id makes a repeated request the same session. */
 export function createTopUpSession(
   secretKey: string,
-  params: { userId: string; operationId: string; packId: string; priceId: string; customerId: string | null; email: string | null; successUrl: string; cancelUrl: string },
+  params: { userId: string; operationId: string; packId: string; priceId: string; customerId: string; successUrl: string; cancelUrl: string },
 ): Promise<{ id: string; url: string | null }> {
   const metadata = { userId: params.userId, packId: params.packId, purpose: "credit_top_up" };
   return stripeRequest(secretKey, "/checkout/sessions", {
@@ -276,14 +303,18 @@ export function createTopUpSession(
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
       client_reference_id: params.userId,
+      customer: params.customerId,
       ...Object.fromEntries(Object.entries(metadata).flatMap(([key, value]) => [
         [`metadata[${key}]`, value], [`payment_intent_data[metadata][${key}]`, value],
       ])),
-      ...(params.customerId
-        ? { customer: params.customerId }
-        : { customer_creation: "always", ...(params.email ? { customer_email: params.email } : {}) }),
     },
   });
+}
+
+/** One payment page with its payment, to see how a purchase ended. Null when Stripe has no such page. */
+export function getTopUpSession(secretKey: string, id: string): Promise<Record<string, unknown> | null> {
+  return stripeRequest<Record<string, unknown> | null>(
+    secretKey, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`, { missing: null });
 }
 
 export async function getSubscription(
