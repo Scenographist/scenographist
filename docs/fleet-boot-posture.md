@@ -6,9 +6,9 @@ Run the software checks with `node --import tsx --test native/agent/*.test.ts na
 
 ## Recipe isolation
 
-With `"recipeIsolation": "required"` in its configuration, the agent runs each recipe through `native/agent/isolate.sh` in fresh Linux user, mount, network, IPC and process namespaces. The recipe has no network at all, runs as user 65534 without capabilities and can write only to its own attempt folder. Its file system holds the system programs in `/usr`, the installed bundle and that folder. Nothing else on the host is there: no private file, no socket file, no `/etc`, no other attempt and no agent process. Everything it starts ends with it.
+With `"recipeIsolation": "required"` in its configuration, the agent runs each recipe through `native/agent/isolate.sh` in fresh Linux user, mount, network, IPC and process namespaces. The recipe has no IP network and no access to the host's sockets, runs as user 65534 without capabilities and can write only to its own attempt folder. Its file system holds the system programs in `/usr`, the installed bundle and that folder. Nothing else on the host is there: no private file, no socket file, no `/etc`, no other attempt and no agent process. Everything it starts ends with it.
 
-Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses, an outside address and a socket file, and fail to read a private file on the host and one placed beside the identity. If the probe fails or cannot run, the agent does not start.
+Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses, an outside address and a socket file, and fail to read a private file on the host and one placed beside the identity. No setting of the whole machine under `/proc` may be writable. If the probe fails or cannot run, the agent does not start.
 
 This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. A GPU recipe will also need the driver's device files and libraries added to that file system by name. None is shown today. It is not a VM boundary, and was tested on a Linux container, not on a rented machine.
 
@@ -39,7 +39,19 @@ Because files count as memory, a job's `scratchBytes` must fit in the memory one
 
 The machine needs `util-linux`, and on Ubuntu 26.04 also `util-linux-extra`, which holds `pivot_root`. Ubuntu's server and cloud images include both; its minimal ones do not. Without them the agent refuses to start.
 
-**Ubuntu 24.04 and later stop an ordinary user from isolating recipes** (`kernel.apparmor_restrict_unprivileged_userns`). An agent run as an ordinary user refuses to start there. It needs an AppArmor profile that allows `userns` for the agent's program alone. That profile is not written yet, and a real node needs it or an agent run as root. Do not switch the setting off for the whole machine.
+**Run the agent as an ordinary user.** A root agent works too, and its recipes are held by the same walls, but a recipe is then still root to the kernel wherever it asks only who the owner is. One such gap was found on 27 December 2026 and closed: a recipe of a root agent could write settings of the whole machine under `/proc`, and the probe did not notice.
+
+**Ubuntu 24.04 and later stop an ordinary user from isolating recipes** (`kernel.apparmor_restrict_unprivileged_userns`). Without a profile the agent refuses to start there. [The profile](../native/cloud/apparmor/scenographist-agent) allows it for the program of an installed bundle alone. As root, with the bundle in `/opt/scenographist/<name>/`:
+
+```bash
+install -m 644 native/cloud/apparmor/scenographist-agent /etc/apparmor.d/ && apparmor_parser -r /etc/apparmor.d/scenographist-agent
+```
+
+Shown on 27 December 2026 with the built bundle on emulated Ubuntu 24.04 and 26.04 machines with the restriction on, both with kernel 6.8. As an ordinary user the agent refused without the profile, passed the isolation probe and every limit with it, and refused again when the same program lay in another folder. As root it passed too, and the probe refused the sandbox from before the `/proc` fix. The emulated machines were slow, so the limit probes had eight times their usual time. No real node has run it.
+
+Anyone on the machine who may start that program gets the same permission, so use it only on a machine that is nothing but a node. Do not switch the setting off for the whole machine.
+
+**Not closed: `AF_VSOCK`.** A network namespace does not separate these sockets, which some virtual machines use to talk to their host. A recipe can open one. No reachable service was found or looked for. On a rented machine, check that `/dev/vsock` does not exist or block the module before customer work.
 
 Install the bundle in a folder that every user can read, such as one under `/opt`. In a private folder of another user even an agent run as root cannot isolate a recipe, and it refuses to start.
 
