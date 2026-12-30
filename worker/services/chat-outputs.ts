@@ -52,6 +52,11 @@ async function unused(db: D1Database, userId: string, scope: ChatScope, keys: st
 /** Delete the files these rows name. Safe to repeat: a file already gone is not an error. */
 export async function removeOutputs(env: Bound, userId: string, scope: ChatScope, rows: { outputs?: unknown }[]): Promise<void> {
   const keys = await unused(env.DB, userId, scope, storedKeys(userId, rows));
+  if (!keys.length) return;
+  // Queue keeps the line and its charge, but no longer names a file that is going.
+  await env.DB.prepare(
+    "UPDATE generation_jobs SET r2_key = NULL, output_keys = '[]' WHERE user_id = ? AND kind = 'image' AND r2_key IN (SELECT value FROM json_each(?))",
+  ).bind(userId, JSON.stringify(keys)).run();
   for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
 }
 

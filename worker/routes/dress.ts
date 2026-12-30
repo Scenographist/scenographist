@@ -56,7 +56,7 @@ const objectRequest = z
   })
   .strict();
 /** The prices the person saw, one per paid item in the request's order, and one id per action, repeated on a retry. */
-const paidAction = z
+export const paidAction = z
   .object({
     prices: z.array(shownPriceSchema).max(500).optional(),
     operationId: confirmationSchema.shape.operationId.optional(),

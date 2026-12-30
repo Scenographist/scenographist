@@ -1,6 +1,6 @@
 # When the service is in trouble (#1326)
 
-**Status: a draft for the owner to accept.** The steps were walked through on a local Worker only. The targets and response times below are proposals, no person is named yet (#1356), and nothing alerts anyone by itself (#1323).
+**Status: a draft for the owner to accept.** The steps were walked through on a local Worker only. The targets and response times below are proposals, and no person is named yet (#1356). [Alerts](super-admin.md#alerts-1123) are off until the owner sets a destination.
 
 Security incidents (stolen access, a leaked secret) follow [incident-response.md](incident-response.md) instead.
 

@@ -186,7 +186,7 @@ test('Settings, the queue and Export keep their words on a 320 px phone at 200%'
   await expect(page.getByTestId('settings-page')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Try loading prices/ }).or(page.getByText('Current Plan')).first()).toBeAttached();
   expect(await wide(page.getByTestId('settings-page'))).toEqual([]);
-  await page.goto('/queue');await textSize(page, 200);
+  await page.goto('/queue');await textSize(page, 200);await page.getByRole('button', { name: 'All job details' }).tap();
   await expect(page.getByText('No failed jobs to retry')).toBeVisible();
   expect(await wide(page.getByRole('main'))).toEqual([]);
   await page.goto(`/studio/${scene.id}?workspace=guided`);await textSize(page, 200);

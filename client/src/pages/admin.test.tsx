@@ -443,6 +443,12 @@ describe("overview", () => {
     expect(text(within(el).getByTestId("section-reason"))).toContain("not reported by the server");
   });
 
+  it.each([["on", "Alerting is on"], ["off", "Alerting is off"], ["invalid", "Alerting is not working"]])("says when alerting is %s", async (alerting, words) => {
+    serve(() => Response.json({ contractVersion: 3, generatedAt: ago(), alerting, sections: sections() }));
+    open("/admin");
+    expect(text(await screen.findByTestId("admin-alerting"))).toContain(words);
+  });
+
   it("labels each window by what it covers", async () => {
     serve(() => overview());
     open("/admin");

@@ -24,6 +24,7 @@ import { writeScene, sceneRequest } from "./scene";
 import { candidatePrice, dressableObject, newCandidate } from "./dress";
 import { objectJobs, quoteJob, startRun } from "./jobs";
 import { requireBalance, requireShownPrices, type ShownPrice } from "./job-credits";
+import { studioJobs } from "./pricing";
 import {
   applyOps,
   blockoutSettings,
@@ -420,7 +421,8 @@ If a phrase could mean more than one object, return no call for it and set
 In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
 position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
-const hostedModelAllowed = (env: Env) => !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
+/** The model call has no price and nothing charges for it, so only the free rules read commands wherever work is charged (#1079). */
+const hostedModelAllowed = (env: Env) => !studioJobs.charge && !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
 
 export const defaultCommandModel: CommandModel = async (env, request) => {
   if (!hostedModelAllowed(env))

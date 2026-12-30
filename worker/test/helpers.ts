@@ -61,6 +61,7 @@ export async function resetDatabase(): Promise<void> {
     "service_notices",
     "service_switches",
     "dead_letters",
+    "alert_state",
     "request_rollups",
     "request_errors",
     "auth_events",

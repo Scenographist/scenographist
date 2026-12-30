@@ -35,7 +35,8 @@ does. Triggers in the same transaction update the rest:
   only Stripe knows the bank's answer. It does not read Stripe yet (#1199).
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
-`GET /api/billing/credits/history`. An admin can add or take back unused credits, once
+`GET /api/billing/credits/history`. Settings and More read them through one hook,
+`client/src/hooks/use-credit-account.ts`; the answers are typed in `shared/credit-account.ts`. An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
 ## Credits from payments
@@ -54,6 +55,17 @@ monthly credits are granted and nothing is sold until those values exist.
 
 - **The return page grants nothing.** Only a signed event does, and only in the Stripe
   mode (test or live) of the Worker's own key.
+- **What the return page says.** Stripe returns to `/settings?purchase=<its id>`, or
+  `?purchase=cancelled`. `GET /api/billing/credits/purchases/:sessionId` then answers, for the account
+  that started the purchase only: `added` (the ledger row exists), `confirming`, `failed` (a delayed
+  payment did not go through) or `not_paid`. It asks Stripe each time and writes nothing. The page asks
+  again for about two minutes, then only by hand. A payment that was refused for its amount or
+  account (`Stripe credits:` in the log) stays `confirming` with `paid: true`: an operator has to look
+  at it, and the page then says that the credits have not been added and names support.
+- **One customer per account.** Starting a purchase makes the account's Stripe customer if it has none
+  and stores it first, so two payment pages opened side by side both belong to it. A restricted Stripe key therefore also needs to be able to write Customers.
+- **Where credits are sold.** Settings and Plans show **Add credits** only while
+  `GET /api/billing/credits/top-ups` lists a pack. Now it lists none, so both say "Credits are not on sale yet."
 - **Whose credits:** the account linked to the Stripe customer, or the one our checkout
   named if that account has no other customer. Anything else grants nothing.
 - **Order:** a refund, dispute or invoice that arrives before what it depends on is
@@ -123,6 +135,38 @@ order, as the page showed them. Without them, or when one is not the current pri
 nothing starts: 409 with `details.reason` `confirmation_required` or `price_changed`, and
 `details.prices` with what holds now. A retry repeats the job's own provider and quality.
 
+A split, a layout from an image and a breakdown also take `operationId`, a new id for each
+action. Send the same id again only when no answer arrived: the first job or breakdown comes
+back, and nothing is charged again. `client/src/lib/paid-request.ts` does this for the split,
+layout and breakdown buttons; Dress and World keep their own id.
+
+## Breakdowns and typed commands
+
+Reading a script into a breakdown is one call to a model, without a job row (#1079). Starting one
+and trying a failed one again both need `prices` and `operationId` wherever work is charged.
+Without an approved price and spend limit it is refused before anything is stored.
+
+| Ending | Credits |
+| --- | --- |
+| A usable breakdown | Full price |
+| An answer nobody can use, or a run that was replaced meanwhile | Zero, counts towards the limit |
+| Refused before the model was called | Zero |
+| No answer | **Held** |
+
+The same id for another brief is refused with `operation_reused`. An open reservation from a call
+that got no answer is under [Held credits](#held-credits), with the model service that has the record.
+
+A typed command is read by free rules. The model that could read the rest has no price and nothing
+charges for it, so it is never called while work is charged.
+
+## What Queue shows
+
+Each job in Queue carries `charge`, from its reservation: `none`, `reserved`, `settled` or
+`released`, with the credits and the reason (#1080). `none` means that there is no record, for
+example for a job from before reservations; it is not shown as free. An image gets its row when
+it has ended. It cannot be retried there. The row holds none of what the person wrote. Deleting its chat removes the
+file and keeps the row.
+
 ## Held credits
 
 - They stay reserved, and are never returned or
@@ -181,9 +225,6 @@ every unresolved job alone.
 
 Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
 
-- **Confirming a price.** An image request names the price and an id for the
-  action. A Studio request does neither, so pressing twice starts two jobs and
-  reserves twice.
 - **Resuming a held job** once an admin has settled it.
 
 Owner decisions:
