@@ -6,6 +6,7 @@ import { emptyScore, PLAYBACK_SETTINGS_KEY } from "../../shared/playback/score";
 import type { Scene, SceneOp } from "../../shared/scene";
 import { savedPreset } from "../fixtures/experience/saved-preset";
 import { fixtureOwner } from "./fixture-auth";
+import { blankButton, byEnter, openForm, startBlank } from "./new-scene";
 
 test.use({ hasTouch: true });
 
@@ -85,12 +86,10 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
 test("creates a blank scene without asking for a discipline or preset", async ({ page, context }) => {
   await fixtureOwner(context, "preset-preview-blank");
-  await page.goto("/projects/new");
-  const sheet = page.getByRole("dialog", { name: "New scene" });
-  await expect(sheet.getByRole("radio", { name: /^Start blank/ })).toBeChecked();
-  await expect(sheet.getByRole("combobox", { name: "Discipline" })).toBeHidden();
+  const sheet = await openForm(page);
+  await expect(blankButton(page)).toBeEnabled();
   await expect(sheet.getByRole("combobox", { name: "Planning preset" })).toHaveCount(0);
-  await sheet.getByRole("button", { name: /^Create project and scene/ }).press("Enter");
+  await startBlank(page, byEnter);
   await expect(page).toHaveURL(/\/studio\/[^/]+$/);
   const id = new URL(page.url()).pathname.split("/").at(-1);
   const scene = (await (await context.request.get(`/api/scenes/${id}`)).json()) as Scene;

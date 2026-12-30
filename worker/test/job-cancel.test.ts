@@ -4,7 +4,7 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import app from "../index";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { registerUser, requestAs, resetDatabase, json, type TestUser } from "./helpers";
+import { fundWallet, registerUser, requestAs, resetDatabase, json, type TestUser } from "./helpers";
 import { ensureDressColumns, insertJobRow } from "./fixtures/dress-columns";
 import { insertJob, retryJob } from "../services/jobs";
 import { registerAdapter, type TaskState } from "../services/adapters";
@@ -163,7 +163,7 @@ describe("queue consumer", () => {
   const quote = 25;
   const reservation = { id: "cancel-quote", version: "fixture-v1", capMicrocredits: 25_000_000 };
   const fundAndReserve = async (jobId: string) => {
-    await env.DB.prepare("INSERT INTO workspace_credit_wallets VALUES (?, ?)").bind(owner.id, reservation.capMicrocredits).run();
+    await fundWallet(owner.id, reservation.capMicrocredits);
     expect(await reserveWorkspaceCredits(env.DB, owner.id, jobId, reservation)).toBe("reserved");
   };
   const tryRelease = async (jobId: string, finishedAt?: string | null) => {

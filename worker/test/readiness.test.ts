@@ -95,7 +95,7 @@ describe("what it reports", () => {
     expect(body.status).toBe("ok");
     expect(body.environment).toBe(env.ENVIRONMENT);
     expect(Number.isNaN(Date.parse(body.timestamp))).toBe(false);
-    expect(Object.keys(body.checks).sort()).toEqual(["database", "queue", "storage"]);
+    expect(Object.keys(body.checks).sort()).toEqual(["database", "queue", "schedule", "storage"]);
     for (const check of Object.values(body.checks)) {
       expect(Object.keys(check).sort()).toEqual(["durationMs", "status"]);
       expect(check.status).toBe("ok");

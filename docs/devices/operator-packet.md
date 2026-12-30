@@ -154,7 +154,7 @@ The wire counter can serve HTTPS itself, with a certificate from a certificate a
 
 Rehearsed on 10 December 2026 in iPhone 15 emulation in a cloud container, with a throwaway CA of the same shape. On `https://<LAN address>:4443` the page was a secure context, and `crypto.randomUUID` existed inside the app frame. Sign-in and a full collector sample worked, measured at 393×659, with 1,009,327 wire bytes for venue cold. Over `http://<LAN address>:4190` the same page was not secure and `crypto.randomUUID` was missing. That is not an iPhone run: trusting the CA on the phone is the step only a device can show.
 
-**Microphone: expect no prompt on any origin.** The app sends `Permissions-Policy: camera=(), microphone=()` (`worker/index.ts`). Under it, the browser refuses the microphone to the page without asking, even over HTTPS; desktop Chromium reported `allowsFeature('microphone') === false` on both origins. The voice brief's speech recognition therefore cannot get the microphone on any device until that header changes. Its owner decides; this packet does not change it. Record `microphone` as `prompt: "not-shown"` with what Speak in New scene said (`/voice` opens it). A browser that reports the header says "Speech input is turned off on this site."; any other says the microphone was refused. Step 3 is not affected: it takes the photo through the file picker's camera (`capture="environment"`), which that policy does not block.
+**Microphone: expect a prompt in a secure context.** The app's pages send `Permissions-Policy: geolocation=(), camera=(), microphone=(self)` (`client/public/_headers`), so Voice in New scene (`/voice` opens it) may ask for the microphone. The Worker's own answers keep it off (`worker/index.ts`); they are not pages. The first press of **Voice** in a visit says where speech goes. The browser may ask only after **Start listening**. Deny first, then allow, and record `microphone` in `permissions` with `afterDeny` and `afterAllow`. If no prompt appears, record `prompt: "not-shown"` with what Voice said. Step 3 does not depend on this header: it takes the photo through the file picker's camera (`capture="environment"`), which `camera=()` does not block.
 
 ## 5. Open the collector
 
@@ -359,7 +359,7 @@ Use this traversal on the iPad or Android tablet with a keyboard attached, after
 
 ## 9. Spoken assistive technology
 
-**The owner approved recording on 10 December 2026: text only, no audio or screen recording, for every row below.** Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
+**The owner approved recording on 10 December 2026: text only, no audio or screen recording, for every row below, except the five `settings` rows, which changed later and need approval again.** Set `assistiveTechnology.approvedForRecording: true` and name the screen reader and its version.
 - iPhone / iPad: VoiceOver.
 - Android: TalkBack.
 
@@ -369,7 +369,7 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 | --- | --- | --- | --- |
 | `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | Filters sheet, "File type" radio group, 320–390 px | All / Images / Docs / 3D & CAD, radio button, checked when active, one of 4 |
 | `apps-category-all` · `-images` · `-videos` · `-cad` | `apps` | Filters sheet, "App categories" radio group | All / Images / Videos / 3D & CAD, radio button, checked when active, one of 4 |
-| `settings-section-account` · `-appearance` · `-behavior` · `-data` | `settings` | Section chooser (phones), "Settings sections" navigation | Account / Appearance / Behavior / Data Controls, button, current page when active |
+| `settings-section-plan` · `-connections` · `-preferences` · `-data` · `-version` (new rows, not approved yet) | `settings` | "Settings sections" navigation (phones) | Plan and tokens / Connections / Preferences / Files and data / App version, button |
 | `field-chooser` | `fieldDirect` | Field actions › Select | Choose an object, dialog |
 | `field-object-screen` | `fieldDirect` | Choose an object | Screen · generating 42%, button |
 | `field-object-plinth` | `fieldDirect` | Choose an object | Plinth · failed, button |
@@ -462,7 +462,7 @@ A final physical record must contain:
 - a wire reading for each sample;
 - the 60 s and 10 min background records with their manual fields;
 - all six steps;
-- if a screen reader was approved, all 25 announcements.
+- if a screen reader was approved, all 26 announcements.
 
 The validator also rejects:
 - email addresses, credential fields and IP addresses anywhere in the record;
@@ -705,7 +705,7 @@ Nothing physical is recorded yet, so every cell is missing. The cell says what c
 | Background 60 s and 10 min (`largeAsset`) | section 7 | section 7; time an evicted tab | section 7 | section 7 (minimise the window) |
 | Six steps (`venue`, `files`, review link) | section 8 | section 8 | section 8, step 4 with the pen | section 8 |
 | Camera and microphone prompts | `permissions` | `permissions` | `permissions` | `permissions` |
-| 25 spoken rows (`files`, `apps`, `settings`, `fieldDirect`, `venue`) | TalkBack | VoiceOver | VoiceOver or TalkBack | optional (NVDA, Narrator, VoiceOver) |
+| 26 spoken rows (`files`, `apps`, `settings`, `fieldDirect`, `venue`) | TalkBack | VoiceOver | VoiceOver or TalkBack | optional (NVDA, Narrator, VoiceOver) |
 | Field checks (`fieldDirect`) | section 8 | section 8 | section 8 | n/a |
 | Studio pointer checks (`venue`, Blockout) | gizmo cancel, reduced motion; **pending** #303 for two | the same | the same, with the pen | n/a |
 | Journey J-1–J-8 (`journey`) | J-1, J-2, J-4, J-6–J-8 | J-1, J-2, J-4–J-8 | J-3 (keyboard), J-6a | J-3, J-5 (forced colours) |
@@ -736,7 +736,7 @@ Use the path for your device in [section 15](#15-run-sheet-one-path-per-os) as f
 | P4 | `/draw` | Draw, turn the device, draw again, then Undo twice | The first drawing survives the turn, the second lands under the finger, and Undo removes them one at a time |
 | P5 | `/draw`, tablet with a pen | As P3 with the pen, with your palm resting on the screen | Only the pen draws |
 | P6 | `/draw` | Without drawing over it, find **Cancel** and **Add to brief**. Do not press them | Both are fully on screen, upright and in landscape |
-| P7 | New scene › Write a brief | Tap the brief, type three words, then twelve | The keyboard does not cover the brief or its message. The message gives the length needed and goes away at twelve words |
+| P7 | New scene | Tap the brief, type three words, then twelve | The keyboard does not cover the brief or its message. The message gives the length needed and goes away at twelve words |
 
 Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assistive-technology):
 
@@ -744,7 +744,7 @@ Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assi
 | --- | --- | --- | --- |
 | P8 | `/draw` | The tool buttons | "Select tool", "Pen tool", "Eraser tool", "Line tool", "Rectangle tool" and "Circle tool", with the chosen one spoken as pressed or selected |
 | P9 | `/draw` | Colour, width, then the actions | "Stroke colour: Black" (or the current colour), "Stroke width: … px", "Undo", "Redo", "Download drawing as PNG to this device", "Clear drawing" |
-| P10 | `/voice` | The brief field and its buttons in New scene | "Design brief or script page", "Speak", "Sketch" |
+| P10 | `/voice` | The brief field and its buttons in New scene | "Brief", "Attach", "Voice", "Draw" |
 | P11 | `/projects`, then a project | The view buttons and every button around the brief | Each has a name that says what it does. None is only "button" |
 
 P7 and P11 need [#903](https://github.com/Scenographist/scenographist/pull/903) and [#898](https://github.com/Scenographist/scenographist/pull/898); P1 needs [#891](https://github.com/Scenographist/scenographist/pull/891). Until each merges, run its rows on that pull request and set `build.ref` to match, as [section 8](#which-build-each-check-needs) explains.

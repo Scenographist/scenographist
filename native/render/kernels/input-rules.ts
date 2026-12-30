@@ -38,6 +38,11 @@ const RULES: Record<KernelId, Rule> = {
   'id-pass': { record: v => no([2, 12].every(o => [0, 3, 6].every(k => screen(v.slice(o + k, o + k + 2)) && within(v[o + k + 2], 0, 1000))), 'corner is outside the guard band or its 1/depth is not between 0 and 1000')
     ?? no(screen(v.slice(0, 2)), 'pixel is outside the guard band') ?? no(v[11] >= 0 && v[21] >= 0, 'id is negative') },
   'display-encode': {},
+  'beam-shape': {
+    params: p => no(p.length === 8 && metres(p.slice(0, 3)), 'light is more than 1000 m from the origin') ?? no(unit(p.slice(3, 6)), 'axis is not a unit vector')
+      ?? no(within(p[6], 0.008, 1.05), 'beam is not 1° to 120° wide') ?? no(p[7] === 0 || within(p[7], 0.2, 1300), 'exponent is neither 0 nor between 0.2 and 1300'),
+    record: (v, p) => no(metres(v), 'point is more than 1000 m from the origin') ?? no(Math.hypot(...[0, 1, 2].map(k => p[k] - v[k])) >= 0.001, 'light is closer than 1 mm') },
+  'texture-wrap': { params: p => no(p.length === 2 && p.every(x => x === 0 || x === 1 || x === 2), 'wrap is not 0, 1 or 2'), record: v => no(v.every(x => within(x, -1e6, 1e6)), 'position is more than a million repeats away') },
 };
 
 /** Why the host must refuse this case, or null. The first problem found. Not-a-number and infinity are refused earlier, by checkCase. */

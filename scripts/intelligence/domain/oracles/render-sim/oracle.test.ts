@@ -2,7 +2,7 @@
 // deliberately wrong products, and the validator refuses tampered receipts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PRODUCT, ROOT, buildOracleReceipt, verifyReceipt, type Product, type OracleReceipt } from './oracle';
 import { validateOracleReceipt, verdictOf } from './validate.mjs';
@@ -38,8 +38,12 @@ test('findings are derived: only the fill-rule limit is left', () => {
   assert.deepEqual(base.findings.map((f) => f.id), ['no-tie-break-fill-rule']);
 });
 
+/** Repository files and folders that the not-run reasons name. Tests run from the repository root. */
+const namedPaths = (rows: { reason: string }[]) => rows.flatMap((n) => n.reason.match(/\b(?:scripts|docs|client|native|shared)\/[\w./-]*\w/g) ?? []);
 test('notRun lists every required area', () => {
   for (const a of REQUIRED_NOT_RUN) assert.ok(base.notRun.some((n) => n.area === a), a);
+  assert.match(base.notRun.find((n) => n.area === 'shader-validation')!.reason, /scripts\/backend-spike .*outside CI/);
+  assert.deepEqual(namedPaths(base.notRun).filter((p) => !existsSync(p)), []);
 });
 
 // --- Wrong products ------------------------------------------------------------------------

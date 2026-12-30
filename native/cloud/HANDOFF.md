@@ -72,7 +72,7 @@ Today every still record is `source.kind: "fixture"`, so the farm row stays `pen
 
 - Q1 `filmFrames` is zero-based and end-exclusive. #411 plans use inclusive `{first, last}`, so `frameRange = {start: first, end: last + 1}`.
 - The synthetic `s12TransitionPlan` covers frames 0–47 → `{0, 48}`, while the #404 synthetic expectation is `{24, 72}`. This is a fixture-content difference, not a convention difference. Neither is the released three-room take (#374/#363).
-- Identities also differ: `cam-1` / `cue-hold-b` here vs `cam-arrival` / `cam-dwell` / `cue-transition` there.
+- Identities also differ: `cam-1` / `cue-hold` here vs `cam-arrival` / `cam-dwell` / `cue-transition` there.
 - `packageDigest` waits for S05's published manifest. Our `manifestDigestOf` is only the local sequence manifest digest.
 - The local receiver is ffmpeg/ffprobe, a decoder rather than a named film workflow, so the film row stays `pending` (#148).
 

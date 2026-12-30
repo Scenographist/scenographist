@@ -4,6 +4,9 @@
 
 `scripts/ci/storage-writes.test.mjs` compares the list with the source. Adding, moving or removing a write without changing the list fails CI, and so does changing a size limit in only one place. The test finds writes by reading the code, so it needs the bucket's variable name to contain "bucket".
 
+Uploads have their own limits. Any other request to the API is refused above 2 MB: 413,
+`request_too_large` (`worker/middleware/bodyLimit.ts`). A new upload route has to be named there.
+
 ## What an upload must pass
 
 `POST /api/assets` and `POST /api/projects/:id/files`:
@@ -33,8 +36,9 @@ With scanning on, `POST /api/projects/:id/files`, `POST /api/projects/:id/sounds
 - **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.
 - **`POST /api/assets`** belongs to no project, so it is scanned in memory and stored only after a clean answer. Nothing is kept otherwise, and tries are not counted.
 - **Splat scans** can be 100 MB, too large to hold in memory, so they answer 503 while scanning is on.
-- **Withdrawing a check** (`revokeProjectFile`) stops the project file from being opened, used as a reference or added again. The owner can still see its name and delete it. No screen or route withdraws one yet. Copies already downloaded cannot be recalled.
-- **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned.
+- **Withdrawing a check** (`revokeProjectFile`) stops the project file from being opened, sent to a provider or rendering host, or added again. A job already waiting with that file, or reading it at that moment, ends without being sent; "Retry failed" passes over it. The owner can still see its name and delete it. No screen or route withdraws one yet. Copies already downloaded cannot be recalled. The same bytes in another project, a copy sent through `POST /api/assets`, pictures and models made from the file, and export packages that already contain it stay as they are.
+- **A file stored before scanning was on** stays available until someone adds it again. It is then checked once; if it fails, the stored copy is withdrawn too.
+- **Not covered:** other files stored earlier, generated files and files from rendering hosts are not scanned.
 - **Not measured:** memory. An upload is held in several copies while it is checked. Try a 25 MB file on staging first; a Worker has 128 MB.
 
 ### How long a private copy stays

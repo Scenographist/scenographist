@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, sizePanel } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #149: Connect is a switch, not a new start. The open scene, its selection
@@ -25,10 +26,10 @@ async function find(page: Page, text: string) {
   await page.getByRole('button', { name: /^Open commands/ }).click();
   await page.getByPlaceholder('Find a command').fill(text);
 }
-/** The one selected object by name: its row in the list, or the panel named after it where that stands in for the list. */
+/** The one selected object by name: its row in the list, or the bar or sheet named after it where that stands in for the list. */
 const row = (page: Page, name: string | RegExp) => page.getByRole('option', { name, selected: true });
 const selection = (page: Page, name: string) =>
-  page.getByRole('complementary', { name: `${name} size and position` }).or(row(page, new RegExp(`^${name}`))).first();
+  page.getByRole('toolbar', { name, exact: true }).or(sizePanel(page, name)).or(row(page, new RegExp(`^${name}`))).first();
 const settled = (page: Page) =>
   page.locator('[data-radix-popper-content-wrapper]').evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations({ subtree: true }).map((a) => a.finished))));
 
@@ -136,9 +137,10 @@ test('an object deleted while the person was on Connect is not selected on the w
   expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: now.revision, ops: [{ type: 'remove', id: 'screen' }] } })).status()).toBe(200);
   await page.locator('body').press('s');
   // The list is what Guided shows with nothing selected.
-  await expect(page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option')).toHaveCount(1);
+  const objects = await openObjects(page);
+  await expect(objects.getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('complementary', { name: / size and position$/ })).toHaveCount(0);
-  await expect(row(page, /./)).toHaveCount(0);
+  await expect(objects.getByRole('option', { selected: true })).toHaveCount(0);
 });
 
 test('a scene that was not found is not remembered: Connect goes back to the one that was open', async ({ page, context }) => {
@@ -146,7 +148,7 @@ test('a scene that was not found is not remembered: Connect goes back to the one
   await page.goto(`/studio/${scene.id}`);
   await expect(page.locator('canvas')).toHaveCount(1);
   await page.goto('/studio/scene-nope');
-  await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You cannot open this scene' })).toBeVisible();
   await page.getByRole('button', { name: /^Open commands/ }).focus();
   await page.keyboard.press('g');
   await page.keyboard.press('c');
@@ -166,7 +168,7 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await page.goto('/tasks');
   await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${scene.id}`);
   await page.getByTestId('link-active-workspace').click();
-  await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You cannot open this scene' })).toBeVisible();
   await page.locator('body').press('g');
   await page.locator('body').press('c');
   await expect(page).toHaveURL(/\/apps$/);

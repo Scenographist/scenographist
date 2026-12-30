@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:test";
-import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
+import app from "../index";
+import { fundWallet, resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
+import { priceTable, spendCeiling } from "../services/pricing";
 
 beforeEach(resetDatabase);
 
@@ -99,7 +101,15 @@ describe("generation validation", () => {
 });
 
 describe("image iteration", () => {
-  afterEach(() => vi.restoreAllMocks());
+  // Synthetic: no real price or ceiling is approved, and without them the route refuses (generation-authorization.test.ts).
+  const price = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 };
+  beforeEach(() => { priceTable.push(price); spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 }; });
+  afterEach(() => { priceTable.splice(priceTable.indexOf(price), 1); spendCeiling.approved = null; vi.restoreAllMocks(); });
+  const iterate = async (user: TestUser, projectId: string) => {
+    await fundWallet(user.id, 10000000);
+    return requestAs(user, "/api/iterate", json("POST", { projectId, basePrompt: "A low stage", changes: "Add two columns",
+      confirm: { credits: price.credits, operationId: crypto.randomUUID() } }));
+  };
   const model = (images: (string | undefined)[], refined = "") => {
     const prompts: string[] = [];
     vi.spyOn(env.AI, "run").mockImplementation((async (_name: string, input: { prompt?: string }) => {
@@ -115,7 +125,7 @@ describe("image iteration", () => {
     const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
     const project = await createProject(alice), before = await versions(project.id);
     const prompts = model([btoa("synthetic picture")]);
-    const res = await requestAs(alice, "/api/iterate", json("POST", { projectId: project.id, basePrompt: "A low stage", changes: "Add two columns" }));
+    const res = await iterate(alice, project.id);
     const body = (await res.json()) as { success: boolean; result: { url: string }; version: { id: string } };
     expect([res.status, body.success]).toEqual([200, true]);
     expect(prompts).toHaveLength(1);
@@ -130,7 +140,7 @@ describe("image iteration", () => {
   it("sends the refined prompt when the text model gives one, and says what was iterated", async () => {
     const alice = await registerUser("alice@example.com"), project = await createProject(alice);
     const prompts = model([btoa("synthetic picture")], "A refined synthetic prompt");
-    const res = await requestAs(alice, "/api/iterate", json("POST", { projectId: project.id, basePrompt: "A low stage", changes: "Add two columns" }));
+    const res = await iterate(alice, project.id);
     const { version } = (await res.json()) as { version: { id: string } };
     expect(prompts).toEqual(["A refined synthetic prompt"]);
     expect((await versions(project.id)).find((v) => v.id === version.id)?.description).toContain("Add two columns");
@@ -138,11 +148,25 @@ describe("image iteration", () => {
 
   it("records no version when the model returns no picture", async () => {
     const alice = await registerUser("alice@example.com"), project = await createProject(alice), before = await versions(project.id);
-    model([undefined]);
-    const res = await requestAs(alice, "/api/iterate", json("POST", { projectId: project.id, basePrompt: "A low stage", changes: "Add two columns" }));
+    const prompts = model([undefined]);
+    const res = await iterate(alice, project.id);
     expect(res.status).toBe(503);
+    expect(prompts).toHaveLength(1); // the model was asked; this is not the refusal for a missing price
     expect(await versions(project.id)).toEqual(before);
   });
+});
+
+it.each(["/api/generate", "/api/iterate"])("counts one %s request once against the generation limit", async (path) => {
+  const alice = await registerUser("alice@example.test"), project = await createProject(alice);
+  const keys: string[] = [];
+  const counting = { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: keys.length <= 2 }; } };
+  const send = () => app.fetch(new Request(`https://example.com${path}`, {
+    ...json("POST", path === "/api/iterate" ? { projectId: project.id, basePrompt: "a", changes: "b" } : { prompt: "a", mode: "Image" }),
+    headers: { "Content-Type": "application/json", Cookie: alice.cookie },
+  }), { ...env, RL_GENERATION: counting } as unknown as typeof env);
+  // Nothing has a price here, so a request the limiter lets through answers 503.
+  expect([(await send()).status, (await send()).status, (await send()).status]).toEqual([503, 503, 429]);
+  expect(keys).toEqual(Array(3).fill(`RL_GENERATION:user:${alice.id}`));
 });
 
 describe("3D job lifecycle", () => {

@@ -33,6 +33,11 @@ const store = (id: string, value: SceneCreation) => sessionStorage.setItem(`free
 const kept = (id = auth.user!.id) => sessionStorage.getItem(`free-scene-creation:${id}`) !== null;
 const storeRefused = (id: string, value: SceneCreation) =>
   sessionStorage.setItem(`refused-scene-creations:${id}`, JSON.stringify([{ request: value, reason: "Refused. Nothing was created." }]));
+/** The project shown as chosen. */
+const destination = (panel: HTMLElement) => within(panel).getByRole<HTMLSelectElement>("combobox", { name: "Project" }).selectedOptions[0].textContent;
+const sampleButton = (panel: HTMLElement) => within(panel).getByRole("button", { name: "Open the free sample" });
+/** The start that was refused is the one offered: its button has the focus. */
+const offersSample = (panel: HTMLElement) => waitFor(() => expect(document.activeElement).toBe(sampleButton(panel)));
 async function closeSheet() {
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -122,9 +127,9 @@ it("shows each account only its own request and answer", async () => {
 async function fillAndCreate() {
   act(() => openNewScene());
   const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  await waitFor(() => expect(destination(panel)).toBe("Mirror pavilion"));
   fireEvent.change(within(panel).getByLabelText(/Scene name/), { target: { value: "Kept name" } });
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  fireEvent.click(within(panel).getByRole("button", { name: /^Start blank/ }));
 }
 
 it.each([
@@ -206,8 +211,8 @@ it("a request stored before the sample changed is retried as it was; refused, it
   fireEvent.click(screen.getByRole("button", { name: "Retry once" }));
   const panel = await screen.findByTestId("creation-panel");
   expect(sent).toEqual([earlier]);
-  expect(within(panel).getByRole("radio", { name: /Try a sample/ })).toHaveProperty("checked", true);
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create/ }));
+  await offersSample(panel);
+  fireEvent.click(sampleButton(panel));
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1]).toMatchObject({ sample: "harbour-light", title: "Harbour light exhibition", bounds: { width: 18, depth: 9, height: 4 } });
 });
@@ -221,9 +226,9 @@ it("a stored request refused after reopening puts its own choices back in the fo
   const panel = await screen.findByTestId("creation-panel");
   expect(within(panel).getByRole("alert").textContent).toContain("Nothing was created");
   expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Synthetic lost");
-  expect(within(panel).getByRole("radio", { name: /Try a sample/ })).toHaveProperty("checked", true);
-  expect(within(panel).getByTestId("creation-destination").textContent).toBe("Harbour light exhibition");
-  expect(within(panel).getByRole("combobox", { name: "Discipline" })).toHaveProperty("value", "game");
+  await offersSample(panel);
+  expect(destination(panel)).toBe("Harbour light exhibition");
+  expect(within(panel).getByRole("combobox", { name: "Kind of scene" })).toHaveProperty("value", "game");
   expect(within(panel).getByRole("textbox", { name: "Scene width" })).toHaveProperty("value", "9");
 });
 
@@ -251,7 +256,7 @@ it("Start a different scene names the scene the request had saved, or leaves the
   fireEvent.click(within(interrupted).getByRole("button", { name: "Start a different scene" }));
   expect((await screen.findByTestId("creation-recovered")).textContent).toContain("“Synthetic lost” was saved");
   const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  await waitFor(() => expect(destination(panel)).toBe("Mirror pavilion"));
   expect(writes()).toEqual([]);
 });
 
@@ -292,10 +297,10 @@ it.each([
   act(() => openNewScene());
   if (found === "none") fireEvent.click(await screen.findByRole("button", { name: "Start a different scene" }));
   const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+  await waitFor(() => expect(destination(panel)).toBe("Mirror pavilion"));
   fireEvent.change(within(panel).getByLabelText(/Scene name/), { target: { value: "Newer" } });
-  await waitFor(() => expect(within(panel).getByRole("button", { name: /^Create scene/ })).toHaveProperty("disabled", false));
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await waitFor(() => expect(within(panel).getByRole("button", { name: /^Start blank/ })).toHaveProperty("disabled", false));
+  fireEvent.click(within(panel).getByRole("button", { name: /^Start blank/ }));
   await waitFor(() => expect(within(screen.getByTestId("creation-interrupted")).getByRole("status").textContent).toContain("connection lost"));
   await act(async () => { deliver(answer(first!)); await new Promise((resolve) => setTimeout(resolve, 20)); });
   expect(screen.getByTestId("creation-interrupted").textContent).toContain("Newer");
@@ -324,21 +329,21 @@ it("a failed retry is not called unconfirmed once the first attempt's reply has 
 
 it("a request refused in a sheet opened for a brief comes back whole, its new project's category too", async () => {
   const sent: SceneCreation[] = [];
-  store("brief-a", { ...request, project: { kind: "new", title: "Kept project", category: "film-scenography" } });
+  // A size the sample fits: a smaller one is raised when it is sent again.
+  store("brief-a", { ...request, bounds: { width: 20, depth: 9, height: 4 }, project: { kind: "new", title: "Kept project", category: "film-scenography" } });
   setup({ account: "brief-a", lookup: absent, create: (r) => { sent.push(r); return refusal(403); }, page: false });
   act(() => openNewScene({ brief: "A brief of its own" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));
   const panel = await screen.findByTestId("creation-panel");
   expect(within(panel).getByRole("alert").textContent).toContain("Your choices are kept");
   expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Synthetic lost");
-  expect(within(panel).getByLabelText(/Project name/)).toHaveProperty("value", "Kept project");
-  const create = within(panel).getByRole("button", { name: /^Create scene/ });
+  expect(within(panel).getByLabelText(/Name of the new project/)).toHaveProperty("value", "Kept project");
+  const create = sampleButton(panel);
   await waitFor(() => expect(create).toHaveProperty("disabled", false));
   fireEvent.click(create);
   await waitFor(() => expect(sent).toHaveLength(2));
   expect({ ...sent[1], requestId: "" }).toEqual({ ...sent[0], requestId: "" });
-  fireEvent.click(within(panel).getByRole("button", { name: "Write a brief instead" }));
-  expect(await screen.findByLabelText("Design brief or script page")).toHaveProperty("value", "A brief of its own");
+  expect(await screen.findByLabelText("Brief")).toHaveProperty("value", "A brief of its own");
 });
 
 it("a refused request's project does not open its saved brief run over the choices", async () => {
@@ -347,7 +352,7 @@ it("a refused request's project does not open its saved brief run over the choic
   const { calls } = setup({ account: "run-a", lookup: absent, create: () => refusal(403), page: false });
   act(() => openNewScene());
   fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));
-  await waitFor(() => expect(screen.getByTestId("creation-destination").textContent).toBe("Harbour light exhibition"));
+  await waitFor(() => expect(destination(screen.getByTestId("creation-panel"))).toBe("Harbour light exhibition"));
   expect(calls).not.toContain("GET /api/breakdowns/run-1");
   expect(screen.getByRole("alert").textContent).toContain("Nothing was created");
 });
@@ -433,7 +438,7 @@ it("a sheet opened for a brief keeps the brief; the refused choices stay on the 
   storeRefused("refused-brief", request);
   setup({ account: "refused-brief", lookup: absent });
   act(() => openNewScene({ brief: "A brief of its own" }));
-  expect(await screen.findByLabelText("Design brief or script page")).toHaveProperty("value", "A brief of its own");
+  expect(await screen.findByLabelText("Brief")).toHaveProperty("value", "A brief of its own");
   expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
   await closeSheet();
   expect(screen.getByTestId("creation-notice").textContent).toContain("“Synthetic lost” was refused");
@@ -446,7 +451,7 @@ it("New scene for another project is not filled from an older refusal", async ()
   const panel = await screen.findByTestId("creation-panel");
   await waitFor(() => expect(panel.textContent).toMatch(/Mirror pavilion/));
   // The refused one was for the project of that name; the sample shares it.
-  expect(within(panel).getByTestId("creation-destination").textContent).not.toBe("Harbour light exhibition");
+  expect(destination(panel)).not.toBe("Harbour light exhibition");
   expect(within(panel).getByLabelText(/Scene name/)).not.toHaveProperty("value", "Synthetic lost");
   expect(within(panel).queryByRole("alert")).toBeNull();
   await closeSheet();
@@ -478,7 +483,7 @@ it("choices refused in an open sheet are kept when it closes, each time they are
     if (n > 1) expect(document.activeElement).toBe(again);
     again.focus();
     fireEvent.click(again);
-    const create = within(await screen.findByTestId("creation-panel")).getByRole("button", { name: /^Create scene/ });
+    const create = within(await screen.findByTestId("creation-panel")).getByRole("button", { name: /^Start blank/ });
     await waitFor(() => expect(create).toHaveProperty("disabled", false));
     fireEvent.click(create);
     await waitFor(() => expect(create).toHaveProperty("disabled", false));
@@ -486,13 +491,13 @@ it("choices refused in an open sheet are kept when it closes, each time they are
 });
 
 it.each([
-  ["refused", () => refusal(403), "“Untitled scene” was refused"],
-  ["unanswered", offline, "“Untitled scene” is not confirmed"],
+  ["refused", () => refusal(403), "“Scene 1” was refused"],
+  ["unanswered", offline, "“Scene 1” is not confirmed"],
 ])("an empty scene from a brief sheet that is %s leaves the older refused choices", async (state, create, text) => {
   storeRefused(`brief-${state}`, request);
   setup({ account: `brief-${state}`, lookup: absent, create });
   act(() => openNewScene({ brief: "" }));
-  const empty = await screen.findByRole("button", { name: /Create empty scene/ });
+  const empty = await screen.findByRole("button", { name: /^Start blank/ });
   await waitFor(() => expect(empty).toHaveProperty("disabled", false));
   fireEvent.click(empty);
   await within(screen.getByRole("dialog")).findByRole("alert");

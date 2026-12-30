@@ -3,7 +3,8 @@
  * contributors' loaded extras to the exact file tree, with fidelity per file
  * and inline warnings. Nothing is written here.
  */
-import { equipmentWarning } from "../../../shared/equipment/catalogue";
+import { fixtureLightWarning } from "../../../shared/lens/stage/light";
+import { cableWarning, equipmentWarning } from "../../../shared/equipment/catalogue";
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
@@ -43,6 +44,18 @@ export async function loadExtras(ctx: ExportContext, kind: PackKind) {
   const extras: Record<string, unknown> = {};
   for (const c of contributorsFor(kind)) extras[c.id] = c.load ? await c.load(ctx) : undefined;
   return extras;
+}
+
+/** Provider copies whose file references the export check cannot follow (#560), or not in every case, by path. */
+export function uncheckedCopies(files: Pick<PlannedFile, "writer" | "path">[]): string[] {
+  const out: string[] = [];
+  const note = (writer: string, type: string, links: string, advice: (one: boolean) => string) => {
+    const paths = files.filter((f) => f.writer === writer).map((f) => f.path), one = paths.length === 1;
+    if (paths.length) out.push(`${paths.length} ${type} ${one ? "copy is" : "copies are"} as the generation provider returned ${one ? "it" : "them"}, and ${links} are not checked: ${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ` and ${paths.length - 5} more` : ""}. ${advice(one)}`);
+  };
+  note("models-fbx", "FBX", "links to textures", () => "If a texture is missing, use the GLB of the same object.");
+  note("models-usdz", "USDZ", "links in binary USD layers", (one) => `Open ${one ? "it" : "each one"} before you send the package.`);
+  return out;
 }
 
 export function blockoutWarning(scene: Scene, kind?:PackKind): string | null {
@@ -136,6 +149,10 @@ export function planPackage(
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const equipment = equipmentWarning(scene);
   if (equipment) warnings.push(equipment);
+  const lights = fixtureLightWarning(scene.objects);
+  if (lights) warnings.push(lights);
+  const cables = cableWarning(scene);
+  if (cables) warnings.push(cables);
   const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);
   const generated = drawnObjects(scene).filter((o) => o.asset);
@@ -151,13 +168,14 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
+  warnings.push(...uncheckedCopies(files));
   warnings.push(...timedOmissions(scene, files.some((f) => f.writer === TIMING_WRITER)));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
     kind,
     files,
     warnings,
-    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)),
+    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)&&(!t.requiresCables||cables!==null)),
     totalBytes: files.reduce((s, f) => s + f.estimatedBytes, 0),
   };
 }

@@ -1,5 +1,5 @@
 /**
- * #444, #446: runs the twelve kernels of native/render/kernels/spec.json on one candidate, twice, and writes a receipt.
+ * #444, #446: runs the kernels of native/render/kernels/spec.json on one candidate, twice, and writes a receipt.
  *
  *   node --import tsx scripts/backend-spike/conformance.ts <binary> <webgpu|vulkan> [receipt.json] [--hardware]
  *

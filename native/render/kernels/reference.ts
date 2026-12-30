@@ -1,5 +1,5 @@
 /**
- * The twelve render kernels of #446, one record at a time, on the CPU in float64.
+ * The render kernels of #446, one record at a time, on the CPU in float64.
  * spec.json states shapes, ranges and limits; `conformance.ts` applies them.
  * The arithmetic is that of raster.ts and color.ts: conformance-suite.ts rebuilds
  * a whole still from these functions and requires the same bits.
@@ -8,6 +8,10 @@
  */
 import { displayByte } from '../color';
 import { add, dot, normalize, scale, sub, type Vec3 } from '../math';
+import { wrapped } from '../raster';
+import type { ResolvedScene } from '../scene';
+
+type LightParams = ResolvedScene['lights'][number];
 
 export type Numbers = ArrayLike<number>;
 const at3 = (a: Numbers, i: number): Vec3 => [a[i], a[i + 1], a[i + 2]];
@@ -87,3 +91,19 @@ export function idPass(v: Numbers): number[] {
 }
 
 export const displayEncode = (v: Numbers): number[] => [displayByte(v[0]), displayByte(v[1]), displayByte(v[2])];
+
+/** What the host gives beam-shape for one light: position, axis, half beam angle in radians, exponent (0 = even cone). */
+export function beamParams({ position, beam }: Pick<LightParams, 'position'> & { beam: NonNullable<LightParams['beam']> }): number[] {
+  const { direction, beamAngle, fieldAngle = beamAngle } = beam;
+  return [...position, ...direction, (beamAngle * Math.PI) / 360, fieldAngle <= beamAngle * 1.001 ? 0 : Math.log(Math.log(10) / Math.LN2) / Math.log(fieldAngle / beamAngle)];
+}
+/** Radians between the light's axis and the way to the point. */
+export function beamAngleAt(v: Numbers, p: Numbers): number {
+  const axis = at3(p, 3);
+  return Math.acos(Math.max(-1, Math.min(1, -dot(axis, normalize(sub(at3(p, 0), at3(v, 0)))) / Math.hypot(...axis))));
+}
+export const beamStrength = (angle: number, half: number, n: number) => n ? Math.exp(-Math.LN2 * (angle / half) ** n) : angle <= half ? 1 : 0;
+export const beamShape = (v: Numbers, p: Numbers): number[] => [beamStrength(beamAngleAt(v, p), p[6], p[7])];
+
+const WRAPS = ['clamp', 'repeat', 'mirror'] as const;
+export const textureWrap = (v: Numbers, p: Numbers): number[] => [wrapped(v[0], WRAPS[p[0]]), wrapped(v[1], WRAPS[p[1]])];

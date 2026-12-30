@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { blankButton, form, sampleButton } from './new-scene';
+import { sizePanel, studioActions } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // #543 F9–F11: on a phone the status line, the primary actions and every
@@ -176,7 +178,7 @@ for (const size of phones) test(`the status line leaves the scene its height in 
   }
 });
 
-for (const size of phones) test(`first run: Try a sample, Create and a refusal are in the first view at ${size.join('x')}`, async ({ browser, baseURL }, info) => {
+for (const size of phones) test(`first run: Try a sample, the free sample's button, the action row and a refusal are in view at ${size.join('x')}`, async ({ browser, baseURL }, info) => {
   const { context, page } = await open(browser, baseURL!, size);
   try {
     await fixtureOwner(context, 'phone-first-run');
@@ -188,27 +190,33 @@ for (const size of phones) test(`first run: Try a sample, Create and a refusal a
     await expect(page.getByTestId('sample-plan').getByRole('img', { name: /plan: Arrival, Archive, Reveal,/ })).toBeVisible();
     await info.attach('first-run', { body: await page.screenshot(), contentType: 'image/png' });
     await sample.tap();
-    const sheet = page.getByRole('dialog', { name: 'New scene' }), create = sheet.getByRole('button', { name: /^Create project and scene/ });
+    const sheet = page.getByRole('dialog', { name: 'New scene' }), create = sampleButton(page);
     await expect(create).toBeEnabled();
     // The slide-in is over once the sheet stands at the left edge.
     await expect.poll(async () => (await sheet.boundingBox())!.x).toBe(0);
-    expect(await sheet.evaluate((e) => e.scrollTop)).toBe(0);
-    await thumb(create, 'Create');
-    await thumb(sheet.getByRole('button', { name: /^Cancel/ }), 'Cancel');
-    await expect(sheet.getByTestId('creation-cost')).toBeInViewport({ ratio: 1 });
+    // Asked for on the page, the sample's button is brought into view with the focus on it.
+    await expect(create).toBeFocused();
+    await thumb(create, 'Open the free sample');
+    // From the top of the form, the two ways on stay in view with Close.
+    await sheet.evaluate((e) => { e.scrollTop = 0; });
+    await thumb(blankButton(page), 'Start blank');
+    await thumb(sheet.getByRole('button', { name: 'Review brief · free' }), 'Review brief · free');
     await closeIsClear(sheet, 'New scene');
     // The action row covers no field that has focus.
     const row = sheet.getByTestId('creation-actions');
-    for (const name of ['Project name', 'Scene name']) {
+    await sheet.locator('summary', { hasText: 'More options' }).tap();
+    for (const name of ['Name of the new project', 'Scene width', 'Brief', 'Scene name']) {
       await sheet.evaluate((e) => { e.scrollTop = 0;(document.activeElement as HTMLElement)?.blur(); });
       const field = sheet.getByLabel(name, { exact: true });
       await field.focus();
+      // A text area scrolls clear of the row with the first key.
+      await page.keyboard.press('End');
       const box = (await field.boundingBox())!;
       expect(box.y, name).toBeGreaterThanOrEqual(0);
       expect(box.y + box.height, `${name} is above the action row`).toBeLessThanOrEqual((await row.boundingBox())!.y + .5);
     }
     // Every choice still scrolls into view above the row.
-    const more = sheet.locator('summary');
+    const more = sheet.locator('summary', { hasText: 'More options' });
     await more.focus();
     await inView(more, 'More options');
 
@@ -221,7 +229,6 @@ for (const size of phones) test(`first run: Try a sample, Create and a refusal a
     });
     await page.route('**/api/scenes/create', (route) => route.fulfill({ status: 422, json: { error: 'The sample does not fit these scene dimensions' } }));
     for (const attempt of [1, 2]) {
-      await sheet.evaluate((e) => { e.scrollTop = 0; });
       await create.tap();
       const alert = sheet.getByRole('alert');
       await expect.poll(() => page.evaluate(() => (window as unknown as { alerts: number }).alerts)).toBe(attempt);
@@ -249,7 +256,7 @@ for (const size of phones) test(`Studio targets are 44 px, on screen and clear o
     const views = page.getByRole('group', { name: 'View', exact: true });
     for (const name of ['Plan', '3D']) await thumb(views.getByRole('button', { name, exact: true }), name);
     // Undo and Redo end before Scene tools starts, letters included.
-    const actions = page.getByRole('navigation', { name: 'Guided actions' });
+    const actions = studioActions(page);
     const text = (name: string) => actions.getByRole('button', { name }).evaluate((e) => { const r = document.createRange();r.selectNodeContents(e);const b = r.getBoundingClientRect();return [b.left, b.right]; });
     const spans = [await text('Undo scene edit'), await text('Redo scene edit'), await text('Scene tools')];
     expect(spans[0][1]).toBeLessThanOrEqual(spans[1][0]);expect(spans[1][1]).toBeLessThanOrEqual(spans[2][0]);
@@ -257,15 +264,14 @@ for (const size of phones) test(`Studio targets are 44 px, on screen and clear o
     if (height > 500) {
       // The open size sheet covers none of its own controls.
       await page.getByRole('option', { name: 'Bench', exact: true }).tap();
-      const sheet = page.getByRole('complementary', { name: 'Bench size and position' });
+      const sheet = sizePanel(page, 'Bench');
       await expect(sheet).toBeVisible();
       const place = sheet.getByRole('button', { name: /^Place/ });
       for (const control of [sheet.getByRole('button', { name: 'Close' }), ...await sheet.locator('input').all(), ...await sheet.getByRole('button', { name: /^Move / }).all(), place])
         await thumb(control, (await control.getAttribute('aria-label')) ?? 'sheet control');
       await info.attach('adjust', { body: await page.screenshot(), contentType: 'image/png' });
-      const advanced = sheet.getByRole('button', { name: /Advanced$/ });
-      await advanced.scrollIntoViewIfNeeded();await inView(advanced, 'Rotation, material and history');
-      for (const button of await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button').all()) await inView(button, 'workspace switch');
+      const fields = sheet.getByRole('button', { name: /All fields$/ });
+      await fields.scrollIntoViewIfNeeded();await inView(fields, 'Rotation, material and history');
 
       // Placing leaves plan to tap; Place stays in reach.
       await place.tap();
