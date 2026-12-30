@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { AddCredits } from "@/components/billing/top-up-dialog";
 import { PlanChooser } from "@/components/billing/plan-chooser";
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { Button } from "@/components/ui/button";
@@ -18,9 +19,10 @@ export default function PlansPage() {
         </header>
         <h2 className="sr-only">Plans</h2>
         <PlanChooser className="grid gap-4 md:grid-cols-3" />
-        <section aria-labelledby="plans-tokens" className="space-y-1 border-t pt-6">
-          <h2 id="plans-tokens" className="font-medium">Tokens</h2>
-          <p className="text-sm text-muted-foreground">Tokens are not on sale yet, and no plan gives you any today.</p>
+        <section aria-labelledby="plans-credits" className="space-y-3 border-t pt-6">
+          <h2 id="plans-credits" className="font-medium">Credits without changing plan</h2>
+          <AddCredits listed />
+          <p className="text-sm text-muted-foreground">No plan gives you credits today.</p>
         </section>
         {prices.isError && (
           <section aria-labelledby="plans-still" className="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-5">

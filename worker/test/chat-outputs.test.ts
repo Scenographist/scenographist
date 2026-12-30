@@ -70,8 +70,23 @@ it("removes a deleted chat's images and rows, and no other chat's or person's", 
   expect(await files(user)).toEqual([kept]);
   expect(await files(other)).toEqual([foreignFile]);
   expect(await messages()).toBe(4);
+  // Queue keeps each line, and names a file only while it is there.
+  const lines = (await env.DB.prepare("SELECT r2_key, output_keys FROM generation_jobs WHERE user_id = ? ORDER BY r2_key").bind(user.id).all()).results;
+  expect(lines).toEqual([...gone.map(() => ({ r2_key: null, output_keys: "[]" })), { r2_key: kept, output_keys: JSON.stringify([kept]) }]);
   // What the deleted images cost stays on the account.
   expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 0, spent: 9_000_000 });
+});
+
+it("leaves nothing a person wrote behind in Queue, also for a picture that failed", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const going = await chat(await project());
+  await made(await say(user, going));
+  await say(user, going, model(async () => { throw new Error("no picture"); }));
+  expect(await remove(`/api/chats/${going}`)).toBe(204);
+  const { results } = await env.DB.prepare("SELECT * FROM generation_jobs WHERE user_id = ?").bind(user.id).all();
+  expect(results.map((r) => r.status).sort()).toEqual(["failed", "succeeded"]);
+  expect(JSON.stringify(results)).not.toContain("synthetic hall");
+  errors.mockRestore();
 });
 
 it("keeps a project's images while it can be restored, and removes them with it for good", async () => {

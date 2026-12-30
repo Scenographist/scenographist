@@ -5,7 +5,7 @@ import { getQueryFn } from "@/lib/queryClient";
 import { BAKED_LIGHTING, defaultWorldParams, newWorldObject, type WorldParams } from "@shared/world";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
-import { WORLD_PRICING, WorldInspector, scanFileProblem } from "./world-inspector";
+import { WorldInspector, scanFileProblem } from "./world-inspector";
 import { Outliner } from "./outliner";
 
 afterEach(() => {
@@ -13,6 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const estimate = {
+  approved: false,
   provider: "worldlabs",
   unit: "credits",
   usdPerCredit: 0.02,
@@ -83,8 +84,8 @@ it("keeps World generation off with 'price unavailable' while the World price is
 });
 
 describe("with a verified World price", () => {
-  beforeEach(() => { WORLD_PRICING.verified = true; });
-  afterEach(() => { WORLD_PRICING.verified = false; });
+  beforeEach(() => { estimate.approved = true; });
+  afterEach(() => { estimate.approved = false; });
 
   it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
     const calls: string[] = [];
@@ -230,8 +231,8 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
 });
 
 it("does not allow generation when a verified price cannot be read", async () => {
-  WORLD_PRICING.verified = true;
-  onTestFinished(() => { WORLD_PRICING.verified = false; });
+  estimate.approved = true;
+  onTestFinished(() => { estimate.approved = false; });
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
   await screen.findByText("Estimate unavailable · price could not be read");
@@ -587,8 +588,8 @@ it("does not call a run failed whose outcome nobody knows", async () => {
 describe("after the World API has ended", () => {
   const ended = { state: "disabled", reason: "provider_ended", message: "World generation has ended. You can still add a scan of your own." };
   it("offers only a scan, and says so, even with a verified price", async () => {
-    WORLD_PRICING.verified = true;
-    onTestFinished(() => { WORLD_PRICING.verified = false; });
+    estimate.approved = true;
+    onTestFinished(() => { estimate.approved = false; });
     const calls: string[] = [];
     mount(world({ state: "failed", error: "Prompt was refused" }), calls, false, false, ended);
     expect((await screen.findByTestId("world-ended")).textContent).toBe(ended.message);

@@ -90,7 +90,8 @@ export async function checkReadiness(
     }, timeoutMs),
     // Presence only: sending a message would start real work.
     timed(async () => typeof env.GENERATION_QUEUE?.send === "function", timeoutMs),
-    timed(async () => (await scheduleReport(env)).every((task) => !task.late), timeoutMs),
+    // Not the operator alerts: their destination can be down while the app is well.
+    timed(async () => (await scheduleReport(env)).every((task) => !task.late || task.task === "sendAlerts"), timeoutMs),
   ]);
   const checks = { database, storage, queue, schedule };
   const ok = Object.values(checks).every((check) => check.status === "ok");

@@ -35,6 +35,8 @@ import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
 
 interface Estimate {
+  /** The owner approved these prices. Until then the server refuses a world. */
+  approved: boolean;
   provider: string;
   unit: string;
   usdPerCredit: number;
@@ -64,17 +66,6 @@ const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
 ];
 
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
-
-/**
- * World generation spends credits, so it stays off until its price is
- * verified. worker/services/pricing.ts marks the World rows (13 and 124
- * credits) "provisional until the register row for worldlabs is confirmed",
- * and GET /worlds/estimate does not say whether a price is verified. Set
- * `verified` to true once the owner confirms the World Labs price; the
- * estimate is still shown, labelled as not verified. Local scan import is
- * free and is not affected.
- */
-export const WORLD_PRICING = { verified: false };
 
 export function scanFileProblem(file: { name: string; size: number }): string | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -128,7 +119,8 @@ export function WorldInspector({
   const working = params.state === "queued" || params.state === "running";
   const fixed = disabled || working || unresolved;
   const price = estimate.data?.[quality];
-  const priceVerified = WORLD_PRICING.verified;
+  // Unknown until the estimate is read; without one, priceReady is false anyway.
+  const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
   async function generate() {

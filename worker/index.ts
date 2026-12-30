@@ -38,6 +38,7 @@ import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sendAlerts } from "./services/admin/alerts";
 import { sweepCredits } from "./services/credit-ledger";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
@@ -316,6 +317,7 @@ export default {
       if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);
     }).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
     ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
+    ctx.waitUntil(watched(env,"sendAlerts",() => sendAlerts(env,controller.scheduledTime)).catch(cronFailure("Operator alert failed","sendAlerts",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => (isDeadLetterQueue(batch.queue) ? handleDeadLetters(batch, env) : handleQueueBatch(batch, env)),

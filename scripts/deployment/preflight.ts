@@ -116,6 +116,8 @@ export const SECRET_NAMES = [
   "SUPER_ADMIN_BOOTSTRAP_SHA256",
   // Optional (PRD8): shared secret for the deep readiness check, GET /api/ready.
   "READINESS_SECRET",
+  // Optional (#1123): where operator alerts are posted.
+  "ALERT_WEBHOOK_URL",
   "GOOGLE_CLIENT_ID",
   "X_CLIENT_ID",
 ] as const;

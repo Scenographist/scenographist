@@ -17,6 +17,7 @@
  */
 import { z } from "zod";
 import { accountCeiling } from "./entitlements";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
@@ -139,6 +140,53 @@ export async function releaseUnwrittenJob(env: Env, userId: string, jobId: strin
   if (!charged(job)) return;
   await settleWorkspaceCredits(env.DB, userId, jobId, eventId(jobId), 0)
     .catch(() => console.error(`Credits of unwritten job ${jobId} are still reserved`));
+}
+
+/**
+ * What a person agreed to before one model call that has no job, such as a
+ * scene breakdown (#1079). Returns the id it is charged under, or null when the
+ * request named none. The account is part of it, because the browser chose the
+ * operation id; `scope` keeps the same id on another item a call of its own.
+ */
+export async function confirmCall(
+  userId: string, scope: string, job: Priced, { prices, operationId }: { prices?: ShownPrice[]; operationId?: string },
+): Promise<string | null> {
+  requireStudioPrice(job);
+  const current = [{ credits: priceFor(job.kind, job.provider, job.quality!, job.reference).credits, provider: job.provider }];
+  requireShownPrices(current, prices);
+  if (charged(job) && !operationId) requireShownPrices(current, undefined);
+  return operationId ? `call-${(await sha256Hex(canonicalJson([userId, scope, operationId]))).slice(0, 32)}` : null;
+}
+
+/** Whether this confirmed call was already reserved, whatever became of it. */
+export const callReserved = async (env: Env, userId: string, callId: string) =>
+  !!(await env.DB.prepare("SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(userId, callId).first());
+
+/** One model call: say when it is sent, refused before it left, or answered, and at the end whether there is a usable result. */
+export interface PaidCall { sent(): void; refused(): void; answered(): void; end(usable: boolean): Promise<void> }
+
+/**
+ * Reserve the price of one model call. No usable result charges nothing, but an
+ * answered call still counts towards the spend limit. A call that got no answer
+ * stays reserved until an admin has looked it up (admin/credits.ts).
+ */
+export async function openCall(env: Env, userId: string, callId: string | null, job: Priced): Promise<PaidCall> {
+  requireStudioPrice(job);
+  if (!charged(job)) return { sent() {}, refused() {}, answered() {}, async end() {} };
+  if (!callId || !(await reserveJobCredits(env, userId, callId, job)))
+    throw new ApiError(409, "This request was already submitted. It was not run again.", { reason: "already_submitted" });
+  const full = priceFor(job.kind, job.provider, job.quality!, job.reference).credits * MICRO;
+  let state: "not-sent" | "sent" | "answered" = "not-sent";
+  return {
+    sent() { state = "sent"; },
+    refused() { state = "not-sent"; },
+    answered() { state = "answered"; },
+    async end(usable) {
+      if (state === "sent") return console.error(`Call ${callId} got no answer; its credits are still reserved`);
+      await settleWorkspaceCredits(env.DB, userId, callId, eventId(callId), usable ? full : 0, state === "answered" ? full : 0)
+        .catch(() => console.error(`Credits of call ${callId} are still reserved`));
+    },
+  };
 }
 
 export const NO_PRICE = "This has no approved price, so it was not started. Nothing was sent or charged.";

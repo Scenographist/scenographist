@@ -9,9 +9,7 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": [
-        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
-      ]
+      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
     },
     {
       "number": 45,
@@ -94,6 +92,14 @@
       "summary": "Adds dead_letters: queue messages that failed every delivery, by id.",
       "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails.",
       "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
+    },
+    {
+      "number": 88,
+      "name": "0088_alert_state.sql",
+      "pr": 1514,
+      "summary": "Adds alert_state: what operators were last told about each section of the operations console.",
+      "workerFirst": "Each hour an alert says that the database could not be read, if a destination is set.",
+      "workerRollback": "Safe. The older Worker does not read the table."
     }
   ]
 }
