@@ -215,10 +215,25 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   const said = page.getByTestId('ask-status'), changed = page.getByTestId('what-changed'), bar = page.getByTestId('ask-bar');
   await expect(said).toContainText('Preview. Nothing has changed yet.');
   await expect(changed).toHaveCount(0);
+  // An answer that has only the first of two edits is on its way until both are saved.
+  let release: (() => void) | null = null, reads = 0;
+  const both = new Promise<void>((done) => { release = done; });
+  await page.route(`**/ops?since=${(await read()).revision}`, async (route) => {
+    reads += 1;
+    if (!release) return route.continue();
+    const response = await route.fetch();
+    await both;
+    await route.fulfill({ response }).catch(() => {}); // The page may have stopped waiting for it.
+  });
   // Somebody else's edits: the object that goes is still named.
   await write([{ type: 'resize', id: 'bench-2', size: { width: 2.2, height: 0.5, depth: 0.8 } }]);
+  await expect.poll(() => reads).toBeGreaterThan(0);
   await write([{ type: 'remove', id: 'plinth' }]);
   await expect(said).toHaveText('The scene changed since this preview. Nothing was applied.');
+  // Time for the second edit to reach the page before the old answer does.
+  await page.waitForTimeout(500);
+  release!();
+  release = null;
   await expect(changed.getByRole('listitem')).toHaveCount(2);
   await expect(changed.getByRole('listitem').first()).toContainText('Remove Plinth');
   await expect(changed.getByRole('listitem').last()).toContainText('Resize Bench 2 to 2.2 m × 0.8 m × 0.5 m');
