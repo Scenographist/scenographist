@@ -85,6 +85,6 @@ export async function probeIsolation(config: Places): Promise<IsolationReport> {
   if (!seen) return { isolated: false, failures: [reason], posture };
   const failures = posture.failures.filter(name => !name.endsWith('ThroughProxy'));
   for (const name of ['hostLoopback', 'hostSocket'] as const) if (seen.connect[name] !== 'blocked') failures.push(name);
-  failures.push(...seen.readable.map(p => `readable:${p === secret ? 'agent-files' : p.startsWith(other) ? 'other-attempts' : 'host-files'}`), ...seen.writable.map(() => 'writable-outside-attempt'));
+  failures.push(...seen.readable.map(p => `readable:${p === secret ? 'agent-files' : p.startsWith(other) ? 'other-attempts' : 'host-files'}`), ...seen.writable.map(p => p.startsWith('/proc/') ? 'writable:machine-settings' : 'writable-outside-attempt'));
   return { isolated: failures.length === 0, failures: [...new Set(failures)], posture };
 }

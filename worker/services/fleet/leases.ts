@@ -9,6 +9,8 @@ const LEASE_MS = 30_000;
 const FIXTURE_GLOBAL_CAP = 20;
 const pending = "status IN ('queued','leased')";
 export const validCredential = "n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked' AND " + validRelease;
+/** The first retry is immediate; later ones wait, so a job that always fails does not occupy a node in a loop. */
+export const RETRY_DELAY = "CASE attempt_number - attempt_base WHEN 1 THEN 0 WHEN 2 THEN 15000 ELSE 60000 END";
 /** The time an attempt may spend moving its files, on top of its own run time. */
 export const TRANSFER_MS = 300_000;
 const readyNode = `n.desired_state='active' AND n.last_seen_ms > ?
@@ -17,8 +19,8 @@ const readyNode = `n.desired_state='active' AND n.last_seen_ms > ?
 export const approvedRelease = (job: string) => `EXISTS (SELECT 1 FROM fleet_releases r
   WHERE r.environment=${job}.environment AND r.digest=${job}.runtime_digest AND r.state='approved')`;
 const attemptsLeft = "attempt_number - attempt_base < max_attempts";
-/** A CPU recipe may run on any node that offers it. GPU work needs exactly its own class. */
-const compatibleSlot = `json_extract(slot.value,'$.vramBytes') >= j.minimum_vram
+/** A CPU recipe may run on any node that offers it. GPU work needs exactly its own class. A node runs only the bundle it enrolled with, whatever else it reports. */
+const compatibleSlot = `j.runtime_digest=n.release_digest AND json_extract(slot.value,'$.vramBytes') >= j.minimum_vram
   AND (j.device_class='cpu' OR json_extract(slot.value,'$.deviceClass')=j.device_class)
   AND EXISTS (SELECT 1 FROM json_each(slot.value,'$.runtimeDigests') WHERE value=j.runtime_digest)
   AND EXISTS (SELECT 1 FROM json_each(slot.value,'$.recipeDigests') WHERE value=j.recipe_digest)`;
@@ -43,6 +45,8 @@ export interface FixtureJob {
   deviceClass?: FleetDeviceClass;
   /** Run time of one attempt, without transfers. */
   wallClockMs?: number;
+  /** It has a stored assignment, so a bare digest cannot finish it. */
+  hasAssignment?: boolean;
 }
 
 /**
@@ -63,36 +67,57 @@ export const pendingRoom = (more: string) => `(SELECT count(*) FROM fleet_fixtur
        AND (SELECT count(*) FROM fleet_fixture_jobs WHERE environment=q.environment AND ${pending}) + ${reserved} < ${FIXTURE_GLOBAL_CAP}
        AND ${committedMs} + ${more} <= q.compute_cap_ms`;
 
+const noRoom = () => new ApiError(429, "Fleet fixture quota unavailable or exhausted");
+function terms(job: FixtureJob) {
+  const device = job.deviceClass ?? "gpu", limitMs = (job.wallClockMs ?? 600_000) + TRANSFER_MS;
+  if (device === "cpu" && job.minimumVram) throw new ApiError(422, "CPU work cannot ask for GPU memory");
+  return { device, limitMs, committedMs: limitMs * job.slots * job.maxAttempts };
+}
+
 /**
  * The tenant argument comes from a trusted local fixture. There is no job
  * admission HTTP route. Repeating a request admits nothing new.
  */
 export async function admitFixtureJob(env: Env, tenantId: string, job: FixtureJob, now = Date.now()) {
   requireLocalFleet(env);
-  const device = job.deviceClass ?? "gpu", limitMs = (job.wallClockMs ?? 600_000) + TRANSFER_MS;
-  if (device === "cpu" && job.minimumVram) throw new ApiError(422, "CPU work cannot ask for GPU memory");
-  const result = await env.DB.prepare(
+  const { device, limitMs, committedMs } = terms(job);
+  // A lease that ended while nobody asked for work must not hold the tenant's last place.
+  const [, result] = await env.DB.batch([recoverLeases(env, now), env.DB.prepare(
     `INSERT INTO fleet_fixture_jobs
       (id,environment,tenant_id,pool_id,request_id,manifest_digest,recipe_digest,runtime_digest,
-       minimum_vram,slots_required,queued_ms,max_attempts,device_class,attempt_limit_ms)
-     SELECT ?,environment,tenant_id,?,?,?,?,?,?,?,?,?,?,? FROM fleet_fixture_quotas q
+       minimum_vram,slots_required,queued_ms,max_attempts,device_class,attempt_limit_ms,has_assignment)
+     SELECT ?,environment,tenant_id,?,?,?,?,?,?,?,?,?,?,?,? FROM fleet_fixture_quotas q
       WHERE q.environment = ? AND q.tenant_id = ?
        AND ${pendingRoom("?")}
      ON CONFLICT DO NOTHING`,
   ).bind(job.id, job.pool, job.requestId, job.manifestSha256, job.recipeSha256, job.runtimeSha256, job.minimumVram,
-    job.slots, now, job.maxAttempts, device, limitMs, env.ENVIRONMENT, tenantId, limitMs * job.slots * job.maxAttempts).run();
+    job.slots, now, job.maxAttempts, device, limitMs, job.hasAssignment ? 1 : 0, env.ENVIRONMENT, tenantId, committedMs)]);
   if (result.meta.changes === 1) return;
+  if (!await alreadyAdmitted(env, tenantId, job)) throw noRoom();
+}
+/** Whether this very request is a job already. Throws when its IDs belong to other work. */
+async function alreadyAdmitted(env: Env, tenantId: string, job: FixtureJob) {
+  const { device, limitMs } = terms(job);
   const taken = await env.DB.prepare(
     `SELECT (id=? AND environment=? AND tenant_id=? AND request_id=? AND pool_id=? AND manifest_digest=? AND recipe_digest=? AND runtime_digest=?
         AND minimum_vram=? AND slots_required=? AND max_attempts=? AND device_class=? AND attempt_limit_ms=?) AS same
        FROM fleet_fixture_jobs WHERE id=? OR (environment=? AND tenant_id=? AND request_id=?)`,
   ).bind(job.id, env.ENVIRONMENT, tenantId, job.requestId, job.pool, job.manifestSha256, job.recipeSha256, job.runtimeSha256,
     job.minimumVram, job.slots, job.maxAttempts, device, limitMs, job.id, env.ENVIRONMENT, tenantId, job.requestId).all<{ same: number }>();
-  if (taken.results.length) {
-    if (taken.results.every(row => row.same)) return;
-    throw new ApiError(409, "This request was already used for other work");
-  }
-  throw new ApiError(429, "Fleet fixture quota unavailable or exhausted");
+  if (!taken.results.every(row => row.same)) throw new ApiError(409, "This request was already used for other work");
+  return taken.results.length > 0;
+}
+
+/**
+ * Refuses, before anything is stored, a request that admission would refuse now. True when it is a job already.
+ * Admission decides again: this only keeps refused requests from leaving files.
+ */
+export async function checkAdmission(env: Env, tenantId: string, job: FixtureJob, now = Date.now()) {
+  if (await alreadyAdmitted(env, tenantId, job)) return true;
+  const [, room] = await env.DB.batch([recoverLeases(env, now), env.DB.prepare(`SELECT 1 FROM fleet_fixture_quotas q WHERE q.environment=? AND q.tenant_id=? AND ${pendingRoom("?")}`)
+    .bind(env.ENVIRONMENT, tenantId, terms(job).committedMs)]);
+  if (!room.results.length) throw noRoom();
+  return false;
 }
 
 interface LeaseRow {
@@ -116,13 +141,14 @@ export function recoverLeases(env: Env, now: number, node?: FleetIdentity) {
   return env.DB.prepare(
     `UPDATE fleet_fixture_jobs
         SET status = CASE WHEN ${attemptsLeft} THEN 'queued' ELSE 'exhausted' END,
+            not_before_ms = min(?, deadline_ms) + ${RETRY_DELAY},
             deadline_ms = NULL,node_id = NULL,slot_id = NULL,finished_ms = min(?, deadline_ms)
       WHERE environment = ? AND status = 'leased'
         AND (deadline_ms <= ? OR NOT ${approvedRelease("fleet_fixture_jobs")} OR EXISTS (
           SELECT 1 FROM fleet_nodes prior WHERE prior.id = node_id
            AND (prior.desired_state = 'revoked' OR prior.credential_expires_ms <= ? OR NOT ${validRelease.replaceAll("n.", "prior.")})))
         ${node ? `AND pool_id = ? AND EXISTS (SELECT 1 FROM fleet_nodes n WHERE ${validCredential})` : ""}`,
-  ).bind(now, env.ENVIRONMENT, now, now, ...(node ? [node.pool_id, ...credential(node, now)] : []));
+  ).bind(now, now, env.ENVIRONMENT, now, now, ...(node ? [node.pool_id, ...credential(node, now)] : []));
 }
 
 export async function claimFixtureLease(env: Env, node: FleetIdentity, now = Date.now()) {
@@ -181,7 +207,7 @@ export async function renewFixtureLease(env: Env, node: FleetIdentity, jobId: st
   return { leaseExpiresAt: new Date(updated.deadline_ms).toISOString() };
 }
 
-export async function completeFixtureLease(env: Env, node: FleetIdentity, jobId: string, attemptId: string, digest: string, now = Date.now()) {
+export async function completeFixtureLease(env: Env, node: FleetIdentity, jobId: string, attemptId: string, digest: string, now = Date.now(), receipt: string | null = null) {
   requireLocalFleet(env);
   const [ , completion] = await env.DB.batch<{ result_digest: string }>([
     env.DB.prepare(
@@ -195,6 +221,10 @@ export async function completeFixtureLease(env: Env, node: FleetIdentity, jobId:
        WHERE id=? AND attempt_id=? AND node_id=? AND environment=? AND status='succeeded'
          AND EXISTS (SELECT 1 FROM fleet_nodes n WHERE ${validCredential})`,
     ).bind(jobId, attemptId, node.id, env.ENVIRONMENT, ...credential(node, now)),
+    // In the same change, so that no accepted result is without its receipt.
+    env.DB.prepare(`UPDATE fleet_fixture_attempts SET receipt=? WHERE id=? AND receipt IS NULL
+       AND EXISTS (SELECT 1 FROM fleet_fixture_jobs WHERE id=? AND attempt_id=? AND node_id=? AND status='succeeded' AND result_digest=?)`)
+      .bind(receipt, attemptId, jobId, attemptId, node.id, digest),
   ]);
   if (completion.results[0]?.result_digest !== digest) throw new ApiError(409, "Attempt is not current");
   return { jobId, attemptId, resultSha256: digest };
