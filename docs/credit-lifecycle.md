@@ -55,6 +55,17 @@ monthly credits are granted and nothing is sold until those values exist.
 
 - **The return page grants nothing.** Only a signed event does, and only in the Stripe
   mode (test or live) of the Worker's own key.
+- **What the return page says.** Stripe returns to `/settings?purchase=<its id>`, or
+  `?purchase=cancelled`. `GET /api/billing/credits/purchases/:sessionId` then answers, for the account
+  that started the purchase only: `added` (the ledger row exists), `confirming`, `failed` (a delayed
+  payment did not go through) or `not_paid`. It asks Stripe each time and writes nothing. The page asks
+  again for about two minutes, then only by hand. A payment that was refused for its amount or
+  account (`Stripe credits:` in the log) stays `confirming` with `paid: true`: an operator has to look
+  at it, and the page then says that the credits have not been added and names support.
+- **One customer per account.** Starting a purchase makes the account's Stripe customer if it has none
+  and stores it first, so two payment pages opened side by side both belong to it. A restricted Stripe key therefore also needs to be able to write Customers.
+- **Where credits are sold.** Settings and Plans show **Add credits** only while
+  `GET /api/billing/credits/top-ups` lists a pack. Now it lists none, so both say "Credits are not on sale yet."
 - **Whose credits:** the account linked to the Stripe customer, or the one our checkout
   named if that account has no other customer. Anything else grants nothing.
 - **Order:** a refund, dispute or invoice that arrives before what it depends on is

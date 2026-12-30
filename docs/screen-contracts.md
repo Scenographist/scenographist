@@ -94,8 +94,11 @@ command names (#1413) and context sizes (#1411). Do not build a screen on a gues
 
 | Action | Now | Missing | Answer needed | Access | Loading and errors | Issue | Session |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| See the balance (also in More) | `GET /api/billing/credits` | The renewal date | `CreditAccount` | session | A failed read says so and shows no zero | #1078 | 38 |
+| See the balance (also in More) | `GET /api/billing/credits` | Nothing | `CreditAccount` | session | A failed read says so and shows no zero | #1078 | 38 |
 | See what changed it | `GET /api/billing/credits/history` | Nothing | `CreditHistoryPage` | session | Say when older changes exist | #1078 | 38 |
+| See when the plan renews or ends (also on Plans) | `GET /api/billing/plan` | Nothing | `PlanRenewal` | session | Every field null: show no date | #1191 | 38 |
+| Buy credits (also on Plans) | `GET /api/billing/credits/top-ups`, `POST /api/billing/credits/top-up` | Approved packs and prices. Until then nothing is offered | `CreditOffers`; the address of the payment page | session | Not offered: no button, one line. Repeat the same operation id only after no answer | #1191 | 38 |
+| See what became of a purchase | `GET /api/billing/credits/purchases/:sessionId` | Nothing | `TopUpPurchase` | owner | Say added only for `added`. Ask again a few times, then by hand | #1191 | 38 |
 
 ## Keeping this true
 
