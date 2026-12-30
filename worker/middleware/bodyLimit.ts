@@ -15,6 +15,8 @@ const UPLOADS: [string, RegExp][] = [
   ["POST", /^\/api\/assets$/],
   ["PUT", /^\/api\/worlds\/scans\/upload$/],
   ["POST", /^\/api\/projects\/[^/]+\/files$/],
+  // A sound and its next version, not the release and withdrawal under them.
+  ["POST", /^\/api\/projects\/[^/]+\/sounds(\/[^/]+)?$/],
   ["PUT", /^\/api\/host-files\/[^/]+\/[^/]+$/],
   ["PUT", /^\/api\/fleet\/v1\/attempts\/[^/]+\/[^/]+\/outputs\/[^/]+$/],
 ];
