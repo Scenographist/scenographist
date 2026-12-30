@@ -10,6 +10,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import { fleetAssignmentSchema, sha256Hex, verifyFleetReceipt, type FleetAssignment } from '../../shared/fleet';
+import type { AgentOptions } from './agent';
 import { HttpControlPlane } from './http-client';
 import { probeIsolation } from './isolation';
 import { fakeProbes, tempConfig, waitFor } from './testing/harness';
@@ -202,7 +203,12 @@ test('invalid capabilities: an unapproved install cannot enrol, a simulated GPU 
   await simulated.agent.run(1);
   assert.deepEqual(await fleet.attempts('gpu-only'), []);
   const runtime = simulated.agent.capabilities!.runtimeDigest;
-  const claims = await fleet.agent({ probes: { ...fakeProbes, digest: async () => runtime, gpus: async () => ({ state: 'available', value: [{ model: 'NVIDIA L4', driver: '550.1', memoryBytes: 1024 ** 3 }] }) } });
+  const named: Partial<AgentOptions> = { probes: { ...fakeProbes, digest: async () => runtime, gpus: async () => ({ state: 'available', value: [{ model: 'NVIDIA L4', driver: '550.1', memoryBytes: 1024 ** 3 }] }) } };
+  // Let in as a simulated node, so the name it now gives its device changes nothing.
+  const renamed = await fleet.agent(named);
+  await renamed.agent.run(1);
+  assert.deepEqual(await fleet.attempts('gpu-only'), []);
+  const claims = await fleet.agent(named, undefined, 'gpu');
   await claims.agent.run(1);
   assert.deepEqual((await fleet.attempts('gpu-only')).map(a => [a.outcome, a.failure]), [['failed', 'refused']]);
   assert.equal(await delivered('gpu-only'), null);
