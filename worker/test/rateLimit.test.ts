@@ -90,7 +90,7 @@ describe("registration shares the auth limit", () => {
               ...json("POST", { email: `over-limit-${ip}-${i}@example.test`, password: "test-password-123" }),
               headers,
             })
-          : await request("/api/auth/login", { ...json("POST", { email: "nobody@example.test", password: "guess" }), headers });
+          : await request("/api/auth/login", { ...json("POST", { email: `nobody-${ip}@example.test`, password: "guess" }), headers });
       statuses.push(res.status);
     }
     return statuses;
