@@ -26,13 +26,19 @@ const draw = (scene: Scene, view: { sources: boolean; coverage: boolean }, camer
   return { group: world.getObjectByName("sound"), end };
 };
 
-it("opens the sound panel in Studio and saves a mute through a scene edit", () => {
+it("opens the sound panel in Studio and saves a mute through a scene edit", async () => {
   const scene = sounding(speaker());
   render(<Host scene={scene} />);
-  expect(screen.getByTestId("sound-panel")).toBeTruthy();
+  expect(await screen.findByTestId("sound-panel")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Mute Rain" }));
   const saved = soundLayoutOf(accept(scene, edits.at(-1)!));
   expect(saved.state === "present" && saved.layout.emitters[0].muted).toBe(true);
+});
+it("follows the click itself, so a quick second click leaves it closed", () => {
+  render(<Host scene={sounding(speaker())} />);
+  const row = screen.getByTestId("studio-sound") as HTMLDetailsElement, summary = screen.getByText("Sound", { selector: "summary" });
+  // Nothing here waits for the late `toggle` event.
+  for (const open of [false, true, false]) { fireEvent.click(summary); expect(row.open).toBe(open); expect(!!screen.queryByTestId("sound-panel")).toBe(open); }
 });
 it("says a scene without sound has none, and edits nothing by opening", () => {
   render(<Host scene={base("film")} />);

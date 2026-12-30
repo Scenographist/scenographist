@@ -3,12 +3,14 @@
  * asks each thing a request depends on and reports them one by one, so a
  * failed database is told apart from a failed queue.
  *
- * The checks read only: one fixed query, one storage listing of at most one
- * object, and a look at the queue binding (nothing is ever sent). Each has a
- * time limit. The answer holds a state and a duration per dependency and
+ * The checks read only: two fixed queries, one storage listing of at most one
+ * object, and a look at the queue binding (nothing is ever sent). `schedule`
+ * fails when an hourly job has not worked for over two hours. Each has a time
+ * limit. The answer holds a state and a duration per dependency and
  * nothing else: no error text, no names, no keys.
  */
 import type { Env } from "../env";
+import { scheduleReport } from "./schedule";
 
 /** The header an operator's probe sends the shared secret in. */
 export const READINESS_HEADER = "X-Readiness-Secret";
@@ -17,7 +19,7 @@ export const READINESS_SECRET_MIN_LENGTH = 32;
 /** Longest one dependency may take before it counts as failed. */
 export const READINESS_TIMEOUT_MS = 2000;
 
-export type DependencyName = "database" | "storage" | "queue";
+export type DependencyName = "database" | "storage" | "queue" | "schedule";
 export interface DependencyReport {
   status: "ok" | "failed";
   durationMs: number;
@@ -72,12 +74,12 @@ async function timed(check: () => Promise<boolean>, timeoutMs: number): Promise<
   return { status: ok ? "ok" : "failed", durationMs: Math.max(0, Date.now() - started) };
 }
 
-/** Runs the three checks side by side; one failing never hides another. */
+/** Runs the checks side by side; one failing never hides another. */
 export async function checkReadiness(
   env: Pick<Env, "DB" | "BUCKET" | "GENERATION_QUEUE">,
   timeoutMs: number = READINESS_TIMEOUT_MS,
 ): Promise<ReadinessReport> {
-  const [database, storage, queue] = await Promise.all([
+  const [database, storage, queue, schedule] = await Promise.all([
     timed(async () => {
       const row = await env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
       return row?.ok === 1;
@@ -88,8 +90,9 @@ export async function checkReadiness(
     }, timeoutMs),
     // Presence only: sending a message would start real work.
     timed(async () => typeof env.GENERATION_QUEUE?.send === "function", timeoutMs),
+    timed(async () => (await scheduleReport(env)).every((task) => !task.late), timeoutMs),
   ]);
-  const checks = { database, storage, queue };
+  const checks = { database, storage, queue, schedule };
   const ok = Object.values(checks).every((check) => check.status === "ok");
   return { status: ok ? "ok" : "failed", checks };
 }

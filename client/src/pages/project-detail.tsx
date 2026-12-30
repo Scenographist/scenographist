@@ -1,6 +1,7 @@
 import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { LoadFailed } from "@/components/no-access";
 import { ConnectDirectory } from "@/components/connect/directory";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, Link } from "wouter";
@@ -93,10 +94,10 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
 import { DeleteConversation, lastUsed, type OpenConversation } from "@/components/project/delete-conversation";
+import { EditProject } from "@/components/project/edit-project";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -104,7 +105,7 @@ import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
 import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -142,10 +143,25 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { useSpeechNote } from "@/components/speech-note";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
+/** The price the person agreed to, and one id for that action (docs/capabilities.md). */
+interface SendConfirmation { credits: number; operationId: string }
+interface OutgoingMessage {
+  content: string;
+  attachments?: FileAttachment[];
+  confirm: SendConfirmation;
+  /** The newest message shown here, so that the server knows a repeat after a reload. */
+  seen?: string | null;
+}
+/** What the server compares when an operation is repeated. */
+const sameRequest = (a: Pick<OutgoingMessage, "content" | "attachments">, b: Pick<OutgoingMessage, "content" | "attachments">) =>
+  a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
+
 export default function ProjectDetail() {
-  const [, params] = useRoute("/projects/:id");
+  const [, params] = useRoute("/projects/:id/conversations");
+  const [asked] = useState(() => new URLSearchParams(window.location.search));
   const projectId = params?.id;
   const { toast } = useToast();
   const { setHeaderActions } = useAppContext();
@@ -153,6 +169,7 @@ export default function ProjectDetail() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
   const optionsButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const connectHeading = useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   
@@ -160,7 +177,7 @@ export default function ProjectDetail() {
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<OutgoingMessage | null>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [output, setOutput] = useState<ComposerOutput>("image");
   const { gate, recheck } = useOutputGate(output);
@@ -174,9 +191,7 @@ export default function ProjectDetail() {
   const [lightboxItem, setLightboxItem] = useState<{ url: string; name: string; type: string } | null>(null);
   
   // Edit project state
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editInstructions, setEditInstructions] = useState("");
+  const [editDialogOpen, setEditDialogOpen] = useState(asked.get("instructions") === "1");
   
   // The conversation a person is asked about before it is deleted
   const [deleting, setDeleting] = useState<OpenConversation | null>(null);
@@ -224,7 +239,7 @@ export default function ProjectDetail() {
   const recognitionRef = useRef<any>(null);
   const finalTranscriptRef = useRef<string>("");
 
-  const { data: project, isLoading: projectLoading } = useQuery<Project>({
+  const { data: project, isLoading: projectLoading, error: projectError, refetch: readProject } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
     enabled: !!projectId,
   });
@@ -263,59 +278,39 @@ export default function ProjectDetail() {
     },
   });
 
+  const unanswered = useRef<OutgoingMessage | null>(null);
   const sendMessageMutation = useMutation({
-    mutationFn: async ({ content, attachments }: { content: string; attachments?: FileAttachment[] }) => {
+    mutationFn: async ({ content, attachments, confirm, seen }: OutgoingMessage) => {
       const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
+        confirm,
+        seen,
       });
       return response.json();
     },
     onSuccess: () => {
+      unanswered.current = null;
       queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       setMessage("");
       setPendingAttachments([]);
     },
-    onError: (error: Error) => {
+    onError: (error: Error, sent) => {
+      // The image may exist. Sending the same message again repeats the
+      // operation: the server shows its result, and cannot charge for it twice.
+      const refusal = refusalDetails(error)?.reason;
+      const unknown = refusal === "already_submitted" || outcomeUnknown(error);
+      unanswered.current = unknown ? sent : null;
+      queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       toast({
-        title: "Generation failed",
-        description: serverReason(error.message),
+        title: unknown ? "Result not known yet" : "Not sent",
+        description: refusal || !unknown
+          ? serverReason(error.message)
+          : `${serverReason(error.message)} Your message may have arrived. Send it again to see its result. It is not paid twice.`,
         variant: "destructive",
       });
-    },
-  });
-
-  const { user: billingUser } = useAuth();
-  const confirming = useCheckoutConfirming(billingUser as BillingUser | null | undefined);
-  const { products: stripeProducts } = usePlanPrices();
-
-  // Checkout for a free user, the billing portal for a paid subscriber.
-  const checkoutMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () => {
-      toast({
-        title: "Stripe could not be opened",
-        description: "Nothing was charged. Please try again.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const updateProjectMutation = useMutation({
-    mutationFn: async ({ title, instructions }: { title: string; instructions: string }) => {
-      const response = await apiRequest("PATCH", `/api/projects/${projectId}`, { title, instructions });
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-      setEditDialogOpen(false);
-      toast({ title: "Project updated", description: "Your changes have been saved." });
-    },
-    onError: () => {
-      toast({ title: "Error", description: "Failed to update project.", variant: "destructive" });
     },
   });
 
@@ -327,25 +322,28 @@ export default function ProjectDetail() {
     }
   }, [projectId]);
 
-  // Initialize edit form when project loads
-  useEffect(() => {
-    if (project) {
-      setEditTitle(project.title);
-      setEditInstructions(project.instructions || "");
-      setSelectedStyles(project.designIntent?.styles || []);
-    }
-  }, [project]);
+  // Only when the saved styles change: reading the project again keeps the ones being picked.
+  const savedIntent = project?.designIntent;
+  useEffect(() => setSelectedStyles(savedIntent?.styles || []), [projectId, savedIntent]);
 
+  // Asked for once: a reload does not open the dialog again.
+  useEffect(() => {
+    if (!project || !asked.has("instructions")) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("instructions");
+    window.history.replaceState(window.history.state, "", url);
+  }, [!project, asked]);
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
-      setSelectedChatId(projectChats[0].id);
+      // The one its link names, unless it is gone.
+      setSelectedChatId((projectChats.find((chat) => chat.id === asked.get("chat")) ?? projectChats[0]).id);
     }
   }, [projectChats, selectedChatId]);
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
-      sendMessageMutation.mutate({ content: pendingMessage });
+      sendMessageMutation.mutate(pendingMessage);
       setPendingMessage(null);
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
@@ -417,6 +415,12 @@ export default function ProjectDetail() {
     };
   }, []);
 
+  const speechNote = useSpeechNote(() => {
+    // Keep existing message as starting point, adding space if needed
+    finalTranscriptRef.current = message.trim() ? message.trim() + " " : "";
+    recognitionRef.current.start();
+    setIsRecording(true);
+  });
   const toggleRecording = () => {
     if (!recognitionRef.current) {
       toast({
@@ -431,10 +435,7 @@ export default function ProjectDetail() {
       recognitionRef.current.stop();
       setIsRecording(false);
     } else {
-      // Keep existing message as starting point, adding space if needed
-      finalTranscriptRef.current = message.trim() ? message.trim() + " " : "";
-      recognitionRef.current.start();
-      setIsRecording(true);
+      speechNote.ask();
     }
   };
 
@@ -613,17 +614,22 @@ export default function ProjectDetail() {
     setPendingAttachments(prev => prev.filter(a => a.id !== id));
   };
 
-  const dispatch = () => {
+  const dispatch = (credits: number) => {
+    const request = { content: message, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined };
+    const repeat = unanswered.current && sameRequest(unanswered.current, request) ? unanswered.current.confirm.operationId : null;
+    const outgoing: OutgoingMessage = {
+      ...request,
+      confirm: { credits, operationId: repeat ?? crypto.randomUUID() },
+      // Unknown while the conversation is still loading.
+      seen: messagesLoading ? undefined : messages.at(-1)?.id ?? null,
+    };
     if (!selectedChatId) {
-      setPendingMessage(message);
+      // Sent whole once the chat exists, attachments included.
+      setPendingMessage(outgoing);
       createChatMutation.mutate("New Chat");
       return;
     }
-    
-    sendMessageMutation.mutate({ 
-      content: message,
-      attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
-    });
+    sendMessageMutation.mutate(outgoing);
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
@@ -655,7 +661,7 @@ export default function ProjectDetail() {
         toast({ title: "The price changed", description: "Check it and confirm again. Nothing was used." });
       } else {
         setConfirmPrice(null);
-        dispatch();
+        dispatch(now.credits);
       }
     } finally {
       if (mine === attempt.current) submitting.current = false;
@@ -784,19 +790,15 @@ export default function ProjectDetail() {
 
   if (!project) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-8">
-        <h2 className="text-xl font-semibold mb-2">Project not found</h2>
-        <p className="text-muted-foreground mb-4">
-          The project you're looking for doesn't exist.
-        </p>
-        <Link href="/projects">
-          <Button data-testid="button-back-to-projects">Back to Projects</Button>
-        </Link>
-      </div>
+      <LoadFailed
+        thing="project"
+        error={projectError}
+        onRetry={() => void readProject()}
+        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+      />
     );
   }
 
-  const chatInfo = chatTypeInfo[project.chatType];
   const TierIcon = chatTypeIcons[project.chatType];
 
   return (
@@ -809,6 +811,7 @@ export default function ProjectDetail() {
               <span className="text-sm font-medium">Instructions</span>
             </div>
             <Button 
+              ref={editButton}
               variant="ghost" 
               size="icon" 
               aria-label="Edit instructions"
@@ -1037,6 +1040,7 @@ export default function ProjectDetail() {
       )}
       
       <div className="flex-1 flex flex-col overflow-hidden">
+        <Link href={`/projects/${project.id}`} className="inline-flex min-h-11 shrink-0 items-center self-start px-4 text-sm underline underline-offset-4">Back to project</Link>
         <div className="flex-1 flex flex-col overflow-hidden">
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
@@ -1186,8 +1190,8 @@ export default function ProjectDetail() {
                         onSelect={() => openNewScene({ projectId: project.id, brief: "", sketch: true })}>
                         <PenTool className="h-4 w-4" />
                         <span>
-                          Sketch a reference
-                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the sketch board.</span>
+                          Draw a reference
+                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the drawing board.</span>
                         </span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
@@ -1255,45 +1259,9 @@ export default function ProjectDetail() {
                         </ul>
                         <Separator />
                         <div className="p-3">
-                          <div className="flex items-center justify-between p-2 rounded-md bg-muted">
-                            <div className="flex items-center gap-2">
-                              <Users className="h-4 w-4" />
-                              <div>
-                                <p className="text-sm font-medium">Production</p>
-                                <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
-                              </div>
-                            </div>
-                            <Button 
-                              size="sm" 
-                              variant="default" 
-                              data-testid="button-upgrade"
-                              disabled={checkoutMutation.isPending}
-                              onClick={() => {
-                                const action = planAction(
-                                  (billingUser ?? null) as BillingUser | null,
-                                  "production",
-                                  stripeProducts,
-                                  confirming,
-                                );
-                                const message = planActionMessage(action, "Production");
-                                if (message) {
-                                  toast({
-                                    title: "Production plan",
-                                    description: message,
-                                    variant: action.kind === "unavailable" ? "destructive" : "default",
-                                  });
-                                } else {
-                                  checkoutMutation.mutate(action);
-                                }
-                              }}
-                            >
-                              {checkoutMutation.isPending ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                "Upgrade"
-                              )}
-                            </Button>
-                          </div>
+                          <Button asChild variant="outline" className="w-full min-h-11 sm:min-h-9">
+                            <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                          </Button>
                         </div>
                       </PopoverContent>
                     </Popover>
@@ -1787,55 +1755,15 @@ export default function ProjectDetail() {
         returnFocus={() => optionsButton.current?.focus()}
       />
 
-      {/* Edit Project Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Project</DialogTitle>
-            <DialogDescription>Update your project title and instructions</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-title">Project Title</Label>
-              <Input
-                id="edit-title"
-                value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
-                placeholder="Enter project title"
-                data-testid="input-edit-title"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-instructions">Instructions</Label>
-              <Textarea
-                id="edit-instructions"
-                value={editInstructions}
-                onChange={(e) => setEditInstructions(e.target.value)}
-                placeholder="Notes to keep with this project"
-                rows={4}
-                data-testid="input-edit-instructions"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button 
-              onClick={() => updateProjectMutation.mutate({ title: editTitle, instructions: editInstructions })}
-              disabled={updateProjectMutation.isPending}
-              data-testid="button-save-project"
-            >
-              {updateProjectMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                "Save Changes"
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Opened from a link, no button here has it to take focus back. */}
+      <EditProject
+        projectId={project.id}
+        open={editDialogOpen}
+        onOpenChange={setEditDialogOpen}
+        returnFocus={() => (editButton.current ?? optionsButton.current)?.focus()}
+      />
       
+      {speechNote.note}
       {/* Share sheet: review links to one take (#19) */}
       <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />
       <Sheet open={connectOpen} onOpenChange={setConnectOpen}>

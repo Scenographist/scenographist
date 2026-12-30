@@ -7,6 +7,7 @@
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
+import type { PlanId } from "../shared/plans";
 
 /** Cloudflare's rate limiter binding shape (not yet in @cloudflare/workers-types). */
 export interface RateLimiter {
@@ -18,6 +19,8 @@ export interface Env {
   SCENE_GRAPH: DurableObjectNamespace;
   /** Deletions and revocations, one object per account, outside D1 (#548). */
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
+  /** Live progress, one object per account (#1144). Absent until its release; pages then only poll. */
+  USER_FEED?: DurableObjectNamespace<import("./durable/UserFeed").UserFeed>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
@@ -118,6 +121,9 @@ export interface Env {
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
 
+  /** Storage the owner approved for keeping World API files (#1111), in bytes. Unset means none may be copied. See docs/world-copies.md. */
+  WORLD_COPY_MAX_BYTES?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 
@@ -153,6 +159,8 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
+  /** The image model was asked during this request: whether it answered, or nobody knows (also whether the reply with the image was saved). Unset when it was never asked. */
+  imageCall?: "answered" | "refused" | "unknown";
   /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }
@@ -179,7 +187,7 @@ export interface SessionUser {
   firstName: string | null;
   lastName: string | null;
   profileImageUrl: string | null;
-  subscriptionTier: "concept" | "studio" | "production";
+  subscriptionTier: PlanId;
   /** Stripe subscription status as last recorded by the webhook (null before any subscription). */
   subscriptionStatus: string | null;
   stripeCustomerId: string | null;

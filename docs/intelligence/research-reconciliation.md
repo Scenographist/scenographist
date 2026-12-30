@@ -25,6 +25,18 @@ Each row retains the archive SHA-256, member SHA-256 through its source referenc
 
 Licence and rights text stays attached to the historical source as a claim. The staged record denies retrieval, evaluation, repair guidance and training. Moving to any permitted use requires a separate reviewer to verify purpose-specific rights against an authoritative source and issue a current signed admission on a supported evidence record. The crosswalk is not an admission record.
 
+## Second import, 29 December 2026
+
+The owner had the import run again on the seven original archives, by an assistant that took no part in the first import or in writing the tool. This is its report, passed on by the owner. No session that works on this repository has opened the archives or the output.
+
+- The tool was `research-catalogue.py` at `cd0d05f8`, SHA-256 `1ec6732e18d2a56a5c1a0e33be593829418bd1501ee97e9a08e8e5fd843da873`.
+- The import with `--ids 162` and the `--verify` run after it both ended with exit code 0.
+- Every count in the table above came out the same. IDs run from 001 to 162 with no gap and no duplicate.
+- The 20 IDs without an original row are 176 to 195. The archives have no original for them, and no row that the import reads uses 163 to 175.
+- The digest inside the report is `fc729801f329853d6b5c55f506020fe11ba12f332d583c8b8cc7c8e944ec3571`. It covers the digest of each archive. The first import's digest was not recorded, so the two can be compared by their counts only. A later import can be compared with this digest.
+
+The run confirms the counts. It settles none of the 65 unresolved rows, verifies no rights and admits nothing.
+
 ## L0–L5 working tracker
 
 This tracker maps L0–L5 to the phases in the local implementation-readiness roadmap v5. Status reflects repository evidence and the private readback above. The numbering is a tracking convention; it does not approve a promotion or pilot. The owner's qualification thresholds use the same labels with other meanings: see [qualification-levels.md](qualification-levels.md).
@@ -48,4 +60,6 @@ python3 -I scripts/intelligence/research-catalogue.py --source /path/to/local/bu
 node --test scripts/intelligence/research-catalogue.test.mjs
 ```
 
-Identical import returns the same bytes and counts. A changed source requires a new output path. A conflicting existing report is refused. Roll back by using a previously verified report with its original source archives; this has no effect on admission or active generations. An original row whose ID can't be read is refused by its place in the source, and `--ids` refuses any other number of originals. It counts them, so compare the later IDs with the earlier report. A revision row with a misspelled ID is kept as it is, but it is missing from that ID's history. Both checks are newer than the readback above, and nobody has run them on the seven archives yet. Evidence is joined by its ID across all archives, so an ID used for two different things would share one link. Missing originals, malformed input outside the recorded legacy case and ambiguous archives fail before publication. Independent rights review and resolution of remaining historical associations stay open.
+Identical import returns the same bytes and counts. A changed source requires a new output path. A conflicting existing report is refused. Roll back by using a previously verified report with its original source archives; this has no effect on admission or active generations. An original row whose ID can't be read is refused by its place in the source, and `--ids` refuses any other number of originals. It counts them, so compare the later IDs with the earlier report. A revision row with a misspelled ID is kept as it is, but it is missing from that ID's history. Both checks are newer than the first readback; the second import below ran with them. Evidence is joined by its ID across all archives, so an ID used for two different things would share one link. Missing originals, malformed input outside the recorded legacy case and ambiguous archives fail before publication. Independent rights review and resolution of remaining historical associations stay open.
+
+[resource-register.md](resource-register.md) lists missing archives and makes one record per resource from this import.

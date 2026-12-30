@@ -1,9 +1,11 @@
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PROFILES } from "../../../../native/render/profiles";
 import { cameraOptics } from "@shared/lens/film/optics";
 import { cameraParamsSchema, type CameraParams } from "@shared/lens/film/schema";
 import { rotate } from "@shared/lens/geometry";
+import { exactRig } from "@shared/equipment/exact";
+import { isComponent } from "@shared/equipment/inventory";
 import type { Scene, SceneObject } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import { Viewport } from "@/components/studio/viewport";
@@ -28,6 +30,7 @@ export function StillRequest({ take }: { take: Take }) {
     const params = cameraParamsSchema.safeParse(object.params);
     return params.success ? [{ object, params: params.data }] : [];
   }) ?? [];
+  const missing = useMemo(() => (snapshot ? exactRig(snapshot, isComponent).missing : []), [snapshot]);
   const selected = cameras.find(camera => camera.object.id === cameraId);
 
   useShortcut({ id: "take-render-still", label: "Takes: plan a still", key: "", run: () => {
@@ -67,6 +70,10 @@ export function StillRequest({ take }: { take: Take }) {
             </select>
           </label>
         )}
+        {missing.length > 0 && <div data-testid="still-missing-shapes">
+          <p>A final still would be refused. {missing.length === 1 ? "This component has" : `These ${missing.length} components have`} no exact shape:</p>
+          <ul className="max-h-40 list-disc overflow-auto pl-5">{missing.map(m => <li key={m.id}>{m.name}: {m.reason}</li>)}</ul>
+        </div>}
         <p id={availability} className="text-muted-foreground" data-testid="still-availability">Render unavailable. {still?.message}</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" disabled aria-describedby={availability}>Render</Button>

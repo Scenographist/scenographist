@@ -96,8 +96,8 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
   return (
     <div className="rounded-lg border p-4 space-y-4" data-testid="api-tokens-panel">
       <div className="flex items-center gap-3">
-        <KeyRound className="h-5 w-5 text-muted-foreground" />
-        <div>
+        <KeyRound className="h-5 w-5 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <p className="font-medium">Live link tokens</p>
           <p className="text-sm text-muted-foreground">
             Lets Blender, Unreal Engine, Unity or another MCP client read and edit
@@ -106,10 +106,10 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
         </div>
       </div>
       <div className="flex flex-wrap items-end gap-2">
-        <div className="space-y-1">
+        <div className="min-w-0 max-w-full space-y-1">
           <Label htmlFor="token-kind">Client</Label>
           <Select value={kind} onValueChange={(v) => setKind(v as ApiToken["clientKind"])}>
-            <SelectTrigger id="token-kind" className="h-11 w-44 sm:h-9" data-testid="select-token-kind">
+            <SelectTrigger id="token-kind" className="h-11 w-44 max-w-full sm:h-9" data-testid="select-token-kind">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -121,10 +121,10 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1">
+        <div className="min-w-0 max-w-full space-y-1">
           <Label htmlFor="token-access">Access</Label>
           <Select value={access} onValueChange={(v) => setAccess(v as "read" | "write")}>
-            <SelectTrigger id="token-access" className="h-11 w-40 sm:h-9" data-testid="select-token-access">
+            <SelectTrigger id="token-access" className="h-11 w-40 max-w-full sm:h-9" data-testid="select-token-access">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -134,10 +134,10 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           </Select>
         </div>
         {!sceneId && (
-          <div className="space-y-1">
+          <div className="min-w-0 max-w-full space-y-1">
             <Label htmlFor="token-project">Scenes</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger id="token-project" className="h-11 w-48 sm:h-9" data-testid="select-token-project">
+              <SelectTrigger id="token-project" className="h-11 w-48 max-w-full sm:h-9" data-testid="select-token-project">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -151,7 +151,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
             </Select>
           </div>
         )}
-        <div className="space-y-1 flex-1 min-w-40">
+        <div className="min-w-0 flex-1 basis-40 space-y-1">
           <Label htmlFor="token-label">Label</Label>
           <Input
             id="token-label"
