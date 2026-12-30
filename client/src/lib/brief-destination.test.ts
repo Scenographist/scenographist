@@ -22,14 +22,17 @@ it("defaults to the most recent project and keeps an explicit pick, or asks agai
   expect(destinationReason(gone)).toContain("Choose again");
 });
 
-it("offers a named new project only for a confirmed empty list", () => {
+it("offers a new project for a confirmed empty list, or once one was named", () => {
   const d = briefDestination({ data: [], fetching: false }, "", null, "  Harbour light exhibition, three rooms, one way, opening B at 2.20 m  ");
   expect(d).toEqual({ state: "new", name: "Harbour light exhibition, three rooms, one way, op" });
   expect(destinationKnown(d)).toBe(true);
   expect(briefDestination({ data: [], fetching: false }, "", "Harbour light", "anything")).toEqual({ state: "new", name: "Harbour light" });
   // Also when the project the brief belonged to was the last one.
   expect(briefDestination({ data: [], fetching: false }, "p9", "Harbour light", "anything")).toEqual({ state: "new", name: "Harbour light" });
+  // Named in New scene, where there are others to choose.
+  expect(briefDestination({ data: list, fetching: false }, "", "Gala", "anything")).toEqual({ state: "new", name: "Gala" });
+  expect(briefDestination({ data: list, fetching: false }, "p2", "Gala", "anything")).toMatchObject({ state: "chosen", projectId: "p2" });
   const unnamed = briefDestination({ data: [], fetching: false }, "", " ", "anything");
   expect(destinationKnown(unnamed)).toBe(false);
-  expect(destinationReason(unnamed)).toBe("Name the new project before starting.");
+  expect(destinationReason(unnamed)).toBe("Name the new project first.");
 });

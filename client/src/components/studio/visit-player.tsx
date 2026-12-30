@@ -9,39 +9,15 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { Playback } from "@shared/playback/engine";
-import { cueTick, orderedCues } from "@shared/playback/authoring";
-import { disableDangling } from "@shared/playback/persist";
-import { PLAYBACK_SETTINGS_KEY, readScore, type Cue, type Score } from "@shared/playback/score";
-import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
+import { cueTick } from "@shared/playback/authoring";
+import type { Cue } from "@shared/playback/score";
 import { TICKS_PER_SECOND } from "@shared/playback/ticks";
 import { Button } from "@/components/ui/button";
 import { browserClock, useTransportClock, type Clock } from "@/components/rehearsal/transport-clock";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { CueCaption } from "./object-list-model";
-
-/** 00:42. Whole seconds, so the line does not flicker. */
-export const minutes = (ticks: number) => {
-  const s = Math.floor(ticks / TICKS_PER_SECOND);
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-};
-
-/** What can be played on this scene, and why the rest cannot. */
-function readVisit(scene: Pick<Scene, "settings" | "objects">): { score: Score; cues: Cue[]; skipped: { id: string; why: string }[] } | null {
-  const read = readScore(scene.settings[PLAYBACK_SETTINGS_KEY]);
-  if (read.status !== "ok") return null;
-  const { targets, zones } = snapshotTargets(scene as Scene);
-  const split = disableDangling(read.score, resolveTargets(read.score, { takeId: "live", digest: "", targets, assetDigests: {}, zones, source: "double" }));
-  const skipped = split.disabled.map((d) => ({ id: d.cueId, why: "something it uses is missing" }));
-  const cues = orderedCues(split.playable).filter((cue) => {
-    const why = cue.trigger.type === "zone-entry" ? "it waits for a visitor to enter a room"
-      // The engine plays up to the end, not onto it.
-      : cueTick(cue) >= split.playable.durationTicks ? "it comes at or after the end" : null;
-    if (why) skipped.push({ id: cue.id, why });
-    return !why;
-  });
-  return { score: { ...split.playable, cues }, cues, skipped };
-}
+import { minutes, readVisit } from "./visit-score";
 
 /** The cues of a scene that play here: none without a score that can be read. */
 export const playableCueIds = (scene: Pick<Scene, "settings" | "objects">) => readVisit(scene)?.cues.map((cue) => cue.id) ?? [];
@@ -79,12 +55,14 @@ export const VisitPlayer = forwardRef<VisitHandle, {
   mobile: boolean;
   /** Covered by another panel: a visit nobody can see or pause does not play. */
   hidden?: boolean;
+  /** Away only because its place is closed: the commands open that, then act. */
+  onShow?: () => void;
   clock?: Clock;
   /** Whose commands these are, in the command list. */
   commands?: { id: string; name: string };
   /** What playing leaves as it is. */
   note?: string;
-}>(function VisitPlayer({ scene, captions, selected = [], onSelect, onStop, announce, onEdges, mobile, hidden = false, clock = browserClock, commands = GUIDED, note = "Captions only · no sound" }, ref) {
+}>(function VisitPlayer({ scene, captions, selected = [], onSelect, onStop, announce, onEdges, mobile, hidden = false, onShow, clock = browserClock, commands = GUIDED, note = "Captions only · no sound" }, ref) {
   const visit = useMemo(() => readVisit(scene), [scene.settings, scene.objects]);
   const cues = visit?.cues ?? [], duration = visit?.score.durationTicks ?? 0;
   const steps = useMemo(() => stepsOf(visit?.cues ?? []), [visit]);
@@ -170,7 +148,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
 
   const ready = steps.length > 0;
   const toggle = () => {
-    if (!ready || hidden) return;
+    if (!ready) return;
     setPaused("");
     const pb = playback.current;
     if (pb.held) { pb.apply({ kind: "go" }); pb.apply({ kind: "play" }); }
@@ -189,18 +167,18 @@ export const VisitPlayer = forwardRef<VisitHandle, {
     setPaused(why);
     sync();
   };
-  const live = useRef({ toggle, step, pause, onStop });
-  live.current = { toggle, step, pause, onStop };
+  const live = useRef({ toggle, step, pause, onStop, show: () => {} });
+  live.current = { toggle, step, pause, onStop, show: () => { if (hidden) onShow?.(); } };
   useImperativeHandle(ref, () => ({ step: (delta) => live.current.step(delta), pause: (why) => live.current.pause(why) }), []);
-  const can = useCallback(() => ready && !hidden, [ready, hidden]);
-  useShortcut({ id: `${commands.id}-visit`, label: `${commands.name}: play or pause the visit, with captions`, key: "", run: useCallback(() => live.current.toggle(), []), enabled: can });
-  useShortcut({ id: `${commands.id}-cue-previous`, label: `${commands.name}: previous cue caption`, key: "[", run: useCallback(() => live.current.step(-1), []), enabled: can });
-  useShortcut({ id: `${commands.id}-cue-next`, label: `${commands.name}: next cue caption`, key: "]", run: useCallback(() => live.current.step(1), []), enabled: can });
+  const away = hidden && !onShow, can = useCallback(() => ready && !away, [ready, away]);
+  useShortcut({ id: `${commands.id}-visit`, label: `${commands.name}: play or pause the visit, with captions`, key: "", run: useCallback(() => { live.current.show(); live.current.toggle(); }, []), enabled: can });
+  useShortcut({ id: `${commands.id}-cue-previous`, label: `${commands.name}: previous cue caption`, key: "[", run: useCallback(() => { live.current.show(); live.current.step(-1); }, []), enabled: can });
+  useShortcut({ id: `${commands.id}-cue-next`, label: `${commands.name}: next cue caption`, key: "]", run: useCallback(() => { live.current.show(); live.current.step(1); }, []), enabled: can });
   const previous = shown.step > 0, next = shown.step < steps.length - 1;
   useEffect(() => onEdges?.({ previous, next }), [previous, next]);
   if (!visit) return null;
 
-  const touch = mobile ? "min-h-11" : undefined;
+  const touch = mobile ? "min-h-11" : "touch:min-h-11";
   const held = shown.held ? name(shown.held) : null;
   const now = shown.ids.map(caption).filter((c): c is CueCaption => !!c);
   const objects = Array.from(new Map(now.flatMap((c) => c.objects).map((o) => [o.id, o])).values());
@@ -223,7 +201,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
         <Button size="sm" variant="outline" type="button" className={cn("shrink-0", touch)} disabled={!ready} onClick={toggle}>
           {held ? "Go" : shown.playing ? "Pause visit" : ready && shown.tick >= duration ? "Play again" : "Play visit"}
         </Button>
-        <input type="range" aria-label="Place in the visit" className={cn("min-w-0 accent-primary", mobile ? "h-11 flex-1" : "order-last basis-full")} disabled={!ready}
+        <input type="range" aria-label="Place in the visit" className={cn("min-w-0 accent-primary", mobile ? "h-11 flex-1" : "order-last basis-full touch:h-11")} disabled={!ready}
           min={0} max={Math.max(1, Math.ceil(duration / TICKS_PER_SECOND))} step={1}
           value={shown.tick >= duration ? Math.ceil(duration / TICKS_PER_SECOND) : Math.floor(shown.tick / TICKS_PER_SECOND)}
           aria-valuetext={`${minutes(shown.tick)} of ${minutes(duration)}`}
@@ -250,7 +228,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       </div>
       {visit.skipped.length > 0 && (
         <details className="text-muted-foreground" data-testid="guided-visit-skipped">
-          <summary className={cn("cursor-pointer", mobile && "flex min-h-11 items-center")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
+          <summary className={cn("cursor-pointer", mobile ? "flex min-h-11 items-center" : "touch:min-h-11")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
           <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? "One cue"}: {s.why}</li>)}</ul>
         </details>
       )}

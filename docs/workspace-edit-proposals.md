@@ -85,7 +85,6 @@ no requirement is relaxed.
 | Keep current | The current value is the closest one that passes |
 | In the way | Proved: every value inside the boundary meets one of the named objects or fails a named requirement |
 | Other checks | The requirements can be met, but the closest values fail another check, such as a stair's steps. Values further away were not tried |
-| Not searched | A move in a direction, or a size of a tilted object when the scene has requirements. Another value may pass |
 | Locked, unknown, not decided | Kept separate, and never shown as "impossible" |
 
 A small plan (`conflict-plan.tsx`) shows the clash: the object now, as asked and
@@ -94,6 +93,22 @@ short. Under it are the requirements still met at the value asked for.
 Each state has its own line style and number, so none relies on colour. Turned
 objects are drawn as the straight box around them. A change in height has no
 plan, because it would not show.
+
+A request in feet or inches is answered in feet and inches, to an eighth of an inch, or
+in decimal inches in Arabic. If no eighth passes, the answer is in metres.
+
+For a move in a direction, the value is the distance as it was asked for, between centres
+or as a gap, and it stays on the side that was asked for. Every distance puts the object on
+one straight line, and a centre distance falls short over one unbroken stretch of it, so
+a requirement is passed there the same way as an object.
+
+A size of a tilted object works the same way. Its base stays in place, so its centre moves
+along one straight line as the size changes.
+
+**What was checked** lists the request and each value that went through the whole guard,
+with the id and wording of every requirement that refused it and what it needs and gets.
+`tried` in the preview's reply holds the same with the objects involved. Values that the
+search proved wrong are not listed one by one.
 
 An object in the way is passed, not reported as the end. Overlap is tested between
 straight boxes, so one object blocks one unbroken range of values, and the search

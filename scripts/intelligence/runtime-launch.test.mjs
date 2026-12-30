@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { discoverHardware } from './local-runtime.mjs';
 import { modelAdmission, SCHEMA } from './model-admission.mjs';
-import { gpuBytes, launchRuntime, listeners, serverArguments } from './runtime-launch.mjs';
+import { gpuBytes, hasEnded, launchRuntime, listeners, serverArguments } from './runtime-launch.mjs';
 import { main, qualify, PUBLIC_CASES } from './runtime-qualification.mjs';
 import { recordDigest } from './schemas.mjs';
 
@@ -32,6 +32,12 @@ const ready = process.platform === 'linux' && existsSync('/usr/bin/setpriv') &&
   cc('-o', 'server', source('server.c'), '-L.', '-lanswer', '-ldl', '-Wl,-rpath,$ORIGIN').status === 0 &&
   cc('-o', 'mapper', source('mapper.c')).status === 0;
 const skip = ready ? false : 'needs Linux, setpriv and a C compiler';
+
+/** What still listens. A killed process takes a moment to go, longer on a busy machine; one that was not killed stays. */
+async function left(endpoint) {
+  for (let tries = 0; tries < 100 && listeners(endpoint).length; tries++) await sleep(50);
+  return listeners(endpoint).length;
+}
 
 async function freePort() {
   const s = createServer().listen(0, '127.0.0.1');
@@ -135,16 +141,14 @@ test('a script, a hidden child and code from elsewhere are refused', { skip }, a
   await refused(f.start(), /not running the approved program/);
   const g = await setup(t, { mode: 'f' });
   await refused(g.start({ readyMs: 1_500 }), /not the only one that listens/);
-  await sleep(50);
-  assert.equal(listeners(g.admission.runtime.endpoint).length, 0, 'the child is gone too');
+  assert.equal(await left(g.admission.runtime.endpoint), 0, 'the child is gone too');
   const extra = join(built, 'extra.so');
   copyFileSync(join(built, 'libanswer.so'), extra);
   const h = await setup(t, { mode: `d${extra}` });
   await refused(h.start(), /code from a file that is not approved: .*extra\.so/);
   const i = await setup(t, { mode: 'b' });
   await refused(i.start(), /has ended/);
-  await sleep(50);
-  assert.equal(listeners(i.admission.runtime.endpoint).length, 0, 'what it left behind is gone too');
+  assert.equal(await left(i.admission.runtime.endpoint), 0, 'what it left behind is gone too');
 });
 
 test('a program that ends before Node has heard of it is said to have ended', { skip }, async (t) => {
@@ -153,6 +157,14 @@ test('a program that ends before Node has heard of it is said to have ended', { 
   const gate = await modelAdmission({ admission: f.admission, licenseText: 'licence', registry: f.models, weightsRoot: f.root, runtimePath: join(f.root, 'server'), hardware, repository, killSwitch: () => false,
     isApproved: () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); return true; } });
   await refused(f.start({ gate }), /^Refused: runtime: the approved process has ended$/);
+});
+
+test('a process that the kernel is ending counts as ended, though it still says "running"', { skip }, () => {
+  const stat = (state, flags, name = 'server') => `4711 (${name}) ${state} 1 4711 4711 0 -1 ${flags} 120 0 0 0 0 0 0 0 20 0 1 0 99 0 0`;
+  for (const [state, flags] of [['R', 0x400004], ['D', 0x40000c], ['Z', 0x40000c], ['X', 0x4], ['Z', 0]]) assert.equal(hasEnded(stat(state, flags)), true, state);
+  for (const [state, flags] of [['R', 0x400000], ['S', 0x400100], ['T', 0]]) assert.equal(hasEnded(stat(state, flags)), false, state);
+  assert.equal(hasEnded(stat('S', 0x400000, 'a) Z 1 1 1 0 -1 4')), false, 'a name cannot look like a state');
+  assert.equal(hasEnded(readFileSync('/proc/self/stat', 'utf8')), false, 'this process runs');
 });
 
 test('another program at the endpoint is noticed before and during a run', { skip }, async (t) => {

@@ -116,14 +116,16 @@ export async function sweepRevocations(env: WithdrawalEnv, nowMs: number): Promi
   // An hour more than the gap coverage allows, so consecutive sweeps overlap.
   const from = new Date(nowMs - (COVERAGE_GAP_DAYS * 24 + 1) * 3_600_000).toISOString();
   const { results } = await env.DB.prepare(
-    `SELECT 'api-token' AS kind, id, user_id FROM api_tokens WHERE revoked_at >= ?1
-     UNION ALL SELECT 'review-link', id, user_id FROM review_links WHERE revoked_at >= ?1
-     UNION ALL SELECT 'admin-grant', id, user_id FROM admin_grants WHERE revoked_at >= ?1
+    `SELECT 'api-token' AS kind, id, user_id, NULL AS project_id FROM api_tokens WHERE revoked_at >= ?1
+     UNION ALL SELECT 'review-link', id, user_id, NULL FROM review_links WHERE revoked_at >= ?1
+     UNION ALL SELECT 'admin-grant', id, user_id, NULL FROM admin_grants WHERE revoked_at >= ?1
+     UNION ALL SELECT DISTINCT 'file-check', revision, tenant_id, project_id FROM project_media_versions WHERE state = 'revoked' AND updated_at >= ?3
      LIMIT ?2`,
-  ).bind(from, SWEEP_LIMIT + 1).all<{ kind: WithdrawalTarget["kind"]; id: string; user_id: string }>();
+  ).bind(from, SWEEP_LIMIT + 1, Date.parse(from)).all<{ kind: WithdrawalTarget["kind"]; id: string; user_id: string; project_id: string | null }>();
   if (results.length > SWEEP_LIMIT) throw new Error("Too many recent revocations for one sweep");
   const byUser = new Map<string, WithdrawalTarget[]>();
-  for (const { kind, id, user_id } of results) byUser.set(user_id, [...(byUser.get(user_id) ?? []), { kind, id }]);
+  for (const { kind, id, user_id, project_id } of results)
+    byUser.set(user_id, [...(byUser.get(user_id) ?? []), { kind, id, ...(project_id ? { projectId: project_id } : {}) }]);
   for (const [userId, targets] of byUser) await witness(env, userId, await log(env, userId).withdrawn(targets));
   await coverage.cover(true, at);
 }

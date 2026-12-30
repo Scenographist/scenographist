@@ -32,6 +32,16 @@ A second operator is unaffected and can revoke the lost grant. The last usable g
 
 An expired token is refused and the refusal is recorded. Revoking the connection in Connect ends its access and refresh tokens at once. Using an already-used refresh token revokes the whole grant.
 
+## A secret of the app leaks
+
+1. Find its row in [the list of secrets](outside-parties.md#secrets) and follow "If it leaked". Do not paste the value anywhere, this file and tickets included.
+2. Replace the value with `wrangler secret put NAME`, then check that the feature works again.
+3. Revoke the old value where it was issued, unless the row says to do that first.
+4. Look at the issuer's own log for use you do not recognise, from the time it may have leaked.
+5. Record the name, the times and what was found. Never the value.
+
+These steps have not been rehearsed.
+
 ## Monitoring goes quiet
 
 The operations overview says `degraded` with no figures when collection has stopped, never zero. Treat that as unknown, not healthy.
@@ -51,7 +61,7 @@ The operations overview says `degraded` with no figures when collection has stop
 | Stale telemetry | Reads degraded, not zero | As expected | `worker/test/admin.test.ts` |
 | Rollback across a migration | Refused, migration named | As expected | `scripts/deployment/receipt.test.ts` |
 | Restore without reviving old access | Old editors, messages and attempts refused | As expected | `worker/test/restore-rehearsal.test.ts` |
-| Pause new work at a policy revision | New work held, older work delivered | **Not run: no pause exists in the Worker (#130)** | none |
+| Pause new work at a policy revision | New work held, older work delivered | As expected for a pause by an operator (#1329). A pause tied to a policy revision does not exist (#130) | `worker/test/service-switches.test.ts` |
 | Any case on staging or production | - | **Not run** | none |
 
 Containment took 22 ms in one local run: one revocation and two refused requests against a local database. It says nothing about how long people or production would take. To measure it again:

@@ -15,8 +15,9 @@ import {
   type ProviderRun,
 } from "../services/capabilities";
 import { overrideProvider } from "../services/providers";
+import { quoteJob } from "../services/jobs";
 import { assistanceModel, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
-import { COMMAND_MODEL } from "../services/sceneCommands";
+import { BREAKDOWN_MODEL } from "../services/breakdown";
 import { makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 import { buildOverview } from "../services/admin/overview";
 import { createScene } from "./scene-fixtures";
@@ -65,7 +66,7 @@ describe("evaluation per environment", () => {
     expect(states("development")).toMatchObject({
       "billing.checkout": "unconfigured:setting_missing",
       "billing.webhook": "unconfigured:setting_missing",
-      "generation.prompt.meshy": "available:ok",
+      "generation.object.meshy": "available:ok",
       "generation.object.tripo": "available:ok",
       "generation.world.worldlabs": "unconfigured:setting_missing",
       "sign-in.google": "available:ok",
@@ -74,13 +75,13 @@ describe("evaluation per environment", () => {
     expect(states("staging")).toMatchObject({
       "billing.checkout": "available:ok",
       "billing.webhook": "available:ok",
-      "generation.prompt.meshy": "unconfigured:setting_missing",
+      "generation.object.meshy": "unconfigured:setting_missing",
       "generation.world.worldlabs": "available:ok",
       "sign-in.google": "unconfigured:setting_missing",
     });
     expect(states("production")).toMatchObject({
       "billing.checkout": "unconfigured:setting_missing",
-      "generation.prompt.meshy": "available:ok",
+      "generation.object.meshy": "available:ok",
       "sign-in.x": "available:ok",
     });
     // Product decisions hold in every environment, configured or not.
@@ -88,10 +89,14 @@ describe("evaluation per environment", () => {
       expect(states(name)).toMatchObject({
         "generation.image_layout.sam3d": "disabled:terms_unconfirmed",
         "generation.video": "disabled:not_offered",
+        // No approved price (#838), so neither is offered whatever is configured.
+        "generation.image": "disabled:price_missing",
+        "generation.prompt.meshy": "disabled:price_missing",
         "analysis.reference-images": "disabled:terms_unconfirmed",
         // The binding is present; the configured text model is retired (assistanceModels.ts).
         "analysis.breakdown": "disabled:runtime_not_permitted",
-        "analysis.commands": "disabled:runtime_not_permitted",
+        // Read by fixed rules, so no binding, model or policy decides it.
+        "analysis.commands": "available:ok",
         // None of these has a machine to run on (#1143).
         "inference.first-party": "disabled:no_machine",
         "render.still": "disabled:no_machine",
@@ -132,14 +137,14 @@ describe("evaluation per environment", () => {
     });
     const failing = [run("failed", 1), run("failed", 4), run("failed", 9), run("succeeded", 20)];
     const caps = byId(evaluateCapabilities(envFor("production"), failing, AT).capabilities);
-    expect(caps["generation.prompt.meshy"]).toMatchObject({
+    expect(caps["generation.object.meshy"]).toMatchObject({
       state: "unavailable",
       reason: "provider_failing",
       since: run("failed", 9).finishedAt,
-      message: "3D generation from a prompt is temporarily unavailable. Try again later.",
+      message: "Object generation (Meshy) is temporarily unavailable. Try again later.",
     });
     // Unconfigured wins over failing: the setting is the thing to fix.
-    expect(byId(evaluateCapabilities(envFor("staging"), failing, AT).capabilities)["generation.prompt.meshy"].state).toBe("unconfigured");
+    expect(byId(evaluateCapabilities(envFor("staging"), failing, AT).capabilities)["generation.object.meshy"].state).toBe("unconfigured");
     // A success among the last three, too few runs, or old failures: still available.
     expect(failingProviders([run("failed", 1), run("succeeded", 2), run("failed", 3)], AT.getTime()).size).toBe(0);
     expect(failingProviders([run("failed", 1), run("failed", 2)], AT.getTime()).size).toBe(0);
@@ -148,26 +153,31 @@ describe("evaluation per environment", () => {
 });
 
 describe("first-party rows (#1143)", () => {
-  const commands = (over: Record<string, unknown> = {}) =>
-    byId(evaluateCapabilities({ ...envFor("staging"), ...over } as unknown as typeof env, [], AT).capabilities)["analysis.commands"];
+  const row = (id: string, over: Record<string, unknown> = {}) =>
+    byId(evaluateCapabilities({ ...envFor("staging"), ...over } as unknown as typeof env, [], AT).capabilities)[id];
 
-  it("gives the command rail each reason in turn: policy, binding, retired model, then available", () => {
-    const manual = "You can still change objects directly.";
-    expect(commands({ EXECUTION_POLICY: "first-party-only", AI: undefined })).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
-    expect(commands({ AI: undefined })).toMatchObject({ state: "unconfigured", reason: "binding_missing", missing: ["AI"] });
+  it("gives a capability that asks a model each reason in turn: policy, binding, retired model, then available", () => {
+    const breakdown = (over?: Record<string, unknown>) => row("analysis.breakdown", over), manual = "You can still write it by hand.";
+    expect(breakdown({ EXECUTION_POLICY: "first-party-only", AI: undefined })).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
+    expect(breakdown({ AI: undefined })).toMatchObject({ state: "unconfigured", reason: "binding_missing", missing: ["AI"] });
     const restorePolicy = overrideRuntimePolicy(workersAiAllowedPolicy);
     try {
-      expect(commands()).toMatchObject({ state: "disabled", reason: "model_retired", message: `Editing by written command is not offered yet. ${manual}` });
-      const restoreModel = overrideAssistanceModel({ ...assistanceModel(COMMAND_MODEL)!, status: "available", retiredOn: null });
+      expect(breakdown()).toMatchObject({ state: "disabled", reason: "model_retired", message: `Brief breakdown is not offered yet. ${manual}` });
+      const restoreModel = overrideAssistanceModel({ ...assistanceModel(BREAKDOWN_MODEL)!, status: "available", retiredOn: null });
       try {
-        expect(commands()).toMatchObject({ state: "available", reason: "ok" });
+        expect(breakdown()).toMatchObject({ state: "available", reason: "ok" });
       } finally {
         restoreModel();
       }
     } finally {
       restorePolicy();
     }
-    expect(commands()).toMatchObject({ reason: "runtime_not_permitted", message: `Editing by written command does not run here. ${manual}` });
+    expect(breakdown()).toMatchObject({ reason: "runtime_not_permitted", message: `Brief breakdown does not run here. ${manual}` });
+  });
+
+  it("offers written changes with no binding and hosted work refused, and says only what the rules do", () => {
+    expect(row("analysis.commands", { EXECUTION_POLICY: "first-party-only", AI: undefined }))
+      .toMatchObject({ state: "available", reason: "ok", message: "Reading simple written changes is available." });
   });
 
   it("names the missing machine first; with one ready, stills are still not offered", () => {
@@ -228,15 +238,42 @@ describe("responses", () => {
     );
     const text = await res.text();
     const body = JSON.parse(text) as { capabilities: { id: string; state: string; since: string }[] };
-    expect(body.capabilities.find((c) => c.id === "generation.prompt.meshy")).toMatchObject({ state: "unavailable", since: finished });
+    expect(body.capabilities.find((c) => c.id === "generation.object.meshy")).toMatchObject({ state: "unavailable", since: finished });
     for (const leak of [user.id, "synthetic prompt text", "synthetic provider error", "job_cap_"]) expect(text).not.toContain(leak);
-    // Still informational: the route itself is unchanged (the test env has no Meshy key, so it says so).
+    // 3D from a prompt has no approved price, so the route refuses it.
     const generate = await requestAs(user, "/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode: "3D", prompt: "a chair" }),
     });
     expect(generate.status).toBe(503);
+  });
+});
+
+describe("a provider with an end date (#1111)", () => {
+  const world = (at: string) => byId(evaluateCapabilities(envFor("staging"), [], new Date(at)).capabilities)["generation.world.worldlabs"];
+  it("is offered until that day and then names the alternative", () => {
+    expect(world("2027-01-07T23:59:59.999Z")).toMatchObject({ state: "available", reason: "ok" });
+    expect(world("2027-01-08T00:00:00.000Z")).toMatchObject({
+      state: "disabled", reason: "provider_ended", since: "2027-01-08", message: "World generation has ended. You can still add a scan of your own.",
+    });
+  });
+  it("refuses a new world and a retry's quote, and writes nothing", async () => {
+    await resetDatabase();
+    const user = await registerUser("world-ended@example.test"), scene = await createScene(user);
+    const restore = overrideProvider("worldlabs", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "World Labs World API", endsOn: "2020-01-01" });
+    try {
+      const staging = envFor("staging");
+      const res = await app.fetch(new Request(`https://example.com/api/scenes/${scene.id}/worlds`, {
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: user.cookie }, body: JSON.stringify({ source: "text", prompt: "a hall", quality: "draft" }),
+      }), staging);
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { details: unknown }).details).toEqual({ capability: "generation.world.worldlabs", reason: "provider_ended" });
+      expect(() => quoteJob(staging, { kind: "world", provider: "worldlabs", quality: "draft" } as never)).toThrow(/has ended/);
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first("n")).toBe(0);
+    } finally {
+      restore();
+    }
   });
 });
 
@@ -257,7 +294,7 @@ describe("route refusals carry the inventory's capability and reason", () => {
       ["production", "/api/stripe/prices", {}, "billing.checkout", "Billing is not configured"],
       ["production", "/api/stripe/webhook", { method: "POST", body: "{}" }, "billing.webhook", "Billing is not configured"],
       ["staging", "/api/animate", { method: "POST" }, "generation.video", ""],
-      ["staging", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, "generation.prompt.meshy", "3D generation is not configured"],
+      ["staging", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, "generation.prompt.meshy", "3D generation from a prompt is not offered yet. Nothing was sent or charged."],
     ];
     for (const [name, path, init, capability, message] of cases) {
       const res = await call(name, path, init, user.cookie);
@@ -364,7 +401,7 @@ describe("admin overview: environment readiness section", () => {
 
     const { finished, user } = await insertRuns("failed", 3);
     const failing = await capSection("production", all);
-    expect(byId(failing.data!.capabilities)["generation.prompt.meshy"]).toMatchObject({ state: "unavailable", reason: "provider_failing", since: finished });
+    expect(byId(failing.data!.capabilities)["generation.object.meshy"]).toMatchObject({ state: "unavailable", reason: "provider_failing", since: finished });
     expect(failing.status).toBe("degraded");
     expect(failing.reason).toMatch(/provider failing/);
     expect(failing.sourceAsOf).toBe(finished);
@@ -407,7 +444,7 @@ describe("admin readiness: configured is not verified (billing)", () => {
     return `t=${t},v1=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
   };
   const deliver = async (id: string, type: string, object: Record<string, unknown> = {}) => {
-    const payload = JSON.stringify({ id, type, created: Math.floor(NOW / 1000), data: { object } });
+    const payload = JSON.stringify({ livemode: false, id, type, created: Math.floor(NOW / 1000), data: { object } });
     const res = await request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": await sign(payload) }, body: payload });
     expect(res.status).toBe(200);
   };

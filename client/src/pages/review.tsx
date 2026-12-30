@@ -8,6 +8,7 @@ import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
 import { CueComment, CueCommentPosition } from "@/components/review/cue-comment";
 import { HeadsetReadiness } from "@/components/review/headset-readiness";
+import { SiteReview } from "@/components/review/site-review";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { CHOSE_VIEW, ReviewVisit } from "@/components/review/visit";
@@ -578,7 +579,8 @@ function ReviewView({
     </nav>
   );
 
-  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} world={xrWorld} origin={xrOrigin} stage={xrStageNow} onContinue={continueOnScreen} />;
+  const headset = displayed.link.takeId && <div className="relative flex shrink-0 border-t"><HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} world={xrWorld} origin={xrOrigin} stage={xrStageNow} onContinue={continueOnScreen} />
+    <SiteReview takeId={displayed.link.takeId} stage={xrStageNow} /></div>;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>

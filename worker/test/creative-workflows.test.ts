@@ -56,3 +56,10 @@ it("formats two failure types from an allowlist without leaking incident content
   expect(Object.keys(failed)).toEqual(["schema", "buildRevision", "timestamp", "step", "code", "correlationId"]);
   expect(JSON.stringify([blocked, failed])).not.toMatch(/secret|private|owner/);
 });
+
+it("adds the page's release only for App version, and only as a full revision", () => {
+  const at = new Date("2026-12-07T12:00:00.000Z"), revision = "a".repeat(40);
+  const version = supportSummary({ step: "app-version", code: "no-failure", at, release: { revision }, appRevision: revision });
+  expect(version).toMatchObject({ buildRevision: revision, appRevision: revision, code: "no-failure" });
+  expect(supportSummary({ step: "app-version", code: "no-failure", at, appRevision: "private path" })).toMatchObject({ buildRevision: null, appRevision: null });
+});

@@ -29,7 +29,7 @@ afterEach(() => {
   queryClient.clear();
 });
 
-it("lists the scene's real takes, newest first, and pins the latest by default", async () => {
+it("lists the scene's real takes, newest first, and pins the current one by default", async () => {
   const posts: unknown[] = [];
   vi.stubGlobal(
     "fetch",
@@ -48,10 +48,27 @@ it("lists the scene's real takes, newest first, and pins the latest by default",
     </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.getByTestId("share-take").textContent).toContain("Take 2"));
-  expect(screen.getByTestId("share-take").textContent).toContain("latest");
+  expect(screen.getByTestId("share-take").textContent).toContain("current · latest");
+  expect(screen.queryByTestId("share-older")).toBeNull();
   fireEvent.click(screen.getByTestId("share-create"));
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ takeId: "take-2", access: "comment" });
+});
+
+it("shares the restored take, not a newer one, and says that a newer one exists", async () => {
+  const posts: { takeId?: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    // Take 2 was restored after take 3 was saved: it is current and approved.
+    if (url.endsWith("/takes")) return respond(200, { takes: [take(1), { ...take(2), approved: true }, take(3)] });
+    if (init?.method === "POST") { posts.push(JSON.parse(init.body as string)); return respond(201, { path: "/review/abc" }); }
+    return respond(200, []);
+  }));
+  render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByTestId("share-take").textContent).toMatch(/Take 2 · .+ · current · approved$/));
+  expect(screen.getByTestId("share-older").textContent).toBe("This link shows Take 2, the current take. Take 3 is newer.");
+  fireEvent.click(screen.getByTestId("share-create"));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].takeId).toBe("take-2");
 });
 
 it("does not claim clipboard success when permission is denied", async () => {
@@ -255,7 +272,7 @@ it("does not expose or copy a late comment link after the selected object change
   expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
 });
 
-it("shares the newest take when another screen kept an older list", async () => {
+it("shares the take that is current now when another screen kept an older list", async () => {
   const posts: { takeId?: string }[] = [];
   let answer = () => {};
   const wait = new Promise<void>((done) => { answer = done; });
