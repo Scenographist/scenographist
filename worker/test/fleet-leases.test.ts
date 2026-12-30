@@ -15,7 +15,7 @@ const prefix = "/api/fleet/v1";
 
 async function rig(memory: number, runtimeDigest = runtime) {
   const code = generateToken();
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), at + 60_000).run();
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, 'gpu')").bind(await hashToken(code), at + 60_000).run();
   const identity = await enrollFleetNode(env, { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: runtime }, at);
   const authenticated = await authenticateFleetNode(env, `Bearer ${identity.credential}`, at);
   await heartbeatFleetNode(env, authenticated, { sequence: 1, agentBuild: "test",
