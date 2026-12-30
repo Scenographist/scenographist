@@ -33,7 +33,8 @@ export interface SpendLimit {
   since: number;
 }
 
-const counted = (incurred: string) => `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), ${incurred})), 0)
+/** What counts towards the spend ceilings, bound with SpendLimit.since. */
+const COUNTED = (incurred: string) => `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), ${incurred})), 0)
   FROM workspace_credit_reservations s
   WHERE (s.created_at > ?`;
 /**
@@ -41,11 +42,9 @@ const counted = (incurred: string) => `SELECT COALESCE(SUM(MAX(COALESCE(s.settle
  * together they count in their own period, like all others: one account's must
  * not stop the rest for good. Without a time that period is not known, so they
  * count for everyone only once they are settled.
- * Work that cost more than was agreed is the operator's: it counts in full for
- * everyone together, and for the person only up to what was reserved.
  */
-const ACCOUNT = `${counted('MIN(s.incurred_microcredits, s.cap_microcredits)')} OR s.created_at IS NULL OR s.settlement_event_id IS NULL)`,
-  TOTAL = `${counted('s.incurred_microcredits')} OR (s.created_at IS NULL AND s.settlement_event_id IS NOT NULL))`;
+const ACCOUNT = `${COUNTED("CASE WHEN s.usage_scope IS NULL THEN s.incurred_microcredits ELSE MIN(s.incurred_microcredits, s.cap_microcredits) END")} OR s.created_at IS NULL OR s.settlement_event_id IS NULL)`,
+  TOTAL = `${COUNTED("s.incurred_microcredits")} OR (s.created_at IS NULL AND s.settlement_event_id IS NOT NULL))`;
 
 /** Whether `microcredits` more would pass a ceiling. For checking a whole run first; the reservation checks again. */
 export async function passesSpendLimit(db: D1Database, userId: string, microcredits: number, limit: SpendLimit): Promise<boolean> {
