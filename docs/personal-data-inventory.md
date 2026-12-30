@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (153)
+## Columns that can hold personal data (156)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -134,6 +134,9 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `service_notices` | `body` | free text typed by a person | retention to be decided |
 | `service_notices` | `created_by` | links the row to an account or names a person | retention to be decided |
 | `service_notices` | `ended_by` | links the row to an account or names a person | retention to be decided |
+| `service_switches` | `name` | free text typed by a person | retention to be decided |
+| `service_switches` | `reason` | free text typed by a person | retention to be decided |
+| `service_switches` | `changed_by` | links the row to an account or names a person | retention to be decided |
 | `sessions` | `id` | sign-in secret or token (or its hash) | retention to be decided |
 | `sessions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sessions` | `auth_subject` | account identifier at an outside service | retention to be decided |
@@ -169,7 +172,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (69)
+## Every table (70)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -229,6 +232,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenes` | `migrations/0002_scenes.sql` | 3 | `id`, `project_id`, `discipline`, `bounds`, `revision`, `created_at`, `updated_at`, `stage`, `deleted_at`, `deleted_with_project` |
 | `scheduled_runs` | `migrations/0074_service_operations.sql` | 0 | `task`, `watched_since`, `last_ok_at`, `last_failed_at` |
 | `service_notices` | `migrations/0074_service_operations.sql` | 3 | `id`, `severity`, `area`, `starts_at`, `ends_at`, `created_at`, `ended_at` |
+| `service_switches` | `migrations/0075_service_switches.sql` | 3 | `scope`, `paused`, `changed_at` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
 | `stripe_events` | `migrations/0018_stripe_event_ledger.sql` | 0 | `id`, `type`, `created`, `processed_at`, `claim` |

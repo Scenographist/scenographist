@@ -61,7 +61,7 @@ The operations overview says `degraded` with no figures when collection has stop
 | Stale telemetry | Reads degraded, not zero | As expected | `worker/test/admin.test.ts` |
 | Rollback across a migration | Refused, migration named | As expected | `scripts/deployment/receipt.test.ts` |
 | Restore without reviving old access | Old editors, messages and attempts refused | As expected | `worker/test/restore-rehearsal.test.ts` |
-| Pause new work at a policy revision | New work held, older work delivered | **Not run: no pause exists in the Worker (#130)** | none |
+| Pause new work at a policy revision | New work held, older work delivered | As expected for a pause by an operator (#1329). A pause tied to a policy revision does not exist (#130) | `worker/test/service-switches.test.ts` |
 | Any case on staging or production | - | **Not run** | none |
 
 Containment took 22 ms in one local run: one revocation and two refused requests against a local database. It says nothing about how long people or production would take. To measure it again:

@@ -123,7 +123,7 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 ### Deep readiness check
 
-`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job has worked in the last 2 hours 10 minutes. Each check has a 2 second limit.
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job has worked in the last 2 hours 10 minutes. Each check has a 2 second limit. One deleted item that cannot be removed makes every deletion sweep count as failed, so after that time the endpoint reports a failure until the item is fixed, although the app itself works.
 
 - It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
 - The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
