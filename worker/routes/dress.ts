@@ -4,6 +4,7 @@
  * operation that sets the asset and status only, never position, rotation or
  * size; provenance "visual only" is derived on the server.
  */
+import { assertGeneration } from "../services/switches";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
@@ -187,6 +188,7 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   const find = await earlierDress(c.env, userId, scene.id);
   const already = run.flatMap((p) => find(p.request) ?? []);
   const fresh = run.filter((p) => !find(p.request));
+  if (fresh.length) await assertGeneration(c.env, userId, ...fresh.map((p) => p.quote.provider));
   await requireJobs(c.env, userId, fresh.map((p) => p.quote));
   for (const p of fresh) await requireUsableFiles(c.env, userId, filesNamed(p.request), sceneObject(scene, p.objectId));
   await requireBalance(c.env, userId, fresh.map((p) => p.quote));

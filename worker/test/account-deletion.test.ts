@@ -314,6 +314,21 @@ describe("deleting for good", () => {
     expect(await sweep(16)).toEqual({ deleted: 0, unfinished: 0, failed: 0 });
   });
 
+  it("tells Stripe nothing and deletes nothing in read-only mode, and goes on when it ends", async () => {
+    await subscribe();
+    const control = stripe();
+    control.down = true;
+    expect((await ask()).status).toBe(202);
+    control.down = false;
+    await env.DB.prepare("INSERT INTO service_switches (name, scope, paused, changed_at, changed_by) VALUES ('changes', 'all', 1, ?, 'test')").bind(new Date().toISOString()).run();
+    for (const days of [1, 15]) expect(await sweep(days)).toEqual({ deleted: 0, unfinished: 0, failed: 0 });
+    expect(control.calls).toEqual([]);
+    expect(await row()).toMatchObject({ stage: "waiting" });
+    await env.DB.prepare("DELETE FROM service_switches").run();
+    expect((await sweep(15)).deleted).toBe(1);
+    expect(control.calls.length).toBeGreaterThan(0);
+  });
+
   it("takes up a deletion that stopped half way, and can no longer be cancelled then", async () => {
     await ask();
     const back = await signIn();
