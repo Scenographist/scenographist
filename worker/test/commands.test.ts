@@ -11,6 +11,7 @@ import {
   type PlanRow,
 } from "../services/sceneCommands";
 import type { RuleProposal } from "../services/ruleProposal";
+import { AUTHORING_REQUIREMENTS } from "../../shared/authoring-constraints";
 import { proposeCadPart } from "../../shared/cad-part";
 import { findTool, sceneTools } from "../../shared/scene-tools";
 import { defaultBlockoutSettings, operationSchema, type Scene, type SceneLog } from "../../shared/scene";
@@ -135,6 +136,23 @@ describe("propose", () => {
     const { command } = (await res.json()) as { command: { id: string } };
     expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
     expect(await height()).toBe(9);
+  });
+
+  it("changes a height with the base in place, as one step that undoes as one", async () => {
+    const truss = async () => (await getScene(user, scene.id)).objects.find((o) => o.id === "truss")!;
+    const before = await truss(), base = before.position.y - before.size.height / 2;
+    const { body } = await propose("make the ring truss 20 cm taller");
+    expect(body.rows).toEqual([expect.objectContaining({ kind: "operation", changes: [expect.objectContaining({ field: "height" })], ops: [expect.objectContaining({ type: "resize" }), expect.objectContaining({ type: "move" })] })]);
+    const res = await apply([(body.rows[0] as { call: unknown }).call]);
+    expect(res.status).toBe(201);
+    const after = await truss();
+    expect(after.size.height).toBeCloseTo(before.size.height + 0.2, 9);
+    expect(after.position.y - after.size.height / 2).toBeCloseTo(base, 9);
+    // Both operations are in one saved batch.
+    const { command } = (await res.json()) as { command: { id: string; batchRevision: number } };
+    expect(command.batchRevision).toBe(scene.revision + 1);
+    expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    expect(await truss()).toMatchObject({ size: before.size, position: before.position });
   });
 
   it("prices regenerate in credits and keeps move, resize, rotate, material, add and remove free", async () => {
@@ -388,6 +406,15 @@ describe("apply and undo", () => {
     expect(await commandRows()).toHaveLength(0);
   });
 
+  it("refuses regenerate before any write while its generator is paused (#1329)", async () => {
+    (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
+    await env.DB.prepare("INSERT INTO service_switches (name, scope, paused, reason, changed_at, changed_by) VALUES ('generation.meshy', 'all', 1, NULL, ?, 'test')").bind(new Date().toISOString()).run();
+    const res = await apply([lower, { tool: "regenerate", input: { id: "proscenium", quality: "draft" } }]);
+    expect(res.status).toBe(503);
+    expect((await getScene(user, scene.id)).revision).toBe(scene.revision);
+    expect(await commandRows()).toHaveLength(0);
+  });
+
   it("undo restores position, size, rotation, material and removed objects as one batch; a second undo is 409", async () => {
     // An edit after Take 1 and before the command, which undo must keep.
     await edit(user, scene.id, [{ type: "move", id: "platform-b", position: { x: 7, y: 0.5, z: 4 } }]);
@@ -422,6 +449,49 @@ describe("apply and undo", () => {
     expect(row.undone_at).not.toBeNull();
     expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(409);
     expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}), other)).status).toBe(404);
+  });
+
+  describe("an undo that stopped on the way", () => {
+    const undoIt = (id: string) => call(`/api/commands/${id}/undo`, json("POST", {}));
+    const applied = async () => ((await (await apply([lower])).json()) as { command: { id: string } }).command.id;
+    const height = async () => (await getScene(user, scene.id)).objects.find((o) => o.id === "truss")!.position.y;
+    const listed = async () => ((await (await call(`/api/scenes/${scene.id}/commands`)).json()) as { commands: { undoneAt: string | null }[] }).commands[0];
+
+    it("is finished by the next one when the scene was not written yet", async () => {
+      const id = await applied();
+      await env.DB.prepare("UPDATE scene_commands SET undone_at = '2026-01-01T00:00:00Z' WHERE id = ?").bind(id).run();
+      // Nothing was taken back, so nothing says that it was.
+      expect((await listed()).undoneAt).toBeNull();
+      expect((await undoIt(id)).status).toBe(200);
+      expect(await height()).toBe(9);
+      expect((await listed()).undoneAt).toBe("2026-01-01T00:00:00Z");
+      expect((await undoIt(id)).status).toBe(409);
+    });
+
+    it.each([["the claim is still there", "undo_revision = NULL"], ["the claim was given back", "undo_revision = NULL, undone_at = NULL"]])(
+      "does not write twice when only its receipt is missing, and %s", async (_what, lost) => {
+        const id = await applied();
+        expect((await undoIt(id)).status).toBe(200);
+        const [receipt] = await commandRows();
+        await env.DB.prepare(`UPDATE scene_commands SET ${lost} WHERE id = ?`).bind(id).run();
+        // An edit after it is no reason to refuse, and stays.
+        expect((await edit(user, scene.id, [{ type: "move", id: "truss", position: { x: 0, y: 8, z: 0 } }])).status).toBe(200);
+        const { revision } = await getScene(user, scene.id);
+        expect((await undoIt(id)).status).toBe(200);
+        expect((await getScene(user, scene.id)).revision).toBe(revision);
+        expect(await height()).toBe(8);
+        expect((await commandRows())[0].undo_revision).toBe(receipt.undo_revision);
+      });
+
+    it("writes once when it arrives four times at once", async () => {
+      const id = await applied(), { revision } = await getScene(user, scene.id);
+      const all = (await Promise.all([0, 1, 2, 3].map(() => undoIt(id)))).map((r) => r.status);
+      expect(all).toContain(200);
+      expect(all.every((s) => s === 200 || s === 409)).toBe(true);
+      expect((await getScene(user, scene.id)).revision).toBe(revision + 1);
+      expect(await height()).toBe(9);
+      expect((await listed()).undoneAt).not.toBeNull();
+    });
   });
 
   it("undo brings back a removed object", async () => {
@@ -543,6 +613,29 @@ describe("one command per operation id, and no undo over later edits (#552)", ()
     expect(await snapshots()).toEqual(frozen);
   });
 
+  it("refuses an undo that would now break a separation rule, and keeps the later edit", async () => {
+    const at = (id: string, x: number) => primitive("box", id, { position: { x, y: 1, z: 6 }, size: { width: 1, height: 1, depth: 1 } });
+    const setup = await edit(user, scene.id, [
+      { type: "add", object: at("a", 0) }, { type: "add", object: at("b", 4) },
+      { type: "set scene setting", key: AUTHORING_REQUIREMENTS, value: [{ id: "clear-pair", requirement: "Keep check points apart", kind: "minimum-centre-distance", objects: ["a", "b"], metres: 3 }] },
+    ]);
+    expect(setup.status, await setup.clone().text()).toBe(200);
+    // A leaves, B moves up behind it: 3 m apart. Putting A back would leave 2 m.
+    const applied = await apply([{ tool: "move", input: { id: "a", position: { x: -1, y: 1, z: 6 } } }]);
+    expect(applied.status, await applied.clone().text()).toBe(201);
+    const id = await commandOf(applied);
+    expect((await edit(user, scene.id, [{ type: "move", id: "b", position: { x: 2, y: 1, z: 6 } }])).status).toBe(200);
+    const before = await getScene(user, scene.id);
+    const refused = await undo(id);
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(await refused.json())).toContain("Keep check points apart");
+    expect(await getScene(user, scene.id)).toEqual(before);
+    // Once there is room again, the same undo works.
+    expect((await edit(user, scene.id, [{ type: "move", id: "b", position: { x: 4, y: 1, z: 6 } }])).status).toBe(200);
+    expect((await undo(id)).status).toBe(200);
+    expect((await object("a"))?.position.x).toBe(0);
+  });
+
   it("refuses to undo an added object that was edited or given a child", async () => {
     const first = await commandOf(await apply([column]));
     await edit(user, scene.id, [{ type: "set notes", id: "col", notes: "holds the sign" }]);
@@ -575,6 +668,11 @@ function conforms(schema: Record<string, unknown>, value: unknown): boolean {
     if (typeof schema.minLength === "number" && value.length < schema.minLength) return false;
     if (typeof schema.maxLength === "number" && value.length > schema.maxLength) return false;
   }
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum) return false;
+    if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum) return false;
+    if (typeof schema.maximum === "number" && value > schema.maximum) return false;
+  }
   if (kind === "object" && value !== null && schema.properties) {
     const props = schema.properties as Record<string, Record<string, unknown>>;
     const v = value as Record<string, unknown>;
@@ -594,6 +692,10 @@ describe("scene tools registry", () => {
     add: {
       good: [{ kind: "wall", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }],
       bad: [{ kind: "spaceship", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }, { kind: "wall", name: "W" }],
+    },
+    "place equipment": {
+      good: [{ type: "lighting-bar" }, { type: "projector", id: "p", name: "Main", on: "s", turn: 10, position: { x: 0, y: 1, z: 0 } }, { type: "led-screen", size: { width: 4, depth: 0.1, height: 2 } }],
+      bad: [{}, { type: "spaceship" }, { type: "truss", length: 6 }, { type: "speaker-point", side: "top" }, { type: "truss", size: { width: 0, depth: 1, height: 1 } }, { type: "truss", turn: 400 }, { type: "light-wash", along: -1 }],
     },
     remove: { good: [{ id: "a" }], bad: [{}, { id: "a", why: "x" }] },
     regenerate: { good: [{ id: "a" }, { id: "a", quality: "final", prompt: "oak frame" }], bad: [{ id: "a", quality: "ultra" }, { id: "" }] },
@@ -619,7 +721,7 @@ describe("scene tools registry", () => {
       }
       expect(opTypes).toContain(t.operation);
       expect(t.spendsCredits).toBe(false);
-      const op = t.toOp!(samples[t.name].good[0] as never, () => "new-id");
+      const op = t.toOp!(samples[t.name].good[0] as never, () => "new-id", scene);
       expect(op.type).toBe(t.operation);
       expect(operationSchema.safeParse(op).success).toBe(true);
     }
@@ -627,5 +729,85 @@ describe("scene tools registry", () => {
     const anyOf = (COMMAND_JSON_SCHEMA.properties.calls.items as { anyOf: { properties: { input: unknown } }[] }).anyOf;
     expect(anyOf.map((a) => a.properties.input)).toEqual(sceneTools.map((t) => t.jsonSchema));
     expect(findTool("move")!.input).toBe(sceneTools[0].input);
+  });
+});
+
+describe("placing equipment (#1154)", () => {
+  const rig = [
+    { tool: "place equipment", input: { type: "lighting-bar", id: "bar" } },
+    { tool: "place equipment", input: { type: "light-fresnel", id: "f1", on: "bar" } },
+    { tool: "place equipment", input: { type: "light-fresnel", id: "f2", on: "bar" } },
+  ];
+  const rowCalls = (rows: PlanRow[]) => rows.map((r) => (r.kind === "choice" ? null : r.call));
+
+  it("refuses equipment under the id of an object the same request removes, in either order", () => {
+    const id = scene.objects[0].id, calls = [{ tool: "remove", input: { id } }, { tool: "place equipment", input: { type: "led-screen", id } }];
+    for (const order of [calls, [...calls].reverse()]) {
+      const { rows } = planCommands(scene, order, null, { regenerateCredits: () => 0 });
+      expect(rows.find((r) => r.kind !== "choice" && r.tool === "place equipment")).toMatchObject({ kind: "blocked", reason: "Object id already exists" });
+    }
+  });
+
+  it("hangs lights on a bar from the same request, applies them as one batch and undoes them", async () => {
+    reply = { calls: rig };
+    const { body } = await propose("add a lighting bar with two fresnels");
+    expect(body.rows.map((r) => r.kind)).toEqual(["operation", "operation", "operation"]);
+    // Where each one goes is written into the call.
+    expect(body.rows[2]).toMatchObject({ call: { input: { on: "bar", along: 1.25, name: "fresnel 2" } } });
+    const res = await apply(rowCalls(body.rows), "add a lighting bar with two fresnels");
+    expect(res.status).toBe(201);
+    const { command } = (await res.json()) as { command: { id: string; batchRevision: number } };
+    const after = await getScene(user, scene.id);
+    expect(command.batchRevision).toBe(scene.revision + 1);
+    for (const [i, id] of ["f1", "f2"].entries()) {
+      const row = body.rows[i + 1];
+      const added = after.objects.find((o) => o.id === id)!;
+      expect(added.kind).toBe("fixture");
+      expect(row.kind === "operation" && row.op?.type === "add" && row.op.object.position).toEqual(added.position);
+    }
+    expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    expect((await getScene(user, scene.id)).objects.map((o) => o.id)).toEqual(scene.objects.map((o) => o.id));
+  });
+
+  it("moves nothing when a row is unchecked, and refuses a light whose bar was", async () => {
+    reply = { calls: rig };
+    const { body } = await propose("add a lighting bar with two fresnels");
+    const [bar, , second] = rowCalls(body.rows);
+    const orphan = await apply([second]);
+    expect(orphan.status).toBe(422);
+    expect(await orphan.text()).toContain("Object not found: bar");
+    expect((await getScene(user, scene.id)).revision).toBe(scene.revision);
+    expect((await apply([bar, second])).status).toBe(201);
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "f2")!.params).toMatchObject({ offset: 1.25 });
+  });
+
+  it("hangs a light on a bar the same request moves, in either order", async () => {
+    reply = { calls: rig.slice(0, 1) };
+    expect((await apply(rowCalls((await propose("a bar")).body.rows))).status).toBe(201);
+    const bar = (await getScene(user, scene.id)).objects.find((o) => o.id === "bar")!;
+    const move = { tool: "move", input: { id: "bar", position: { ...bar.position, y: bar.position.y - 2 } } }, light = rig[1];
+    for (const calls of [[move, light], [light, move]]) {
+      reply = { calls };
+      const { body } = await propose("lower the bar and add a light");
+      // The rows keep the order of the request.
+      expect(body.rows.map((r) => r.kind === "operation" && r.tool)).toEqual(calls.map((c) => c.tool));
+      const done = await apply(rowCalls(body.rows));
+      expect(done.status).toBe(201);
+      const after = await getScene(user, scene.id), at = (id: string) => after.objects.find((o) => o.id === id)!.position;
+      expect(at("bar").y).toBeCloseTo(bar.position.y - 2, 9);
+      expect(at("f1").y).toBeCloseTo(at("bar").y - 0.25, 9);
+      const { command } = (await done.json()) as { command: { id: string } };
+      expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    }
+  });
+
+  it("shows why a piece cannot be placed, and waits when it names an unclear object", () => {
+    const plan = (input: object, ambiguity: { phrase: string; candidates: string[] } | null = null) =>
+      planCommands(scene, [{ tool: "place equipment", input }], ambiguity, { regenerateCredits: () => 0 });
+    expect(plan({ type: "light-wash" }).rows[0]).toMatchObject({ kind: "blocked", reason: "A light needs a lighting bar or truss. Add one first." });
+    expect(plan({ type: "light-wash", on: "truss" }).rows[0]).toMatchObject({ kind: "blocked", reason: "Ring truss is not a lighting bar" });
+    const unclear = plan({ type: "seating", on: "platform-a" }, { phrase: "the platform", candidates: ["platform-a", "platform-b"] });
+    expect(unclear.rows.map((r) => r.kind)).toEqual(["choice"]);
+    expect(unclear.discarded).toBe(1);
   });
 });

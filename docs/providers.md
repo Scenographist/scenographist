@@ -170,8 +170,9 @@ that are not plain are printed in quotes with control characters written out.
 
 `--sql` prints the two SELECTs to export. The exports hold user ids and scene
 contents; keep them out of the repository. The inventory does not check that a
-stored key still has its file (the recovery report does), and it copies nothing:
-the copy needs the owner's approval on #1111.
+stored key still has its file (the recovery report does), and it copies nothing.
+The checked copy, its dry run and what happens after the date are in
+[world-copies.md](world-copies.md); it needs the owner's approval on #1111.
 
 ### World API reference (primary docs rechecked2026-12-08)
 

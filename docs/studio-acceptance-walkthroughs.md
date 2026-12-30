@@ -9,8 +9,8 @@ screens, a real phone, or production.
 1. **Know the build.** Open `/build.json` and `/api/release` on the site you test, and
    note the commit. If `/build.json` is missing, the site is older than this work: use
    a local server, and write "local" in the record.
-2. Use a synthetic project. Nothing below needs credits: do not press **Start
-   breakdown** or any **Generate** button.
+2. Use a synthetic project. Nothing below needs credits: do not press **Read
+   the brief** or any **Generate** button.
 3. Do each walkthrough at 1440 × 900 and on a phone (or 390 × 844, recorded as
    emulated). Emulated results never count as device results (#147).
 
@@ -26,7 +26,7 @@ on anything that looked wrong. Keep private artboards and screenshots out of Git
 | 3 | Close the browser. Open it again, choose the project, **Resume saved draft**. | Every field, both references, same order. |
 | 4 | Change one word. In another tab, resume the same draft, change Audience and save. In the first tab, **Save draft**. | "A newer draft is available. Your current text is kept." Nothing is lost until you choose. |
 | 5 | Repeat 1 to 3 with the keyboard only. | Focus is always visible; no step needs the mouse. |
-| 6 | With all the optional fields empty, press Ctrl/⌘+Enter, then **Create empty scene**. | The scene opens. The optional fields were never asked for. |
+| 6 | With all the optional fields empty, press Ctrl/⌘+Enter, then **Start blank · free**. | The scene opens. The optional fields were never asked for. |
 
 Tests: `brief-draft-recovery`, `brief-draft-editor`, `keyboard-brief-to-review`, `saved-brief.test.tsx`.
 **Left for you:** the visual sign-off of the First project screens.

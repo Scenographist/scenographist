@@ -14,6 +14,8 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { VisitPlayer, type VisitHandle } from "./visit-player";
 import { cn } from "@/lib/utils";
+import { scrollWithin } from "@/lib/scroll-within";
+import { PRECISION } from "./precision-panel";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { clearGap, cueCaptions, objectsByRoom, roomLine, type RoomGroup } from "./object-list-model";
 
@@ -62,9 +64,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   mobile: boolean;
   /** quiet: chosen from the list by key, so the inspector stays closed until Enter. */
   onSelect: (id: string, extend: boolean, quiet?: boolean) => void;
-  /** Enter on a row: open the inspector on this object. */
+  /** Enter on a row: go to this object's sizes. */
   onOpen: (id: string, how: "key" | "pointer") => void;
-  /** Desktop: the inspector takes this place while it is open. */
+  /** Desktop: its row in Precision is closed. */
   hidden?: boolean;
   announce: (text: string) => void;
   /** Close what lies over the list. */
@@ -80,11 +82,13 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** The guided path plays the visit in its own panel (#543). */
   visitSlot?: HTMLElement | null;
   visitCovered?: boolean;
+  /** Opens the visit's place, for its keys while that is only closed. */
+  onShowVisit?: () => void;
   /** Phone: above the rows, in the list's own scroll, so the scene keeps its room (#362). */
   lead?: ReactNode;
   /** On a short screen it comes after the rows, which would have no room under it. */
   leadLast?: boolean;
-}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, large = false, fills = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
+}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, large = false, fills = false, noted, visitSlot = null, visitCovered, onShowVisit, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -119,7 +123,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   // another room, which takes the row with it.
   const singleRoom = rooms?.groups.find((group) => group.objects.some((o) => o.id === single?.id))?.id;
   useEffect(() => {
-    if (single && !hidden) rows.current.get(single.id)?.scrollIntoView?.({ block: "nearest" });
+    const row = single && !hidden && rows.current.get(single.id);
+    if (row && mobile) row.scrollIntoView?.({ block: "nearest" });
+    else if (row) scrollWithin(row, PRECISION);
   }, [single?.id, singleRoom, !rooms, hidden]);
   // A row that is drawn again in another room, or when rooms come or go, keeps the focus it had.
   const active = document.activeElement, focused = active instanceof HTMLElement ? active.dataset.objectListRow : undefined;
@@ -175,17 +181,17 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
 
   const previousCue = () => visit.current?.step(-1), nextCue = () => visit.current?.step(1);
   const canMeasure = useCallback(() => !!single, [single]);
-  useShortcut({ id: "studio-guided-measure-to", label: "Guided: measure from the selection to another object", key: "", run: measure, enabled: canMeasure });
+  useShortcut({ id: "studio-guided-measure-to", label: "Studio: measure from the selection to another object", key: "", run: measure, enabled: canMeasure });
 
   const target = single && measureTo ? objects.find((o) => o.id === measureTo && o.id !== single.id) : undefined;
   const gap = single && target ? clearGap(single, target) : null;
   const position = single ? objects.indexOf(single) + 1 : 0;
-  const touch = mobile ? "min-h-11" : undefined;
+  const touch = mobile ? "min-h-11" : "touch:min-h-11";
 
   const find = (
     <input type="search" aria-label={rooms ? "Find objects by name or room" : "Find objects by name"} placeholder={!rooms ? "Find by name" : mobile ? "Name or room" : "Find by name or room"} value={filter}
       onChange={(event) => setFilter(event.target.value)} onFocus={() => setFinding(true)} onBlur={() => setFinding(false)}
-      className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full")} />
+      className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full touch:min-h-11")} />
   );
   const row = (object: SceneObject) => {
             const index = place.get(object.id)!;
@@ -196,7 +202,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
                 data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
                 className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  mobile ? "min-h-[48px]" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
+                  mobile ? "min-h-[48px]" : "min-h-7 touch:min-h-11", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
                 onClick={(event) => {
                   const extend = event.shiftKey || event.metaKey || event.ctrlKey;
                   onSelect(object.id, extend, extend);
@@ -222,10 +228,10 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   return (
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
       style={fills ? { flex: fills === "page" ? "none" : "1 1 0%", maxHeight: "none" } : roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
-      // Desktop: a compact panel over the scene's left edge, so the scene keeps
-      // most of the screen (#5); phone: a short strip under the canvas.
+      // Desktop: a row of Precision, so the scene keeps most of the screen (#5);
+      // phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
-        mobile ? cn("max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1", !large && "[@media(max-height:499px)]:max-h-none [@media(max-height:499px)]:w-52 [@media(max-height:499px)]:border-l [@media(max-height:499px)]:border-t-0") : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
+        mobile ? cn("max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1", !large && "[@media(max-height:499px)]:max-h-none [@media(max-height:499px)]:w-52 [@media(max-height:499px)]:border-l [@media(max-height:499px)]:border-t-0") : "gap-1.5")}>
       <div className={cn("flex items-center gap-2", mobile && !large && "[@media(max-height:499px)]:flex-wrap")}>
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : ` · ${order}`}</span>
@@ -268,7 +274,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="[" disabled={!edges.previous} onClick={previousCue}>Previous cue</Button>
                 <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="]" disabled={!edges.next} onClick={nextCue}>Next cue</Button>
               </div>
-            ) : <p className="text-muted-foreground">No cues in this scene's score yet. Rehearse, in Scene tools, authors them.</p>}
+            ) : <p className="text-muted-foreground">No cues in this scene's score yet. {mobile ? "Rehearsal, in Scene tools," : "Rehearsal, in Precision,"} authors them.</p>}
           </div>
           <ul className="space-y-0.5 text-muted-foreground">
             <li>Reduced motion · {reducedMotion ? "on" : "off"} (system setting) · Studio camera changes cut, never fly</li>
@@ -280,9 +286,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       {!mobile && find}
       {needle && !shown.length && <p role="status" className="text-muted-foreground">No objects{rooms ? " or rooms" : ""} match “{filter.trim()}”.</p>}
       {shown.length > 0 && (
-        <Box role="listbox" aria-label="Scene objects" aria-multiselectable="true" className={mobile ? undefined : "flex-1 overflow-y-auto"}
-          // Three rows stay in view beside long captions; the panel itself scrolls then.
-          style={mobile ? undefined : { minHeight: `${Math.min(shown.length, 3) * 1.75}rem` }}>
+        <Box role="listbox" aria-label="Scene objects" aria-multiselectable="true" // A long list scrolls by itself, so what comes after it in Precision stays near.
+          className={mobile ? undefined : "max-h-[40dvh] overflow-y-auto"}>
           {!rooms ? shown.map(row) : groups.map((group) => (
             <div key={group.id} role="group" aria-label={[group.label, group.stops].filter(Boolean).join(" · ")}>
               <p aria-hidden className={cn("flex flex-wrap items-baseline gap-x-2 px-2 text-muted-foreground", !mobile && "pb-0.5 pt-1.5")}>
@@ -306,7 +311,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected}
           // On a phone the size panel would lie over the visit and pause it: Adjust opens it.
           onSelect={(id) => onSelect(id, false, mobile)}
-          announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} /></InSlot>
+          announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} onShow={onShowVisit} /></InSlot>
       )}
       {leadLast && lead}
     </section>

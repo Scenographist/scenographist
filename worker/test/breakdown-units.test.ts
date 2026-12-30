@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import cases from "../../evals/breakdown/cases.json";
-import { explicitDimensions, explicitUnitConflicts } from "../../shared/breakdown-units";
+import { explicitDimensions, explicitUnitConflicts, statedAxes } from "../../shared/breakdown-units";
 import { modelBreakdownSchema, normalizeBreakdownRows } from "../../shared/breakdown";
 
 const at = (brief: string, phrase: string) => {
@@ -42,4 +42,18 @@ it("names the conflict and recognised unit signatures, within half a millimetre"
     "centimetres read as metres", "converted to centimetres twice", "off by a factor of ten", null,
   ]);
   expect(explicitUnitConflicts([{ ...row(60), source: null }], brief)).toEqual([]);
+});
+
+it("counts a size as given where the phrase or its listed line holds that value, and refuses no more runs for it", () => {
+  const size = { width: 2.4, depth: 0.45, height: 0.5 };
+  const given = (brief: string, phrase: string) => statedAxes(size, at(brief, phrase), brief);
+  const brief = "A hall with an oak bench 2.40 m wide by the door, a table 2 m wide and a rug 3 m wide.";
+  expect(given(brief, "oak bench 2.40 m wide")).toEqual(["width"]);
+  expect(given(brief, "a table 2 m wide")).toEqual([]);
+  expect(explicitUnitConflicts([{ element: "Bench", size: { ...size, width: 3 }, source: at(brief, "oak bench 2.40 m wide") }], "A hall with an oak bench 2.40 m wide.")).toEqual([]);
+  // The word before the phrase still counts: "about 2.4 m" gives no size.
+  expect(given("A hall with about 2.4 m wide oak bench.", "2.4 m wide oak bench")).toEqual([]);
+  const listed = "Lamp | light | 1 | 1m x 1m x 1m | steel\nBench | prop | 1 | 2.4m x 0.45m x 0.6m | oak";
+  for (const phrase of ["Bench", listed.split("\n")[1]]) expect(given(listed, phrase), phrase).toEqual(["width", "depth"]);
+  expect(given(listed, "Lamp")).toEqual([]);
 });
