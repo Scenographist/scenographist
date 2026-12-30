@@ -174,7 +174,7 @@ it("reads the caption from the stop the visitor is at, for each of its cues", ()
   const waiting = scene([cue("one", 0), cue("room", 4, { trigger: { type: "zone-entry", zoneId: "A", after: 0, rearm: "once" } } as never)]);
   waiting.settings[EXPERIENCE_KEY] = plan;
   show(waiting);
-  expect(screen.getByTestId("guided-visit-skipped").textContent).toContain("room: it waits for a visitor to enter a room");
+  expect(screen.getByTestId("guided-visit-skipped").textContent).toContain("room: it waits for a visitor to enter a room; walk the scene to play it");
 });
 
 it("names the stop of each cue it reaches, also one it comes back to after the page moved on", () => {

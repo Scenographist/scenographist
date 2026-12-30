@@ -129,7 +129,8 @@ for (const [width, height] of [[390, 664], [360, 640]])
     await fixtureOwner(context, `review-visit-short-${width}`);
     const api = context.request;
     const { scene, take } = await frozenVisit(api);
-    expect((await api.put(`/api/scenes/${scene.id}/viewpoints`, { data: { takeId: take.id, viewpoints: [{ name: 'From the house', position: { x: 0, y: 2, z: 9 }, target: { x: 0, y: 1, z: 0 } }] } })).status()).toBe(200);
+    const { revision } = await (await api.get(`/api/scenes/${scene.id}/viewpoints?takeId=${take.id}`)).json();
+    expect((await api.put(`/api/scenes/${scene.id}/viewpoints`, { data: { takeId: take.id, revision, viewpoints: [{ name: 'From the house', position: { x: 0, y: 2, z: 9 }, target: { x: 0, y: 1, z: 0 } }] } })).status()).toBe(200);
     const link = await (await api.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'comment', takeId: take.id } })).json();
     const reviewer = await browser.newContext({ baseURL, viewport: { width, height }, hasTouch: true, reducedMotion: 'reduce' });
     try {

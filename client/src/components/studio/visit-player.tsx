@@ -229,7 +229,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       {visit.skipped.length > 0 && (
         <details className="text-muted-foreground" data-testid="guided-visit-skipped">
           <summary className={cn("cursor-pointer", mobile ? "flex min-h-11 items-center" : "touch:min-h-11")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
-          <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? "One cue"}: {s.why}</li>)}</ul>
+          <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? "One cue"}: {s.why}{s.advice && !onStop && `; ${s.advice}`}</li>)}</ul>
         </details>
       )}
     </div>
