@@ -48,6 +48,20 @@ describe("pause switches", () => {
     await expect(assertGeneration(env, admin.id, "meshy")).resolves.toBeUndefined();
   });
 
+  it("counts a plan an operator gave, until it ends", async () => {
+    await set({ name: "generation", scope: "plan:studio" });
+    const give = (ends: number) => env.DB.prepare(
+      "INSERT INTO plan_overrides (id, user_id, plan, reason, granted_by, created_at, expires_at) VALUES (?, ?, 'studio', 'synthetic', ?, 1, ?)",
+    ).bind(crypto.randomUUID(), user.id, admin.id, ends).run();
+    const second = Math.floor(Date.now() / 1000);
+    await give(second - 1);
+    await expect(assertGeneration(env, user.id, "meshy")).resolves.toBeUndefined();
+    expect((await requestAs(user, "/api/generate", json("POST", {}))).status).toBe(400);
+    await give(second + 3600);
+    await expect(assertGeneration(env, user.id, "meshy")).rejects.toMatchObject({ status: 503 });
+    expect((await requestAs(user, "/api/generate", json("POST", {}))).status).toBe(503);
+  });
+
   it("opens one new generator for one account only", async () => {
     await set({ name: "generation.tripo" });
     await set({ name: "generation.tripo", scope: `account:${user.id}`, paused: false });
