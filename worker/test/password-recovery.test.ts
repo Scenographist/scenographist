@@ -7,6 +7,7 @@ import { codeChallenge } from "../auth/oauth";
 import type { Env } from "../env";
 import { exchangeCode, issueCode } from "../services/oauth";
 import { sweepRevocations } from "../services/withdrawals";
+import { beginSignIn } from "../services/sign-in-guard";
 import { RESET_LIMIT, RESET_TTL_SECONDS } from "../services/password-recovery";
 import { signInReturn } from "../../shared/sign-in-return";
 import { TEST_ORIGIN, json, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
@@ -192,7 +193,8 @@ describe("using a link", () => {
   it("lets the new password in at once when wrong ones had started a wait, on that account only (#1265)", async () => {
     await env.DB.prepare("DELETE FROM sign_in_failures").run();
     await registerUser("alice@example.com"); await registerUser("bob@example.com");
-    for (const email of ["alice@example.com", "bob@example.com"]) for (let i = 0; i < 10; i += 1) await login(email, "wrong-password-1");
+    // Counted as the sign-in route counts them, without checking twenty passwords; account-protection.test.ts sends the real requests.
+    for (const email of ["alice@example.com", "bob@example.com"]) for (let i = 0; i < 10; i += 1) await beginSignIn(env.DB, email);
     await forgot("alice@example.com");
     expect((await reset("not-a-token")).status).toBe(410);
     expect((await login("alice@example.com", OLD)).status).toBe(429);
