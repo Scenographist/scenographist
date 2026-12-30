@@ -23,21 +23,19 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await fixtureOwner(context, 'honest-controls');
     await page.goto('/settings');
-    const modal = page.getByTestId('settings-modal');
-    await settled(modal);
-    for (const section of ['account', 'appearance', 'behavior', 'data']) {
-      if (phone) await page.getByTestId('settings-section-chooser').click();
-      await page.getByTestId(`tab-${section}`).click();
-      if (section === 'data') await expect(modal.getByText(/No projects yet|files? ·/).first()).toBeVisible();
-      if (phone) expect(await small(modal), section).toEqual([]);
-      expect(await violations(page, '[data-testid="settings-modal"]'), section).toEqual([]);
-    }
-    await expect(modal).toContainText('Deleting your account is not available in the app yet');
-    await expect(modal.getByRole('button', { name: /delete|export|clear cache/i })).toHaveCount(0);
-    await modal.getByRole('link', { name: 'Manage files' }).click();
+    const settings = page.getByTestId('settings-page');
+    for (const section of ['Plan and tokens', 'Connections', 'Preferences', 'Files and data', 'App version'])
+      await expect(settings.getByRole('region', { name: section, exact: true })).toBeVisible();
+    await expect(settings.getByText(/No projects yet|files? ·/).first()).toBeVisible();
+    await expect(settings.getByTestId('app-version-both')).not.toHaveText('Checking…');
+    if (phone) expect(await small(settings)).toEqual([]);
+    expect(await violations(page, '[data-testid="settings-page"]')).toEqual([]);
+    await expect(settings).toContainText('Deleting your account is not available in the app yet');
+    await expect(settings.getByRole('button', { name: /delete|export|clear cache/i })).toHaveCount(0);
+    await settings.getByRole('link', { name: 'Manage files' }).click();
     await expect(page).toHaveURL(/\/files/);
     await expect(page.getByRole('heading', { name: 'Files', exact: true })).toBeVisible();
-    await expect(modal).toHaveCount(0);
+    await expect(settings).toHaveCount(0);
   });
 
   test(`Project menus hold only real actions, and a conversation is deleted after a confirmation at ${width}px`, async ({ page, context }) => {
@@ -45,7 +43,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await fixtureOwner(context, 'honest-controls');
     const project = await createProject(page, `Harbour stage ${width}`);
     const options = page.getByRole('button', { name: 'Project options' });
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     // No conversation yet: no conversation to delete is offered.
     await options.click();
     await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…']);
@@ -97,7 +95,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.getByRole('menuitem', { name: /Draw a reference/ }).click();
     // Sketching is part of New scene now: the board opens there, over this page and for this project.
     await expect(page.getByTestId('brief-sketch').getByRole('button', { name: 'Add to brief', exact: true })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/conversations$`));
     await page.getByTestId('brief-sketch').getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'New scene' }).getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   });
@@ -192,7 +190,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const)
     const ids: string[] = [];
     for (const title of ['One', 'Two']) ids.push((await (await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).json()).id);
     await page.route('**/api/chats/*/messages', r => r.fulfill({ json: [{ id: 'm1', projectId: project.id, chatId: r.request().url().split('/').at(-2), role: 'user', content: `https://bucket.example.test/truss.png?X-Signature=${'a1B2'.repeat(40)}`, createdAt: '2026-12-01T10:00:00.000Z' }] }));
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     await expect(page.getByText(/^https:\/\/bucket\.example\.test/).first()).toBeVisible();
     await page.getByRole('button', { name: 'Project options' }).click();
     await page.getByTestId('menu-delete').click();

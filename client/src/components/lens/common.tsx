@@ -279,6 +279,8 @@ export function NumberField({
         onBlur={(e) => {
           const v = Number(e.target.value);
           if (e.target.value.trim() && Number.isFinite(v) && v !== value && (min === undefined || v >= min) && (max === undefined || v <= max)) onCommit(v);
+          // A refused value must not stay on screen as if the scene held it.
+          else e.target.value = String(value);
         }}
       />}
     </label>

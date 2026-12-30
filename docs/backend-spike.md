@@ -27,6 +27,7 @@ The limits in `tolerances.json` were committed before either candidate was built
 | all, as ids | reference still geometry, 320×180 | 0.5% of pixels, within 1 px of a boundary | 41 px (0.071%) | 34 px (0.059%) |
 
 - Every case passed on both candidates.
+- The still's scene became a compiled take in #445. On 29 December 2026 both candidates ran again with it, on another software device (llvmpipe, Mesa 25.2.8). Every case passed. The still had 0 wrong pixels of 57,600, and the 7 edge pixels were the same.
 - The 7 edge pixels are the expected fill-rule difference. The CPU reference includes every edge; both candidates leave out some pixels whose centre lies exactly on one.
 - The last row checks instance ids only. Lighting, proxy hatching, sample accumulation and display encoding are not covered; they belong to #446.
 - The depth cases compare only pixels that both images cover (10 per case).
@@ -59,6 +60,19 @@ Coverage includes 6 records that lie on a side shared by two triangles. They are
 **What this does not show.** These shaders compute coverage and depth themselves. The product's renderer would use the device's own rasteriser, which only the first table exercises. This device reports 4 bits of sub-pixel precision, below the 8 that the specification asks of a real GPU.
 
 [The record](evidence/native-render/backend-kernels.json)
+
+### A lamp's beam and texture wrap
+
+On 29 December 2026 two kernels were added, `beam-shape` and `texture-wrap`. Their limits were committed first. Both candidates then ran all fourteen kernels on another software device (llvmpipe, Mesa 25.2.8), and every case passed at the first run.
+
+| Kernel | Records | Scored | Largest difference, as a share of its limit |
+| --- | --- | --- | --- |
+| beam-shape | 1,792 | 1,792 | 29% |
+| texture-wrap | 672 | 672 | 50% |
+
+**Controls.** Three mistakes failed as they should: the angle from `acos`, a linear fall-off, and a remainder that keeps the sign. The fourth, a power that may overflow, still passed, because this device handles infinity. WGSL does not promise that, so the specification still forbids it, and no test here catches it.
+
+[The receipt](evidence/native-render/kernel-receipt-software-2026-12-29.json)
 
 ## What each candidate brings
 

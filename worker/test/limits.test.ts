@@ -12,11 +12,14 @@ const withSettings = (extra: Partial<Record<keyof Env, unknown>>): Env =>
 const login = (on: Env) =>
   app.fetch(new Request(`${TEST_ORIGIN}/api/auth/login`, json("POST", { email: "nobody@example.com", password: "wrong-password" })), on);
 
-it("refuses in production when a limiter is not bound, and still runs without one elsewhere", async () => {
+it("refuses when a limiter is not bound, except in development and tests (#1271)", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   expect((await login(withSettings({ ENVIRONMENT: "production", RL_AUTH: undefined }))).status).toBe(503);
   expect(logged).toHaveBeenCalledWith("Rate limiter RL_AUTH is not bound");
+  for (const ENVIRONMENT of ["preview", "staging", "", undefined])
+    expect((await login(withSettings({ ENVIRONMENT, RL_AUTH: undefined }))).status, String(ENVIRONMENT)).toBe(503);
   logged.mockRestore();
+  expect((await login(withSettings({ ENVIRONMENT: "development", RL_AUTH: undefined }))).status).toBe(401);
   expect((await login(withSettings({ ENVIRONMENT: "production" }))).status).toBe(401);
   expect((await login(withSettings({ RL_AUTH: undefined }))).status).toBe(401);
 });
@@ -43,7 +46,7 @@ it("stops every upload route at the account's limit, and counts nobody else's fi
   for (const [path, method] of [[files, "POST"], ["/api/assets", "POST"], ["/api/worlds/scans/upload?filename=a.ply", "PUT"]]) {
     const res = await send(alice, path, method, bytes(401, 2), on);
     expect(res.status, path).toBe(413);
-    expect(await res.json()).toMatchObject({ details: { reason: "storage_limit", limitBytes: LIMIT } });
+    expect(await res.json()).toMatchObject({ details: { reason: "plan_limit", entitlement: "storage.bytes", limit: LIMIT } });
   }
   expect(await stored(alice)).toBe(600);
   // The same file again stores nothing new, so it is still answered.
