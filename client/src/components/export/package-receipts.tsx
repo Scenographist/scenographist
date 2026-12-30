@@ -60,6 +60,14 @@ function Receipt({ detail }: { detail: ReceiptDetail }) {
         <dd>{takeLabel(r.source.take)}, scene revision {r.source.revision}</dd>
         <dt>Receiver build</dt>
         <dd data-testid="receipt-receiver">{r.receiver ? `${receiverName(r.receiver)} · planned, not a result` : "Not stated"}</dd>
+        <dt>Media rights</dt>
+        <dd data-testid="receipt-rights">
+          {r.rights ? r.rights.map((x, i) => (
+            <span key={i} className="block">
+              {x.statement}{x.validUntil ? ` · until ${x.validUntil}` : ""}{x.files.length < r.files.length ? ` · ${x.files.join(", ")}` : ""} · as stated, not checked
+            </span>
+          )) : "Not stated"}
+        </dd>
         <dt>Receipt digest</dt>
         <dd className="break-all font-mono" data-testid="receipt-digest">sha256 {detail.digest}</dd>
         <dt>Differences</dt>

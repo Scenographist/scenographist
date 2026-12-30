@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import app from "../index";
-import { json, registerUser, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
+import { fundWallet, json, registerUser, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -120,16 +120,38 @@ it("starts checkout only for an active monthly price of a paid plan", async () =
   expect(sessions).toHaveBeenCalledTimes(1);
 });
 
+it("refuses a Production checkout with a valid price, before and after one was started", async () => {
+  await resetDatabase();
+  const user = await registerUser("checkout-production@example.test");
+  const sessions = vi.fn(() => Response.json({ id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.startsWith("https://api.stripe.com/v1/prices") ? Response.json({ data: prices }) : sessions())));
+  const start = (priceId: string) => requestAs(user, "/api/stripe/checkout", json("POST", { priceId }));
+  expect((await start("price_production_fixture")).status).toBe(400);
+  expect(sessions).not.toHaveBeenCalled();
+  const key = `billing-checkouts/${user.id}`;
+  expect(await env.BUCKET.get(key)).toBeNull();
+
+  // An attempt an earlier version started an hour ago or less: its payment page is not handed out again.
+  expect((await start("price_studio_fixture")).status).toBe(200);
+  const stored = await (await env.BUCKET.get(key))!.json<object>();
+  await env.BUCKET.put(key, JSON.stringify({ ...stored, priceId: "price_production_fixture" }));
+  const resumed = await start("price_production_fixture");
+  expect(resumed.status).toBe(400);
+  expect(await resumed.text()).not.toContain("checkout.stripe.com");
+  expect(sessions).toHaveBeenCalledTimes(1);
+});
+
 it("exposes only the signed-in workspace balance and distinguishes an unfunded wallet", async () => {
   await resetDatabase();
   const funded = await registerUser("workspace-funded@example.test");
   const other = await registerUser("workspace-unfunded@example.test");
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(funded.id, 10000000).run();
+  await fundWallet(funded.id, 10000000);
   const { reserveWorkspaceCredits } = await import("../services/workspace-credits");
   expect(await reserveWorkspaceCredits(env.DB, funded.id, "fixture-job", { id: "quote", version: "fixture-v1", capMicrocredits: 2500000 })).toBe("reserved");
   const balance = await requestAs(funded, "/api/billing/credits");
   expect(balance.headers.get("Cache-Control")).toBe("private, no-store");
-  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0 });
+  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0, debt: 0, frozen: false,
+    lots: [{ origin: "adjustment", remaining: 10000000, expiresAt: null }], held: { count: 0, items: [] } });
   expect(await (await requestAs(other, "/api/billing/credits")).json()).toEqual({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
   expect((await app.fetch(new Request("http://localhost/api/billing/credits"), env)).status).toBe(401);
 });

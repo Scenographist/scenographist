@@ -2,10 +2,11 @@
  * Dress mode shared types (#9). A generation job tied to one scene object.
  */
 import { z } from "zod";
+import { TYPED_EQUIPMENT } from "./equipment/kinds";
 import type { Scene, SceneObject } from "./scene";
 
-/** Kinds left as they are when a blockout is dressed: scale proxies and voids. */
-export const UNDRESSED_KINDS = new Set(["figure", "opening", "world"]);
+/** Kinds left as they are when a blockout is dressed: scale proxies, voids, and equipment, whose shape comes from its settings. */
+export const UNDRESSED_KINDS: ReadonlySet<string> = new Set(["figure", "opening", "world", ...TYPED_EQUIPMENT]);
 
 /** Objects "Dress this blockout" would generate: undressed, visible, dressable kinds. */
 export function objectsToDress(scene: Pick<Scene, "objects">): SceneObject[] {
@@ -59,6 +60,8 @@ export interface GenerationJob {
   /** #159: why a blocked, interrupted or cancelled job stopped; absent otherwise. */
   reason?: string | null;
   reconciliationRequired?: true;
+  /** Made from a picture, which has its own price. */
+  fromReference?: true;
 }
 
 export interface Estimate {
@@ -68,6 +71,8 @@ export interface Estimate {
     quality: Quality;
     credits: number;
     minutes: number;
+    /** Dress all does not make this again: an equal request is being made, has a result, or its outcome is unknown. */
+    already?: true;
   }[];
   totalCredits: number;
   totalMinutes: number;

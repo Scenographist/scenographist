@@ -11,6 +11,8 @@
  * This holds no prices. An estimate can key its lines by `id` and reprice only
  * the changed ones.
  */
+import { TYPED_EQUIPMENT } from "./equipment/kinds";
+import { cableRuns } from "./equipment/rigging";
 import { effectiveMaterialKey, paletteOf, type Scene, type SceneObject } from "./scene";
 import { isFurniture, isRoom, isWall } from "./lens/arch/plan";
 import { objectParts } from "./part-tree";
@@ -61,23 +63,34 @@ export interface RevisionDelta {
  * Where a fixture points, its patch and its purpose are not among them, as moving is not.
  * Lengths are in metres, angles in degrees. A CAD part is told by its recipe and
  * volume: an opening inside it leaves the outer size alone, and its other saved
- * fields name one save, so they change when nothing was altered.
+ * fields name one save, so they change when nothing was altered. A cable's
+ * length is `measured` from its ends, as the cable schedule gives it: it is
+ * not a setting, and its box does not hold it.
  */
-export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" }>>> = {
+export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" | "lm" | "K"; measured?: true }>>> = {
   "native-cad": { recipeSha256: { label: "Recipe", unit: "digest" }, volumeM3: { label: "Volume", unit: "m³" } },
   platform: { deckThickness: { label: "Deck", unit: "m" } },
   stair: { riser: { label: "Riser", unit: "m" }, going: { label: "Going", unit: "m" } },
   stepped_platform: { steps: { label: "Steps" }, treadDepth: { label: "Tread", unit: "m" }, riserHeight: { label: "Riser", unit: "m" }, thickness: { label: "Board", unit: "m" } },
   opening: { type: { label: "Type" }, hinge: { label: "Hinge" }, swing: { label: "Swing" } },
-  fixture: { type: { label: "Type" }, mode: { label: "Mode" }, beamAngle: { label: "Beam", unit: "°" }, colour: { label: "Colour" } },
+  fixture: { type: { label: "Type" }, mode: { label: "Mode" }, beamAngle: { label: "Beam", unit: "°" }, colour: { label: "Colour" }, lumens: { label: "Output", unit: "lm" }, fieldAngle: { label: "Field", unit: "°" }, colourTemperature: { label: "Colour temperature", unit: "K" }, gobo: { label: "Gobo" } },
   lighting_position: { type: { label: "Type" }, length: { label: "Length", unit: "m" } },
   masking: { type: { label: "Type" } },
   led_wall: { radius: { label: "Radius", unit: "m" }, arc: { label: "Arc", unit: "°" } },
+  loudspeaker: { type: { label: "Type" }, horizontalAngle: { label: "Across", unit: "°" }, verticalAngle: { label: "Up and down", unit: "°" } },
+  projector: { throwMin: { label: "Shortest throw" }, throwMax: { label: "Longest throw" }, pixelsWide: { label: "Pixels wide" }, pixelsHigh: { label: "Pixels high" }, lumens: { label: "Lumens" } },
+  truss: { type: { label: "Type" }, section: { label: "Section" } },
+  hoist: { type: { label: "Type" } },
+  distribution: { type: { label: "Type" }, outlets: { label: "Outlets" } },
+  cable: { type: { label: "Type" }, length: { label: "Length", unit: "m", measured: true } },
+  standing_area: { density: { label: "People a square metre" }, eyeHeight: { label: "Eye height", unit: "m" } },
+  led_screen: { cabinetWidth: { label: "Cabinet width", unit: "m" }, cabinetHeight: { label: "Cabinet height", unit: "m" }, pixelsWide: { label: "Cabinet pixels wide" }, pixelsHigh: { label: "Cabinet pixels high" } },
+  projection_surface: { type: { label: "Type" }, projection: { label: "Projection" } },
   camera: { sensorFormat: { label: "Sensor" }, focalLength: { label: "Lens", unit: "mm" } },
   seating_block: { rows: { label: "Rows" }, seatsPerRow: { label: "Seats a row" }, rowSpacing: { label: "Row spacing", unit: "m" }, seatSpacing: { label: "Seat spacing", unit: "m" }, risePerRow: { label: "Rise a row", unit: "m" } },
 };
 const structure = new Set(["wall", "platform", "stepped_platform", "stair", "ramp", "column", "opening"]);
-const equipment = new Set(["fixture", "lighting_position", "masking", "led_wall", "camera", "seating_block"]);
+const equipment = new Set<string>(["fixture", "lighting_position", "masking", "led_wall", "camera", "seating_block", ...TYPED_EQUIPMENT]);
 
 /** Null for what nobody buys or builds: a part (it belongs to its object), a massing volume, a room, a scale figure or a world. */
 export function componentCategory(o: SceneObject): ComponentCategory | null {
@@ -96,8 +109,13 @@ export function revisionComponents(scene: Scene): Component[] {
       surface: entry ? { color: entry.color.toLowerCase(), roughness: entry.roughness, metalness: entry.metalness } : null,
     };
   };
-  const spec = (o: SceneObject) => Object.fromEntries(Object.keys(COMPONENT_SPEC[o.kind] ?? {})
-    .flatMap((k) => (o.params[k] === undefined ? [] : [[k, o.params[k] as SpecValue]])));
+  // Hiding a cable does not change what is bought, so hidden ones are measured too. One without both ends has no length.
+  const lengths = new Map(cableRuns({ objects: scene.objects.map((o) => (o.kind === "cable" ? { ...o, visible: true } : o)) })
+    .flatMap((run) => (run.length === null ? [] : [[run.id, Number(run.length.toFixed(3))]])));
+  const spec = (o: SceneObject) => Object.fromEntries(Object.entries(COMPONENT_SPEC[o.kind] ?? {}).flatMap(([k, what]) => {
+    const value = what?.measured ? lengths.get(o.id) : o.params[k];
+    return value === undefined || value === null ? [] : [[k, value as SpecValue]];
+  }));
   const listed = scene.objects.flatMap((o) => { const category = componentCategory(o); return category ? [{ o, category }] : []; });
   return listed.map(({ o, category }) => ({
     id: o.id, category, spec: spec(o), item: o.name, size: { ...o.size }, asset: o.asset, provenance: o.provenance,

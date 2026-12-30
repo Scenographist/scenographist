@@ -33,6 +33,12 @@ async function setup(page: Page, context: BrowserContext, name: string) {
   await write([{ type: "add", object: bench }]);
   const sent: string[] = [];
   page.on("request", (request) => { if (request.method() === "POST" && /\/commands\/|\/ops$|\/ask$|\/proposal\//.test(request.url())) sent.push(request.url().split("/").pop()!); });
+  const plan: { rows: object[] } = { rows: [move] };
+  await page.route("**/commands/propose", async (route) => {
+    // The rows as they were when it was asked: a test sets the next ones right after.
+    const { rows } = plan;
+    await route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows } });
+  });
   await page.goto(`/studio/${made.id}`);
   const bar = page.getByRole("region", { name: "Ask for a change" });
   const command = bar.getByRole("combobox", { name: "Command" });
@@ -226,10 +232,11 @@ test("a choice keeps the focus in the bar, and why a row is blocked can be read 
   plan.rows = [{ kind: "choice", phrase: "it", candidates: [{ id: "bench", name: "Bench" }] }];
   await command.fill("resize it");
   await command.press("Enter");
-  const pick = bar.getByRole("button", { name: "Bench", exact: true });
-  await expect(pick).toBeVisible();
+  const choice = bar.getByRole("button", { name: "Bench", exact: true });
+  // The first answer is on screen before the next one is set: it is read when the request arrives.
+  await expect(choice).toBeVisible();
   plan.rows = [move, turn, blocked];
-  await pick.press("Enter");
+  await choice.press("Enter");
   await expect(bar.getByText("Bench is locked: resize refused")).toBeVisible();
   await expect(said).toBeFocused();
   for (const dark of [true, false]) {

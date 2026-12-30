@@ -32,8 +32,11 @@ Worker leaves the new schema in place. So for a while the previous Worker runs o
 
 - **Allowed:** new tables, new columns that may be empty or have a default, ordinary indexes.
 - **Not allowed:** removing or renaming a table or column, changing a column's type,
-  requiring a value, or a new unique index, check, reference or trigger on what the
-  previous Worker already writes.
+  requiring a value, a new unique index, check, reference or trigger on what the
+  previous Worker already writes, dropping one of its unique indexes (`ON CONFLICT`
+  needs it) or triggers, changing a view, or a reference to an existing table without
+  `ON DELETE CASCADE` (or `SET NULL` on a column that may be empty), which can stop the
+  previous Worker deleting.
 - **To remove something,** stop using it in one release, and drop it in a later one.
 
 `scripts/deployment/applied.test.ts` checks this for every migration in the register. When a
@@ -48,12 +51,25 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
-| 0048 | #943, reservation time | No credit can be reserved | Safe |
-| 0049, provisional | #1555, work sessions | Project chats and the final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
+| 0048 | #943, reservation time | No credit can be reserved, settled or returned; the hourly credit sweep, the admin recovery report and Held credits fail; Settings shows no credits for an account with a balance | Safe |
+| 0073 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
+| 0074 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
+| 0075 | #1498, service switches | Operator pauses cannot be set | Safe for the schema; earlier Worker ignores pauses |
+| 0078 | #1555, work sessions | Project chats and final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
 
-0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. The next free number is 0050. Open pull requests hold later
-ones that are not in the register yet, so 0049 is given out again when work sessions merge.
+0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
+were handed out before 0072 merged. None of them was used, and they stay empty. The next free
+number after this branch is 0079; 0076 and 0077 are reserved on separate branches.
+
+**Before 0073.** It stops, and changes nothing, when an account was charged more than its
+wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
+return no rows:
+
+```sql
+SELECT r.user_id, SUM(r.settled_microcredits) AS charged, COALESCE(w.funded_microcredits, 0) AS funded
+FROM workspace_credit_reservations r LEFT JOIN workspace_credit_wallets w ON w.user_id = r.user_id
+GROUP BY r.user_id HAVING charged > funded;
+```
 
 ## Applying and undoing
 
@@ -71,9 +87,8 @@ ones that are not in the register yet, so 0049 is given out again when work sess
 - **Durable Objects** have their own list in `wrangler.toml`. `v3` (`WithdrawalLog`) is
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
-  ([withdrawal-record.md](withdrawal-record.md)). `v5` (`WorkSession`, [sessions.md](sessions.md)) is
-  one way too. `v4` is kept for #1487; if `v5` merges first, the two swap, because a tag is
-  never added before one that is on `main`.
+  ([withdrawal-record.md](withdrawal-record.md)). `v4` (`UserFeed`) is one way too
+  ([live-progress.md](live-progress.md)). `v5` (`WorkSession`, [sessions.md](sessions.md)) is one way too.
 
 ## What is tested
 

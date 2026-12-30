@@ -11,7 +11,7 @@ const MAX_DISPLAY_GAP_MS = 1000;
  * page that is left and a gap in frames pause it, so it never jumps ahead.
  */
 export function useTransportClock({ playback, playing, clock, onAdvance, onSuspend }: {
-  playback: MutableRefObject<Playback>; playing: boolean; clock: Clock;
+  playback: MutableRefObject<Pick<Playback, "playing" | "events" | "apply" | "advance">>; playing: boolean; clock: Clock;
   /** After each step, with how many events there were before it. */
   onAdvance: (previousEvents: number) => void;
   onSuspend: () => void;

@@ -30,7 +30,8 @@ import { useLargeText } from "@/hooks/use-large-text";
 import { connectionState, type TokenConnection } from "@/components/connect/directory";
 import { useAuth } from "@/hooks/use-auth";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { creditAmount } from "@/lib/credits";
+import { useCreditAccount } from "@/hooks/use-credit-account";
+import { creditSummary } from "@/lib/credits";
 import { isSuperAdmin } from "@/components/admin/api";
 import { registerCommandSource } from "@/lib/command-sources";
 import { errorStatus } from "@/lib/request-reason";
@@ -375,10 +376,10 @@ function AppsNote() {
   return <>{n ? `${n} ${n === 1 ? "connection" : "connections"}` : "No connections"}</>;
 }
 function CreditsNote() {
-  const balance = useQuery<{ status: "funded" | "unfunded"; available: number | null }>({ queryKey: ["/api/billing/credits"], staleTime: 0 });
-  if (balance.isError || (balance.isPaused && !balance.data)) return <>Credit balance unavailable</>;
-  if (!balance.data) return <>Loading credits…</>;
-  return <>{balance.data.status === "funded" ? `Credits ${creditAmount(balance.data.available)}` : "No credit balance in this workspace"}</>;
+  const { data, isError, failed } = useCreditAccount();
+  if (isError || failed) return <>Credit balance unavailable</>;
+  if (!data) return <>Loading credits…</>;
+  return <>{data.status === "funded" ? creditSummary(data) : "No credit balance in this workspace"}</>;
 }
 const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
 

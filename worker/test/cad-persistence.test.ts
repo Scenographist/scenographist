@@ -92,6 +92,83 @@ it('preserves an applied analytic bore on lock, invalid geometry and direct resi
   }))).status).toBe(409);
 });
 
+it('keeps the shape and its mesh through a material edit, and the exact hole through a finer mesh (#382)', async () => {
+  const owner = await registerUser('cad-bore-material@example.test');
+  const scene = await createScene(owner);
+  const route = `/api/scenes/${scene.id}/cad-parts/apply`;
+  const spec = { version: 3, id: 'plate', revision: 1, units: 'm', kind: 'plate-bore', width: 0.5, height: 0.4,
+    thickness: 0.02, workplane: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] },
+    bore: { id: 'bore', center: [0.05, 0], radius: 0.1 }, tolerance: 1e-7, chordError: 0.001, maximumSegments: 128 };
+  const coarse = await (await requestAs(owner, route, json('POST', { operationId: 'coarse', baseRevision: scene.revision, spec }))).json() as CadApplyReceipt;
+  const meshes = async () => (await env.BUCKET.list({ prefix: `users/${owner.id}/projects/${scene.projectId}/cad/` })).objects.map(object => object.key);
+  const before = (await getScene(owner, scene.id)).objects[0], stored = await meshes();
+  expect(stored).toEqual([before.asset]);
+
+  expect((await edit(owner, scene.id, [{ type: 'set material', id: coarse.objectId, material: '#aa3311' }])).status).toBe(200);
+  const painted = await getScene(owner, scene.id);
+  expect(painted.objects[0]).toEqual({ ...before, material: '#aa3311' });
+  expect(await meshes()).toEqual(stored);
+
+  const applied = await requestAs(owner, route, json('POST', {
+    operationId: 'fine', objectId: coarse.objectId, baseRevision: painted.revision, spec: { ...spec, chordError: 0.0001 },
+  }));
+  expect(applied.status).toBe(200);
+  const fine = await applied.json() as CadApplyReceipt;
+  expect(fine.params.meshSha256).not.toBe(coarse.params.meshSha256);
+  expect(fine.params.recipeSha256).not.toBe(coarse.params.recipeSha256);
+  expect(fine.params).toMatchObject({ volumeM3: coarse.params.volumeM3, featureIds: coarse.params.featureIds, recipe: { bore: spec.bore } });
+  expect((await getScene(owner, scene.id)).objects[0].material).toBe('#aa3311');
+  expect(await meshes()).toHaveLength(2);
+});
+
+it('stores the shape apart from its mesh, and names the feature that is too large (#378, #382)', async () => {
+  const owner = await registerUser('cad-shape@example.test');
+  const scene = await createScene(owner);
+  const route = `/api/scenes/${scene.id}/cad-parts/apply`;
+  const spec = { version: 3, id: 'plate', revision: 1, units: 'm', kind: 'plate-bore', width: 0.5, height: 0.4,
+    thickness: 0.02, workplane: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] },
+    bore: { id: 'bore', center: [0.05, 0], radius: 0.1 }, tolerance: 1e-7, chordError: 0.001, maximumSegments: 128 };
+  let objectId: string | undefined, baseRevision = scene.revision;
+  const apply = async (operationId: string, over: object) => {
+    const response = await requestAs(owner, route, json('POST', { operationId, objectId, baseRevision, spec: { ...spec, ...over } }));
+    expect(response.status).toBe(200);
+    const receipt = await response.json() as CadApplyReceipt;
+    ({ objectId, sceneRevision: baseRevision } = receipt);
+    return receipt;
+  };
+  const coarse = await apply('coarse', {}), fine = await apply('fine', { revision: 2, chordError: 0.0001 });
+  const wider = await apply('wider', { revision: 3, bore: { ...spec.bore, radius: 0.11 } });
+  expect(fine.shapeSha256).toBe(coarse.shapeSha256);
+  expect(fine.params.meshSha256).not.toBe(coarse.params.meshSha256);
+  expect(wider.shapeSha256).not.toBe(coarse.shapeSha256);
+  expect(await (await requestAs(owner, `/api/scenes/${scene.id}/cad-parts/${objectId}/history`)).json()).toEqual([wider, fine, coarse]);
+
+  const ring = (corners: number, x = 0, radius = 1) => Array.from({ length: corners + 1 }, (_, i) => {
+    const turn = 2 * Math.PI * (i % corners) / corners;
+    return [x + radius * Math.cos(turn), radius * Math.sin(turn)];
+  });
+  const planar = (outer: unknown, holes: object[] = [], pockets: object[] = []) => ({ version: 2, id: 'panel', revision: 0, units: 'm', tolerance: 1e-7,
+    workplane: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] }, profile: { id: 'outline', outer, holes }, extrusion: { id: 'thickness', distance: 0.1 }, pockets });
+  const sheet = [[-20, -5], [20, -5], [20, 5], [-20, 5], [-20, -5]], row = (n: number, corners: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `round-${i + 1}`, loop: ring(corners, 4 * i - 16) }));
+  for (const [large, problem] of [
+    [planar(ring(70)), 'outline: 70 corners exceed the budget of 64 for one outline'],
+    [planar(sheet, [{ id: 'porthole', loop: ring(65) }]), 'porthole: 65 corners exceed the budget of 64 for one outline'],
+    [planar(sheet, row(9, 4)), 'round-9: 9 openings exceed the budget of 8 for one part'],
+    [planar(sheet, [], row(9, 4).map(pocket => ({ ...pocket, depth: 0.05 }))), 'round-9: 9 pockets exceed the budget of 8 for one part'],
+    [planar(sheet, row(8, 64)), 'round-8: brings this face to 532 corners, over the budget of 512'],
+    [{ ...spec, chordError: 1e-6, maximumSegments: 16 }, 'bore: Circle segment budget cannot meet the requested chord error'],
+  ] as const) for (const [path, body] of [
+    ['native-preview', { spec: large }], ['apply', { operationId: 'large', objectId, baseRevision, spec: large }],
+  ] as const) {
+    const refused = await requestAs(owner, `/api/scenes/${scene.id}/cad-parts/${path}`, json('POST', body));
+    expect([refused.status, (await refused.json() as { error: string }).error]).toEqual([400, problem]);
+  }
+  expect((await getScene(owner, scene.id)).objects[0].params).toEqual(wider.params);
+  // The largest face that fits still works.
+  expect((await requestAs(owner, `/api/scenes/${scene.id}/cad-parts/native-preview`, json('POST', { spec: planar(sheet, row(7, 64)) }))).status).toBe(200);
+});
+
 it('binds the STEP archive to an owned frozen take and deduplicates a repeated definition', async () => {
   const { unzipSync, strFromU8 } = await import('fflate');
   const owner = await registerUser('cad-step@example.test');

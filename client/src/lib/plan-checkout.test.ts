@@ -71,12 +71,15 @@ it("reads the stored plan and treats anything unknown as the free tier", () => {
 it("checks out free users, sends paid subscribers to the billing portal and never sells the current plan", () => {
   const free = { subscriptionTier: "concept", stripeCustomerId: null };
   expect(planAction(free, "studio", catalogue)).toEqual({ kind: "checkout", priceId: "price_studio" });
-  expect(planAction(free, "production", catalogue)).toEqual({ kind: "checkout", priceId: "price_production" });
+  // Priced in Stripe, and still not on sale: neither checkout nor a portal switch.
+  expect(planAction(free, "production", catalogue)).toEqual({ kind: "closed" });
   expect(planAction(free, "concept", catalogue)).toEqual({ kind: "current" });
   expect(planAction(free, "studio", [])).toEqual({ kind: "unavailable" });
   const studio = { subscriptionTier: "studio", stripeCustomerId: "cus_1" };
   // A second subscription would bill twice; plan changes go through the portal.
-  expect(planAction(studio, "production", catalogue)).toEqual({ kind: "portal" });
+  expect(planAction({ ...studio, subscriptionTier: "production" }, "studio", catalogue)).toEqual({ kind: "portal" });
+  expect(planAction(studio, "production", catalogue)).toEqual({ kind: "closed" });
+  expect(planAction({ ...studio, subscriptionTier: "production" }, "production", catalogue)).toEqual({ kind: "current" });
   expect(planAction(studio, "concept", catalogue)).toEqual({ kind: "portal" });
   expect(planAction(studio, "studio", catalogue)).toEqual({ kind: "current" });
   expect(planActionMessage({ kind: "current" }, "Studio")).toMatch(/already on the Studio plan/);
@@ -97,13 +100,13 @@ it("offers no second checkout while a finished one awaits Stripe's confirmation"
   markCheckoutPending(1_000);
   expect(isCheckoutPending(1_000 + CHECKOUT_PENDING_TTL_MS - 1)).toBe(true);
   vi.spyOn(Date, "now").mockReturnValue(1_000 + 60_000);
-  expect(planAction(free, "production", catalogue)).toEqual({ kind: "pending" });
+  expect(planAction(free, "studio", catalogue)).toEqual({ kind: "pending" });
   expect(planActionMessage({ kind: "pending" }, "Production")).toMatch(/being confirmed/);
   vi.restoreAllMocks();
   expect(isCheckoutPending(1_000 + CHECKOUT_PENDING_TTL_MS)).toBe(false);
   markCheckoutPending();
   clearCheckoutPending();
-  expect(planAction(free, "production", catalogue)).toEqual({ kind: "checkout", priceId: "price_production" });
+  expect(planAction(free, "studio", catalogue)).toEqual({ kind: "checkout", priceId: "price_studio" });
 });
 
 it("posts checkout or portal requests and leaves for the returned Stripe page", async () => {
@@ -138,12 +141,15 @@ it("fails instead of leaving when the server refuses or returns no page", async 
 it("remembers only a paid plan from the login link, once", () => {
   expect(planIntentFromSearch("?next=checkout&tier=studio")).toBe("studio");
   expect(planIntentFromSearch("?next=checkout&tier=concept")).toBeNull();
+  expect(planIntentFromSearch("?next=checkout&tier=production")).toBeNull();
   expect(planIntentFromSearch("?tier=production")).toBeNull();
   rememberPlanIntent("concept");
   expect(takePlanIntent()).toBeNull();
-  rememberPlanIntent("production");
-  expect(peekPlanIntent()).toBe("production");
-  expect(takePlanIntent()).toBe("production");
+  rememberPlanIntent("production"); // not open
+  expect(takePlanIntent()).toBeNull();
+  rememberPlanIntent("studio");
+  expect(peekPlanIntent()).toBe("studio");
+  expect(takePlanIntent()).toBe("studio");
   expect(takePlanIntent()).toBeNull();
 });
 

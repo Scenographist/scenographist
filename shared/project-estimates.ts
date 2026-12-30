@@ -27,15 +27,20 @@ export const estimateLineSchema = z.object({
   leadDays: z.object({ minimum: z.number().int().min(0).max(3650), maximum: z.number().int().min(0).max(3650), basis: z.enum(["supplier", "assumed"]) })
     .strict().refine(range => range.maximum >= range.minimum).nullable(),
   internalNote: z.string().max(300),
+  /** The object of `take` this line prices (#572). Object ids are opaque, so this is not `identifier`. */
+  componentId: z.string().min(1).max(100).optional(),
 }).strict();
 
+export const MAX_ESTIMATE_LINES = 100;
 export const estimateSchema = z.object({
   version: z.literal(1),
   label,
   asOf: z.iso.date(),
   currency,
   previousId: opaqueId.nullable(),
-  lines: z.array(estimateLineSchema).min(1).max(100),
+  /** The frozen take whose components some lines price (#572). */
+  take: z.object({ sceneId: z.string().min(1).max(100), takeId: z.string().min(1).max(100) }).strict().optional(),
+  lines: z.array(estimateLineSchema).min(1).max(MAX_ESTIMATE_LINES),
   exchangeRates: z.array(z.object({
     from: currency, rate: decimal.refine(value => Number(value) > 0), date: z.iso.date(), source: label,
   }).strict()).max(20),
@@ -44,6 +49,11 @@ export const estimateSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["lines"], message: "Each estimate line needs a unique ID" });
   if (new Set(value.exchangeRates.map(rate => rate.from)).size !== value.exchangeRates.length)
     ctx.addIssue({ code: "custom", path: ["exchangeRates"], message: "Supply one rate per source currency" });
+  const priced = value.lines.flatMap(line => line.componentId ?? []);
+  if (new Set(priced).size !== priced.length)
+    ctx.addIssue({ code: "custom", path: ["lines"], message: "Each component of a take has one line" });
+  if (priced.length && !value.take)
+    ctx.addIssue({ code: "custom", path: ["take"], message: "Choose the take these components come from" });
   value.exchangeRates.forEach((rate, index) => {
     if (rate.date > value.asOf || rate.from === value.currency)
       ctx.addIssue({ code: "custom", path: ["exchangeRates", index], message: "A rate must be dated on or before the estimate and convert another currency" });

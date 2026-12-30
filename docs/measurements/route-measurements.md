@@ -281,3 +281,77 @@ The same fixture and command as the 21 December entry. "Main" is `6a23bf2d`. "Co
 - The nine pull requests add about 7 kB cold (0.6%) and leave p95 unchanged. The time differences are within what separate runs on a shared machine vary by, so no speed-up is claimed.
 - Main's cold wire is over the 1.05 MB threshold suggested on 21 December. It was 1,026,049 B then, so main has grown by about 60 kB in between. That needs its own look.
 - Times are not comparable with the 21 December table: the machine and the browser version differ.
+
+## 2026-12-27 · Main with and without the PDF writer at start, 208 and 500 objects
+
+Main is `1c99ee59`. "PDF at start" is the same commit with #947's on-demand import turned back into a static one, built only for this comparison. Medians of five cold and five warm loads, headless Chromium with SwiftShader (software graphics), on a shared cloud machine. Field is 390 × 844, unthrottled. Studio is 1440 × 900 on emulated 9 Mbit/s with 170 ms. **None of this is phone, GPU or production evidence.** The 500-object hall is the 208-object venue filled with chairs; 500 is the most a scene can hold.
+
+| Route | Cold transfer, main / PDF at start | Warm | First editable, cold | Peak JS heap, cold / warm (medians) | Long tasks, total / longest | Orbit p50 / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Field, 208 | 1,040,994 / 1,223,388 B | 15.7 kB | 5,421 / 5,570 ms | 34.5 / 57.2 MB | 8,245 / 896 ms | 117 / 133 ms |
+| Field, 500 | 1,040,361 / 1,222,784 B | 18.3 kB | 5,918 / 6,077 ms | 59.4 / 73.5 MB | 8,810 / 943 ms | 150 / 167 ms |
+| Studio, 208 | 1,081,605 / 1,264,001 B | 21.0 kB | 3,941 / 4,157 ms | 38.1 / 69.3 MB | 6,985 / 1,162 ms | 67 / 83 ms |
+| Studio, 500 | 1,087,967 / 1,270,408 B | 27.4 kB | 3,984 / 4,227 ms | 69.4 / 108.4 MB | 7,229 / 1,119 ms | 83 / 83 ms |
+| Studio, 980,000-triangle GLB | 18.77 / 18.95 MB | 18.6 kB | 2,815 / 2,954 ms | 24.7 / 27.4 MB | 5,708 / 397 ms | 117 / 117 ms |
+
+First contentful paint is 224 ms in Field and 960 ms in Studio. The first editable column is main / PDF at start; the other columns after transfer are main. Orbit is one sample per route, not a median.
+
+- **#947's saving is real: about 182 kB on every Field and Studio route.** That is 14 to 15% of the transfer, or 1% where a large GLB loads too. Landing and Projects never loaded the PDF writer and don't change. The 918.6 kB it reported for Field was right for its own commit. Field is 1.041 MB now, because the code grew after it.
+- **Where the growth came from.** Compressed code at Studio's start went from 796.7 kB (`83e1cd76`) to 922.8 kB (`fe546ba4`), gzip of the files in a production build of each; no raw record of that is kept. Most of it is about 40 small panels of 1 to 4 kB. Three parts are avoidable: the model reader (13.6 kB), which had become part of the start, pages that are not open (about 46 kB), and the database table definitions (10 kB). #1585 removes the first two.
+- **Objects cost frames and memory, not transfer.** Going from 208 to 500 adds 26% to Field's p95 frame time and 25 MB of cold heap.
+- **A PDF export after a failed download** works on the next press: `pdf-on-demand.spec.ts` blocks the file, checks the message, then exports.
+- First editable is 139 to 243 ms earlier with #947 by median. The runs overlap in Field. In Studio they don't at 208 and 500 objects, but five runs on a shared machine are too few to claim a speed-up.
+
+Raw reports: [Field](2026-12-27-field-main.json), [Studio](2026-12-27-desktop-main.json), [Field, PDF at start](2026-12-27-field-pdf-at-start.json), [Studio, PDF at start](2026-12-27-desktop-pdf-at-start.json).
+
+```sh
+ROUTE_MEASUREMENTS=1 ROUTE_SAMPLES=5 ROUTE_OBJECTS=500 npx playwright test route-measurements --trace off
+```
+
+## 2026-12-27 · How much of the window the scene gets
+
+`tests/measurements/viewport-area.measure.ts` on main `fe546ba4`, and on #1581 at `d719ddea` for its column (a later version changes only the rows' own minimum height): the part of the scene that is on screen and not covered, as a share of the window. A new scene, nothing selected, emulated sizes.
+
+| Window | Advanced | Advanced with #1581 | Guided | Field |
+| --- | ---: | ---: | ---: | ---: |
+| 320 × 568 | 36% | 36% | 46% | 58% |
+| 568 × 320 | 33% | 33% | 27% | 36% |
+| 390 × 844 | 31% | 31% | 58% | 72% |
+| 844 × 390 | 37% | 37% | 28% | 50% |
+| 430 × 932 | 28% | 28% | 60% | 75% |
+| 932 × 430 | 36% | 40% | 33% | 54% |
+| 768 × 1024 | 21% | 28% | 49% | 61% |
+| 1024 × 768 | 9% | 9% | 60% | 59% |
+| 834 × 1112 | 25% | 32% | 52% | 64% |
+| 1112 × 834 | 10% | 14% | 64% | 62% |
+| 1280 × 720 | 12% | 14% | 63% | 60% |
+| 1280 × 800 | 11% | 16% | 66% | 62% |
+| 1366 × 768 | 11% | 15% | 66% | 62% |
+| 1440 × 900 | 14% | 19% | 70% | 66% |
+
+Part of the scene is below the fold in Advanced at 568 × 320 (49% of it) and 320 × 568 (10%), and in Guided at 568 × 320 (8%). Elsewhere about 1% or less is cut off. [Raw values](2026-12-27-viewport-area.json).
+
+```sh
+npx playwright test -c playwright.measure.config.ts --trace off
+```
+
+## 2026-12-28 · Main, and with four panels loaded when they open
+
+Main is `e3018d78`. "On demand" is `7028d6a6`: Export, the build sheet, the shot review and the sound controls download the first time they open. Same machine, method and fixtures as [27 December](#2026-12-27--main-with-and-without-the-pdf-writer-at-start-208-and-500-objects): medians of five loads, software graphics. **None of this is phone, GPU or production evidence.**
+
+| Route | Cold transfer, main / on demand | Warm | First editable, cold, main / on demand | Peak JS heap on main, cold / warm | Long tasks on main, total / longest | Orbit p50 / p95 on main |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Field, 208 | 1,064,653 / 1,021,095 B | 22.9 / 21.3 kB | see the repeats below | 42.4 / 63.3 MB | 5,883 / 569 ms | 83 / 100 ms |
+| Field, 500 | 1,067,253 / 1,023,693 B | 25.5 / 23.9 kB | 3,890 / 3,927 ms | 62.0 / 90.2 MB | 6,262 / 579 ms | 83 / 117 ms |
+| Studio, 208 | 1,108,500 / 1,064,950 B | 28.2 / 26.6 kB | 3,572 / 3,639 ms | 62.4 / 77.8 MB | 2,882 / 906 ms | 50 / 67 ms |
+| Studio, 500 | 1,114,869 / 1,071,310 B | 34.5 / 32.9 kB | 3,702 / 3,735 ms | 84.7 / 135.9 MB | 3,934 / 916 ms | 50 / 67 ms |
+| Studio, 980,000-triangle GLB | 18.81 / 18.77 MB | 25.7 / 24.2 kB | 2,316 / 2,285 ms | 24.8 / 28.9 MB | 4,190 / 208 ms | 67 / 67 ms |
+
+- **Main grew by 24 kB in Field and 27 kB in Studio since `1c99ee59`,** although #1585 took code out. Landing and Projects fell by 42 kB. The new code at Studio's start is mostly equipment (about 17 kB), the shot review (7 kB), walks and cues (about 10 kB) and sound (about 6 kB), gzip, shared out by source map.
+- **Loading four panels on demand saves 43.6 kB (4%) on every Field and Studio start.** Bytes don't vary between runs, so this is certain.
+- **It is not faster here, and may be slightly slower.** The first Field run looked 0.8 s slower, so both builds were run six more times, in both orders. Over 30 loads each, first editable went from 3,949 to 4,002 ms cold and from 3,849 to 4,017 ms warm. The ranges overlap almost entirely, and five of the six warm pairs were slower. No cause was found: it loads two files fewer, in the same way. Software drawing takes most of this time, so a phone has to settle it.
+- **A panel that cannot download** says so, keeps the tab's work and opens on the next try: `panels-on-demand.spec.ts`.
+- **Studio keeps more memory than on 27 December.** After a forced clean-up, with 208 objects at 1440 × 900, it holds 28.7 MB, against 23.7 MB on `1c99ee59` (four loads each, within 0.5 MB). Most of the rise is lamps: each is now drawn from seven or eight parts, and every part had its own material. Parts of one colour in a lamp now share one, which brings it to 26.9 MB. The rest of the higher peak in the table is garbage not yet collected. The table was measured before this change.
+- The differences in time from 27 December are a different day on a shared machine, not an improvement.
+
+Raw reports: main [Field](2026-12-28-field-main.json), [Studio](2026-12-28-desktop-main.json); on demand [Field](2026-12-28-field-panels-on-demand.json), [Studio](2026-12-28-desktop-panels-on-demand.json); [the repeats](2026-12-28-field-repeats.json).
