@@ -9,7 +9,7 @@
     { "route": "/tos.html", "name": "Terms", "heading": "Terms of Service", "who": "visitor", "screenReader": null },
     { "route": "/privacy-policy.html", "name": "Privacy", "heading": "Privacy Policy", "who": "visitor", "screenReader": null },
     { "route": "/cookie-policy.html", "name": "Cookies", "heading": "Cookie Policy", "who": "visitor", "screenReader": null },
-    { "route": "/dashboard", "name": "Dashboard", "heading": "Scenes", "who": "owner", "screenReader": null },
+    { "route": "/dashboard", "name": "Studio home", "heading": "Studio", "who": "owner", "screenReader": null },
     { "route": "/sessions", "name": "Sessions", "heading": "All sessions", "who": "owner", "screenReader": null },
     { "route": "/sessions/new", "name": "New session", "heading": "New session", "who": "owner", "screenReader": null },
     { "route": "/projects", "name": "Projects", "heading": "Projects", "who": "owner", "screenReader": null },
