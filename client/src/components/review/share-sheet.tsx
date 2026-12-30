@@ -166,8 +166,8 @@ export function ShareSheet({
     queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
     enabled: open && !!pickedTake,
   });
-  const shared = commentTake.data?.snapshot;
-  const stopNotes = useMemo(() => !!shared && showsStopNotes(shared), [shared]);
+  const sharedSnapshot = now ? scene : commentTake.data?.snapshot;
+  const stopNotes = useMemo(() => !!sharedSnapshot && showsStopNotes(sharedSnapshot), [sharedSnapshot]);
   // Which take is current is known only once this opening has read the list.
   const currentUnknown = !found && !now && takes.isFetching;
   const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
