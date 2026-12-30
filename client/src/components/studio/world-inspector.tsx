@@ -28,12 +28,16 @@ import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
+import { useCapability } from "@/hooks/use-assistance-availability";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
 
 interface Estimate {
+  /** The owner approved these prices. Until then the server refuses a world. */
+  approved: boolean;
+  provider: string;
   unit: string;
   usdPerCredit: number;
   draft: { credits: number; usd: number; minutes: number };
@@ -63,17 +67,6 @@ const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
 
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
 
-/**
- * World generation spends credits, so it stays off until its price is
- * verified. worker/services/pricing.ts marks the World rows (13 and 124
- * credits) "provisional until the register row for worldlabs is confirmed",
- * and GET /worlds/estimate does not say whether a price is verified. Set
- * `verified` to true once the owner confirms the World Labs price; the
- * estimate is still shown, labelled as not verified. Local scan import is
- * free and is not affected.
- */
-export const WORLD_PRICING = { verified: false };
-
 export function scanFileProblem(file: { name: string; size: number }): string | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (!(SPLAT_EXTENSIONS as readonly string[]).includes(ext)) {
@@ -100,13 +93,23 @@ export function WorldInspector({
 }) {
   const params = object.params as WorldParams;
   const client = useQueryClient();
-  const [source, setSource] = useState<WorldSource>(params.source);
+  // The server's date decides, not this computer's (#1111).
+  const generation = useCapability("generation.world.worldlabs");
+  const ended = generation?.reason === "provider_ended";
+  const [picked, setSource] = useState<WorldSource>(params.source);
+  const source = ended ? "scan" : picked;
   const [prompt, setPrompt] = useState(params.prompt ?? "");
   const [quality, setQuality] = useState(params.quality);
   const [referenceKey, setReferenceKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const estimate = useQuery<Estimate>({ queryKey: [`/api/scenes/${scene.id}/worlds/estimate`], staleTime: 0 });
+  // A Generate without a known result: only that same request can be sent, under its own id.
+  const [unresolved, setUnresolved] = useState(false);
+  const operation = useRef<string>();
+  // A World from a picture has its own price. Its picture is only sent, and only priced, for these sources.
+  const picture = source === "image" || source === "panorama";
+  const estimatePath = `/api/scenes/${scene.id}/worlds/estimate`;
+  const estimate = useQuery<Estimate>({ queryKey: [picture ? `${estimatePath}?reference=1` : estimatePath], staleTime: 0 });
   const jobs = useQuery<GenerationJob[]>({
     queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`],
     enabled: params.state === "failed",
@@ -114,38 +117,50 @@ export function WorldInspector({
   const set = (change: Partial<WorldParams>) =>
     onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
   const working = params.state === "queued" || params.state === "running";
+  const fixed = disabled || working || unresolved;
   const price = estimate.data?.[quality];
-  const priceVerified = WORLD_PRICING.verified;
+  // Unknown until the estimate is read; without one, priceReady is false anyway.
+  const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
   async function generate() {
-    if (!priceReady) return;
+    if (!priceReady || !estimate.data) return;
     setBusy(true);
     setMessage("");
+    operation.current ??= crypto.randomUUID();
+    let unknown = false;
     try {
       await apiRequest("POST", `/api/scenes/${scene.id}/worlds`, {
+        operationId: operation.current,
+        prices: [{ credits: price.credits, provider: estimate.data.provider }],
         source,
         quality,
         worldId: object.id,
         name: object.name,
         ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
-        ...(referenceKey ? { referenceKey } : {}),
+        ...(picture && referenceKey ? { referenceKey } : {}),
       });
     } catch (e) {
-      setMessage(errorText(e instanceof Error ? e.message : "Could not start the world"));
+      const reason = errorText(e instanceof Error ? e.message : "Could not start the world");
+      unknown = outcomeUnknown(e) || refusalDetails(e)?.reason === "in_progress";
+      setMessage(unknown ? `${reason} Generate again to see whether it started. It is not started twice.` : reason);
+      void estimate.refetch();
     } finally {
+      if (!unknown) operation.current = undefined;
+      setUnresolved(unknown);
       setBusy(false);
     }
   }
   async function retry(jobId: string) {
-    if (!priceReady) return;
+    if (!retryReady || !retryEstimate.data || !retryPrice) return;
     setBusy(true);
     setMessage("");
     try {
-      await apiRequest("POST", `/api/jobs/${jobId}/retry`, {});
+      await apiRequest("POST", `/api/jobs/${jobId}/retry`, { prices: [{ credits: retryPrice.credits, provider: retryEstimate.data.provider }] });
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));
+      void retryEstimate.refetch();
     } finally {
       setBusy(false);
     }
@@ -165,7 +180,12 @@ export function WorldInspector({
   }
 
   const latestFailed = jobs.data?.find((j) => j.status === "failed" && !j.supersededBy);
-  const retryPrice = estimate.data?.[latestFailed?.quality === "final" ? "final" : "draft"];
+  // A retry repeats its own request, whatever source is chosen above.
+  const retryEstimate = useQuery<Estimate>({
+    queryKey: [latestFailed?.fromReference ? `${estimatePath}?reference=1` : estimatePath], staleTime: 0, enabled: !!latestFailed,
+  });
+  const retryPrice = retryEstimate.isError ? undefined : retryEstimate.data?.[latestFailed?.quality === "final" ? "final" : "draft"];
+  const retryReady = priceVerified && !!retryPrice && !retryEstimate.isFetching;
   return (
     <section aria-label="World" className="space-y-4" data-testid="world-inspector">
       <div className="flex justify-between items-center">
@@ -176,13 +196,19 @@ export function WorldInspector({
         {BAKED_LIGHTING}
       </p>
 
+      {ended && (
+        <p role="note" className="text-xs text-muted-foreground" data-testid="world-ended">
+          {generation.message}
+          {params.source !== "scan" && params.state === "succeeded" ? " Adding a scan here replaces this world." : ""}
+        </p>
+      )}
       <div role="radiogroup" aria-label="World source" className="flex flex-wrap gap-1">
-        {SOURCES.map((s) => (
+        {SOURCES.filter((s) => !ended || s.id === "scan").map((s) => (
           <button
             key={s.id}
             role="radio"
             aria-checked={source === s.id}
-            disabled={disabled || working}
+            disabled={fixed}
             className={`border px-2 py-1 text-xs ${source === s.id ? "border-primary bg-primary/10" : ""}`}
             onClick={() => setSource(s.id)}
           >
@@ -195,14 +221,14 @@ export function WorldInspector({
         <ScanUpload scene={scene} object={object} disabled={disabled} />
       ) : (
         <>
-          {(source === "image" || source === "panorama") && (
+          {picture && (
             <label className="block text-xs">
               {source === "panorama" ? "Panorama image" : "Reference image"}
               <Input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 aria-label={source === "panorama" ? "Panorama image" : "Reference image"}
-                disabled={disabled || working}
+                disabled={fixed}
                 onChange={(e) => e.target.files?.[0] && void uploadImage(e.target.files[0])}
               />
               {referenceKey && <span className="text-muted-foreground">Uploaded</span>}
@@ -219,7 +245,7 @@ export function WorldInspector({
             <Textarea
               aria-label="World prompt"
               value={prompt}
-              disabled={disabled || working}
+              disabled={fixed}
               placeholder="A city at dusk around a rooftop terrace"
               onChange={(e) => setPrompt(e.target.value)}
             />
@@ -230,7 +256,7 @@ export function WorldInspector({
                 key={q}
                 role="radio"
                 aria-checked={quality === q}
-                disabled={disabled || working}
+                disabled={fixed}
                 className={`border p-2 text-left text-xs ${quality === q ? "border-primary bg-primary/10" : ""}`}
                 onClick={() => setQuality(q)}
               >
@@ -266,7 +292,7 @@ export function WorldInspector({
               busy ||
               working ||
               (source === "text" && !prompt.trim()) ||
-              ((source === "image" || source === "panorama") && !referenceKey)
+              (picture && !referenceKey)
             }
             onClick={() => void generate()}
           >
@@ -282,10 +308,10 @@ export function WorldInspector({
       )}
       {params.state === "failed" && (
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
-          <p>Generation failed: {params.error ?? "no reason given"}</p>
-          {latestFailed && !latestFailed.reconciliationRequired && (
-            <Button size="sm" variant="outline" disabled={disabled || busy || !priceReady} onClick={() => void retry(latestFailed.id)}>
-              Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
+          <p>{!jobs.data ? "Not finished" : latestFailed?.reconciliationRequired ? "Result not known" : "Generation failed"}: {params.error ?? "no reason given"}</p>
+          {!ended && latestFailed && !latestFailed.reconciliationRequired && (
+            <Button size="sm" variant="outline" disabled={disabled || busy || unresolved || !retryReady} onClick={() => void retry(latestFailed.id)}>
+              Retry{!priceVerified ? " · price unavailable" : retryPrice ? ` · ${retryPrice.credits} ${retryEstimate.data!.unit}` : " · estimate unavailable"}
             </Button>
           )}
         </div>

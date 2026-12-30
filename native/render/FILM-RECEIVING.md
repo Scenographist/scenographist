@@ -37,6 +37,23 @@ node --import tsx --test native/render/*.test.ts
 - **Review:** `<shot>.review.mp4`. The masters are view-transformed once, then encoded by the local ffmpeg/libx264 as H.264 yuv420p, CRF 10, BT.709 matrix and primaries, sRGB transfer, limited range. **No audio stream.**
 - **Frame jobs:** `render.frame@1` runs on the #388 agent. Frame jobs and retries are separate from the parent shot, which assembles, publishes once (`LocalShotPublications`, a local S05 adapter) and settles once (`MockSettlement`, a local S06 F7 mock, keyed by idempotency key and quote).
 
+## Display proof (#568)
+`proof.ts` records how the masters look through one display transform: the digest of each master, the digest of the transform, and the digest of each 8-bit frame shown. The transform is sRGB / Standard at an exposure from -10 to 10 stops. It is applied to the masters in memory, so highlights above 1 can be looked at without a new render.
+
+- The record is separate from the take, the plan and the sequence manifest. **Another transform makes the proof out of date and nothing else:** no frame is rendered again and no other digest changes.
+- A changed, missing or added master, another take or an altered record is named.
+- It is a software result. It is not evidence of a calibrated screen or of measured light.
+- **Compared with OpenColorIO.** `scripts/receiving/check_display_proof.py` reads the masters with OpenEXR and shows them through a published OCIO configuration, at 0, -2 and +3 stops. A rendered frame gives the same codes. A frame that holds every finite 16-bit float value differs in at most 9 of 196,608 codes, each by one step. Those values lie within 0.001 of a code step from a rounding boundary. The result, with the configuration's digest, is in `docs/receiving/2026-12-29-display-proof.json`. The renderer itself does not load an OCIO configuration.
+
+```bash
+node --import tsx scripts/receiving/display-proof-fixture.ts /tmp/display-proof
+python -I scripts/receiving/check_display_proof.py /tmp/display-proof --self-test
+```
+
+The check needs `opencolorio==2.6.0`, `openexr==3.5.5` and `numpy`, and is not part of CI.
+
+- The colour configuration pinned in the shot plan covers the working space as well as the display, so a plan that pins another one is refused as a whole.
+
 ## Receiver used here
 | Receiver | Version | Role |
 | --- | --- | --- |
@@ -61,19 +78,19 @@ by this repository's reader and by ffmpeg's EXR decoder.
 ## Losses and limits (for #148)
 - **Review encode:** H.264 4:2:0 softens colour at edges. Tolerances are measured at patch centres and interior landmarks only.
 - **EXR features:** uncompressed only; no alpha, no compression variants, no overscan (data window ≠ display window) case.
-- **Colour:** no OCIO configuration file; the pinned configuration is this repository's sRGB/Standard definition. No ACES.
+- **Colour:** the renderer loads no OCIO configuration file; the pinned configuration is this repository's sRGB/Standard definition. No ACES.
 - **Motion blur:** a box filter over 2 shutter samples. Not a production motion-blur model.
 - **Lens:** pinhole only. No depth of field or distortion.
 - **Sound:** none, by design (silent output).
 - **Not verified at all:**
   - a named film receiver (import, conform, timeline cadence, colour management);
   - an owned-GPU render;
-  - real A1, T1, F2 or F7 services;
+  - real F2 or F7 services;
   - a real interrupted node.
 
 ## For Session 08 (USD material and empty-asset issue)
 This recipe produces no USD and reads no USD. Isolation:
-- **Empty meshes:** refused before rendering (`TakeError missing`, naming the mesh). An empty asset can therefore not reach a frame silently. If one shows up in a USD export, it comes from the export, not this renderer.
+- **Empty meshes:** refused before rendering (`TakeError proxy`, naming the object). An empty asset can therefore not reach a frame silently. If one shows up in a USD export, it comes from the export, not this renderer.
 - **Materials:** bound by ID and version from the frozen take, with textures checked by digest. A missing binding is refused. Any material loss seen in a USD receiver is an export-side difference.
 - **Hand-off to S08:** the fixture take (`testing/fixture.ts`) and its digest, for comparing a USD export of the same take.
 
@@ -81,4 +98,4 @@ This recipe produces no USD and reads no USD. Isolation:
 1. On an owned GPU: render frames 0–23, interrupt frame 12, requeue it alone, confirm the 23 other hashes, and record driver/runtime, wall time and peak VRAM.
 2. A duplicate completion and settlement reply on the real F2/F7 services: one publication, one logical charge under the quote.
 3. Import into a named, versioned film receiver: 24 frames, one-second duration, cue at frame 12, framing and colour transform within these tolerances. Record receiver settings, outcome and losses under #148.
-4. Replace the A1 adapter with S05's manifest and the settlement mock with S06's F7. (The T1 port was replaced by `shared/playback/ticks` once #397 merged.)
+4. Replace the settlement mock with S06's F7. (The scene input is the compiled take of #445, and the clock is `shared/playback/ticks`.)

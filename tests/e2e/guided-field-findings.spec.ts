@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { closeSizes, objectRow, openObjects, pickObject, simpleStudio, sizePanel, toAdvanced } from './simple-studio';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 
 // #543 findings F12, F13, F17, F18 and F19 in Guided and Field. A browser with
@@ -23,8 +24,7 @@ async function create(context: BrowserContext, group: string, objects = [bench('
   expect(added.status()).toBe(200);
   return await added.json() as Scene;
 }
-const row = (page: Page, name: string) => page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name, exact: true });
-const panel = (page: Page, name: string) => page.getByRole('complementary', { name: `${name} size and position` });
+const row = objectRow, panel = sizePanel;
 const announcer = (page: Page) => page.getByTestId('guided-announcer');
 const saved = (page: Page) => expect(page.getByTestId('guided-save-state')).toContainText(/Saved|saved/);
 const warns = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
@@ -54,11 +54,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   test.describe(at, () => {
     test.use({ viewport: size });
 
-    test('F13: Guided renames from the panel and from a command, with undo, and I in Advanced reaches the Inspector', async ({ page, context }) => {
+    test('F13: Guided renames from the panel and from a command, with undo, and I reaches every field', async ({ page, context }) => {
       const scene = await create(context, `findings-rename-${size.width}`);
       await page.goto(`/studio/${scene.id}`);
       await saved(page);
-      await row(page, 'Bench 2').click();
+      await pickObject(page, 'Bench 2');
       const before = (await panel(page, 'Bench 2').boundingBox())!.height;
       const rename = panel(page, 'Bench 2').getByRole('button', { name: 'Rename Bench 2' });
       const target = (await rename.boundingBox())!;
@@ -83,7 +83,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await expect.poll(async () => (await read(context, scene)).objects.find(o => o.id === 'bench-2')!.name).toBe('Bench 2');
 
       // The command opens the closed panel on the name, once the palette has gone.
-      await panel(page, 'Bench 2').getByRole('button', { name: 'Close' }).click();
+      await closeSizes(page, 'Bench 2');
       await page.keyboard.press('ControlOrMeta+k');
       await page.getByPlaceholder('Find a command').fill('rename the selected');
       await page.keyboard.press('Enter');
@@ -108,12 +108,16 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await page.waitForTimeout(500);
       expect(await read(context, scene)).toMatchObject({ revision: peer });
 
-      // I ("Studio panel: Inspector") opens Advanced from Guided and takes focus
-      // to the Inspector, from Advanced too; Tab reaches Name from there and the
-      // single-key shortcuts still work.
+      // I ("Studio panel: Inspector") opens every field in Precision, or in a phone's Scene tools, with the focus on its
+      // row. In Advanced it takes focus to the Inspector; Tab reaches Name from there and the single-key shortcuts still work.
       await saved(page);
       await page.locator('body').press('i');
-      await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /^All fields/ })).toBeFocused();
+      await expect(name).toHaveValue('Peer name');
+      await expect(simpleStudio(page)).toBeVisible();
+      await toAdvanced(page);
+      await page.locator('body').press('i');
+      await expect(simpleStudio(page)).toHaveCount(0);
       const inspector = page.getByRole('complementary').filter({ has: name });
       await expect(inspector).toBeFocused();
       await expect(name).toHaveValue('Peer name');
@@ -169,7 +173,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       const scene = await create(context, `findings-applied-${size.width}`);
       await page.goto(`/studio/${scene.id}`);
       await saved(page);
-      await row(page, 'Bench 2').click();
+      await pickObject(page, 'Bench 2');
       const depth = panel(page, 'Bench 2').getByLabel('Depth', { exact: true });
       const said: string[] = [];
       await page.exposeFunction('heard', (text: string) => void said.push(text));
@@ -188,8 +192,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await depth.press('Escape');
       await expect.poll(() => warns(page)).toBe(false);
       expect((await read(context, scene)).revision).toBe(scene.revision);
-      // Esc in a size field also closes the panel, as before.
-      await row(page, 'Bench 2').click();
+      // On a phone Esc in a size field also closes the sheet, as before.
+      await pickObject(page, 'Bench 2');
       await expect(depth).toHaveValue('0.6');
 
       // Refused by the server: the alert speaks, the announcer never says applied.
@@ -248,6 +252,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       const notice = page.getByTestId('model-failures');
       await expect(notice).toHaveCount(1);
       await expect(notice.locator('p')).toHaveText('Bench 2: model file is missing. Box retained.');
+      await openObjects(page);
       await expect(row(page, 'Bench 2')).toContainText('model not loaded');
       await expect(row(page, 'Bench 1')).not.toContainText('model not loaded');
       await expect(row(page, 'Bench 2')).toHaveAccessibleDescription(/model not loaded/);
@@ -258,9 +263,10 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       if (phone) expect((await choose.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await choose.click();
       await expect(panel(page, 'Bench 2')).toBeVisible();
-      await expect(page.getByTestId('guided-selection-bar').getByText('Bench 2', { exact: true })).toHaveCount(1);
-      expect(await panel(page, 'Bench 2').evaluate(e => getComputedStyle(e).backgroundColor)).toMatch(/^rgb\(/);
+      await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Bench 2');
       if (phone) {
+        await expect(page.getByTestId('guided-selection-bar').getByText('Bench 2', { exact: true })).toHaveCount(1);
+        expect(await panel(page, 'Bench 2').evaluate(e => getComputedStyle(e).backgroundColor)).toMatch(/^rgb\(/);
         // The scene above the sheet is still drawn: not a blank band.
         const band = await page.screenshot({ clip: { x: 0, y: 262, width: size.width, height: 40 } });
         expect(await page.evaluate(async (data) => {
@@ -281,8 +287,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       expect(axe.violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
 
       // Advanced Blockout has two views of the scene and still one notice.
-      await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced' }).click();
-      await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
+      await toAdvanced(page);
+      await expect(simpleStudio(page)).toHaveCount(0);
       await page.waitForTimeout(500);
       await expect(notice).toHaveCount(1);
       await expect(notice.locator('p')).toHaveCount(1);
@@ -307,6 +313,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await page.goto(`/studio/${scene.id}`);
       const notice = page.getByTestId('model-failures');
       await expect(notice.locator('p')).toHaveCount(2);
+      await openObjects(page);
       for (const name of ['Bench 1', 'Bench 2']) {
         await expect(notice.getByRole('button', { name: `Select ${name}` })).toBeInViewport({ ratio: 1 });
         expect(await row(page, name).getByText(name, { exact: true }).evaluate(e => e.scrollWidth - e.clientWidth), `${name} is cut`).toBeLessThanOrEqual(0);

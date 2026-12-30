@@ -176,7 +176,7 @@ export function GuidedPath({ dock = null, scene, mobile, sideways = false, step,
 
   // Names and approval from the list and the scene: a take's own record is read once and kept.
   const listed = (t: Take) => takes.find((x) => x.id === t.id) ?? t, approved = (t: Take | null) => !!t && takesSettings(scene).approvedTakeId === t.id;
-  const takeA = listed(versions.a), takeB = versions.b && listed(versions.b), touch = mobile ? "min-h-11" : undefined;
+  const takeA = listed(versions.a), takeB = versions.b && listed(versions.b), touch = mobile ? "min-h-11" : "touch:min-h-11";
   const nameA = `Take ${takeA.number}`, nameB = takeB ? `Take ${takeB.number}` : "Now";
   const go = (from: PathStep, to: PathStep) => { live.current.onDone(from); live.current.open(to); };
   const keepThen = async (from: PathStep, to: PathStep | null) => {
@@ -236,7 +236,7 @@ export function GuidedPath({ dock = null, scene, mobile, sideways = false, step,
     },
     visit: {
       title: "Visit",
-      content: <>{hasVisit ? <div ref={onVisitSlot} data-testid="guided-path-visit" /> : <p>No visit is written for this scene yet. Rehearse, in Scene tools, writes its cues.</p>}</>,
+      content: <>{hasVisit ? <div ref={onVisitSlot} data-testid="guided-path-visit" /> : <p>No visit is written for this scene yet. {mobile ? "Rehearsal, in Scene tools," : "Rehearsal, in Precision,"} writes its cues.</p>}</>,
       action: main("Continue to hand off", () => go("visit", "handoff")),
     },
     handoff: {
@@ -252,7 +252,7 @@ export function GuidedPath({ dock = null, scene, mobile, sideways = false, step,
     <Button type="button" size="sm" variant="ghost" className={touch} onClick={() => onStep(null)}>Close</Button>
   );
   const button = (s: PathStep) => (
-    <Button key={s} type="button" size="sm" variant={step === s ? "secondary" : "ghost"} data-path-step={s} className={cn("h-7 shrink-0 px-2 text-[11px]", mobile && "h-auto min-h-11 border bg-background/90 text-xs")}
+    <Button key={s} type="button" size="sm" variant={step === s ? "secondary" : "ghost"} data-path-step={s} className={cn("h-7 shrink-0 px-2 text-[11px]", mobile ? "h-auto min-h-11 border bg-background/90 text-xs" : "touch:h-11")}
       aria-current={at === s ? "step" : undefined} aria-expanded={step === s} aria-controls={step === s ? `${ids}-panel` : undefined}
       onClick={() => onStep(step === s ? null : s)}>
       <span aria-hidden className="tabular-nums">{isDone(s) ? "✓" : PATH_STEPS.indexOf(s) + 1}</span>{" "}{names[s]}{isDone(s) && <span className="sr-only">, done</span>}

@@ -8,14 +8,16 @@
  * 503 "not configured" before any row is written. A finished job stores its
  * layout result as JSON in R2 and lists the key in output_keys.
  */
+import { publishJob } from "../services/feed";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { calibratedFootprints, calibratedLayoutSchema } from "../../shared/calibrated-layout";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import { projectFilePrefix } from "../services/projectFiles";
+import { usableProjectFile } from "../services/projectFiles";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
+import { paidAction } from "./dress";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, capabilityRefused } from "../lib/errors";
@@ -104,6 +106,7 @@ async function failLayoutJob(env: Env, userId: string, jobId: string, error: str
   )
     .bind(error, now(), jobId, userId)
     .run();
+  await publishJob(env, userId, jobId);
 }
 
 async function snapshot(env: Env, userId: string, id: string) {
@@ -118,7 +121,7 @@ const calibratedApplySchema = applyImageLayoutSchema.extend({
 }).strict();
 
 async function calibratedPreview(env: Env, userId: string, scene: Scene, input: z.infer<typeof calibratedLayoutSchema>) {
-  const source = await env.BUCKET.head(projectFilePrefix(userId, scene.projectId) + input.source.fileId);
+  const source = await usableProjectFile(env, userId, scene.projectId, input.source.fileId);
   if (!source) throw new ApiError(404, "Project photo not found");
   if (!/^image\/(png|jpeg|webp)$/.test(source.httpMetadata?.contentType ?? "") || source.size > MAX_LAYOUT_IMAGE_BYTES)
     throw new ApiError(400, "Project photo must be a supported image within the layout size limit");
@@ -173,7 +176,7 @@ export function createImageLayoutRoutes() {
     async (c) => {
       const input = await parseBody(
         await c.req.json().catch(() => null),
-        startImageLayoutSchema,
+        startImageLayoutSchema.merge(paidAction),
       );
       const userId = c.get("userId"),
         sceneId = c.req.param("id");
@@ -206,6 +209,8 @@ export function createImageLayoutRoutes() {
         userId,
         projectId: scene.project_id,
         sceneId,
+        confirm: { prices: input.prices },
+        ...(input.operationId ? { operation: `action:${input.operationId}` } : {}),
         request: {
           kind: "image_layout",
           provider: adapter.provider,
@@ -288,6 +293,7 @@ export function createImageLayoutRoutes() {
     await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
       .fetch("https://do/cancel", { method: "POST" })
       .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+    await publishJob(c.env, userId, jobId);
     return c.json({ cancelled: true });
   });
 

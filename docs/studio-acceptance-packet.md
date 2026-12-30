@@ -69,6 +69,8 @@ Images uploaded inside Studio have the same account check.
 
 ## Screen sizes
 
+"Guided" is called Simple on the screen now, and "Advanced" Full workspace.
+
 Guided, Field and Advanced at 320, 390, 768, 834, 1024 and 1440 px, both ways up, with text
 at 100% and 200%: no sideways scrolling, no covered control and no axe violation (checked
 at 320, 834 and 1440 px wide). Two faults were found this way and fixed: at 200% text on a

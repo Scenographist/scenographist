@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { queryClient } from "@/lib/queryClient";
-import { EVERYONE_ONLY, SWITCHES, SWITCH_PLANS, SWITCH_REASON_MAX, type ServiceSwitch, type SwitchName } from "@shared/service-switch";
+import { PLAN_IDS } from "@shared/plans";
+import { EVERYONE_ONLY, SWITCHES, SWITCH_REASON_MAX, type ServiceSwitch, type SwitchName } from "@shared/service-switch";
 import { AdminActionError, adminGet, adminPost, isDenied, safeText } from "./api";
 import { ActionFailed } from "./grants";
 import { cell, head, LoadingState, RequestFailed, ScrollRegion, Timestamp } from "./parts";
@@ -68,7 +69,7 @@ function SwitchForm({ onDenied }: { onDenied: () => void }) {
           <label htmlFor={`${id}-who`} className="text-xs">For whom</label>
           <select id={`${id}-who`} value={everyoneOnly ? "all" : who} disabled={everyoneOnly} onChange={(e) => setWho(e.target.value)} className={select}>
             <option value="all">Everyone</option>
-            {SWITCH_PLANS.map((plan) => <option key={plan} value={`plan:${plan}`}>Plan {plan}</option>)}
+            {PLAN_IDS.map((plan) => <option key={plan} value={`plan:${plan}`}>Plan {plan}</option>)}
             <option value="account">One account</option>
           </select>
         </div>

@@ -13,6 +13,7 @@
 import { PURPOSES } from './admission.mjs';
 import { gitEvidence } from './evidence-git.mjs';
 import { signGeneration } from './generation-sync.mjs';
+import { knownQualification } from './repair-qualification.mjs';
 import { recordDigest } from './schemas.mjs';
 import { digest } from './sealed-eval.mjs';
 
@@ -25,7 +26,6 @@ export class LoopError extends Error {
 const requireThat = (ok, code) => { if (!ok) throw new LoopError(code); };
 
 const ISOLATED = 'sceno.intelligence.isolated-verification/v1';
-const QUALIFICATION = 'sceno.intelligence.repair-qualification/v1';
 const SHA = /^[0-9a-f]{40}$/;
 const ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const isId = (value) => typeof value === 'string' && ID.test(value);
@@ -47,7 +47,7 @@ export function isolatedProof({ root, receipt, trustedDigest, qualification, sou
   requireThat(isId(receipt.producedBy) && isId(receipt.verifiedBy) && receipt.producedBy !== receipt.verifiedBy, 'not-independent');
   // The proof is filed under this digest, so it has to be the digest of these contents.
   const { digest: qualificationDigest, ...body } = qualification ?? {};
-  requireThat(body.schema === QUALIFICATION && qualificationDigest === recordDigest(body), 'untrusted-qualification');
+  requireThat(knownQualification(qualification) && qualificationDigest === recordDigest(body), 'untrusted-qualification');
   requireThat(qualification.status === 'verified' && SHA.test(qualification.afterSha ?? ''), 'not-verified');
   const tree = gitEvidence(root, ['rev-parse', '--verify', `${qualification.afterSha}^{tree}`]).toString().trim();
   requireThat(receipt.startSha === qualification.beforeSha && receipt.resultTree === tree, 'other-change');

@@ -7,6 +7,7 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
   - A missing score is read as a virtual empty score (`status: "legacy"`).
   - Any other version is refused (`status: "unsupported"`) and the stored value is left as is.
 - **Tracks** target `{ kind, id }`. The kind is `object`, `zone`, `stop`, `light`, `camera` or `media`, and targets are matched by stable ID. Labels are display only.
+- **Track parameters:** `intensity`, `gain`, `level`, and for scene objects `visible` (in sight from 0.5 up), `move-x`, `move-y`, `move-z` (metres) and `turn` (degrees about the vertical, left is positive). Moves and turns are added to where the scene puts the object. An older build refuses a score that uses the last five and leaves it as stored.
 - **Cues** use stable IDs. Each has a trigger:
   - `time` at a tick;
   - `manual`, which holds at a tick until Go;
@@ -22,6 +23,7 @@ Scene operations accept both score versions under `playback-score`. The native f
 
 ## Time
 - **Ticks:** project time is an integer number of ticks, 705,600,000 per second (`ticks.ts`). Every frame of 24, 25, 30, 48, 50, 60, 90 and 120 fps, and of the 1001-denominator rates, falls on a whole tick.
+- **Decision (owner, 29 December 2026):** Studio keeps this rate for saved scores, although #380 asks for 48,000 ticks per second. Saved scores and frozen takes stay as they are. At 48,000, a frame at 30,000/1,001 fps is 1,601.6 ticks, so it would have to be rounded. Scores of version 2, at 48,000, are still read, and one second is still 48,000 audio samples.
 - **Frame rates** are positive rationals `num/den`.
 - **Frame/tick conversion** uses BigInt arithmetic with explicit rounding (`floor`, `ceil` or `nearest`). Rounding matters only for rates that don't divide a tick.
 - **Venue time** (show start instant and IANA time zone, `venue.ts`) is display only and never reaches cue times. A daylight-saving change can move a clock label, never a cue.
@@ -45,6 +47,18 @@ Scene operations accept both score versions under `playback-score`. The native f
 - **Refusal:** `replay` refuses any mismatch.
 - **Driving:** replay drives the transport from simulated display updates at any rate. Inputs apply at their recorded project position, so cue order, resolved targets and sampled state at common ticks don't depend on the display rate.
 
+## Walking through a score (#1224)
+
+- **Where:** Guided's walk shows *Play cues* when the scene has cues. Nothing plays until it is pressed. *Reset cues*, or leaving the walk, puts the scene back. Nothing is saved.
+- **Presence:** `walk-through.ts` tests where the feet are with the same zone test as VR, and sends an input only when the rooms change. Pressing *Play cues* inside a room counts as entering it. While the cues are paused nothing fires and no cue is used up; the room somebody stands in when they play on counts as entered then. After the end nothing fires.
+- **Record:** every input is logged at its tick, so a walk replays to the same cues through `replay.ts`. Studio does not keep the log yet.
+- **State:** `scene-state.ts` turns track values into what each object shows. It is pure.
+  - An object goes with its parent, and a lamp with the bar it hangs on.
+  - A lamp gives its own level times its bar's. A bar with no lamps shows its level itself.
+- **Walking into things:** collisions and *What is ahead?* use the objects where the cues have put them. A floor that rises or sinks carries the person, up to one step at a time; a floor that goes lets them fall. A thing that moves sideways does not push or carry anybody. Somebody it covers can walk out towards the nearest free place, never through a wall that stands clear of them. A wall that a cue moves onto somebody counts as covering them, so they can come out on either side of it, also out of a closed room. Closed in by other things that stand clear, they stay where they are until something moves. On a slow device (about 10 frames a second) a lift that rises 3 m in a second or less leaves the person behind, and a room only 0.5 m deep can be missed at 6 m/s.
+- **Making a cue:** *Change an object*, under *Timing and cue details*, makes an object appear, go or move when a visitor enters the stop's room.
+- **Not yet:** no sound plays (#1114). Rehearse and the caption player still leave the view as it is.
+
 ## Rehearsal panel (#386)
 
 `client/src/components/rehearsal/rehearsal-panel.tsx` is an isolated panel; mounting it in the Studio shell is S02's integration.
@@ -56,12 +70,24 @@ Scene operations accept both score versions under `playback-score`. The native f
   - numeric envelope points;
   - trigger switch (manual or zone entry);
   - loop;
+  - frame rate;
   - undo and redo;
   - cue sheet.
 
   A rejected edit keeps the last valid score and moves focus to the field. Re-committing an unchanged field is not an edit.
 - **One clock** drives play and pause. Scrubbing seeks without dispatching cues. The *G* key fires Go unless focus is in a text field.
 - **Review pins** are `{takeId, cueId, tick}` and reopen only in their own frozen take. A missing cue falls back to the pinned tick, with a notice. The review service is a `ReviewBoundary` port; the tests use a double.
+
+### Changing the frame rate (#380)
+
+*Frame rate* offers 23.976, 24, 25, 29.97, 30, 48, 50, 59.94 and 60. The person chooses what stays the same, and reads the effect before anything changes:
+
+- **Keep the times:** a cue at 2 s stays at 2 s, and the score keeps its length. A time that no longer starts on a frame stays exactly where it is and is named, with the frame before it.
+- **Keep the frame numbers:** a cue on frame 50 stays on frame 50. The length, loop, fades and moves all change with the rate.
+
+Every rate offered lands on whole ticks. A time that has to be rounded to a tick is counted on the screen. *Undo* brings the earlier score back exactly, and a saved take keeps the rate it was saved with. A time, point or loop end between two frames is not moved by leaving its field; only retyping it is an edit.
+
+`changeFrameRate` in `shared/playback/frame-rate.ts` is pure. It works on version 1 of the score.
 
 ## Continuity rules pinned by tests (`worker/test/playback-continuity.test.ts`)
 
@@ -163,7 +189,7 @@ interfaces require their own integration.
 
 ## Playing a visit in Guided (#543, #137)
 
-Under the object list, Guided plays the scene's stored score as written captions:
+Under the object list, or in Precision under What a visitor sees, Guided plays the scene's stored score as written captions:
 **Play visit**, a slider, the time and the total, and Previous and Next. It uses the
 same engine and clock as Rehearse (`client/src/components/rehearsal/transport-clock.ts`)
 and only reads: it saves nothing, makes no sound, and leaves the view and lights as they are.
@@ -173,6 +199,6 @@ about the stop of the last cue reached: the stop's number and room, then the bea
 `intent` and `viewpoint`. A cue without a stop shows its label. Cues at one time show
 together. A manual cue waits for **Go**; moving past one with the slider or Next counts as Go.
 Cues that do not play here are listed with the reason. The visit pauses when the page is
-left, falls more than a second behind, or is covered by the size panel, and when an edit
+left, falls more than a second behind, or is covered or closed, and when an edit
 changes the score; it keeps its time. Changing between Guided and Advanced, or between
 the phone and desktop layouts, starts it again.
