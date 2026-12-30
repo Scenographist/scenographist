@@ -16,6 +16,7 @@ Disallow: /queue
 Disallow: /studio
 Disallow: /apps
 Disallow: /files
+Disallow: /references
 Disallow: /settings
 Disallow: /help
 Disallow: /tasks

@@ -3,8 +3,12 @@
 What a project's own files say, who checked it and who may use it (#545, #546, #551). It belongs to one project of
 one account. It has nothing to do with the public Knowledge pages: no code reads both, and nothing here is public.
 
-Types: `shared/project-evidence.ts`. Rules: `worker/services/project-evidence.ts`. No page uses it yet, and nothing
-reads a file by itself: a person, or later a reading tool, submits each statement.
+Types: `shared/project-evidence.ts`. Rules: `worker/services/project-evidence.ts`. Nothing reads a file by
+itself: a person, or later a reading tool, submits each statement.
+
+The page is Knowledge, at `/projects/:id/references` (`client/src/pages/references.tsx`). It lists sources, adds a file
+or a newer version, and searches. It cannot yet write, confirm or correct a statement, record an approval, remove a
+source or set pins. `/references` opens the last project's Knowledge.
 
 ## The parts
 

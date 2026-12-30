@@ -444,7 +444,7 @@ describe("More", () => {
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
-      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
+      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Jobs", "/queue"], ["Files", "/files"], ["Knowledge", "/references"], ["Tasks", "/tasks"],
     ]);
     const account = screen.getByRole("region", { name: "Account" });
     expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");

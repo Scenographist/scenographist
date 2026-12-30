@@ -61,7 +61,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist:ar-observation:<encodeURIComponent(takeId)>:<encodeURIComponent(record.id)>` | storage object passed in by the caller (kind to be confirmed) | `client/src/lib/ar-observations.ts` | purpose to be confirmed | depends on the kind of storage |
 | `scenographist:ar-survey:<encodeURIComponent(takeId)>` | localStorage | `client/src/components/review/site-review.tsx` | purpose to be confirmed | until the app or the person clears it |
 | `scenographist:brief:kept:<accountId>` | localStorage | `client/src/lib/kept-brief.ts` | purpose to be confirmed | until the app or the person clears it |
-| `scenographist:files:project` | localStorage | `client/src/lib/last-project.ts` | The project last chosen in Files. Tasks and Draw read it as their default. | until the app or the person clears it |
+| `scenographist:files:project` | localStorage | `client/src/lib/last-project.ts` | The project last chosen in Files or Knowledge. Tasks and Draw read it as their default. | until the app or the person clears it |
 | `scenographist:files:unconfirmed` | sessionStorage | `client/src/lib/unconfirmed-uploads.ts` | purpose to be confirmed | until the tab is closed |
 | `scenographist:fit-check:<sceneId>:<objectId>` | sessionStorage | `client/src/components/studio/fabrication-fit-check.tsx` | purpose to be confirmed | until the tab is closed |
 | `scenographist:image-layout:<sceneId>` | sessionStorage | `client/src/components/studio/from-image.tsx` | The job this tab is waiting for, so that a reload or another mode does not lose it and invite a second one. The server checks the owner on every request. | until the tab is closed |

@@ -31,9 +31,13 @@ function mark(mask: Uint8Array, width: number, height: number, line: readonly Po
     const dx = b.x - a.x, dy = b.y - a.y, long = dx * dx + dy * dy;
     const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - reach)), x1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x) + reach));
     const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y) - reach)), y1 = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y) + reach));
+    const reachSquared = reach * reach;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      // A mask is monotonic: repeated coverage cannot change a pixel already marked.
+      const index = y * width + x;
+      if (mask[index]) continue;
       const px = x + 0.5 - a.x, py = y + 0.5 - a.y, t = long ? Math.max(0, Math.min(1, (px * dx + py * dy) / long)) : 0;
-      if ((px - t * dx) ** 2 + (py - t * dy) ** 2 <= reach * reach) mask[y * width + x] = 1;
+      if ((px - t * dx) ** 2 + (py - t * dy) ** 2 <= reachSquared) mask[index] = 1;
     }
   }
 }
@@ -98,9 +102,11 @@ export function withoutErased(actions: readonly DrawAction[], { width, height }:
   }
   // First to last: which eraser strokes still have something to erase.
   const ink = sheet();
+  let hasInk = false;
   return left.reverse().flat().flatMap((action) => {
     const half = action.strokeWidth / 2;
-    if (action.erase) return cut(action, (p) => around(ink, width, height, p, half + EDGE, "any"));
+    if (action.erase) return hasInk ? cut(action, (p) => around(ink, width, height, p, half + EDGE, "any")) : [];
+    hasInk = true;
     mark(ink, width, height, lineOf(action), half + EDGE);
     return [action];
   });

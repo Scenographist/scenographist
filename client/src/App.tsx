@@ -50,6 +50,7 @@ const DrawPage = lazyRoute(() => import("@/pages/draw"));
 const GalleryPage = import.meta.env.DEV ? lazyRoute(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/field-mode-prototype")) : null;
+const ReferencesPage = lazyRoute(() => import("@/pages/references"));
 const HelpPage = lazyRoute(() => import("@/pages/help"));
 const GuidesPage = lazyRoute(() => import("@/pages/guides"));
 const QueuePausePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/queue-pause-prototype")) : null;
@@ -113,6 +114,10 @@ function Router() {
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
+        {/* A project's private Knowledge; /references opens the last project's. */}
+        {["/references", "/projects/:id/references"].map((path) => <Route key={path} path={path}>
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening Knowledge…</p>}><ReferencesPage /></Suspense>
+        </Route>)}
         <Route path="/projects/:id"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectDetail /></Suspense></Route>
         <Route path="/studio/:id">
           <Suspense

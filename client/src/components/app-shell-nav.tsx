@@ -3,6 +3,7 @@ import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   ArrowLeft,
+  BookOpen,
   Command,
   Check,
   CircleHelp,
@@ -332,6 +333,7 @@ export const MORE_ITEMS = [
   { id: "apps", label: "Apps", note: "Integrations", href: "/apps", testId: "link-apps", icon: LayoutGrid },
   { id: "jobs", label: "Jobs", note: "Render queue", href: "/queue", testId: "link-render-queue", icon: ListTree },
   { id: "files", label: "Files", note: "Project uploads", href: "/files", testId: "link-files", icon: FolderOpen },
+  { id: "knowledge", label: "Knowledge", note: "Project references", href: "/references", testId: "menu-knowledge", icon: BookOpen },
   { id: "tasks", label: "Tasks", note: "Kanban", href: "/tasks", testId: "menu-tasks", icon: ListTodo },
 ] as const;
 
@@ -380,7 +382,7 @@ function CreditsNote() {
 const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
 
 /**
- * More (#149): the one disclosure for Apps, Jobs, Files, Tasks
+ * More (#149): the one disclosure for Apps, Jobs, Files, Knowledge, Tasks
  * and the account (settings, local clock, sign out). On phones it also starts
  * with New scene, because a page's own actions take its place in the top bar.
  * Below 900 px it also has the open scene's brief, when there is one.

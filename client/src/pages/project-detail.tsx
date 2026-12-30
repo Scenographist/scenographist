@@ -712,6 +712,7 @@ export default function ProjectDetail() {
                   <UserMinus className="h-4 w-4" />
                   <span>Manage review links</span>
                 </DropdownMenuItem>
+                <DropdownMenuItem asChild className="min-h-11 sm:min-h-0"><Link href={`/projects/${project.id}/references`}>Knowledge</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>

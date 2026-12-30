@@ -94,7 +94,10 @@ export function uploadProjectFile(projectId: string, file: File, options: Projec
           throw new Error('Mismatched receipt');
         settled = true;
         cleanup();
-        void saveThumbnail(file, fileRecord).then(() => resolve({ file: fileRecord, duplicate: xhr.status === 200 }));
+        const done = () => resolve({ file: fileRecord, duplicate: xhr.status === 200 });
+        // The file is stored: a stop now only ends the wait for its small picture.
+        options.signal?.addEventListener('abort', done, { once: true });
+        void saveThumbnail(file, fileRecord).then(done);
       }
       catch {
         fail(new ProjectFileUploadError('receipt', `Upload confirmation was invalid. ${uncertain}`, true));
