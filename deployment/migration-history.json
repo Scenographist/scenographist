@@ -184,6 +184,10 @@
     {
       "name": "0075_service_switches.sql",
       "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
+    },
+    {
+      "name": "0076_fleet_node_bounds.sql",
+      "sha256": "3aa2e550e2169a417a577ce8e2e88723123a8bccb19e502e15815c1bdc7400a2"
     }
   ],
   "durableObjects": [

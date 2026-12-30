@@ -31,7 +31,7 @@ const jobStatus = (id: string) => env.DB.prepare("SELECT status FROM fleet_fixtu
 
 async function rig(receiptKey?: string): Promise<Node> {
   const code = generateToken();
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), Date.now() + 60_000).run();
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, 'gpu')").bind(await hashToken(code), Date.now() + 60_000).run();
   const enrolled = await (await request(`${v1}/enroll`, json("POST", { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: runtime, receiptKey }))).json() as { nodeId: string; credential: string };
   const node = { id: enrolled.nodeId, secret: enrolled.credential };
   expect((await post(node, "/heartbeat", { sequence: 1, agentBuild: "test", slots: [{ id: "slot-0", deviceId: "cpu", deviceClass: "cpu", vramBytes: 0, runtimeDigests: [runtime],
@@ -235,12 +235,17 @@ it("keeps a signed receipt of success and of failure, and refuses an unsigned, a
 });
 
 it("does not release bytes that are not the assigned kind of file", async () => {
-  const node = await rig();
-  await admit("tenant-a", "one", { outputs: [{ name: "still", maxBytes: 64, mediaType: "image/png" }, { name: "meta", maxBytes: 64, mediaType: "application/json" }] });
-  const lease = await claim(node), script = new TextEncoder().encode("<script>"), json = new TextEncoder().encode('{"ok":true}');
-  const file = async (name: string, bytes: Uint8Array) => { const sha256 = await sha256Hex(bytes); await put(node, lease, name, bytes, sha256); return { name, bytes: bytes.length, sha256 }; };
-  expect((await finish(node, lease, [await file("still", script), await file("meta", json)])).status).toBe(422);
-  expect((await finish(node, lease, [await file("still", image), await file("meta", script)])).status).toBe(422);
-  await expect(openRenderOutput(env, "tenant-a", "one", "still")).rejects.toMatchObject({ status: 404 });
-  expect((await finish(node, lease, [await file("still", image), await file("meta", json)])).status).toBe(200);
+  const script = new TextEncoder().encode("<script>"), json = new TextEncoder().encode('{"ok":true}');
+  // An attempt has one file for each output, so every try is its own job and node.
+  const attempt = async (id: string, still: Uint8Array, meta: Uint8Array) => {
+    const node = await rig();
+    await admit("tenant-a", id, { outputs: [{ name: "still", maxBytes: 64, mediaType: "image/png" }, { name: "meta", maxBytes: 64, mediaType: "application/json" }] });
+    const lease = await claim(node);
+    const file = async (name: string, bytes: Uint8Array) => { const sha256 = await sha256Hex(bytes); await put(node, lease, name, bytes, sha256); return { name, bytes: bytes.length, sha256 }; };
+    return (await finish(node, lease, [await file("still", still), await file("meta", meta)])).status;
+  };
+  expect(await attempt("one", script, json)).toBe(422);
+  expect(await attempt("two", image, script)).toBe(422);
+  for (const id of ["one", "two"]) await expect(openRenderOutput(env, "tenant-a", id, "still")).rejects.toMatchObject({ status: 404 });
+  expect(await attempt("three", image, json)).toBe(200);
 });
