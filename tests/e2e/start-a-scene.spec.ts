@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { openBrief } from './brief-destination';
 import { fixtureOwner } from './fixture-auth';
-import { closeSizes, pickObject, simpleStudio, toolsButton } from './simple-studio';
 import { blankButton, brief as briefInSheet, chooseProject, expectProject, expectStart, listParts, openForm, projectPicker, sceneName, sheet as sheetOf, startBlank, trySample } from './new-scene';
+import { closeSizes, pickObject, simpleStudio, toolsButton } from './simple-studio';
 
 // Starting a scene (#353, #362, #514): the sample takes every step the page
 // names, a brief stays with its scene and with this device, Start is in

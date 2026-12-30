@@ -85,9 +85,10 @@ parts, the room as one; neither counts axes or single objects. Objects that are
 no longer in the scene are ignored. This is separate from `provenance`, which says
 whether a shape is measured, not who chose the number.
 
-Takes keep the setting. Review links do not: `reviewSnapshot` removes it, and no
-export writer reads it. The simple Studio shows it (`studio-guidance.md`, Assumed sizes).
-Undo covers objects, so `assumeAgain` takes an acceptance back.
+Takes keep the setting. Review links do not: `reviewScene` sends only the
+settings a client needs, and no export writer reads it. The simple Studio shows
+it (`studio-guidance.md`, Assumed sizes). Undo covers objects, so `assumeAgain`
+takes an acceptance back.
 
 The server writes it, together with the scene's objects, so Take 1 has the same marks:
 

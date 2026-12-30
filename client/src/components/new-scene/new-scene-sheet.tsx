@@ -8,6 +8,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ErrorBoundary, lazyRoute, PartUnavailable } from "@/components/error-boundary";
 import { useLocation } from "wouter";
 import {
   Sheet,
@@ -506,7 +507,7 @@ function BreakdownFlow({
       <h2 ref={heading} tabIndex={-1} className="font-serif text-2xl outline-none">Parts and sizes</h2>
       {overlays}
       {!reading && breakdown?.status === "draft" ? (
-        <PartsStep form={form} creation={creation} parts={parts} breakdown={breakdown} brief={writtenBrief(breakdown.brief)} blankNote={blankNote} error={refused} />
+        <PartsStep form={form} creation={creation} parts={parts} images={images} breakdown={breakdown} brief={writtenBrief(breakdown.brief)} blankNote={blankNote} error={refused} />
       ) : <>
         <PriceAlert parts={parts} />
         {refused && <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">{refused}</div>}

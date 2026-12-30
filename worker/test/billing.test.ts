@@ -169,6 +169,7 @@ describe("stripe webhook", () => {
     const alice = await registerUser("alice@example.com");
 
     const payload = JSON.stringify({
+      livemode: false,
       id: "evt_1",
       type: "customer.subscription.updated",
       data: {
@@ -206,6 +207,7 @@ describe("stripe webhook", () => {
     const alice = await registerUser("alice@example.com");
 
     const payload = JSON.stringify({
+      livemode: false,
       id: "evt_2",
       type: "customer.subscription.updated",
       data: {
@@ -234,6 +236,7 @@ describe("stripe webhook", () => {
       .run();
 
     const payload = JSON.stringify({
+      livemode: false,
       id: "evt_3",
       type: "customer.subscription.deleted",
       data: { object: { customer: "cus_alice", metadata: { userId: alice.id } } },
@@ -251,6 +254,7 @@ describe("stripe webhook", () => {
     const alice = await registerUser("alice@example.com");
 
     const payload = JSON.stringify({
+      livemode: false,
       id: "evt_4",
       type: "customer.subscription.updated",
       data: {
@@ -273,6 +277,7 @@ describe("stripe webhook", () => {
 
   it("acknowledges an unhandled event type without erroring", async () => {
     const payload = JSON.stringify({
+      livemode: false,
       id: "evt_5",
       type: "invoice.payment_succeeded",
       data: { object: {} },
@@ -288,6 +293,7 @@ describe("webhook replay and ordering (#132)", () => {
       .first<{ tier: string; status: string }>())!;
   const subscriptionEvent = (id: string, created: number, userId: string, lookupKey: string, status = "active") =>
     JSON.stringify({
+      livemode: false,
       id,
       type: "customer.subscription.updated",
       created,
@@ -342,6 +348,7 @@ describe("webhook replay and ordering (#132)", () => {
   it("ignores an older event that arrives after a newer one", async () => {
     const alice = await registerUser("alice@example.com");
     const cancelled = JSON.stringify({
+      livemode: false,
       id: "evt_deleted",
       type: "customer.subscription.deleted",
       created: 1_800_000_300,
@@ -362,7 +369,7 @@ describe("webhook replay and ordering (#132)", () => {
     const [t, v1] = valid.split(",");
     expect((await webhook(event, `${t},v1=${"0".repeat(64)},${v1}`)).status).toBe(200);
     expect((await tierOf(alice.id)).tier).toBe("studio");
-    const noId = JSON.stringify({ type: "customer.subscription.updated", data: { object: {} } });
+    const noId = JSON.stringify({ livemode: false, type: "customer.subscription.updated", data: { object: {} } });
     expect((await webhook(noId, await stripeSignature(noId))).status).toBe(400);
   });
 });

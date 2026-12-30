@@ -62,6 +62,20 @@ ordered shot list.
   frame range, and what is not covered. The pivot itself is kept only in the
   downloaded record. Rolled cameras are refused, easing and hidden marks are not
   checked, and USD, model and plan exports still carry the camera's set position.
+- **Review shots** (`Shift+Y`) opens two shots with one large outline framing. Moving a mark shows which
+  eyeline, focus distance and wall edge changes, in words as well as colour. Nothing is
+  written until **Save move**; **Undo move** puts it back. An unsaved move survives closing the review and
+  a reload of the tab. A move that the scene refuses stays in hand, with the reason. It changes X and Z only, never the height.
+  While the review is open, Studio's keys and command list do nothing.
+  - *In view first:* the framing, the two shots, Plan, the mark with its four direction buttons, Save and Discard, the
+    readings, and the strip of all shots, which can be closed.
+  - *Behind "Lens and exact position":* lens, gate, field of view, focus distance, the camera's USD name, X and Z as numbers, the
+    size of a step, the captured frame and the limits.
+  - *Without a pointer:* the direction buttons, or the arrow keys on the mark in the plan (Shift for 0.5 m). By touch: the same
+    buttons, or a drag in the plan.
+  - Cameras that share a name are told apart by their USD names. A shot whose wall coverage is not known says "Unresolved".
+  - Eyelines run between the centres of the marks. Whether something hides a mark is not checked, and a dolly shot is read from its
+    camera's set position.
 - The camera Inspector sets height, pan, tilt and roll as ordinary move and
   rotate operations.
 - **LED wall check.** Rays through the frame are intersected with the wall's
@@ -160,9 +174,25 @@ snap, and LOD keys per object.
 - **Line of sight:** click two points on the plan. Each eye stands at eye
   height above the walkable surface under it; the result reads "Clear" or
   "Blocked by" the objects in the way, which are outlined.
-- **Walk mode:** WASD to move, Q/E or arrows to turn, Shift to run, Esc to
-  stop. The capsule steps up anything no higher than the step height and is
-  stopped by anything taller. A minimap shows the path; its length and time
+- **Start point (#1228):** the scene setting `play-start` holds the feet in metres
+  and the way faced. Every walk begins there, and a take freezes it. Without
+  one a walk begins at the visitor route or the front edge, and the panel says so.
+- **Reach (#1228):** `shared/lens/games/navigation.ts` samples the floor every
+  0.2 m (coarser above 1,200 m²) and tries each step with the walk itself; a
+  game's player also jumps. It names rooms and loose objects with no way found, and
+  those with no way back. "No way found" is not proof: a gap between loose
+  objects can lie between the samples. Rooms have no height, so standing on a deck
+  over a room counts as being in it. The panel says both. It uses generated models' boxes, runs in the browser and is
+  not stored. Doors are sampled along their middle. Not an access or escape check.
+- **Walk mode:** WASD to move, Q/E or arrows to turn, drag the 3D view or Page
+  Up and Page Down to look, Shift to run, J or Space to jump, F to select what
+  is ahead within 2.5 m, Esc to stop. Guided walk uses the same controller
+  (`shared/lens/games/play.ts`, `walk-controller.ts`). Space presses a button
+  that has the focus, so J always jumps. The capsule steps up anything no higher
+  than the step height and is stopped by anything taller. At run speed a jump
+  clears a gap, edge to edge, up to the jump distance, and rises to the jump
+  height; gravity follows from those two and the run speed. Stairs are walked
+  step by step here, while the exported collider is still one box. A minimap shows the path; its length and time
   at run speed are reported.
 - **Budget strip:** triangles, materials, texture memory and draw calls for
   the target platform. Measured in the browser from loaded geometry.

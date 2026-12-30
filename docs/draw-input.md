@@ -79,6 +79,59 @@ remembered one, so New Task defaults to it. At 320 px the two Generate buttons
 wrap instead of running off the screen. Without `?project=&file=`, Draw
 behaves as before. Evidence: `tests/e2e/site-visit-handoff.spec.ts`.
 
+## Strokes inside the PNG (#1231)
+
+A PNG saved by Draw also holds its strokes, in one `iTXt` chunk named
+`scenographist-drawing` (`shared/drawing/document.ts`). Any viewer shows the picture.
+*Mark up* on such a file opens the strokes over the original photo, so they can be
+undone and added to; saving makes a new file with the same name. The sketch that New
+scene adds to a brief holds its strokes too.
+
+- When the photo has been deleted, or the strokes cannot be read, the picture is
+  marked up as before and the page says why.
+- More than 5,000 strokes, or 4 MB of them, are saved as a picture only.
+- **What was erased is not in the file** (`shared/drawing/erased.ts`). A stroke is
+  cut where all of its width was erased, and so is an eraser stroke that touches no
+  ink that is left. The picture stays the same. While the page stays open, undo
+  still brings erased strokes back; after the file is opened again it does not. A
+  strip of a stroke that is still partly visible keeps its full width in the file.
+- **A stroke that another stroke covers stays in the file.** Somebody who is given
+  the file from Files could read it. *Download* in Draw saves the picture without
+  any strokes.
+  A picture sent to a model goes without them (`withoutDrawing`): scene briefs,
+  worlds, objects and layout from an image. If a damaged file still holds strokes
+  that cannot be taken out, nothing is sent.
+- Not built yet: labels.
+
+### Rooms from a plan
+
+`shared/drawing/rooms.ts` reads rooms from the strokes by fixed rules, without a model. In New scene they are offered on *Parts and sizes*, under the
+parts list (`client/src/components/drawn-rooms/`), for sketches made in that form.
+After a reload the strokes are gone from the form, but rooms added before can still
+get a height or be taken back.
+
+| | |
+|---|---|
+| Read as a room | A rectangle, or four *Line* strokes that close at right angles (within 12 px and 5 degrees), also turned on the page |
+| Left alone, and counted | Circles, pen strokes, open or slanted shapes, sides under 12 px, a rectangle that lost a wall to the eraser |
+| Not read | A wall drawn once for two rooms counts for one of them. Doors, windows and L-shapes are not recognised. |
+| More than 500 lines | Only rectangles are read |
+| Over a photo | Nothing is read: a photo has perspective |
+
+- **Size** comes only from a length the designer gives for one side of one room. That
+  side is `confirmed`. The others follow from the drawing and are `suggested`. Without
+  a length every size is `unresolved`.
+- **Height** is always `unresolved` until the designer sets it. A room becomes a row
+  only when all three sizes are there, and the row marks a suggested size as assumed.
+- **Taking back** (`withoutRooms`) removes the added rooms and keeps every other edit.
+- Where a room sits on the page is not kept: a breakdown has no place for it.
+
+- **Deleting a part** moves the numbers by which the proposal points at parts, so every
+  room keeps its own.
+
+Tests: `worker/test/drawing-rooms.test.ts`, `drawn-rooms.test.tsx`,
+`parts-step.test.tsx` and `tests/e2e/drawn-rooms.spec.ts`.
+
 ## Acceptance evidence
 
 `tests/e2e/draw-pointers.spec.ts` uses the production client/local Worker server.

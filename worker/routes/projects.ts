@@ -1,5 +1,6 @@
 import { withdraw } from "../services/withdrawals";
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
+import { deleteWithOutputs } from "../services/chat-outputs";
 import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
@@ -8,11 +9,14 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import type { ProjectListItem } from "../../shared/schema";
+import { PROJECT_MODES } from "../../shared/plans";
+import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { changedDesignIntent, changedSpatialConstraints, newDesignIntent, newSpatialConstraints } from "../../shared/project-parameters";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
 import { projectId, chatId, versionId, now } from "../lib/ids";
+import { pageQuery, readCursor, takePage, titleHas, type Page } from "../../shared/paging";
 
 const projects = new Hono<AppEnv>();
 
@@ -32,7 +36,7 @@ const createProjectSchema = z
       "interior-design",
       "architecture-concept",
     ]),
-    chatType: z.enum(["concept", "studio", "production"]),
+    chatType: z.enum(PROJECT_MODES),
     designIntent: newDesignIntent.prefault({}),
     spatialConstraints: newSpatialConstraints.prefault({}),
     instructions: z.string().max(10_000).optional(),
@@ -85,53 +89,74 @@ async function ownedProject(
   return row;
 }
 
+const projectListQuery = z.object({ ...pageQuery, category: createProjectSchema.shape.category.optional(), status: z.enum(["draft", "active", "completed"]).optional() });
+
 projects.get("/api/projects", async (c) => {
+  const query = projectListQuery.safeParse(c.req.query());
+  if (!query.success) throw badRequest(query.error.issues[0].message);
+  const { limit, q, category, status, cursor } = query.data;
+  const after = cursor === undefined ? null : readCursor(cursor);
+  if (cursor !== undefined && !after) throw badRequest("Unknown cursor");
+  // A draft with a scene is being worked on, so it reads active (#1087).
+  // Completed is only ever set and cleared by hand.
   // Work in a scene is work in its project (#353): the project's updated time
   // is its own or its newest scene's, whichever is later. Read, not written, so
   // an edit costs no second write and a project without scenes keeps its time.
   const { results } = await c.env.DB.prepare(
     // SQLite takes the bare title and bounds from the row that holds the MAX.
-    `SELECT p.*, MAX(p.updated_at, COALESCE(w.at, '')) AS worked_at, COALESCE(w.scenes, 0) AS scenes, w.title AS last_title, w.bounds AS last_bounds
+    `SELECT p.id, p.title, p.category, CASE WHEN p.status = 'draft' AND w.scenes > 0 THEN 'active' ELSE p.status END AS status, MAX(p.updated_at, COALESCE(w.at, '')) AS at,
+       COALESCE(w.scenes, 0) AS scenes, w.title AS last_title, w.bounds AS last_bounds
      FROM projects p
      LEFT JOIN (SELECT project_id, MAX(updated_at) AS at, COUNT(*) AS scenes, title, bounds FROM scenes
        WHERE user_id = ?1 AND ${liveScene("scenes.id")} GROUP BY project_id) w ON w.project_id = p.id
-     WHERE p.user_id = ?1 AND ${liveProject("p.id")} ORDER BY worked_at DESC`,
+     WHERE p.user_id = ?1 AND ${liveProject("p.id")}`,
   )
     .bind(c.get("userId"))
-    .all<ProjectRow & { worked_at: string; scenes: number; last_title: string | null; last_bounds: string | null }>();
-
-  return c.json(results.map((row): ProjectListItem => ({
-    ...toProject({ ...row, updated_at: row.worked_at }),
-    sceneCount: row.scenes,
-    lastScene: row.last_title === null ? null : { title: row.last_title, footprint: JSON.parse(row.last_bounds!) },
-  })));
+    .all<{ id: string; title: string; category: string; status: string; at: string; scenes: number; last_title: string | null; last_bounds: string | null }>();
+  const page = takePage(
+    results.filter((p) => titleHas(p.title, q) && (!category || p.category === category) && (!status || p.status === status)),
+    limit ?? results.length, after,
+  );
+  const rows = await c.env.DB.prepare(
+    `SELECT * FROM projects WHERE user_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${liveProject("projects.id")}`,
+  )
+    .bind(c.get("userId"), JSON.stringify(page.items.map((p) => p.id)))
+    .all<ProjectRow>();
+  const found = new Map(rows.results.map((row) => [row.id, row]));
+  const items = page.items.flatMap((p): ProjectListItem[] => {
+    const row = found.get(p.id);
+    return row ? [{
+      ...toProject({ ...row, status: p.status, updated_at: p.at }),
+      sceneCount: p.scenes,
+      lastScene: p.last_title === null ? null : { title: p.last_title, footprint: JSON.parse(p.last_bounds!) },
+    }] : []; // deleted since the first read
+  });
+  return c.json(limit === undefined ? items : { ...page, items } satisfies Page<ProjectListItem>);
 });
 
-projects.get("/api/projects/:id", async (c) => {
-  const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  const scene = await c.env.DB.prepare(`SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
+/** The project with its status and time as read: both also follow its scenes (#1087, #353). */
+async function asRead(db: D1Database, row: ProjectRow) {
+  const scene = await db.prepare(`SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
     .bind(row.id, row.user_id)
     .first<{ at: string | null }>();
-  return c.json(toProject(scene?.at && scene.at > row.updated_at ? { ...row, updated_at: scene.at } : row));
-});
+  return toProject({
+    ...row,
+    status: row.status === "draft" && scene?.at ? "active" : row.status,
+    updated_at: scene?.at && scene.at > row.updated_at ? scene.at : row.updated_at,
+  });
+}
 
-/** Plan ordering, for comparing a requested chatType against what's paid for. */
-const TIER_RANK: Record<string, number> = { concept: 0, studio: 1, production: 2 };
+projects.get("/api/projects/:id", async (c) =>
+  c.json(await asRead(c.env.DB, await ownedProject(c.env.DB, c.req.param("id"), c.get("userId")))));
 
 projects.post("/api/projects", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), createProjectSchema);
   const userId = c.get("userId");
-  const user = c.get("user");
 
-  // chatType selects the generation tier, so it has to be checked against the
-  // subscription the Stripe webhook recorded. The Express build took whatever
-  // the client sent, which made Production free for the asking.
-  if (TIER_RANK[body.chatType] > TIER_RANK[user.subscriptionTier]) {
-    throw new ApiError(
-      403,
-      `The ${body.chatType} tier requires a matching subscription. Your current plan is ${user.subscriptionTier}.`,
-    );
-  }
+  // Checked against the plan the Stripe webhook recorded, never what the client says.
+  await requireEntitlement(c.env, userId, "project.modes", body.chatType);
+  const account = await requireEntitlement(c.env, userId, "project.count", 1);
+  const free = room(account, "project.count");
 
   const id = projectId();
   const timestamp = now();
@@ -140,7 +165,7 @@ projects.post("/api/projects", async (c) => {
     `INSERT INTO projects (id, user_id, title, category, chat_type, status,
                            design_intent, spatial_constraints, instructions,
                            created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+     SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ? WHERE ${free.sql}
      RETURNING *`,
   )
     .bind(
@@ -154,10 +179,11 @@ projects.post("/api/projects", async (c) => {
       body.instructions ?? null,
       timestamp,
       timestamp,
+      ...free.args,
     )
     .first<ProjectRow>();
 
-  if (!row) throw new ApiError(500, "Failed to create project");
+  if (!row) throw await noRoom(c.env, account, "project.count") ?? new ApiError(500, "Failed to create project");
   return c.json(toProject(row), 201);
 });
 
@@ -204,7 +230,7 @@ projects.patch("/api/projects/:id", async (c) => {
     .first<ProjectRow>();
 
   if (!row) throw notFound("Project not found");
-  return c.json(toProject(row));
+  return c.json(await asRead(c.env.DB, row));
 });
 
 projects.delete("/api/projects/:id", async (c) => {
@@ -223,9 +249,9 @@ projects.delete("/api/projects/:id", async (c) => {
     await deleteProjectCadMeshes(c.env, userId, projectId);
     // #134: the project's brief draft lives beside its files.
     await c.env.BUCKET.delete(briefDraftKey(userId, projectId));
-    const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
-      .bind(projectId, userId)
-      .run();
+    const [result] = await deleteWithOutputs(c.env, userId, { project: projectId }, [
+      c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, userId),
+    ]);
     if (!result.meta.changes) throw notFound("Project not found");
     await deleteProjectEstimates(c.env, userId, projectId);
   });
@@ -290,9 +316,9 @@ projects.delete("/api/chats/:chatId", async (c) => {
   const id = c.req.param("chatId"), userId = c.get("userId"), db = c.env.DB;
   if (!(await db.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId).first()))
     throw notFound("Chat not found");
-  // Its messages go with it (ON DELETE CASCADE). The project also keeps the
-  // start of its latest message, so that follows what is left.
-  await withdraw(c.env, userId, { kind: "chat", id }, () => db.batch([
+  // Its messages go with it (ON DELETE CASCADE), and the images they made. The
+  // project also keeps the start of its latest message, so that follows what is left.
+  await withdraw(c.env, userId, { kind: "chat", id }, () => deleteWithOutputs(c.env, userId, { chat: id }, [
     db.prepare(
       `UPDATE projects SET last_message = (
          SELECT substr(content, 1, 200) FROM chat_messages

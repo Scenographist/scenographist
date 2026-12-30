@@ -5,12 +5,11 @@
  * passes is still only "pending release" until S05 releases it.
  */
 import { sha256Hex } from "../export/take-publication";
+import { loopJoin } from "../sound/loudness";
 import type { EffectKind, EffectRecipe, ModelRecord } from "./request";
 
 /** Full scale. A sample at or beyond it is counted as clipped. */
 export const CLIP_LEVEL = 1;
-/** Largest jump allowed where an ambience loop wraps from its last sample to its first. */
-export const LOOP_SEAM_LIMIT = 0.02;
 /** Onset threshold and tolerance for one-shot alignment. */
 export const ONSET_THRESHOLD = 0.01;
 export const ALIGN_TOLERANCE_FRAMES = 1;
@@ -54,22 +53,6 @@ export function clipping(samples: Float32Array[]) {
       }
     }
   return { clipped, nonFinite, peak };
-}
-
-/**
- * The discontinuity where a loop wraps: the step from last to first sample,
- * compared with the step just before it, worst channel.
- */
-export function loopSeam(samples: Float32Array[]) {
-  let worst = 0;
-  for (const ch of samples) {
-    const n = ch.length;
-    if (n < 3) return Infinity;
-    const wrapStep = ch[0] - ch[n - 1];
-    const lastStep = ch[n - 1] - ch[n - 2];
-    worst = Math.max(worst, Math.abs(wrapStep), Math.abs(wrapStep - lastStep));
-  }
-  return worst;
 }
 
 export function firstOnset(
@@ -149,11 +132,11 @@ export async function validateEffect(input: {
     `${clip.clipped} clipped, ${clip.nonFinite} non-finite, peak ${clip.peak}`,
   );
   if (recipe.kind === "ambience_loop") {
-    const seam = loopSeam(result.samples);
+    const seam = loopJoin(result.samples, result.sampleRate);
     add(
       "loop seam",
-      seam <= LOOP_SEAM_LIMIT,
-      `seam ${seam} (limit ${LOOP_SEAM_LIMIT})`,
+      seam.ok,
+      `${seam.reason}: bend ${seam.bend.toFixed(4)} against ${seam.around.toFixed(4)} beside it, level change ${seam.levelDb.toFixed(1)} dB`,
     );
   } else {
     const onset = firstOnset(result.samples);
