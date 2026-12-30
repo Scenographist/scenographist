@@ -14,7 +14,7 @@ const all = cases(), few = all.filter(c => c.records.length < 70), code = (c: Ca
 test('a program that answers from the reference passes every kernel, and its receipt names what ran', async () => {
   const r = await qualify(process.execPath, args('good'));
   assert.deepEqual([r.result, r.identicalRuns, r.verdicts.length, r.problems], ['kernels-pass', true, all.length, []]);
-  assert.equal(new Set(r.verdicts.map(v => v.kernel)).size, 12);
+  assert.equal(new Set(r.verdicts.map(v => v.kernel)).size, Object.keys(SPEC.kernels).length);
   assert.match(r.program.sha256, /^[0-9a-f]{64}$/);
   assert.equal(r.inputsSha256, SPEC.fixtures.inputsSha256);
 });

@@ -1,10 +1,11 @@
 // #12: a World job's artifact lifecycle, from the job row to the bytes a
 // reopened world loads. Synthetic World API and CDN doubles, local R2 only.
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { registerAdapter, worldlabsWorld } from "../services/adapters";
 import { overrideProvider } from "../services/providers";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -96,6 +97,84 @@ const complete = (jobId: string) => runDurableObjectAlarm(env.GENERATION_JOB.get
 const worldOf = (s: Scene) => s.objects.find((o) => o.kind === "world") as SceneObject & { params: ReturnType<typeof defaultWorldParams> };
 const stored = async (prefix: string) => (await env.BUCKET.list({ prefix })).objects.map((o) => o.key).sort();
 const bytes = async (res: Response) => [...new Uint8Array(await res.arrayBuffer())];
+
+/** Leave a finished job as the release before #943 does when it stops there: still held, with no delivery record. */
+async function heldByEarlierRelease(jobId: string, finish: () => Promise<unknown>) {
+  const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId));
+  const held = await runInDurableObject(stub, (_i, state) => state.storage.get("job"));
+  await finish();
+  await runInDurableObject(stub, async (_i, state) => {
+    await state.storage.put("job", held);
+    await state.storage.setAlarm(Date.now() + 60_000);
+  });
+  return () => runInDurableObject(stub, async (_i, state) => ({ job: await state.storage.get("job"), alarm: await state.storage.getAlarm() }));
+}
+
+describe("a World the release before #943 left held after it succeeded", () => {
+  const start = async (deliver: boolean) => {
+    const { job, world } = (await (await create()).json()) as { job: GenerationJob; world: SceneObject };
+    await run(sent[0]);
+    const undo = deliver ? () => {} : registerAdapter({ ...worldlabsWorld, finish: async () => {} });
+    const state = await heldByEarlierRelease(job.id, () => complete(job.id));
+    undo();
+    expect((await rowOf(job.id)).status).toBe("succeeded");
+    return { job, world, state, row: await rowOf(job.id), prefix: `users/${user.id}/worlds/${world.id}/${job.id}/` };
+  };
+
+  it("is put in the scene from its stored files, and the job stays succeeded", async () => {
+    const { job, state, row, prefix } = await start(false), calls = worldApi.length;
+    expect(worldOf(await getScene(user, scene.id)).params.state).toBe("queued");
+    await complete(job.id);
+    expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
+      state: "succeeded", error: null, splatKey: `${prefix}splat.spz`, splatFormat: "spz", colliderKey: `${prefix}collider.glb`, meshKey: `${prefix}mesh.glb`,
+      byteSize: providerSpz().length, providerGroundOffset: null,
+    });
+    expect([await rowOf(job.id), await state(), worldApi.length]).toEqual([row, { job: undefined, alarm: null }, calls]);
+  });
+
+  it("keeps the placement a person set while it was held", async () => {
+    const { job, world } = await start(false);
+    const placement = { metricScale: 2, groundOffset: 0.5, flipY: false, yaw: 90 };
+    const node = worldOf(await getScene(user, scene.id));
+    expect((await edit(user, scene.id, [{ type: "set params", id: world.id, params: { ...node.params, ...placement } }])).status).toBe(200);
+    await complete(job.id);
+    expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({ state: "succeeded", providerGroundOffset: null, ...placement });
+  });
+
+  it("is left as the person changed it when it had already arrived", async () => {
+    const { job, world, state, row } = await start(true);
+    const node = worldOf(await getScene(user, scene.id));
+    expect((await edit(user, scene.id, [{ type: "set params", id: world.id, params: { ...node.params, groundOffset: 0.5, exposure: 1 } }])).status).toBe(200);
+    const before = await getScene(user, scene.id);
+    await complete(job.id);
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect([await rowOf(job.id), await state()]).toEqual([row, { job: undefined, alarm: null }]);
+  });
+
+  it("leaves a newer World request alone", async () => {
+    const { job, world, row } = await start(false);
+    expect((await create({ worldId: world.id, prompt: "a harbour" })).status).toBe(202);
+    const before = await getScene(user, scene.id);
+    await complete(job.id);
+    expect([await getScene(user, scene.id), await rowOf(job.id)]).toEqual([before, row]);
+  });
+
+  it("stays succeeded and says so in the scene when it cannot be put there", async () => {
+    const { job, state, row, prefix } = await start(false);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await env.BUCKET.delete(`${prefix}splat.spz`);
+    for (let i = 0; i < 4; i++) await complete(job.id);
+    expect(worldOf(await getScene(user, scene.id)).params.state).toBe("queued");
+    expect((await state()).alarm).not.toBeNull();
+    await complete(job.id);
+    expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({ state: "failed", error: "This was made, but it could not be put in the scene." });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("succeeded, but its result is not in the scene"));
+    expect([await rowOf(job.id), await state()]).toEqual([
+      { ...row, error: "This was made, but it could not be put in the scene.", updated_at: expect.any(String) },
+      { job: expect.objectContaining({ jobId: job.id }), alarm: null },
+    ]);
+  });
+});
 
 describe("World job lifecycle (#12)", () => {
   it("reports a splat-only result as ready without a collider or mesh, and a reopened world loads exactly the stored splat", async () => {

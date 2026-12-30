@@ -36,6 +36,7 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  * routes read provenance from the snapshot; they never compute or accept it.
  * Nothing here creates a generation job or calls a model.
  */
+import { reviewScene } from "../../shared/review-scene";
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
 import { scoreOf } from "../../shared/playback/score";
@@ -47,14 +48,16 @@ import { ownedScene } from "../services/scene";
 import { createTake } from "../services/takes";
 import { cameraOptics, cameraRay } from "../../shared/lens/film/optics";
 import type { CameraParams } from "../../shared/lens/film/schema";
-import { generateToken, hashToken } from "../auth/session";
+import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
-import { ApiError, badRequest, forbidden, notFound } from "../lib/errors";
+import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
+import { accountPlan, noRoom, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
-import { signGrant } from "../review/grant";
+import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { sha256Hex } from "../../shared/export/take-publication";
 
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
@@ -85,6 +88,8 @@ const viewpointsSchema = z
   .object({
     /** Stops for this take only; omitted, the stops apply to every take. */
     takeId: z.string().min(1).max(100).nullable().optional(),
+    /** The `revision` that came with the list these stops were made from. */
+    revision: z.string().max(100).optional(),
     viewpoints: z
       .array(
         z
@@ -289,16 +294,32 @@ async function linkTake(env: Env, link: ReviewLinkRow) {
   return take;
 }
 
-/** Stored stops for a take: its own, then the scene-wide ones. */
-async function viewpoints(db: D1Database, sceneId: string, takeId: string | null) {
-  const { results } = await db
+const viewpointQuery = (db: D1Database, sceneId: string, takeId: string | null) =>
+  db
     .prepare(
       `SELECT * FROM review_viewpoints WHERE scene_id = ? AND (take_id IS NULL OR take_id = ?)
        ORDER BY take_id IS NULL, sort_order, created_at`,
     )
-    .bind(sceneId, takeId)
-    .all<ViewpointRow>();
-  return results.map(toViewpoint);
+    .bind(sceneId, takeId);
+
+/** Stored stops for a take: its own, then the scene-wide ones. */
+async function viewpoints(db: D1Database, sceneId: string, takeId: string | null) {
+  return (await viewpointQuery(db, sceneId, takeId).all<ViewpointRow>()).results.map(toViewpoint);
+}
+
+/** One list that a save replaces, as one text: a take's own stops, or with no take the scene-wide ones. */
+const LIST_TEXT = `(SELECT json_group_array(json_array(id, name, position_x, position_y, position_z, target_x, target_y, target_z, fov))
+  FROM (SELECT * FROM review_viewpoints WHERE scene_id = ? AND user_id = ? AND take_id IS ? ORDER BY sort_order, created_at, id))`;
+const listText = (db: D1Database, sceneId: string, userId: string, takeId: string | null) =>
+  db.prepare(`SELECT ${LIST_TEXT} AS text`).bind(sceneId, userId, takeId);
+
+/** The stops with the revision a save must name. Both are read at one moment, so they belong together. */
+async function viewpointList(db: D1Database, sceneId: string, userId: string, takeId: string | null) {
+  const [rows, list] = await db.batch([viewpointQuery(db, sceneId, takeId), listText(db, sceneId, userId, takeId)]);
+  return {
+    viewpoints: (rows.results as ViewpointRow[]).map(toViewpoint),
+    revision: await sha256Hex((list.results as { text: string }[])[0].text),
+  };
 }
 
 /**
@@ -367,7 +388,8 @@ async function reviewMedia(env: Env, ownerId: string, take: { id: string; scene:
   return { ar, byKey };
 }
 
-function reviewSnapshot(scene: Scene, byKey: Map<string, string>): Scene {
+function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
+  const scene = reviewScene(take);
   // Stored and earlier take snapshots keep their original data. The review
   // response uses only references admitted for this take, including nested data.
   return JSON.parse(JSON.stringify(scene, (_field, value: unknown) =>
@@ -426,6 +448,18 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
   const body = await parseBody(c, createLinkSchema);
+  // An optional Idempotency-Key names one request, as for comments below: a
+  // repeat of it answers with the link that was made instead of a second one.
+  const header = c.req.header("Idempotency-Key");
+  if (header !== undefined && !operationKey.safeParse(header).success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  const token = header === undefined ? generateToken() : await linkToken(c.env.SESSION_SECRET, [userId, row.id, header, body]);
+  const tokenHash = await hashToken(token);
+  const made = () => c.env.DB.prepare("SELECT * FROM review_links WHERE token_hash = ?").bind(tokenHash).first<ReviewLinkRow>();
+  const before = header === undefined ? null : await made();
+  if (before) {
+    if (linkState(before) !== "active") throw new ApiError(409, "This link was already made and has ended. Create a new one.");
+    return c.json({ link: toLinkSummary(before), token, path: `/review/${token}` });
+  }
   let take = body.takeId
     ? await takeOf(c.env, userId, body.takeId)
     : await latestTake(c.env, userId, row.id);
@@ -436,15 +470,19 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
-  const token = generateToken();
+  // The write itself decides whether there is room, so a repeat never meets a limit that its own first try filled.
+  const account = await accountPlan(c.env.DB, userId), free = room(account, "review-link.count");
   const linkId = newId("rvw");
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
     : null;
-  await c.env.DB.prepare(
+  // As for an API token: a person whose access ended while this ran makes no new link.
+  const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
+     ON CONFLICT(token_hash) DO NOTHING`,
   )
     .bind(
       linkId,
@@ -453,18 +491,21 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       chosen.id,
       chosen.name,
       chosen.scene_revision,
-      await hashToken(token),
+      tokenHash,
       body.access,
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
+      ...free.args,
+      await currentSessionId(c),
+      userId,
     )
     .run();
-  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
-    .bind(linkId)
-    .first<ReviewLinkRow>();
+  // No new row: the same request made the link a moment ago, the plan has no room, or this person's access ended.
+  const link = inserted.meta.changes || header !== undefined ? await made() : null;
+  if (!link) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
   // The token is shown once; only its hash is stored.
-  return c.json({ link: toLinkSummary(link!), token, path: `/review/${token}` }, 201);
+  return c.json({ link: toLinkSummary(link), token, path: `/review/${token}` }, 201);
 });
 
 review.get("/api/scenes/:id/review-links", async (c) => {
@@ -512,7 +553,7 @@ review.get("/api/scenes/:id/viewpoints", async (c) => {
   const take = takeId ? await takeOf(c.env, userId, takeId) : null;
   if (takeId && (!take || take.scene_id !== c.req.param("id"))) throw notFound("Take not found");
   return c.json({
-    viewpoints: await viewpoints(c.env.DB, c.req.param("id"), takeId),
+    ...(await viewpointList(c.env.DB, c.req.param("id"), userId, takeId)),
     cameras: take ? cameraStops(take.scene) : [],
   });
 });
@@ -527,8 +568,16 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
     const take = await takeOf(c.env, userId, takeId);
     if (!take || take.scene_id !== sceneId) throw notFound("Take not found");
   }
+  // A page loaded before revisions existed sends none, and would write its old list back.
+  if (!body.revision) throw new ApiError(409, "This page is out of date. Reload it, then save again.");
+  const outdated = () => new ApiError(409, "The list was changed somewhere else in the meantime.");
+  const readText = async () => (await listText(c.env.DB, sceneId, userId, takeId).first<{ text: string }>())!.text;
+  const before = await readText();
+  if ((await sha256Hex(before)) !== body.revision) throw outdated();
   const time = new Date().toISOString();
-  await c.env.DB.batch([
+  const save = [
+    // Fails, and undoes the batch, when another save came in since the read above.
+    c.env.DB.prepare(`SELECT json(CASE WHEN ${LIST_TEXT} = ? THEN '1' ELSE 'outdated' END)`).bind(sceneId, userId, takeId, before),
     c.env.DB.prepare(
       "DELETE FROM review_viewpoints WHERE scene_id = ? AND user_id = ? AND take_id IS ?",
     ).bind(sceneId, userId, takeId),
@@ -554,8 +603,14 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
         time,
       ),
     ),
-  ]);
-  return c.json({ viewpoints: await viewpoints(c.env.DB, sceneId, takeId) });
+  ];
+  try {
+    await c.env.DB.batch(save);
+  } catch (error) {
+    if ((await readText()) !== before) throw outdated();
+    throw error;
+  }
+  return c.json(await viewpointList(c.env.DB, sceneId, userId, takeId));
 });
 
 review.get("/api/scenes/:id/review", async (c) => {

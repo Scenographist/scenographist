@@ -34,6 +34,8 @@ export interface ExportContext {
    * read instead, as it was then.
    */
   take?: TakeSource;
+  /** The day the package was asked for (YYYY-MM-DD). Its drawings show it, so a file written again after midnight stays the same. */
+  day?: string;
   /** The pack, and the snapshot before its options. Set when a file is written. */
   kind?: PackKind;
   original?: Scene;

@@ -65,7 +65,7 @@ The output contains the replacement manifest and a digest-bearing report. The re
 
 Every runner gets the same frozen held-out briefs: one venue, one game and one film brief. They are refused if they share a family with the corpus.
 
-- **`authored-rules/1`.** A deterministic lexicon-and-layout baseline written by S11. **Caveat:** its lexicon and the held-out briefs come from the same author, so its 100% feature coverage is an upper bound, not evidence. It still fails the venue's 1 m clearance, which is a real finding of the baseline.
+- **`authored-rules/2`.** A deterministic lexicon-and-layout baseline written by S11. **Caveat:** its lexicon and the held-out briefs come from the same author, so its 100% feature coverage is an upper bound, not evidence. Version 1 failed the venue's 1 m clearance. Version 2 places seating in front of the stage and equipment by its own rules (#1154), so it passes. The seating place is the Studio palette's own default.
 - **Recorded baseline.** `recordedRunner` reads `scenographist.baseline-recordings/v1`: a pinned model ID, the assistance-list version (`docs/assistance-models.md`), and one response per brief. A brief without a recording is reported as `missing`. A recording marked `synthetic` is reported as synthetic, never as model evidence. **No recordings exist yet.** Making them needs the owner's model choice (#400) and an approved paid run.
 - **Metrics.**
   - Requested features covered.

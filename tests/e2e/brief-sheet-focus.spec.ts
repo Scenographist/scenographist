@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { brief as briefInSheet, projectPicker, sheet } from './new-scene';
 import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #134: the keyboard brief path must survive backing out. The New scene sheet
@@ -12,7 +13,7 @@ for (const width of [1280, 390]) {
     await page.goto('/dashboard');
     await briefDestinationKnown(page);
     const brief = page.getByRole('textbox', { name: 'Brief' });
-    const dialog = page.getByRole('dialog', { name: 'New scene' });
+    const dialog = sheet(page);
     const text = 'Pavilion entry hall with a plinth for a sculpture and one low bench';
     await brief.focus();
     await page.keyboard.type(text);
@@ -54,14 +55,14 @@ test('Escape during an in-flight upload, then re-entry with another project, sho
   await openBrief(page);
   const region = page.getByRole('region', { name: 'Brief' });
   const brief = region.getByRole('textbox', { name: 'Brief' });
-  const dialog = page.getByRole('dialog', { name: 'New scene' });
-  const sheetProject = dialog.getByRole('combobox').first();
+  const dialog = sheet(page), sheetProject = projectPicker(page);
   const text = 'Pavilion entry hall with a plinth for a sculpture and one low bench';
   const inSheet = () => expect.poll(() => dialog.evaluate(d => d.contains(document.activeElement))).toBe(true);
   await region.getByRole('combobox', { name: 'Project' }).selectOption(first);
   await brief.focus();
   await page.keyboard.type(text); // long enough to open the sheet (#836); the model is unavailable here
   await page.keyboard.press('ControlOrMeta+Enter');
+  await briefInSheet(page);
   await expect(sheetProject).toHaveValue(first);
 
   let release!: () => void;
@@ -73,12 +74,17 @@ test('Escape during an in-flight upload, then re-entry with another project, sho
   await expect(dialog.getByRole('status').filter({ hasText: 'Uploading images…' })).toBeVisible();
   await inSheet();
   await page.keyboard.press('Escape');
+  // The picture on its way would be lost, so closing asks first.
+  const ask = page.getByRole('alertdialog', { name: 'This would be lost' });
+  await expect(ask).toContainText('What is still uploading.');
+  await ask.getByRole('button', { name: 'Close anyway' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(brief).toBeFocused();
 
   await region.getByRole('combobox', { name: 'Project' }).selectOption(second);
   await brief.focus();
   await page.keyboard.press('ControlOrMeta+Enter');
+  await briefInSheet(page);
   await expect(sheetProject).toHaveValue(second);
   await expect(dialog.getByText('Uploading images…')).toHaveCount(0);
   await expect(dialog.getByText('Reference images · 0/6')).toBeVisible();

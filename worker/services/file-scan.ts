@@ -11,10 +11,12 @@
  */
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
+import { userRoot } from "../lib/storage-keys";
 import { MAX_PROJECT_FILE_BYTES } from "../../shared/files";
 import { projectMediaDigest, verifyProjectMedia, type FileVerifier } from "./project-media-policy";
 import { deleteStagedProjectMedia, stagedMediaKey } from "./project-quarantine";
 import { MAX_ATTEMPTS, stageProjectMediaVersion, verifyProjectMediaVersion, type ProjectMediaPolicy } from "./project-media-versions";
+import { recordRevoked, type WithdrawalEnv } from "./withdrawals";
 
 type ScanEnv = Pick<Env, "DB" | "BUCKET" | "FILE_SCANNING" | "FILE_SCANNER" | "FILE_SCANNER_ID">;
 const TIMEOUT_MS = 20_000;
@@ -113,12 +115,34 @@ export async function revokedProjectFiles(env: Pick<Env, "DB">, userId: string, 
   return new Set(results.map((r) => r.revision));
 }
 
+/** Every stored file a job asks the provider to read. */
+export function filesNamed(job: object): string[] {
+  const { referenceKey, modelKey, request } = job as { referenceKey?: unknown; modelKey?: unknown; request?: { assetKey?: unknown } | null };
+  return [referenceKey, modelKey, request?.assetKey].filter((key): key is string => typeof key === "string" && key !== "");
+}
+
+/** The same question for a storage key. Only project files have a check that can be withdrawn. */
+export async function storedFileRevoked(env: Pick<Env, "DB">, userId: string, key: string): Promise<boolean> {
+  const file = key.startsWith(userRoot(userId)) && /^projects\/([^/]+)\/files\/([0-9a-f]{64})$/.exec(key.slice(userRoot(userId).length));
+  return !!file && projectFileRevoked(env, userId, file[1], file[2]);
+}
+
+/** Refuse work that would send a withdrawn file to a provider. `object` says which of several objects it is for. */
+export async function requireUsableFiles(env: Pick<Env, "DB">, userId: string, keys: string[], object?: { id: string; name: string }): Promise<void> {
+  for (const key of new Set(keys))
+    if (await storedFileRevoked(env, userId, key))
+      throw new ApiError(422, `The safety check of ${object ? `the file for "${object.name}"` : "this file"} was withdrawn, so it cannot be used. Choose another file.`,
+        { reason: "file_rejected", ...(object ? { objectId: object.id } : {}) });
+}
+
 /** Withdraw every passed or pending check of one project file. Internal: no route calls it yet. */
-export async function revokeProjectFile(env: Pick<Env, "DB">, userId: string, projectId: string, digest: string): Promise<number> {
+export async function revokeProjectFile(env: WithdrawalEnv, userId: string, projectId: string, digest: string): Promise<number> {
   const { meta } = await env.DB.prepare(`
     UPDATE project_media_versions SET state = 'revoked', lease_until = NULL, updated_at = ?
     WHERE project_id = ? AND tenant_id = ? AND revision = ? AND state <> 'revoked' AND substr(source_id, 1, ?) = ?
   `).bind(Date.now(), projectId, userId, digest, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).run();
+  // A restore from an older backup must not make the file available again (#548).
+  if (meta.changes) await recordRevoked(env, userId, { kind: "file-check", id: digest, projectId });
   return meta.changes;
 }
 

@@ -1,5 +1,5 @@
 // Sound in Studio (#1148): the sound panel, and what the viewport draws of sources, listener and coverage.
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ComponentProps } from "react";
 import * as THREE from "three";
 import type { Scene, SceneOp } from "@shared/scene";
 import { floorMap } from "@shared/equipment/coverage";
@@ -7,7 +7,10 @@ import { SOUND_KEY, emptySoundLayout, placeEmitters, soundLayoutOf, type SoundLa
 import type { ViewportExtras } from "@/components/studio/viewport";
 import { livePose } from "@/lib/live-pose";
 import { SoundLibrary, useProjectSounds } from "./sound-library";
-import { SoundPanel } from "./sound-panel";
+import { onDemand } from "@/components/on-demand";
+import type { SoundPanel as SoundPanelPart } from "./sound-panel";
+
+const SoundPanel = onDemand<ComponentProps<typeof SoundPanelPart>>({ part: "The sound controls", load: async () => (await import("./sound-panel")).SoundPanel });
 
 export interface SoundView { sources: boolean; coverage: boolean }
 export const COVERAGE_LABEL = "Geometric only, not acoustic prediction";
@@ -92,7 +95,8 @@ export function StudioSound({ scene, view, onView, open, onOpen, onEdit }: { sce
   const map = open && view.coverage ? floorMap(scene) : null;
   return (
     <details className="text-xs" data-testid="studio-sound" open={open} onToggle={(e) => onOpen(e.currentTarget.open)}>
-      <summary className="min-h-9 cursor-pointer py-2 uppercase tracking-wider text-foreground">Sound</summary>
+      {/* React answers `toggle` late: a quick second click closed the row, and the answer to the first opened it again. */}
+      <summary className="min-h-9 cursor-pointer py-2 uppercase tracking-wider text-foreground" onClick={(e) => { e.preventDefault(); onOpen(!open); }}>Sound</summary>
       {open && <div className="space-y-2 [&_button]:min-h-9 [&_button]:border [&_button]:px-2 [&_input[type=number]]:ml-1 [&_input[type=number]]:w-20 [&_input[type=number]]:border [&_input[type=number]]:bg-background [&_input[type=number]]:p-1">
         <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={view.sources} onChange={(e) => onView({ ...view, sources: e.target.checked })} />Show sound sources, and the listener in Plan</label>
         <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={view.coverage} onChange={(e) => onView({ ...view, coverage: e.target.checked })} />Show loudspeaker coverage on the floor</label>

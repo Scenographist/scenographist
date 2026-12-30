@@ -6,8 +6,10 @@
  */
 import { add, cross, dot, length, mulberry32, normalize, scale, sub, type Vec3 } from './math';
 import type { ResolvedScene } from './scene';
+import type { TextureWrap } from './take-manifest';
+import { beamShape } from '../../shared/lens/stage/light';
 
-export interface CameraParams { id: string; revision: number; position: Vec3; target: Vec3; verticalFovDeg: number; near: number }
+export interface CameraParams { id: string; revision: number; position: Vec3; target: Vec3; verticalFovDeg: number; near: number; /** World up when absent. */ up?: Vec3; /** Width over height the lens settings are for. */ aspect?: number }
 export interface RasterOptions { width: number; height: number; samples: number; seed: number; ambient?: number; exposure?: number; background?: Vec3 }
 export interface RasterResult { linear: Float32Array; ids: Int32Array; width: number; height: number; samples: number }
 
@@ -15,7 +17,7 @@ export const RENDER_DEFAULTS = { ambient: 0.08, exposure: 1, background: [0.02, 
 
 export function cameraBasis(c: CameraParams) {
   const f = normalize(sub(c.target, c.position));
-  let r = cross(f, [0, 1, 0]);
+  let r = cross(f, c.up ?? [0, 1, 0]);
   if (length(r) < 1e-9) r = [1, 0, 0];
   r = normalize(r);
   const u = cross(r, f);
@@ -56,12 +58,10 @@ export function sampleOffsets(samples: number, seed: number): [number, number][]
   return out;
 }
 
-export function rasterize(scene: ResolvedScene, cam: CameraParams, o: RasterOptions): RasterResult {
-  const { width: W, height: H } = o, ambient = o.ambient ?? RENDER_DEFAULTS.ambient, exposure = o.exposure ?? RENDER_DEFAULTS.exposure, bg = o.background ?? RENDER_DEFAULTS.background;
-  const { f, r, u } = cameraBasis(cam), t = Math.tan((cam.verticalFovDeg * Math.PI) / 360), aspect = W / H;
-  // Project every triangle once (with near clipping) into screen-space fans.
-  interface ScreenTri { x: [number, number, number]; y: [number, number, number]; w: [number, number, number]; world: [Vec3, Vec3, Vec3]; uv: [[number, number], [number, number], [number, number]]; tri: number }
-  const screen: ScreenTri[] = [];
+export interface ScreenTri { x: [number, number, number]; y: [number, number, number]; w: [number, number, number]; world: [Vec3, Vec3, Vec3]; uv: [[number, number], [number, number], [number, number]]; tri: number }
+/** Projects every triangle once (with near clipping) into screen-space fans. w is 1/depth. */
+export function screenTriangles(scene: ResolvedScene, cam: CameraParams, W: number, H: number): ScreenTri[] {
+  const { f, r, u } = cameraBasis(cam), t = Math.tan((cam.verticalFovDeg * Math.PI) / 360), aspect = W / H, screen: ScreenTri[] = [];
   scene.triangles.forEach((tri, index) => {
     const vs: ClipVert[] = tri.p.map((p, k) => { const d = sub(p, cam.position); return { view: [dot(d, r), dot(d, u), dot(d, f)] as Vec3, world: p, uv: tri.uv[k] }; });
     const poly = clipNear(vs, cam.near);
@@ -72,18 +72,32 @@ export function rasterize(scene: ResolvedScene, cam: CameraParams, o: RasterOpti
       screen.push({ x: px, y: py, w: vv.map(q => 1 / q.view[2]) as [number, number, number], world: vv.map(q => q.world) as [Vec3, Vec3, Vec3], uv: vv.map(q => q.uv) as ScreenTri['uv'], tri: index });
     }
   });
+  return screen;
+}
+
+/** Brings a texture position into 0..1 the way the texture asks for. `clamp` is left to the texel lookup. */
+export const wrapped = (x: number, how: TextureWrap = 'clamp') => how === 'clamp' ? x : how === 'repeat' ? x - Math.floor(x) : 1 - Math.abs(x - 2 * Math.floor(x / 2) - 1);
+
+/** The surface colour before any light. */
+export function albedoAt(scene: ResolvedScene, st: ScreenTri, k0: number, k1: number, k2: number): Vec3 {
+  const mat = scene.materials[scene.triangles[st.tri].material];
+  if (!mat.texture) return mat.base;
+  const across = mat.texture.wrap?.[0], down = mat.texture.wrap?.[1];
+  const tu = wrapped(k0 * st.uv[0][0] + k1 * st.uv[1][0] + k2 * st.uv[2][0], across), tv = wrapped(k0 * st.uv[0][1] + k1 * st.uv[1][1] + k2 * st.uv[2][1], down);
+  const tx = Math.min(mat.texture.width - 1, Math.max(0, Math.floor(tu * mat.texture.width))), ty = Math.min(mat.texture.height - 1, Math.max(0, Math.floor(tv * mat.texture.height)));
+  const ti = (ty * mat.texture.width + tx) * 3;
+  return [mat.base[0] * mat.texture.linear[ti], mat.base[1] * mat.texture.linear[ti + 1], mat.base[2] * mat.texture.linear[ti + 2]];
+}
+
+export function rasterize(scene: ResolvedScene, cam: CameraParams, o: RasterOptions): RasterResult {
+  const { width: W, height: H } = o, ambient = o.ambient ?? RENDER_DEFAULTS.ambient, exposure = o.exposure ?? RENDER_DEFAULTS.exposure, bg = o.background ?? RENDER_DEFAULTS.background;
+  const screen = screenTriangles(scene, cam, W, H);
   const accum = new Float32Array(W * H * 3), depth = new Float32Array(W * H), color = new Float32Array(W * H * 3), ids = new Int32Array(W * H);
   const shade = (st: ScreenTri, b0: number, b1: number, b2: number, px: number, py: number, out: Float32Array, o3: number) => {
     const tri = scene.triangles[st.tri], mat = scene.materials[tri.material];
     const iw = b0 * st.w[0] + b1 * st.w[1] + b2 * st.w[2];
     const k0 = (b0 * st.w[0]) / iw, k1 = (b1 * st.w[1]) / iw, k2 = (b2 * st.w[2]) / iw;
-    let albedo: Vec3 = mat.base;
-    if (mat.texture) {
-      const tu = k0 * st.uv[0][0] + k1 * st.uv[1][0] + k2 * st.uv[2][0], tv = k0 * st.uv[0][1] + k1 * st.uv[1][1] + k2 * st.uv[2][1];
-      const tx = Math.min(mat.texture.width - 1, Math.max(0, Math.floor(tu * mat.texture.width))), ty = Math.min(mat.texture.height - 1, Math.max(0, Math.floor(tv * mat.texture.height)));
-      const ti = (ty * mat.texture.width + tx) * 3;
-      albedo = [albedo[0] * mat.texture.linear[ti], albedo[1] * mat.texture.linear[ti + 1], albedo[2] * mat.texture.linear[ti + 2]];
-    }
+    const albedo = albedoAt(scene, st, k0, k1, k2);
     let rgb: Vec3;
     if (mat.unlit) rgb = albedo;
     else {
@@ -94,7 +108,8 @@ export function rasterize(scene: ResolvedScene, cam: CameraParams, o: RasterOpti
       for (const l of scene.lights) {
         const L = sub(l.position, P), d2 = dot(L, L), cos = dot(N, normalize(L));
         if (cos <= 0) continue;
-        const e = (l.intensityCd * cos) / d2 / Math.PI;
+        const shape = l.beam ? beamShape(l.beam, (Math.acos(Math.max(-1, Math.min(1, -dot(l.beam.direction, normalize(L))))) * 180) / Math.PI) : 1;
+        const e = (l.intensityCd * shape * cos) / d2 / Math.PI;
         rgb = [rgb[0] + albedo[0] * l.color[0] * e, rgb[1] + albedo[1] * l.color[1] * e, rgb[2] + albedo[2] * l.color[2] * e];
       }
       rgb = scale(rgb, exposure);

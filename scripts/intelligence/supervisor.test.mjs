@@ -28,10 +28,12 @@ import { testEvents } from './test-events.mjs';
 
 const load = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 const roles = load('specialists/roles.json');
-const evaluations = load('specialists/evaluations.json');
 const registry = load('local-runtime/registry.json');
 const curriculum = load('curriculum/curriculum.json');
 const model = { id: 'fixture-echo', digest: registry.models[0].weights.sha256 };
+/** The recorded results as if this model had been measured in this runtime. A role may only run what was measured. */
+const measuredWith = (model, runtime) => { const doc = load('specialists/evaluations.json'); for (const e of doc.results) { e.model = { ...model, generation: null }; e.runtime = runtime; } return doc; };
+const evaluations = measuredWith(model, { name: 'scripted-server', version: '1' });
 const FILE = 'shared/sound/portal.ts';
 const ACTIONS = ['read_repo', 'search_repo', 'read_receipt', 'run_tests', 'propose_patch'];
 const TEST_COMMAND = 'npm run test:client';
@@ -414,7 +416,7 @@ test('tokens of an answer that was cut off or unreadable are paid for', async (t
   const f = fixture(t);
   f.teach();
   const supervisor = { teamLimits: { maxAgents: 1, maxSubtasks: 1, maxPromptBytes: 262_144, outputTokens: 20_000, toolCalls: 200, wallMs: 1_000_000 } };
-  const adapter = (generate) => ({ info: () => ({ name: 'made-up', version: '1', endpoint: 'http://127.0.0.1:1' }), load: async () => {}, unload: async () => {}, generate });
+  const adapter = (generate) => ({ info: () => ({ name: 'scripted-server', version: '1', endpoint: 'http://127.0.0.1:1' }), load: async () => {}, unload: async () => {}, generate });
   const slow = adapter(({ signal }) => new Promise((_, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); }));
   const cut = await f.start([], { supervisor, session: { adapter: slow, limits: { wallMs: 700 } } });
   assert.deepEqual([cut.reason, cut.record.usage.outputTokens], ['budget-exhausted: wall-time', 4_096]);

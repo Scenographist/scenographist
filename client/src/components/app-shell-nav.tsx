@@ -29,7 +29,8 @@ import { useLargeText } from "@/hooks/use-large-text";
 import { connectionState, type TokenConnection } from "@/components/connect/directory";
 import { useAuth } from "@/hooks/use-auth";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { creditAmount } from "@/lib/credits";
+import { useCreditAccount } from "@/hooks/use-credit-account";
+import { creditSummary } from "@/lib/credits";
 import { isSuperAdmin } from "@/components/admin/api";
 import { registerCommandSource } from "@/lib/command-sources";
 import { errorStatus } from "@/lib/request-reason";
@@ -372,10 +373,10 @@ function AppsNote() {
   return <>{n ? `${n} ${n === 1 ? "connection" : "connections"}` : "No connections"}</>;
 }
 function CreditsNote() {
-  const balance = useQuery<{ status: "funded" | "unfunded"; available: number | null }>({ queryKey: ["/api/billing/credits"], staleTime: 0 });
-  if (balance.isError || (balance.isPaused && !balance.data)) return <>Credit balance unavailable</>;
-  if (!balance.data) return <>Loading credits…</>;
-  return <>{balance.data.status === "funded" ? `Credits ${creditAmount(balance.data.available)}` : "No credit balance in this workspace"}</>;
+  const { data, isError, failed } = useCreditAccount();
+  if (isError || failed) return <>Credit balance unavailable</>;
+  if (!data) return <>Loading credits…</>;
+  return <>{data.status === "funded" ? creditSummary(data) : "No credit balance in this workspace"}</>;
 }
 const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
 
@@ -410,8 +411,8 @@ export function MoreMenu() {
       // Speaking and sketching a brief are part of New scene (they were Voice and Draw).
       // Named so that typing "new scene" still finds plain New scene first. Off while a
       // dialog is open: over New scene itself they would start it again and empty its brief.
-      registerShortcut({ id: "shell-new-scene-speak", label: "Speak a brief (New scene)", key: "", run: () => openNewScene({ brief: "", speak: true }), enabled: noDialogOpen, group: "Shell" }),
-      registerShortcut({ id: "shell-new-scene-sketch", label: "Sketch a reference (New scene)", key: "", run: () => openNewScene({ brief: "", sketch: true }), enabled: noDialogOpen, group: "Shell" }),
+      registerShortcut({ id: "shell-new-scene-speak", label: "Voice: speak a brief (New scene)", key: "", run: () => openNewScene({ brief: "", speak: true }), enabled: noDialogOpen, group: "Shell" }),
+      registerShortcut({ id: "shell-new-scene-sketch", label: "Draw: sketch a reference (New scene)", key: "", run: () => openNewScene({ brief: "", sketch: true }), enabled: noDialogOpen, group: "Shell" }),
       registerShortcut({ id: "shell-open-settings", label: "Open Settings", key: "", run: () => navigate("/settings"), group: "Shell" }),
     ];
     return () => offs.forEach((off) => off());
