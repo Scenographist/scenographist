@@ -77,7 +77,7 @@
     {"name": "users/models", "holds": "Generated 3D models", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/projects/*/brief-draft.json", "holds": "Unsent brief", "readers": ["owner"], "removedIn": ["worker/routes/projects.ts"]},
     {"name": "users/projects/*/cad", "holds": "Meshes built from CAD parts", "readers": ["owner"], "removedIn": ["worker/services/cad-design.ts"]},
-    {"name": "users/projects/*/files", "holds": "Files a person added", "readers": ["owner"], "removedIn": ["worker/routes/assets.ts", "worker/services/projectFiles.ts"]},
+    {"name": "users/projects/*/files", "holds": "Files a person added", "readers": ["owner", "reviewer link (released sounds of its take)"], "removedIn": ["worker/routes/assets.ts", "worker/services/projectFiles.ts"]},
     {"name": "users/projects/*/takes", "holds": "Files frozen in a take", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"], "note": "Removed with the project, not with the scene."},
     {"name": "users/publications", "holds": "Published takes", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/worlds", "holds": "Generated worlds and uploaded scans", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},

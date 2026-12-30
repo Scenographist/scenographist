@@ -3,7 +3,9 @@ import { env } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import "../../shared/registrations";
 import { createScene, getScene } from "./scene-fixtures";
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import app from "../index";
+import { TEST_ORIGIN, json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { MAX_REQUEST_BYTES } from "../middleware/bodyLimit";
 import { encodeWav16 } from "../../shared/sound/wav";
 import { MAX_PROJECT_FILE_BYTES, type ProjectFile } from "../../shared/files";
 import { MAX_PROJECT_STEMS, projectStemSchema, type ProjectStem } from "../../shared/sound/project-stems";
@@ -90,6 +92,24 @@ it("refuses the wrong format and size in plain words, and stores nothing", async
   }
   expect(await list()).toEqual([]);
   expect((await env.BUCKET.list({ prefix: `users/${owner.id}/projects/${project}/files/` })).objects).toEqual([]);
+});
+
+it("takes a sound larger than an ordinary request, and its next version, but no such statement", async () => {
+  // 25 seconds at 48 kHz.
+  const long = (level: number) => encodeWav16([new Float32Array(1_200_000).fill(level)], 48_000);
+  expect(long(0.1).byteLength).toBeGreaterThan(MAX_REQUEST_BYTES);
+  const first = await add(long(0.1));
+  expect(await add(long(0.2), first.assetId)).toMatchObject({ assetId: first.assetId, version: 2, frames: 1_200_000 });
+  expect((await act(first, "release", { ...OWN, holder: "x".repeat(MAX_REQUEST_BYTES) })).status).toBe(413);
+});
+
+it("keeps to the storage limit of the account", async () => {
+  const bytes = tone(0.5), limited = { ...env, ACCOUNT_STORAGE_LIMIT_BYTES: String(bytes.byteLength - 1) };
+  const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/projects/${project}/sounds`, {
+    method: "POST", body: bytes, headers: { Cookie: owner.cookie, "Content-Type": "audio/wav", "X-Filename": "a.wav" },
+  }), limited);
+  expect(await refusal(res)).toEqual({ status: 413, error: expect.stringContaining("does not fit in your account's storage") });
+  expect(await list()).toEqual([]);
 });
 
 it("releases only with a statement of rights, which then stays as it is", async () => {
