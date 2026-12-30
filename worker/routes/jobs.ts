@@ -262,7 +262,8 @@ export function createJobRoutes(services: JobServices = {}) {
         created.push((await services.retry(c.env, userId, id, price ? { prices: [price] } : undefined)).id);
         retried.push(id);
       } catch (e) {
-        if (!(e instanceof ApiError && (e.status === 409 || e.status === 422))) {
+        // One whose generator is paused is skipped too; another generator may be running.
+        if (!(e instanceof ApiError && (e.status === 409 || e.status === 422 || (e.details as { reason?: string } | undefined)?.reason === "paused"))) {
           // Nothing has started yet, so the refusal alone is the whole answer.
           if (!created.length) throw e;
           stopped = e;

@@ -60,7 +60,9 @@ export type CapabilityReason =
   | "runtime_not_permitted"
   | "no_machine"
   | "provider_ended"
-  | "provider_failing";
+  | "provider_failing"
+  /** An operator paused it (#1329, switches.ts). */
+  | "paused";
 
 export interface Capability {
   id: string;
@@ -129,6 +131,7 @@ const MESSAGE: Record<CapabilityReason, (label: string, manual?: string) => stri
   runtime_not_permitted: (l, manual = "write it by hand") => `${l} does not run here. You can still ${manual}.`,
   no_machine: (l, manual) => l === MACHINE ? "No render machine is ready here." : `${l} needs a machine we run, and none is ready here.${manual ? ` You can still ${manual}.` : ""}`,
   provider_ended: (l, manual) => `${l} has ended.${manual ? ` You can still ${manual}.` : ""}`,
+  paused: (l) => `${l} is paused.`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 

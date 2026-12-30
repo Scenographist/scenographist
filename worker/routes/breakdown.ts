@@ -1,3 +1,4 @@
+import { assertGeneration } from "../services/switches";
 import { requireEntitlement } from "../services/entitlements";
 import { liveScene } from "../db/deleted";
 import { Hono, type Context } from "hono";
@@ -187,6 +188,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
     assertModel(c.env, input.referenceKeys.length);
+    await assertGeneration(c.env, userId, breakdownProvider(input.referenceKeys.length));
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, "create", breakdownJob(input.referenceKeys.length), { prices, operationId });
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
@@ -240,6 +242,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
     assertModel(c.env, current.referenceKeys.length);
+    await assertGeneration(c.env, userId, breakdownProvider(current.referenceKeys.length));
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, current.id, breakdownJob(current.referenceKeys.length), agreed);
     // The same action again: it ran, and ended as the row says.

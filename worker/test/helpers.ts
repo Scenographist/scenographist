@@ -59,6 +59,7 @@ export async function resetDatabase(): Promise<void> {
     "credit_lots",
     "workspace_credit_wallets",
     "service_notices",
+    "service_switches",
     "request_rollups",
     "request_errors",
     "auth_events",
