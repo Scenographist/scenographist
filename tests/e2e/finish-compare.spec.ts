@@ -40,7 +40,8 @@ const compare = (page: Page) => page.getByRole('button', { name: 'Compare with w
 
 for (const [width, height] of [[1440, 900], [1024, 768], [844, 390], [390, 844]] as const) test(`compare, leave, put in and undo in the simple Studio at ${width} × ${height}`, async ({ page, context }) => {
   await page.setViewportSize({ width, height });
-  const { path, job, plinth, posts, failures, model, sheet, said } = await setup(page, context);
+  // An owner per size: the four sizes together pass one account's limit of 100 requests a minute.
+  const { path, job, plinth, posts, failures, model, sheet, said } = await setup(page, context, `finish-compare-${width}`);
   const before = await plinth(), canvases = page.locator('canvas');
   await pickObject(page, 'Plinth');
   const resting = await canvases.count();
