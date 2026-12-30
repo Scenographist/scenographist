@@ -58,7 +58,7 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged. None of them was used, and they stay empty. 0075
-belongs to #1498. Numbers 0076 to 0082 are reserved for other pending PRs.
+belongs to #1498. Numbers 0077 to 0082 are reserved for other pending PRs.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
