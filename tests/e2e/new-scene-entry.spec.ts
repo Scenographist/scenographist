@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { expectProject, form, sheet } from './new-scene';
 
 // #6 / #292: the header New scene and /projects/new open the sheet once per
 // intentional entry. History, Back/Forward and later navigation never reopen
@@ -10,7 +11,6 @@ const countOpens = (page: Page) => page.addInitScript(() => {
   window.addEventListener('scenographist:new-scene', () => { (window as unknown as { opens: number }).opens++; });
 });
 const opens = (page: Page) => page.evaluate(() => (window as unknown as { opens: number }).opens);
-const sheet = (page: Page) => page.getByRole('dialog', { name: 'New scene' });
 const settle = (page: Page) => page.waitForTimeout(600);
 
 test('each header entry opens one sheet with focus inside; Back and Forward never reopen it', async ({ page, context }) => {
@@ -89,7 +89,6 @@ test('from Studio, the header New scene and the N shortcut each open one creatio
   page.on('request', (r) => { if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/breakdowns')) calls.push(r.url()); });
   await countOpens(page);
   // #353: the shared creation sheet, with the scene's project as its selected destination.
-  const creation = sheet(page).getByTestId('creation-panel');
   await page.goto(`/studio/${scene.id}`);
   // In Studio the header slot holds Studio's own New scene, bound to N.
   const header = page.getByRole('main').getByRole('button', { name: /^\+ New scene/ });
@@ -108,9 +107,9 @@ test('from Studio, the header New scene and the N shortcut each open one creatio
     await page.evaluate(() => document.querySelectorAll('[data-entry-opener]').forEach((e) => e.removeAttribute('data-entry-opener')));
     await enter();
     await expect(sheet(page)).toHaveCount(1);
-    await expect(creation).toBeVisible();
+    await expect(form(page)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
-    await expect(creation.getByTestId('creation-destination')).toHaveText('Studio entry');
+    await expectProject(page, 'Studio entry');
     expect(await sheet(page).evaluate((d) => d.contains(document.activeElement))).toBe(true);
     await settle(page);
     expect(await opens(page)).toBe(i + 1);

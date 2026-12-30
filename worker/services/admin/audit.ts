@@ -22,6 +22,9 @@ export type AuditAction =
   | "account.cancel-deletion"
   | "account.deleted"
   | "world.copy"
+  | "notice.post"
+  | "notice.end"
+  | "switch.set"
   | `fleet.${FleetAction}`;
 
 export interface AuditInput {

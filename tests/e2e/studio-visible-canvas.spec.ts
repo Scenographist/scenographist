@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, openTools, toAdvanced, toSimple } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #156 (production QA, 23 December 2026): the full Studio must keep a scene
@@ -93,8 +94,12 @@ test('an open row below the scene takes the full width and keeps its height', as
     for (const id of ['equipment-palette', 'studio-sound']) {
       const row = area.getByTestId(id), at = `${id} at ${width}×${height}`;
       const wide = () => row.evaluate(e => e.getBoundingClientRect().width);
-      if (width < 768) expect((await room()).height, `${at}, closed`).toBeGreaterThanOrEqual(96);
-      expect(await wide(), `${at}, closed`).toBeLessThan((await room()).inner - 20);
+      // The page changes its layout after the resize.
+      await expect(async () => {
+        const { height: tall, inner } = await room();
+        if (width < 768) expect(tall, `${at}, closed`).toBeGreaterThanOrEqual(96);
+        expect(await wide(), `${at}, closed`).toBeLessThan(inner - 20);
+      }).toPass({ timeout: 5_000 });
       await row.locator('summary').click();
       await expect(async () => {
         const { height: tall, inner } = await room();
@@ -102,6 +107,23 @@ test('an open row below the scene takes the full width and keeps its height', as
         expect(tall, `${at}: height of the area`).toBeGreaterThanOrEqual(96);
       }).toPass({ timeout: 5_000 });
       await row.locator('summary').click();
+    }
+  }
+  // So does From image, which is not a <details>.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await area.getByRole('button', { name: 'From image', exact: true }).click();
+  await expect(async () => {
+    const { height: tall, inner } = await room();
+    expect(await area.getByRole('region', { name: 'From image' }).evaluate(e => e.getBoundingClientRect().width), 'From image, open').toBeGreaterThanOrEqual(inner - 1);
+    expect(tall, 'From image: height of the area').toBeGreaterThanOrEqual(96);
+  }).toPass({ timeout: 5_000 });
+  await area.getByRole('button', { name: 'From image', exact: true }).click();
+  // Closed rows are all in sight, also where they need two lines.
+  for (const mode of ['Blockout', 'Dress', 'Shoot']) {
+    await page.getByRole('button', { name: new RegExp(`^${mode}`) }).first().click();
+    for (const [width, height] of [[768, 1024], [1024, 768], [1280, 720], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(() => area.evaluate(e => e.scrollHeight - e.clientHeight), { message: `${mode} at ${width}×${height}: closed rows out of sight` }).toBeLessThanOrEqual(1);
     }
   }
   // Light has no closed state.
@@ -120,9 +142,8 @@ test('the dock starts collapsed, remembers the person, and not what the app open
   await expect(contents).toHaveCount(0);
 
   // The app opens it for a Rehearsal request; a reload is back at the default.
-  await page.getByRole('button', { name: 'Guided', exact: true }).click();
-  await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-  await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Rehearse', exact: true }).click();
+  await toSimple(page);
+  await (await openTools(page)).getByRole('button', { name: 'Rehearsal', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Rehearsal dock contents' })).toBeFocused();
   await page.reload();
   await expect(expand).toBeVisible({ timeout: 30_000 });
@@ -159,11 +180,11 @@ test('the dock key does nothing where no dock is drawn', async ({ page }) => {
   const { scene } = await open(page, { group: 'visible-canvas-dock-key' });
   const stored = () => page.evaluate(() => localStorage.getItem('scenographist-studio-dock'));
   const expand = page.getByRole('button', { name: /^Expand dock/ });
-  await page.getByRole('button', { name: 'Guided', exact: true }).click();
-  await expect(page.getByTestId('guided-object-list')).toBeVisible();
+  await toSimple(page);
+  await openObjects(page);
   await page.keyboard.press('`');
   expect(await stored(), 'Guided').toBeNull();
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await toAdvanced(page);
   await expect(expand).toBeVisible();
   await page.getByRole('button', { name: 'Field mode', exact: true }).click();
   await expect(expand).toHaveCount(0);
@@ -342,11 +363,13 @@ test('a stop is added from a 3D camera, and the plan says why it cannot', async 
 
 test('Guided keeps a usable scene and a reachable object list at every size', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Guided', exact: true }).click();
-  await expect(page.getByTestId('guided-object-list')).toBeVisible();
+  await toSimple(page);
+  await openObjects(page);
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     const at = `${width}×${height}`;
+    // A wide window has the list in Precision, beside the scene.
+    await openObjects(page);
     await expect(async () => {
       const views = await canvases(page);
       expect(views, at).toHaveLength(1);

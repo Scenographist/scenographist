@@ -9,12 +9,12 @@
  */
 import { z } from "zod";
 import type { Env } from "../env";
-import type { Scene, SceneObject, SceneOp } from "../../shared/scene";
+import type { Scene, SceneObject } from "../../shared/scene";
 import { callTarget, findTool, parseToolCall, sceneListing, type SceneToolName, type ToolCall } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { ApiError } from "../lib/errors";
-import { applyCommand, planCommands, type OperationRow, type PlanRow } from "./sceneCommands";
-import { QUESTIONS, readRequest, type RequestQuestion } from "./requestGrammar";
+import { applyCommand, planCommands, rowOps, type OperationRow, type PlanRow } from "./sceneCommands";
+import { ASKED, QUESTIONS, readRequest, type RequestQuestion } from "./requestGrammar";
 import { readScene } from "./takes";
 
 export const WORKFLOW_SCHEMA = "scenographist.offline-workflow/v1" as const;
@@ -73,26 +73,6 @@ const EXPLANATIONS: Record<WorkflowOutcome, string> = {
   abstained: "No supported change was found in this request. Edit the object directly.",
   refused: "The assistant asked for something this request does not allow. Nothing was applied.",
   limit: "The request needed more steps or data than allowed. Nothing was applied.",
-};
-
-const ASKED: Record<RequestQuestion, string> = {
-  "missing-unit": "Which unit is the number in? For example 2 m or 200 cm.",
-  "ambiguous-number": "The number can be read two ways. Write it with a decimal point and no other separator.",
-  "unsupported-notation": "The size could not be read. Write it as 2 m, 200 cm or 6 ft 6 in.",
-  "negative-number": "The distance is negative. Use a positive number and name the direction.",
-  "unknown-object": "No object in this scene has that exact name. Pick it, or use its name.",
-  "unknown-observer": "Whose left or right? Say stage left, stage right, house left or house right.",
-  "unknown-measure": "Between centres, or the clear space between them? Add “centre to centre”, or set the gap directly.",
-  "unknown-turn": "Which way round? Say clockwise or anticlockwise, or give the heading to turn to.",
-  "unknown-material": "That is not a material this can read. Use a plain name such as brushed steel or birch plywood, or set it in the inspector.",
-  "height-and-base": "A new height also has to move the object to keep its base in place, and this cannot do both. Set the height in the inspector.",
-  protected: "These objects are locked. Unlock one to move it.",
-  "no-line-between": "These objects cannot be set that far apart by sliding one along the floor. Move one directly.",
-  "ambiguous-direction": "In front and behind depend on where the viewer stands. Say upstage or downstage.",
-  "tilted-object": "That object is tilted, so its own sides are not level. Use upstage, downstage, stage left or stage right.",
-  "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
-  "tilted-subject": "That object is tilted, so this would also move its base or lean it another way. Change it in the inspector.",
-  contradiction: "That does not agree with the current size. Say only the size you want, for example make it 2 m wide.",
 };
 
 export interface WorkflowRun {
@@ -193,14 +173,14 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
  * the scene and never the evidence.
  */
 export const rulesAdapter: WorkflowAdapter = {
-  capability: "rules", version: "5",
+  capability: "rules", version: "7",
   next({ request, selection, results }) {
     if (!results.length) return { kind: "read", tool: "read scene" };
     const reading = readRequest(request, results[0] as ReturnType<typeof sceneListing>, selection);
     if (reading.kind === "none") return { kind: "abstain" };
     if (reading.kind === "ask") return { kind: "ask", about: reading.about };
     if (reading.kind === "which") return { kind: "propose", calls: [], ambiguity: { phrase: reading.phrase, candidates: reading.ids } };
-    return { kind: "propose", calls: [reading.call] };
+    return { kind: "propose", calls: [reading.call, ...(reading.more ?? [])] };
   },
 };
 
@@ -248,7 +228,7 @@ export async function commitWorkflow(env: Env, userId: string, run: WorkflowRun,
   const applied = await applyCommand(env, userId, inputs.sceneId, {
     instruction: commit.request, calls, guard: { operationId: commit.operationId, baseRevision: inputs.revision },
   });
-  const ops = rows.map((row) => row.op).filter((op): op is SceneOp => op !== null);
+  const ops = rows.flatMap(rowOps);
   return {
     proposal: { digest: commit.approved, rows: run.rows.length },
     accepted: { commandId: applied.command.id, revision: applied.command.batchRevision, ops, digest: await digest(ops) },

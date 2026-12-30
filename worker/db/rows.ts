@@ -7,6 +7,7 @@
  * leaking column names into API responses.
  */
 import { planOf } from "../../shared/plans";
+import { startsFromPicture } from "../services/pricing";
 import type {
   Project,
   ProjectChat,
@@ -330,6 +331,9 @@ export function toBreakdown(
 }
 
 export interface JobRow {
+  /** From migration 0072. */
+  plan_id?: string | null;
+  plan_operation_id?: string | null;
   id: string;
   user_id: string;
   project_id: string | null;
@@ -365,7 +369,7 @@ export interface JobRow {
   /** #159: why a blocked, interrupted or cancelled job stopped. */
   status_reason?: string | null;
 }
-const assetUrl = (key: string | null) =>
+export const assetUrl = (key: string | null) =>
   key ? `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}` : null;
 export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
   return {
@@ -398,6 +402,7 @@ export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
     finishedAt: row.finished_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(startsFromPicture(row.request_json) ? { fromReference: true as const } : {}),
     ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
     ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
   };

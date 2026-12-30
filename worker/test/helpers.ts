@@ -54,9 +54,12 @@ export async function resetDatabase(): Promise<void> {
   await flushTelemetry();
   await resetAdminTables();
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
+  await env.DB.prepare("DELETE FROM scheduled_runs WHERE task <> '*'").run();
   const tables = [
     "credit_lots",
     "workspace_credit_wallets",
+    "service_notices",
+    "service_switches",
     "request_rollups",
     "request_errors",
     "auth_events",
@@ -120,8 +123,8 @@ export async function sendStripeEvent(event: object, headers: Record<string, str
   return request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": `t=${timestamp},v1=${signature}`, ...headers }, body });
 }
 
-/** Make reservations look older: all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
-export async function ageReservations(seconds: number, jobId: string | null = null): Promise<void> {
+/** Make reservations look older, or without a date (null): all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
+export async function ageReservations(seconds: number | null, jobId: string | null = null): Promise<void> {
   const guards = ["credit_reservation_final", "credit_reservation_agreed"];
   await env.DB.batch([
     ...guards.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
@@ -240,6 +243,10 @@ export async function googleSessionFor(user: TestUser, googleSub: string): Promi
     .run();
   return { ...user, cookie: `${SESSION_COOKIE}=${token}` };
 }
+
+/** The admin services' actor for the session `user` holds, as the admin routes build it. */
+export const adminActor = async (user: TestUser, googleSub: string) =>
+  ({ userId: user.id, googleSub, sessionId: await hashToken(user.cookie.split(";")[0].slice(user.cookie.indexOf("=") + 1)) });
 
 /**
  * Make a user a super admin: links the Google identity, inserts an active

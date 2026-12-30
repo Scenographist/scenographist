@@ -44,7 +44,7 @@ function serve(route: Route) {
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
-      calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      calls.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
       const answer = (await route(url, init)) ?? estimate(url, init);
       if (answer) return answer;
       if (url === "/api/dress/options")
@@ -72,6 +72,7 @@ it("derives each object's Dress state from real jobs, newest first", () => {
   expect(objectDressState(o, [job("a", "Stool", { status: "running", progress: 30 })])).toEqual({ kind: "generating", progress: 30 });
   expect(objectDressState(o, [job("b", "Stool", { status: "failed", error: "Timed out" }), job("a", "Stool")])).toMatchObject({ kind: "failed", error: "Timed out" });
   expect(objectDressState(o, [job("b", "Stool", { status: "failed", supersededBy: "c" })])).toEqual({ kind: "blockout" });
+  expect(objectDressState(o, [job("b", "Stool", { status: "failed", error: "Timed out", reconciliationRequired: true })])).toEqual({ kind: "unknown" });
   expect(objectDressState(o, [job("a", "Stool", { assetKey: "users/u/a.glb" })])).toEqual({ kind: "candidates" });
   expect(objectDressState({ ...o, status: "draft", asset: "users/u/a.glb" }, [job("a", "Stool", { assetKey: "users/u/a.glb" })])).toEqual({ kind: "draft" });
 });
@@ -85,6 +86,20 @@ it("Dress all ready shows per-object and total credits and minutes before Start"
   expect(start.disabled).toBe(false);
   fireEvent.click(screen.getByLabelText("Dress Stool"));
   expect(await screen.findByRole("button", { name: "Start · 5 credits" })).toBeTruthy();
+});
+
+it("Dress all asks for no price while it is closed, however often the scene changes", async () => {
+  const calls = serve(estimate), asked = () => calls.filter((c) => c.url.endsWith("/estimate")).length;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
+  const at = (revision: number, open: boolean) =>
+    <QueryClientProvider client={client}><DressAllSheet scene={{ ...scene, revision }} open={open} onOpenChange={vi.fn()} /></QueryClientProvider>;
+  const { rerender } = render(at(2, false));
+  for (const revision of [3, 4, 5]) rerender(at(revision, false));
+  await waitFor(() => expect(calls.some((c) => c.url.endsWith("/dress/jobs"))).toBe(true));
+  expect(asked()).toBe(0);
+  rerender(at(5, true));
+  expect(await screen.findByRole("button", { name: "Start · 11 credits" })).toBeTruthy();
+  expect(asked()).toBe(1);
 });
 
 it("Dress all keeps Start disabled with 'price unavailable' when the estimate fails", async () => {
@@ -137,9 +152,85 @@ it("Dress all working shows running, done and failed rows, and Retry posts the j
   expect(await screen.findByText("running 45%")).toBeTruthy();
   expect(screen.getByText("Provider timed out after 600 s")).toBeTruthy();
   const post = calls.find((c) => c.url.endsWith("/dress-all"))!;
-  expect(post.body).toEqual({ objects: [{ objectId: "Bar counter", quality: "draft" }, { objectId: "Stool", quality: "draft" }] });
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/jobs/j2/retry")).toBe(true));
+  expect(post.body).toEqual({ objects: [{ objectId: "Bar counter", quality: "draft" }, { objectId: "Stool", quality: "draft" }], prices: [{ credits: 5, provider: "meshy" }, { credits: 6, provider: "meshy" }] });
+  // The price stands on the button before it can be pressed.
+  fireEvent.click(await screen.findByRole("button", { name: "Retry · 5 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/jobs/j2/retry")?.body).toEqual({ prices: [{ credits: 5, provider: "meshy" }] }));
+});
+
+it("Dress all names what started, what was asked for before and what did not start", async () => {
+  serve((url) =>
+    url.endsWith("/dress-all")
+      ? Response.json({
+          jobs: [job("j1", "Bar counter", { status: "queued" })],
+          already: [{ jobId: "j0", objectId: "Stool", objectName: "Stool", status: "running" }],
+          notStarted: [{ objectId: "Lamp", objectName: "Lamp", reason: "There are not enough credits for this." }],
+        })
+      : undefined,
+  );
+  wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Start · 11 credits" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Started: Bar counter. Already asked for, and not paid again: Stool. Not started: Lamp (There are not enough credits for this).",
+  );
+});
+
+it("Dress all leaves out what is being made or has a result, until it is checked again", async () => {
+  serve((url) => (url.endsWith("/dress/jobs") ? Response.json({ jobs: [job("j1", "Stool", { status: "running" })], creditsSpent: 5 }) : undefined));
+  wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Start · 5 credits" })).toBeTruthy();
+  expect(screen.getByLabelText("Dress Stool").getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(screen.getByLabelText("Dress Stool"));
+  expect(await screen.findByRole("button", { name: "Start · 11 credits" })).toBeTruthy();
+});
+
+it("Dress all neither prices nor sends an equal request again, and says so before Start", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/dress-all")) return Response.json({ jobs: [] });
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init!.body)) as { objects: { objectId: string; quality: string }[] };
+    return Response.json({
+      unit: "credits", totalCredits: objects.length * 5, totalMinutes: 2,
+      objects: objects.map((o) => ({ ...o, provider: "meshy", credits: 5, minutes: 2, ...(o.objectId === "Stool" && o.quality === "draft" ? { already: true } : {}) })),
+    });
+  });
+  wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Start · 5 credits" })).toBeTruthy();
+  expect(screen.getByText(/not made or paid again here: Stool\./)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Dress Bar counter"));
+  expect(await screen.findByRole("button", { name: "Start · 0 credits" })).toHaveProperty("disabled", true);
+  // Another quality is another request.
+  fireEvent.change(screen.getByLabelText("Stool quality"), { target: { value: "final" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Start · 5 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.url.endsWith("/dress-all"))?.body).toEqual({ objects: [{ objectId: "Stool", quality: "final" }], prices: [{ credits: 5, provider: "meshy" }] }));
+});
+
+it("sends the price shown, repeats the operation after a lost answer, and starts a new one after a reply", async () => {
+  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => Response.json(job("j1", "Bar counter", { status: "queued" })), () => Response.json(job("j2", "Bar counter", { status: "queued" }))];
+  const calls = serve((url) => (url.endsWith("/dress") ? answers.shift()!() : undefined));
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  const sent = () => calls.filter((c) => c.url.endsWith("/dress")).map((c) => c.body as { operationId: string; prices: unknown });
+  await screen.findByText(/^5 credits/);
+  for (const n of [1, 2, 3]) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "draft" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "draft" }));
+    await waitFor(() => expect(sent()).toHaveLength(n));
+  }
+  expect(sent()[0].prices).toEqual([{ credits: 5, provider: "meshy" }]);
+  expect(sent()[1].operationId).toBe(sent()[0].operationId);
+  expect(sent()[2].operationId).not.toBe(sent()[0].operationId);
+});
+
+it("prices a retry with the job's own provider, whichever is chosen above", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/candidates")) return Response.json([job("f1", "Bar counter", { status: "failed", error: "Timed out", provider: "tripo" })]);
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init!.body)) as { objects: { provider?: string }[] };
+    return Response.json({ unit: "credits", totalCredits: 0, totalMinutes: 0, objects: objects.map((o) => ({ quality: "draft", ...o, provider: o.provider ?? "meshy", credits: o.provider === "tripo" ? 9 : 5, minutes: 1 })) });
+  });
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  fireEvent.click(await within(await screen.findByRole("alert")).findByRole("button", { name: "Retry · 9 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.url === "/api/jobs/f1/retry")?.body).toEqual({ prices: [{ credits: 9, provider: "tripo" }] }));
 });
 
 it("Dress all shows 'done' for a finished batch job", async () => {
@@ -250,4 +341,26 @@ it("Choose sends the scene revision being compared, and shows a refusal without 
   expect((await screen.findByRole("alert")).textContent).toContain("The scene changed since you compared these results.");
   expect(calls.find((c) => c.url.endsWith("/choose"))!.body).toEqual({ baseRevision: 2 });
   expect(choose.closest("figure")!.className).not.toContain("border-primary");
+});
+
+it("asks for the price of a picture apart, so that a missing one leaves the others known", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/candidates"))
+      return Response.json([job("text", "Bar counter", { status: "failed", error: "Timed out" }), job("picture", "Bar counter", { status: "failed", error: "Timed out", fromReference: true })]);
+    if (url.startsWith("/api/assets")) return Response.json({ key: "users/u/ref.png" });
+    if (url.endsWith("/estimate") && String(init!.body).includes('"reference":true')) return Response.json({ error: "No price" }, { status: 400 });
+    return undefined;
+  });
+  const { container } = wrap(<DressControls scene={scene} object={object("Bar counter")} />);
+  // The strip shows both; only the one from a picture has no price.
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^Retry/ }).map((b) => b.textContent)).toEqual(expect.arrayContaining(["Retry · 5 credits", "Retry · price unavailable"])));
+  const draft = screen.getByRole("button", { name: "draft" }) as HTMLButtonElement;
+  expect(draft.disabled).toBe(false);
+  fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File(["png"], "ref.png", { type: "image/png" })] } });
+  await screen.findByText("Reference image set");
+  await waitFor(() => expect(screen.getAllByText("Price unavailable")).toHaveLength(2));
+  expect(draft.disabled).toBe(true);
+  // The text job keeps its price beside it.
+  expect(await screen.findAllByRole("button", { name: "Retry · 5 credits" })).not.toHaveLength(0);
+  expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/dress"))).toBe(false);
 });

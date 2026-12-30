@@ -51,16 +51,18 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
-| 0048 | #943, reservation time | No credit can be reserved | Safe |
-| 0049 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
-| 0052 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
-| 0053 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
-| 0054 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
+| 0048 | #943, reservation time | No credit can be reserved, settled or returned; the hourly credit sweep, the admin recovery report and Held credits fail; Settings shows no credits for an account with a balance | Safe |
+| 0073 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
+| 0074 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
+| 0083 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
+| 0084 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
+| 0089 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
 
-0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. 0050 and 0051 belong to #1497 and #1498. The next free number is 0055.
+0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
+were handed out before 0072 merged. None of them was used, and they stay empty. 0075
+belongs to #1498. Numbers 0076 to 0082 are reserved for other pending PRs.
 
-**Before 0049.** It stops, and changes nothing, when an account was charged more than its
+**Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
 return no rows:
 
@@ -86,7 +88,8 @@ GROUP BY r.user_id HAVING charged > funded;
 - **Durable Objects** have their own list in `wrangler.toml`. `v3` (`WithdrawalLog`) is
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
-  ([withdrawal-record.md](withdrawal-record.md)).
+  ([withdrawal-record.md](withdrawal-record.md)). `v4` (`UserFeed`) is one way too
+  ([live-progress.md](live-progress.md)).
 
 ## What is tested
 

@@ -37,10 +37,24 @@ export const planOf = (value: unknown): PlanId => (isPlan(value) ? value : FREE_
 export const paidPlan = (value: unknown): value is PaidPlan => isPlan(value) && value !== FREE_PLAN;
 export const planRank = (plan: PlanId) => PLAN_IDS.indexOf(plan);
 
-export const planInfo: Record<PlanId, { name: string; description: string; highlighted: boolean }> = {
-  concept: { name: "Concept", description: "For exploring and experimenting", highlighted: false },
-  studio: { name: "Studio", description: "For professional designers", highlighted: true },
-  production: { name: "Production", description: "For teams and studios", highlighted: false },
+/**
+ * The words of each plan. `words` says only what the app does today, and may not
+ * contradict the matrix below: when a value is decided, read them again. `open`
+ * says whether the plan can be chosen; the server's checkout reads it too.
+ * Prices come from Stripe alone.
+ */
+export const planInfo: Record<PlanId, { name: string; description: string; highlighted: boolean; words: readonly string[]; open: boolean }> = {
+  concept: {
+    name: "Concept", description: "For trying the app and working by hand.", highlighted: false,
+    words: ["Editing by hand", "Takes of a scene", "Review links for your clients"], open: true,
+  },
+  studio: {
+    name: "Studio", highlighted: true,
+    // No project level changes a tool yet, so a buyer must be able to read that first.
+    description: "For regular work. Today it has the same tools as Concept.",
+    words: ["Everything in Concept", "No monthly tokens yet"], open: true,
+  },
+  production: { name: "Production", description: "Waits until a team can work in one project.", highlighted: false, words: [], open: false },
 };
 
 /** What an undecided value means until somebody decides. */
@@ -180,6 +194,14 @@ export const planLines = (plan: PlanId): PlanLine[] =>
   ENTITLEMENT_KEYS.flatMap((key) => {
     const text = planLine(key, planMatrix[plan][key]);
     return text ? [{ key, text }] : [];
+  });
+
+export type PlanTier = PlanId;
+/** The plan cards, in the order every page lists them: the words above, then a line for each value the server enforces. */
+export const PLANS: ReadonlyArray<{ id: PlanId; name: string; description: string; highlighted: boolean; includes: string[]; open: boolean }> =
+  PLAN_IDS.map((id) => {
+    const { words, ...info } = planInfo[id];
+    return { id, ...info, includes: info.open ? [...words, ...planLines(id).map((line) => line.text)] : [] };
   });
 
 // ---- What the Worker answers ------------------------------------------------

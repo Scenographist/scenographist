@@ -261,3 +261,52 @@ test('on a phone, a failed plan offers Retry planning as a 44 px target (#140)',
   await retry.click();
   await expect(dialog.getByTestId('export-blocking')).toContainText('None');
 });
+
+for (const width of [1440, 390]) {
+  test(`included and omitted targets read the same after an option change, Back and a reload at ${width} (#842)`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const scene = await create(context, `export-targets-${width}`);
+    // A hidden light: the rig is left out for a reason that is saved with the scene.
+    const light = {
+      id: 'lx-1', parentId: null, name: 'Profile 1', group: 'lights', role: 'fixture', kind: 'fixture',
+      params: { type: 'profile', mode: '1ch', channel: 1, universe: 1, address: 1, colour: '#ffffff', purpose: '', positionId: null, offset: 0, focus: { x: 0, y: 0, z: 0 }, beamAngle: 26 },
+      position: { x: 0, y: 3, z: 0 }, size: { width: 0.3, height: 0.4, depth: 0.3 }, rotation: { x: 0, y: 0, z: 0 },
+      status: 'draft', asset: null, material: null, notes: null, visible: false, locked: false,
+    };
+    const added = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'add', object: light }] } });
+    expect(added.status(), await added.text()).toBe(200);
+
+    const open = async () => {
+      const dialog = await openSheet(page);
+      await dialog.getByText('Check files', { exact: true }).click();
+      return { dialog, targets: dialog.getByRole('list', { name: 'Targets', exact: true }), contents: dialog.getByTestId('export-contents') };
+    };
+    await page.goto(`/studio/${scene.id}`);
+    const { dialog, targets, contents } = await open();
+    await expect(targets).toContainText('IncludedLayout (DXF, 3D faces) · stage/layout.dxf');
+    await expect(targets).toContainText('OmittedMVR with GDTF fixtures — 1 lighting fixture is not written: 1 hidden in the scene.');
+    await expect(contents).toContainText('Not a complete Stage pack');
+    const first = await targets.innerText();
+
+    // Leaving the blockout out changes the status of nothing else, and undoing it restores the list.
+    await dialog.getByText('Options', { exact: true }).click();
+    const blockout = dialog.getByRole('combobox', { name: 'Blockout objects', exact: true }), kept = await blockout.inputValue();
+    await blockout.selectOption('omit');
+    await expect(dialog.getByTestId('export-exclusion')).toBeVisible();
+    await expect(targets).toContainText('OmittedMVR with GDTF fixtures');
+    await blockout.selectOption(kept);
+    await expect(dialog.getByTestId('export-exclusion')).toBeHidden();
+    await expect.poll(() => targets.innerText()).toBe(first);
+
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(dialog.getByTestId('delivery-produced')).toHaveAttribute('data-state', 'produced', { timeout: 30_000 });
+    await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+    if (!(await targets.isVisible())) await dialog.getByText('Check files', { exact: true }).click();
+    await expect.poll(() => targets.innerText()).toBe(first);
+
+    await page.reload();
+    const again = await open();
+    await expect.poll(() => again.targets.innerText()).toBe(first);
+    await expect(again.contents).toContainText('Not a complete Stage pack');
+  });
+}

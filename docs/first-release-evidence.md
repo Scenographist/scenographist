@@ -2,7 +2,8 @@
 
 **Status: prepared. Nothing here has been deployed.** The deploy is the owner's decision
 (A4 in #439). How to deploy, read back and go back is in
-[deployed-release-acceptance.md](deployed-release-acceptance.md); this page says what to
+[deployed-release-acceptance.md](deployed-release-acceptance.md), and the exact commands for release 1
+are in [first-release-runbook.md](first-release-runbook.md); this page says what to
 release, what is already proved, and what to record for each waiting issue.
 
 ## Which commit
@@ -35,7 +36,7 @@ first deploy in weeks would then have no way back.
 | --- | --- | --- |
 | Front end identity | `build.json`, `release.json`: `release-probe.test.ts`, `smoke.test.ts` | Paired smoke passes against the kept build files |
 | Worker identity | `/api/release`: same tests | The same smoke. The commit equals the one released |
-| Database version | Upgrade from every earlier version with a row in every table: `migration-upgrade.test.ts`, release 2 only. The 8 December Worker on today's tables: see below | Names in `d1_migrations` before and after; `/api/health` does not say `behind` |
+| Database version | From production's 13 files (`0001` to `0012`, `0004` twice) to `0037`, with rows, by Wrangler: see the runbook. Upgrade from every earlier version with a row in every table: `migration-upgrade.test.ts`, release 2 only. The 8 December Worker on today's tables: see below | Names in `d1_migrations` before and after; `/api/health` does not say `behind` |
 | D1, R2 and Queue readiness | `readiness.test.ts`. Release 2 only | `/api/ready` answers 200 with the secret set. In release 1: upload, download and one free export of a disposable account |
 | Old browser tabs | The 8 December front end on the new Worker: see below. A missing part of the page: `release-missing-chunk.spec.ts` | "Old tab" row in section 4 of the acceptance page |
 | Pending drafts | `brief-draft-recovery.spec.ts`, `brief-draft-lifecycle.test.ts` | Type a draft before the release; it is there afterwards |
@@ -62,6 +63,12 @@ first deploy in weeks would then have no way back.
 Not proved: queued jobs, live connections and caches while traffic changes over, and rows that
 the new Worker wrote and the old one then reads, beyond what these tests create.
 
+### Production's database, 27 December 2026
+
+Session 39 read the list of applied migrations at 19:50 UTC with one `SELECT`, through the owner's
+Cloudflare connection: 13 files, `0001` to `0012`, where `0004` occurs twice. So 23 are pending for
+release 1. Nobody has checked this reading a second time; step 2 of the runbook does.
+
 ## The eight waiting issues
 
 Run these on the served release with a disposable account. **Use the scripts of the released
@@ -83,6 +90,7 @@ check does not finish those parts.
 
 ## Still needed from the owner
 
-1. Which commit, and one release or two.
+1. A go-ahead to create staging. On 27 December the owner asked to plan `a182cc46` first, and to prepare staging first.
+   That is not permission to deploy.
 2. The Cloudflare account and a staging copy (#1350, #1317).
 3. A named person for the deploy, the going-back rehearsal and the checks above.

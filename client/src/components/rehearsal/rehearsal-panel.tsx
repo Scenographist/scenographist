@@ -16,6 +16,7 @@ import { readScore, type Change, type Score, type Trigger } from "@shared/playba
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { addObjectCue, addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
 import { framesToTicks, ticksToFrames } from "@shared/playback/ticks";
+import { FrameRateForm } from "./frame-rate-form";
 import { browserClock, useTransportClock, type Clock } from "./transport-clock";
 
 export type { Clock };
@@ -25,12 +26,16 @@ export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 type FiredCue = Extract<PlaybackEvent, { type: "cue" }>;
 
-export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange }: {
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange, active = true, skipped }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
   review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
   visitCue?: JourneyCue;
   /** A stop chosen earlier, kept by the host across reopening; ignored if the scene no longer has it. */
   initialStopId?: string | null; onStopChange?: (stopId: string) => void;
+  /** False while the host keeps it out of sight: nothing goes on playing there. */
+  active?: boolean;
+  /** Ids of the cues the host leaves out here and keeps in the score, so that a new cue takes none of them. */
+  skipped?: string[];
 }) {
   const history = useRef(new EditHistory(initial));
   const [score, setScore] = useState(initial);
@@ -102,6 +107,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   });
 
   useEffect(() => {
+    if (active || !playback.current.playing) return;
+    playback.current.apply({ kind: "pause" });
+    sync();
+  }, [active]);
+
+  useEffect(() => {
     if (!openAt) return;
     const opened = reopenPin(openAt, takeId ? { id: takeId, score } : null);
     if (!opened.ok) { setMessage({ text: opened.error, kind: "alert" }); return; }
@@ -148,7 +159,7 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     const light = lightFor();
     if (!light) { setMessage({ text: "No light to fade. Add a lighting position in the Stage lens, then add the cue.", kind: "alert" }); addRef.current?.focus(); return; }
     const at = snapTick(playback.current.tick, score.frameRate, snapping);
-    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48 }), "add light fade", addRef.current);
+    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48, taken: skipped }), "add light fade", addRef.current);
   };
   const toggle = () => {
     if (document.visibilityState === "hidden") return;
@@ -227,10 +238,11 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
             <li key={c.id}><button type="button" className="min-h-11" aria-pressed={c.id === shown} aria-current={c.id === cueAtPlayhead(score, tick) ? "time" : undefined}
               onClick={() => setSelected(c.id)}>{`${c.label ?? c.id} · ${formatTimecode(cueTick(c), rate)}`}</button></li>))}</ul>
           <p data-testid="rehearsal-levels">{playback.current.sample(tick).map((v) => `${v.target.id} ${v.param} ${v.value.toFixed(2)}`).join(" · ") || "No tracks yet"}</p>
-          {cue && <CueEditor key={`${cue.id}:${JSON.stringify(cue)}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
+          {cue && <CueEditor key={`${rate.num}/${rate.den}:${cue.id}:${JSON.stringify(cue)}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
             zone={stops.find((s) => s.id === cue.stopId)?.zoneId ?? null} />}
           {stop && <ObjectCueForm scene={scene} score={score} stop={stop} at={snapTick(playback.current.tick, score.frameRate, snapping)} commit={commit} />}
-          <LoopEditor key={JSON.stringify(score.loop)} score={score} commit={commit} />
+          <LoopEditor key={JSON.stringify([score.loop, rate])} score={score} commit={commit} />
+          <FrameRateForm key={`${rate.num}/${rate.den}`} score={score} commit={commit} />
           {review && <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!takeId || undefined} aria-describedby={takeId ? undefined : "rehearsal-pin-reason"}
             onClick={() => { if (takeId) void review.pin({ takeId, cueId: shown, tick: playback.current.tick }).then(() => setMessage({ text: `Comment pinned at ${formatTimecode(playback.current.tick, rate)}`, kind: "status" })); }}>Pin review comment here</button>}
           {review && !takeId && <p id="rehearsal-pin-reason">Save a take first: review comments pin to a frozen take.</p>}
@@ -249,6 +261,8 @@ function CueEditor({ score, cueId, snapping, commit, zone }: { score: Score; cue
   const rate = score.frameRate;
   const [time, setTime] = useState(formatTimecode(cueTick(cue), rate));
   const commitTime = (el: HTMLInputElement) => {
+    // Text nobody changed is not an edit, also when the cue starts between two frames and the text shows the frame before.
+    if (time === formatTimecode(cueTick(cue), rate)) return;
     const parsed = parseTimecode(time, rate);
     if (!parsed.ok) { commit({ ok: false, error: parsed.error, score }, "retime", el); setTime(formatTimecode(cueTick(cue), rate)); return; }
     const tick = snapTick(parsed.tick, rate, snapping);
@@ -286,7 +300,7 @@ function ChangeEditor({ score, cueId, change, commit }: { score: Score; cueId: s
   const range = param === "turn" || param.startsWith("move") ? {} : { min: 0, max: 1 };
   const [points, setPoints] = useState(change.points.map((p) => ({ frames: String(ticksToFrames(p.at, rate)), value: String(p.value) })));
   const commitPoints = (el: HTMLInputElement) => {
-    const next = { ...change, points: points.map((p) => ({ at: Number(p.frames) >= 0 && Number.isInteger(Number(p.frames)) ? framesToTicks(Number(p.frames), rate) : NaN, value: Number(p.value) })) };
+    const next = { ...change, points: points.map((p, i) => ({ at: p.frames === String(ticksToFrames(change.points[i].at, rate)) ? change.points[i].at : Number(p.frames) >= 0 && Number.isInteger(Number(p.frames)) ? framesToTicks(Number(p.frames), rate) : NaN, value: Number(p.value) })) };
     if (next.points.some((p) => Number.isNaN(p.at))) { commit({ ok: false, error: "Point times are whole frames from 0", score }, "curve edit", el); return reset(); }
     if (JSON.stringify(next.points) === JSON.stringify(change.points)) return; // unchanged: no edit, keep any message
     if (!commit(setChange(score, cue.id, next), "curve edit", el)) reset();
@@ -325,7 +339,7 @@ function ObjectCueForm({ scene, score, stop, at, commit }: { scene: Scene; score
   );
   return (
     <fieldset className="space-y-2 border p-2"><legend>Change an object</legend>
-      <p className="text-xs text-muted-foreground">When a visitor walks into {stop.zoneName}, from the playhead on. Play it by walking the scene in Guided.</p>
+      <p className="text-xs text-muted-foreground">When a visitor walks into {stop.zoneName}, from the playhead on. Play it by walking the scene in the simple Studio.</p>
       <div className="flex flex-wrap gap-2">
         <label>Object<select className="ml-1 h-11 max-w-full rounded border bg-background px-2" value={objectId} onChange={(e) => setObjectId(e.target.value)}>{objects.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
         <label>What it does<select className="ml-1 h-11 rounded border bg-background px-2" value={does} onChange={(e) => setDoes(e.target.value as typeof does)}>
@@ -345,7 +359,9 @@ function LoopEditor({ score, commit }: { score: Score; commit: (r: EditResult, l
     if (!start && !end) { commit(setLoop(score, null), "clear loop"); return; }
     const s = parseTimecode(start, rate), e = parseTimecode(end, rate);
     if (!s.ok || !e.ok) { commit({ ok: false, error: (!s.ok ? s.error : !e.ok ? e.error : ""), score }, "loop", el); return; }
-    commit(setLoop(score, { start: s.tick, end: e.tick }), "loop", el);
+    // An end nobody retyped keeps its exact time, also between two frames.
+    const kept = (text: string, was: number | undefined, tick: number) => (was !== undefined && text === formatTimecode(was, rate) ? was : tick);
+    commit(setLoop(score, { start: kept(start, score.loop?.start, s.tick), end: kept(end, score.loop?.end, e.tick) }), "loop", el);
   };
   return (
     <fieldset className="flex flex-wrap gap-2 border p-2"><legend>Loop</legend>

@@ -9,7 +9,8 @@ plan name, or writes out what a plan includes.
 
 Every other value is `null`. That is on purpose: the numbers are for the owner
 ([#1304](https://github.com/Scenographist/scenographist/issues/1304), #1241, #1310).
-An undecided value is never shown on a card. What it means until then is written
+The cards also carry a few words written by hand, in `planInfo`: read them again when a value
+is decided. An undecided value is never shown on a card. What it means until then is written
 beside each entitlement:
 
 - **as before**: no limit from the plan. Limits for everyone still apply (four
@@ -41,7 +42,7 @@ may start. That rule was already enforced, so it is the one decided entry.
 | --- | --- | --- |
 | `project.modes`, `project.count` | A project or a new scene with its own project is made | In the insert |
 | `generation.kinds`, `generation.quality` | Images, breakdowns, written edits, and every Studio job | When a queued job starts |
-| `jobs.open` | Any job is queued. A run of several starts whole or not at all | In the insert |
+| `jobs.open` | Any job is queued. A run of several is refused before its first job when it does not fit. If another request takes a place in between, the answer names what did not start | In the insert |
 | `jobs.running` | A queued job starts. Over the limit it waits | In the claim |
 | `jobs.day`, `jobs.period` | Any generation is accepted: Studio jobs and images | In the insert |
 | `spending.credits` | Credits are reserved. It can only lower the ceiling for everyone | |
@@ -81,8 +82,8 @@ The same on every route, in `details`:
 
 - `reason`: `not_included` (the plan does not have it, 403) or `plan_limit` (it is used
   up: 403, or 429 for jobs and 413 for storage).
-- `upgradeTo`: the cheapest higher plan whose **decided** value allows the request, or
-  null. It does not say that the plan is on sale; read the prices for that.
+- `upgradeTo`: the cheapest higher plan that is `open` and whose **decided** value allows the
+  request, or null. It does not say that Stripe has a price for it; read the prices for that.
 - A connected app gets it as a JSON-RPC error, code `-32001`, with the same `data`.
 - An export or job already running is never stopped by a plan change.
 
@@ -133,7 +134,7 @@ undecided and means no limit. It brings no credits, and the account is not shown
 
 ## Applying and undoing
 
-Apply migration 0052 **before** the Worker: without it every plan check fails. Going back to
+Apply migration 0083 **before** the Worker: without it every plan check fails. Going back to
 the earlier Worker is safe; it does not count use or apply an operator's plans meanwhile. It
 also leaves `past_due_since` alone, so if a payment is made and fails again during that time,
 the days of grace count from the first of the two failures.

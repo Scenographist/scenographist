@@ -5,9 +5,11 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creditAccount, creditHistory, expireCredits, HISTORY_PAGE, openCaps, reconcileCredits, recordCredit, sweepCredits, type CreditEntry } from "../services/credit-ledger";
+import { CREDIT_LOTS_LISTED, type CreditAccount, type CreditHistoryPage } from "../../shared/credit-account";
 import { creditPolicy } from "../services/credit-policy";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "../services/workspace-credits";
-import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { adjustCredits } from "../services/admin/credits";
+import { adminActor, ageReservations, fundWallet, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 const NOW = Math.floor(Date.now() / 1000), DAY = 86_400;
 let user: TestUser, n = 0;
@@ -177,6 +179,15 @@ describe("the record", () => {
       expect(await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).bind(user.id).first("n"), table).toBeGreaterThan(0);
     const { results } = await env.DB.prepare("SELECT * FROM credit_ledger").all();
     expect(JSON.stringify(results)).not.toContain("example.test");
+  });
+
+  it("answers what the screens read: the shared types and the most amounts listed", async () => {
+    for (let i = 0; i <= CREDIT_LOTS_LISTED; i++) await credit(1);
+    const balance: CreditAccount = { status: "funded", unit: "microcredits", ...await account() };
+    const history: CreditHistoryPage = await creditHistory(env.DB, user.id);
+    expect(balance).toMatchObject({ available: CREDIT_LOTS_LISTED + 1, debt: 0, frozen: false });
+    expect(balance.lots).toHaveLength(CREDIT_LOTS_LISTED);
+    expect(history.nextBefore).toBe(history.items.at(-1)!.id);
   });
 
   it("pages through the history, newest first, for its owner only", async () => {
@@ -405,6 +416,18 @@ describe("an admin's adjustment", () => {
     const audit = await env.DB.prepare("SELECT outcome, COUNT(*) AS n FROM admin_audit WHERE action = 'admin.adjust-credits' GROUP BY outcome ORDER BY outcome").all();
     expect(audit.results).toEqual([{ outcome: "refused", n: 5 }, { outcome: "success", n: 2 }]);
     expect(await (await requestAs(admin, "/api/admin/credits/reconciliation")).json()).toMatchObject({ differences: [] });
+  });
+
+  it("moves nothing once the admin's session has ended, even for a request already let in", async () => {
+    creditPolicy.adjustmentLimitCredits = 10;
+    const subject = "108500000000000000049", admin = await makeSuperAdmin(await registerUser("credit-admin@example.test"), subject);
+    const actor = await adminActor(admin, subject), input = { userId: user.id, credits: 5, operationId: "adjust-operation-0002", reason: "Goodwill" };
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(admin.id).run();
+    await expect(adjustCredits(env, actor, input)).rejects.toMatchObject({ status: 403 });
+    expect(await creditAccount(env.DB, user.id)).toBeNull();
+    // The same person, signed in again, still can.
+    const again = await adminActor(await googleSessionFor(admin, subject), subject);
+    expect(await adjustCredits(env, again, input)).toMatchObject({ repeated: false });
   });
 });
 

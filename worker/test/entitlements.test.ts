@@ -10,6 +10,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  PLANS,
+  planInfo,
   ENTITLEMENTS, ENTITLEMENT_KEYS, PLAN_IDS, PLAN_MATRIX_VERSION, planLine, planLines, planMatrix, planOf, valueProblem,
   type AccountEntitlements, type EntitlementKey, type LimitKey, type PlanId, type PlanRefusal,
 } from "../../shared/plans";
@@ -67,6 +69,8 @@ beforeEach(async () => {
   const ai = env.AI;
   env.AI = { run: model } as unknown as typeof env.AI;
   undo.push(() => { env.AI = ai; });
+  // Production is not open today. The rules for a plan that is are tested as well.
+  const { open } = planInfo.production; planInfo.production.open = true; undo.push(() => { planInfo.production.open = open; });
   undo.push(registerAdapter({ kind: "object", provider: "tripo", secret: "TRIPO_API_KEY", start, poll: async () => ({ status: "running", progress: 1 }) } as never));
   sent = [];
   vi.spyOn(env.GENERATION_QUEUE as unknown as Queue<GenerationMessage>, "send").mockImplementation(async (body) => { sent.push(body); return undefined as never; });
@@ -100,6 +104,16 @@ describe("the matrix", () => {
       }
     expect(planLines("concept")).toEqual([{ key: "project.modes", text: "Concept projects" }]);
     expect(planLines("production")).toEqual([{ key: "project.modes", text: "Concept, Studio and Production projects" }]);
+  });
+
+  it("has cards whose own words do not contradict it, and no lines for a plan that is not open", () => {
+    const [concept, studio, production] = PLANS;
+    expect(concept.includes).toEqual([...planInfo.concept.words, "Concept projects"]);
+    expect(production).toMatchObject({ open: false, includes: [] });
+    // Written by hand. Whoever decides one of these values changes the words too.
+    expect([studio.description, studio.includes]).toEqual(["For regular work. Today it has the same tools as Concept.",
+      ["Everything in Concept", "No monthly tokens yet", "Concept and Studio projects"]]);
+    expect([planMatrix.studio["credits.monthly"], planMatrix.studio["generation.kinds"], planMatrix.concept["review-link.count"]]).toEqual([null, null, null]);
   });
 
   it("writes a line for every value it can hold, and none for undecided or excluded ones", () => {
@@ -209,7 +223,11 @@ const FREE = new Set([
   "POST /api/admin/users/:userId/plan-overrides/:overrideId/remove",
   "POST /api/admin/users/:userId/end-access",
   "POST /api/admin/world-copies",
+  "POST /api/admin/notices",
+  "POST /api/admin/notices/:id/end",
+  "POST /api/admin/switches",
   "POST /api/logout",
+  "POST /api/account/sessions/end-others",
   "POST /api/client-errors",
   // Paying. A plan never stops an account from buying, changing or cancelling one.
   "POST /api/billing/credits/top-up",
@@ -223,10 +241,20 @@ const FREE = new Set([
   "POST /api/review/:token/decision",
   "DELETE /api/mcp",
   "PUT /api/host-files/:token/:name",
+  // A short note on an estimate that is already stored. It counts as storage, like the estimate.
+  "POST /api/projects/:id/estimates/:estimateId/decisions",
   // Writing, editing, restoring and deleting one's own work.
   // Reads a written request and says what it asks for. It starts, prices and stores nothing.
   "POST /api/requests",
+  // Stores what the request asks for, its missing values and the scene it is about. No step starts or is priced here.
+  "POST /api/plans",
+  "PATCH /api/plans/:id/steps/:step",
+  "POST /api/plans/:id/scene",
+  // Compares a stored proposal with the scene as it is now. It asks no model and changes nothing.
+  "POST /api/scenes/:id/commands/recheck",
   "POST /api/tasks",
+  // Another scene in a project one already has, from one's own take. It copies no file and starts no job.
+  "POST /api/takes/:id/scene",
   "POST /api/breakdowns/manual",
   "POST /api/breakdowns/deterministic",
   "POST /api/animate",
@@ -360,6 +388,8 @@ describe("a counted limit", () => {
     expect((await refusal(await newProject())).upgradeTo).toBe("production");
     set("studio", "project.count", 1);
     expect((await refusal(await newProject())).upgradeTo).toBe("production");
+    planInfo.production.open = false;
+    expect((await refusal(await newProject())).upgradeTo).toBeNull();
     set("studio", "project.count", 2);
     expect((await refusal(await newProject())).upgradeTo).toBe("studio");
   });
@@ -373,24 +403,48 @@ describe("a counted limit", () => {
     expect(sent).toHaveLength(2);
   });
 
-  it("starts a run of several whole or not at all, when two arrive together", async () => {
+  it("takes a job out of the scene again, and frees its credits, when the last place went after the scene was written", async () => {
+    studioJobs.charge = true;
+    await fundWallet(user.id, 50_000_000);
+    set("concept", "jobs.open", 1);
+    const steps: string[] = [];
+    const late = insertJob(env, { userId: user.id, sceneId: scene, objectId: "deck", request: deck() as never, scene: {
+      write: async () => { steps.push("write"); await queueJob(); }, undo: async () => { steps.push("undo"); } } });
+    await expect(late).rejects.toMatchObject({ status: 429, details: { reason: "plan_limit", entitlement: "jobs.open" } });
+    expect([steps, sent.length, await count("workspace_credit_reservations WHERE settlement_event_id IS NULL")]).toEqual([["write", "undo"], 1, 1]);
+    // Refused before the scene was written: there is nothing to take back.
+    const never = { write: vi.fn(), undo: vi.fn() };
+    await expect(insertJob(env, { userId: user.id, sceneId: scene, objectId: "deck", request: deck() as never, scene: never })).rejects.toMatchObject({ status: 429 });
+    expect([never.write, never.undo].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it("never goes over when runs of several arrive together, and each run says exactly what it started", async () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     set("concept", "jobs.open", 3);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const run = () => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", {
-      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt: "Oak" })) }));
-    const all = await Promise.all([run(), run(), run()]);
-    expect(all.map((r) => r.status).sort()).toEqual([202, 429, 429]);
-    const { jobs } = (await all.find((r) => r.status === 202)!.json()) as { jobs: { id: string; objectId: string }[] };
-    expect(jobs.map((j) => j.objectId)).toEqual(["deck", "statue"]);
-    for (const res of all.filter((r) => r.status === 429)) expect(await refusal(res)).toMatchObject({ reason: "plan_limit", entitlement: "jobs.open", limit: 3, used: 2 });
-    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(2);
-    expect(sent.map((m) => m.jobId)).toEqual(jobs.map((j) => j.id));
-    expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 2 * price * 1_000_000, spent: 0 });
+    const run = (prompt: string) => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", {
+      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt })), prices: Array(2).fill({ credits: price, provider: "tripo" }) }));
+    const started: string[] = [];
+    for (const res of await Promise.all(["Oak", "Ash", "Elm"].map(run))) {
+      if (res.status === 429) { expect(await refusal(res)).toMatchObject({ reason: "plan_limit", entitlement: "jobs.open", limit: 3 }); continue; }
+      expect(res.status).toBe(202);
+      const { jobs, notStarted } = (await res.json()) as { jobs: { id: string }[]; notStarted: { reason: string }[] };
+      expect(jobs.length + notStarted.length).toBe(2);
+      for (const { reason } of notStarted) expect(reason).toMatch(/^(Jobs queued or running: you have reached the limit of the Concept plan\.|The run stopped before this one\.)$/);
+      started.push(...jobs.map((j) => j.id));
+    }
+    expect(started.length).toBeGreaterThanOrEqual(2);
+    expect(started.length).toBeLessThanOrEqual(3);
+    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(started.length);
+    expect(sent.map((m) => m.jobId).sort()).toEqual(started.sort());
+    expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: started.length * price * 1_000_000, spent: 0 });
+    // A run that does not fit is refused before its first job.
+    expect(await refusal(await run("Yew"))).toMatchObject({ status: 429, reason: "plan_limit", entitlement: "jobs.open" });
+    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(started.length);
   });
 
-  it("says that the scene changed when only the jobs of a command were refused, and records nothing as done", async () => {
+  it("names the job of a command that found no place left, and keeps what was done", async () => {
     set("concept", "jobs.open", 2);
     // Another request takes one place after the first check and before the jobs are written.
     await env.DB.prepare(`CREATE TRIGGER take_a_place AFTER INSERT ON scene_commands BEGIN
@@ -400,11 +454,11 @@ describe("a counted limit", () => {
     const regenerate = { tool: "regenerate", input: { id: "deck", quality: "draft" } };
     const apply = (calls: unknown[]) => requestAs(user, `/api/scenes/${scene}/commands/apply`, json("POST", { instruction: "Again", calls }));
     const twice = await apply([regenerate, { ...regenerate, input: { id: "statue", quality: "draft" } }, { tool: "move", input: { id: "statue", position: { x: 5, y: 1.5, z: 0 } } }]);
-    const body = (await twice.json()) as { error: string; details: PlanRefusal };
-    expect(body, JSON.stringify(body)).toHaveProperty("details.entitlement");
-    expect([twice.status, body.details.entitlement, body.error]).toEqual([429, "jobs.open", expect.stringMatching(/^The scene was changed, but no object was generated\. /)]);
-    expect([await count("scene_commands"), await count("generation_jobs WHERE status = 'queued' AND id <> 'job-other'")]).toEqual([0, 0]);
-    expect(sent).toEqual([]);
+    const body = (await twice.json()) as { jobs: string[]; notStarted: unknown[] };
+    expect([twice.status, body.jobs.length, body.notStarted]).toEqual([201, 1, [
+      { index: 1, objectId: "statue", objectName: "statue", reason: "Jobs queued or running: you have reached the limit of the Concept plan." }]]);
+    expect([await count("scene_commands"), await count("generation_jobs WHERE status = 'queued' AND id <> 'job-other'")]).toEqual([1, 1]);
+    expect(sent.map((m) => m.jobId)).toEqual(body.jobs);
     const now = (await (await requestAs(user, `/api/scenes/${scene}`)).json()) as { objects: { id: string; position: { x: number } }[] };
     expect(now.objects.find((o) => o.id === "statue")!.position.x).toBe(5);
   });
@@ -448,7 +502,7 @@ describe("the plan as it is now", () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const res = await requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
+    const res = await requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak", prices: [{ credits: price, provider: "tripo" }] }));
     expect(res.status, await res.clone().text()).toBe(202);
     return price * 1_000_000;
   };
@@ -547,13 +601,13 @@ describe("the plan as it is now", () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
+    const dress = (prompt: string) => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt, prices: [{ credits: price, provider: "tripo" }] }));
     set("concept", "spending.credits", price);
-    expect((await dress()).status).toBe(202);
-    expect(await refusal(await dress())).toMatchObject({ status: 429, reason: "spend_ceiling" });
+    expect((await dress("Oak")).status).toBe(202);
+    expect(await refusal(await dress("Ash"))).toMatchObject({ status: 429, reason: "spend_ceiling" });
     spendCeiling.approved = { accountCredits: price, totalCredits: 1000, days: 30 };
     set("concept", "spending.credits", "unlimited");
-    expect(await refusal(await dress())).toMatchObject({ status: 429, reason: "spend_ceiling" });
+    expect(await refusal(await dress("Ash"))).toMatchObject({ status: 429, reason: "spend_ceiling" });
   });
 });
 
