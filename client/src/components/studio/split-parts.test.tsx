@@ -315,6 +315,15 @@ describe("Split recovery", () => {
   });
 });
 
+it("says why a finished split is not in the scene, never that the parts were updated", async () => {
+  const reason = "This was made, but it could not be put in the scene.";
+  mount(estimate(), [[{ id: "held", status: "succeeded", progress: 100, error: reason }]]);
+  expect((await screen.findByRole("alert")).textContent).toBe(reason);
+  expect(screen.queryByTestId("split-done")).toBeNull();
+  expect(screen.getByTestId("split-still-works")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Split into parts" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
 it.each(["cancelled", "blocked", "interrupted"] as const)("#159: a %s split says so, with the reason, and can be started again", async (status) => {
   mount(estimate(), [[{ id: "stopped", status, progress: 0, error: null, reason: "Stopped by the owner" }]]);
   expect((await screen.findByTestId("split-stopped")).textContent).toBe(`Split ${status}: Stopped by the owner`);

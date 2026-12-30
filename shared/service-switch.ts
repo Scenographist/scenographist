@@ -9,7 +9,6 @@ export type SwitchName = keyof typeof SWITCHES;
 /** One generator: "generation.<provider>". It is paused when either it or "generation" is. */
 export type SwitchId = SwitchName | `generation.${string}`;
 export const SWITCH_REASON_MAX = 200;
-export const SWITCH_PLANS = ["concept", "studio", "production"] as const;
 /** There is no account yet when someone signs up, and a read-only service is read-only for all. */
 export const EVERYONE_ONLY: readonly string[] = ["sign_ups", "changes"];
 

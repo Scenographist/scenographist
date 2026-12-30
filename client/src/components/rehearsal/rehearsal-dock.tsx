@@ -11,6 +11,7 @@ import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import { emptyScore, PLAYBACK_SETTINGS_KEY, readScore, type Score } from "@shared/playback/score";
 import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { disableDangling, saveScore, type ScoreDraft, type ScoreIo } from "@shared/playback/persist";
+import { useDraft } from "@/lib/drafts";
 import { RehearsalPanel, type Clock, type ReviewBoundary } from "./rehearsal-panel";
 
 class StoredScoreVersionChanged extends Error {}
@@ -42,22 +43,26 @@ function remembered(storage: Storage | null, sceneId: string) {
   try { return storage?.getItem(stopKey(sceneId)) ?? null; } catch { return null; }
 }
 
-export function RehearsalDock({ scene, take = null, io, storage = typeof sessionStorage === "undefined" ? null : sessionStorage, review, clock, visitCue }: {
+export function RehearsalDock({ scene, take = null, io, storage = typeof sessionStorage === "undefined" ? null : sessionStorage, review, clock, visitCue, active }: {
   scene: Scene;
   /** A frozen take to rehearse read-only; omit for the live scene. */
   take?: { id: string; snapshot: Scene } | null;
   io?: ScoreIo; storage?: Storage | null; review?: ReviewBoundary; clock?: Clock;
   visitCue?: JourneyCue;
+  /** False while it is kept out of sight. */
+  active?: boolean;
 }) {
   const source = take?.snapshot ?? scene;
   const read = useMemo(() => readScore(source.settings[PLAYBACK_SETTINGS_KEY]), [source]);
   const stored = read.status === "ok" ? read.score : read.status === "legacy" ? emptyScore() : null;
+  const [draft, setDraft] = useDraft<ScoreDraft>(`score:${scene.id}:${take?.id ?? "live"}`);
+  // An edit of the scene starts the panel again, with what is not saved yet: a light hung beside it loses no cue.
+  const current = stored && (draft?.score ?? stored);
   const split = useMemo(() => {
-    if (!stored) return null;
+    if (!current) return null;
     const { targets, zones } = snapshotTargets(source);
-    return disableDangling(stored, resolveTargets(stored, { takeId: take?.id ?? "live", digest: "", targets, assetDigests: {}, zones, source: "double" }));
-  }, [stored, source, take?.id]);
-  const [draft, setDraft] = useState<ScoreDraft | null>(null);
+    return disableDangling(current, resolveTargets(current, { takeId: take?.id ?? "live", digest: "", targets, assetDigests: {}, zones, source: "double" }));
+  }, [current, source, take?.id]);
   const [message, setMessage] = useState<{ text: string; kind: "status" | "alert" } | null>(null);
   const [saving, setSaving] = useState(false);
   const saveRef = useRef<HTMLButtonElement>(null);
@@ -69,9 +74,10 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
 
   const onScoreChange = (next: Score) => {
     // Disabled cues stay in the stored score; they only sit out playback here.
-    const kept = stored!.cues.filter((c) => split.disabled.some((d) => d.cueId === c.id));
-    const keptTracks = stored!.tracks.filter((t) => !next.tracks.some((n) => n.id === t.id) && !split.playable.tracks.some((p) => p.id === t.id));
-    setDraft({ source: { sceneId: scene.id, revision: source.revision, takeId: take?.id ?? null }, base: read.status === "ok" ? read.score : null,
+    const kept = current!.cues.filter((c) => split.disabled.some((d) => d.cueId === c.id));
+    const keptTracks = current!.tracks.filter((t) => !next.tracks.some((n) => n.id === t.id) && !split.playable.tracks.some((p) => p.id === t.id));
+    // It stays bound to the score it began from, so that Save can tell what somebody else changed since.
+    setDraft({ source: draft?.source ?? { sceneId: scene.id, revision: source.revision, takeId: take?.id ?? null }, base: draft ? draft.base : read.status === "ok" ? read.score : null,
       score: { ...next, tracks: [...next.tracks, ...keptTracks], cues: [...next.cues, ...kept] } });
     setMessage(null);
   };
@@ -99,7 +105,7 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
         </div>
       )}
       <RehearsalPanel key={`${source.id}:${source.revision}:${take?.id ?? "live"}`} scene={source} score={split.playable} takeId={take?.id ?? null} review={review} clock={clock}
-        onScoreChange={onScoreChange} initialStopId={remembered(storage, scene.id)} visitCue={visitCue}
+        onScoreChange={onScoreChange} initialStopId={remembered(storage, scene.id)} visitCue={visitCue} active={active} skipped={split.disabled.map((d) => d.cueId)}
         onStopChange={(id) => { try { storage?.setItem(stopKey(scene.id), id); } catch { /* storage unavailable: choice lasts this view */ } }} />
       <div className="flex items-center gap-2">
         <button ref={saveRef} type="button" className="h-11 rounded border px-3" aria-disabled={blocked !== null || saving} aria-describedby={blocked ? "rehearsal-save-reason" : undefined} onClick={() => void save()}>

@@ -4,9 +4,23 @@ on:
     paths:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
+      - client/src/components/new-scene/brief-field.tsx
+      - client/src/components/new-scene/leave-question.tsx
+      - client/src/components/new-scene/parts-step.tsx
+      - client/src/components/new-scene/parts-table.tsx
+      - client/src/components/new-scene/reference-images.tsx
+      - client/src/components/new-scene/scene-form.tsx
+      - client/src/components/new-scene/sketch-dialog.tsx
+      - client/src/components/new-scene/use-parts-draft.ts
+      - client/src/components/new-scene/use-scene-creation.ts
+      - client/src/components/new-scene/voice-box.tsx
       # Speaking and sketching a brief in New scene (#155): the speech hook, the
       # photo address, the commands that open them, and the sheet and dialog the board sits in.
       - client/src/hooks/use-dictation.ts
+      # The draft on this device and the picture rule, shared with Scenes.
+      - client/src/hooks/use-kept-brief.ts
+      - client/src/lib/kept-brief.ts
+      - client/src/lib/picture-rule.ts
       - client/src/lib/photo-source.ts
       - client/src/components/app-shell-nav.tsx
       - client/src/components/ui/sheet.tsx
@@ -35,6 +49,9 @@ on:
       - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Strokes kept in the saved PNG (#1231).
+      - tests/e2e/drawing-reopens.spec.ts
+      - shared/drawing/**
       # Accessible names for the Draw rail (#358).
       - client/src/components/draw/**
       # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
@@ -51,6 +68,7 @@ on:
       - playwright.config.ts
       - scripts/e2e-server.mjs
       - tests/e2e/fixture-auth.ts
+      - tests/e2e/new-scene.ts
       - tests/e2e/registration-pacing.ts
       - .github/workflows/draw-input.yml
   push:
@@ -58,9 +76,23 @@ on:
     paths:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
+      - client/src/components/new-scene/brief-field.tsx
+      - client/src/components/new-scene/leave-question.tsx
+      - client/src/components/new-scene/parts-step.tsx
+      - client/src/components/new-scene/parts-table.tsx
+      - client/src/components/new-scene/reference-images.tsx
+      - client/src/components/new-scene/scene-form.tsx
+      - client/src/components/new-scene/sketch-dialog.tsx
+      - client/src/components/new-scene/use-parts-draft.ts
+      - client/src/components/new-scene/use-scene-creation.ts
+      - client/src/components/new-scene/voice-box.tsx
       # Speaking and sketching a brief in New scene (#155): the speech hook, the
       # photo address, the commands that open them, and the sheet and dialog the board sits in.
       - client/src/hooks/use-dictation.ts
+      # The draft on this device and the picture rule, shared with Scenes.
+      - client/src/hooks/use-kept-brief.ts
+      - client/src/lib/kept-brief.ts
+      - client/src/lib/picture-rule.ts
       - client/src/lib/photo-source.ts
       - client/src/components/app-shell-nav.tsx
       - client/src/components/ui/sheet.tsx
@@ -89,6 +121,9 @@ on:
       - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Strokes kept in the saved PNG (#1231).
+      - tests/e2e/drawing-reopens.spec.ts
+      - shared/drawing/**
       # Accessible names for the Draw rail (#358).
       - client/src/components/draw/**
       # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
@@ -105,6 +140,7 @@ on:
       - playwright.config.ts
       - scripts/e2e-server.mjs
       - tests/e2e/fixture-auth.ts
+      - tests/e2e/new-scene.ts
       - tests/e2e/registration-pacing.ts
       - .github/workflows/draw-input.yml
 permissions:

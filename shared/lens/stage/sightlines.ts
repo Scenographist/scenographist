@@ -1,8 +1,13 @@
 // Seats, sightlines and beam pools for the stage lens (#16). Pure maths.
+import { OPEN_EQUIPMENT } from "../../equipment/kinds";
+import { paramsOf } from "../../equipment/schema";
+import { ledWallPoint } from "../film/optics";
+import type { LedWallParams } from "../film/schema";
 import type { SceneObject } from "../../scene";
 import {
   add,
   boxOf,
+  dot,
   normalize,
   pointInPolygon,
   rad,
@@ -20,6 +25,9 @@ export interface Seat {
   row: string;
   number: number;
   eye: Vec3;
+  /** Floor under this person. */
+  floor: number;
+  standing?: true;
 }
 export function rowLetter(first: string, index: number) {
   let n = first.charCodeAt(0) - 65 + index,
@@ -67,13 +75,40 @@ export function deriveSeats(
           y: p.floorLevel + r * p.risePerRow + p.eyeHeight,
           z: block.position.z + local.z,
         },
+        floor: p.floorLevel + r * p.risePerRow,
       });
     }
   return seats;
 }
-export function allSeats(objects: SceneObject[]) {
-  return objects.filter((o) => o.kind === "seating_block").flatMap(deriveSeats);
+/** The most people one area draws and checks. A larger crowd is drawn thinner, and says so. */
+export const MOST_PEOPLE = 3000;
+/** How a standing area is filled: people in rows across it, every other row shifted by half a place. */
+export function standingLayout(o: Pick<SceneObject, "kind" | "params" | "size">) {
+  const p = paramsOf(o, "standing_area");
+  if (!p) return null;
+  const { width: w, depth: d } = o.size, asked = Math.max(1, Math.round(w * d * p.density)), count = Math.min(asked, MOST_PEOPLE);
+  const rows = Math.max(1, Math.min(count, Math.round(Math.sqrt((count * d) / w))));
+  return { asked, count, rows };
 }
+export function deriveStanding(o: Pick<SceneObject, "id" | "kind" | "position" | "rotation" | "params" | "size">): Seat[] {
+  const p = paramsOf(o, "standing_area"), l = standingLayout(o);
+  if (!p || !l) return [];
+  const floor = o.position.y - o.size.height / 2, out: Seat[] = [];
+  for (let r = 0; r < l.rows; r++) {
+    // Whole people, spread so the rows add up to the count.
+    const n = Math.floor(((r + 1) * l.count) / l.rows) - Math.floor((r * l.count) / l.rows), gap = o.size.width / (n + 0.5);
+    for (let i = 0; i < n; i++) {
+      const at = rotate({ x: -o.size.width / 2 + gap * (i + (r % 2 ? 1 : 0.5)), y: 0, z: -o.size.depth / 2 + ((r + 0.5) * o.size.depth) / l.rows }, { x: 0, y: o.rotation.y, z: 0 });
+      out.push({ blockId: o.id, section: p.section, row: rowLetter("A", r), number: i + 1, eye: { x: o.position.x + at.x, y: floor + p.eyeHeight, z: o.position.z + at.z }, floor, standing: true });
+    }
+  }
+  return out;
+}
+export const isAudience = (o: Pick<SceneObject, "kind">) => o.kind === "seating_block" || o.kind === "standing_area";
+export function allSeats(objects: SceneObject[]) {
+  return objects.flatMap((o) => (o.kind === "seating_block" ? deriveSeats(o) : o.kind === "standing_area" ? deriveStanding(o) : []));
+}
+export const seatName = (s: Pick<Seat, "row" | "number" | "standing">) => `row ${s.row}, ${s.standing ? "person" : "seat"} ${s.number}`;
 /** Grid of target points inside the acting area at the target height. */
 export function sampleActingArea(area: Vec2[], spacing = 1, height = 1): Vec3[] {
   const xs = area.map((p) => p.x),
@@ -95,9 +130,71 @@ export function sampleActingArea(area: Vec2[], spacing = 1, height = 1): Vec3[] 
     }
   return out;
 }
-const transparent = new Set(["seating_block", "lighting_position", "fixture", "camera"]);
-export function occluders(objects: SceneObject[]) {
-  return objects.filter((o) => o.visible && !transparent.has(o.kind));
+const transparent = new Set<string>([...OPEN_EQUIPMENT, "seating_block", "lighting_position", "fixture", "camera"]);
+const RIG = new Set(["truss", "hoist", "lighting_position", "fixture"]);
+/** What can stand in the way. The rig counts only when asked for, and then as whole boxes. */
+export function occluders(objects: SceneObject[], rig = false) {
+  return objects.filter((o) => o.visible && (!transparent.has(o.kind) || (rig && RIG.has(o.kind))));
+}
+
+/** Objects a sightline can aim at, each with a front the audience looks at. */
+export const isScreen = (o: Pick<SceneObject, "kind" | "visible">) => o.visible && (o.kind === "projection_surface" || o.kind === "led_screen" || o.kind === "led_wall");
+export interface Target { at: Vec3; /** Points out of the side that shows the picture; null when both do. */ normal: Vec3 | null }
+/** Points spread over a screen's picture: 8 across and 5 up, each standing for an equal share. */
+export function sampleScreen(o: SceneObject, across = 8, up = 5): Target[] {
+  const out: Target[] = [];
+  for (let j = 0; j < up; j++) for (let i = 0; i < across; i++) {
+    const u = (i + 0.5) / across, v = (j + 0.5) / up;
+    if (o.kind === "led_wall") {
+      const p = o.params as LedWallParams, t = (u - 0.5) * p.arc;
+      out.push({ at: ledWallPoint(o, p, t, v * p.height), normal: rotate({ x: -Math.sin(rad(t)), y: 0, z: Math.cos(rad(t)) }, { x: 0, y: o.rotation.y, z: 0 }) });
+    } else out.push({
+      at: add(o.position, rotate({ x: (u - 0.5) * o.size.width, y: (v - 0.5) * o.size.height, z: o.size.depth / 2 }, o.rotation)),
+      // A surface lit from either side shows its picture on both.
+      normal: paramsOf(o, "projection_surface")?.projection === "both" ? null : rotate({ x: 0, y: 0, z: 1 }, o.rotation),
+    });
+  }
+  return out;
+}
+/** A person in the way: an upright cylinder from the floor to just above the eyes. */
+export const BODY_RADIUS = 0.2, ABOVE_EYE = 0.12;
+const CELL = 1;
+/** Tests a line against everyone else in the audience, looking only at the squares it crosses. */
+export function audienceBlocker(seats: Seat[]) {
+  const cells = new Map<string, number[]>(), cell = (v: number) => Math.floor(v / CELL);
+  let top = -Infinity;
+  seats.forEach((s, i) => {
+    top = Math.max(top, s.eye.y + ABOVE_EYE);
+    for (let x = cell(s.eye.x - BODY_RADIUS); x <= cell(s.eye.x + BODY_RADIUS); x++) for (let z = cell(s.eye.z - BODY_RADIUS); z <= cell(s.eye.z + BODY_RADIUS); z++) {
+      const k = `${x},${z}`, list = cells.get(k);
+      if (list) list.push(i); else cells.set(k, [i]);
+    }
+  });
+  const blocks = (s: Seat, a: Vec3, d: Vec3) => {
+    const px = a.x - s.eye.x, pz = a.z - s.eye.z, A = d.x * d.x + d.z * d.z, B = px * d.x + pz * d.z, C = px * px + pz * pz - BODY_RADIUS ** 2;
+    let t0 = 0, t1 = 1;
+    if (A < 1e-12) { if (C > 0) return false; } else {
+      const q = B * B - A * C;
+      if (q <= 0) return false;
+      t0 = Math.max(0, (-B - Math.sqrt(q)) / A); t1 = Math.min(1, (-B + Math.sqrt(q)) / A);
+      if (t0 >= t1) return false;
+    }
+    const y0 = a.y + d.y * t0, y1 = a.y + d.y * t1;
+    return Math.min(y0, y1) < s.eye.y + ABOVE_EYE && Math.max(y0, y1) > s.floor;
+  };
+  return (from: number, to: Vec3) => {
+    const a = seats[from].eye, d = sub(to, a);
+    // Above everyone's head nothing can block, so a rising line is followed only that far.
+    const end = d.y > 1e-9 ? Math.min(1, (top - a.y) / d.y) : 1, seen = new Set<number>();
+    let x = cell(a.x), z = cell(a.z);
+    const sx = Math.sign(d.x), sz = Math.sign(d.z), edge = (c: number, s: number) => (c + (s > 0 ? 1 : 0)) * CELL;
+    for (;;) {
+      for (const i of cells.get(`${x},${z}`) ?? []) if (i !== from && !seen.has(i)) { seen.add(i); if (blocks(seats[i], a, d)) return true; }
+      const tx = sx ? (edge(x, sx) - a.x) / d.x : Infinity, tz = sz ? (edge(z, sz) - a.z) / d.z : Infinity;
+      if (Math.min(tx, tz) > end) return false;
+      if (tx <= tz) x += sx; else z += sz;
+    }
+  };
 }
 function containing(point: Vec3, objects: SceneObject[]) {
   return new Set(
@@ -117,6 +214,8 @@ export interface SeatResult {
   seat: Seat;
   visible: number;
   blockers: string[];
+  /** Someone in the audience is in the way of part of it. */
+  people?: true;
   /** Share of the offstage wing points this seat can see (0 = fully masked). */
   wings: number;
 }
@@ -157,20 +256,23 @@ export function sampleWings(area: Vec2[], offsets = [1, 2.5], heights = [1, 2.5]
 export function sightlines(
   objects: SceneObject[],
   settings: StageSettings,
-  options: { spacing?: number; onProgress?: (done: number, total: number) => void } = {},
+  options: { spacing?: number; /** A screen to look at instead of the acting area. */ targetId?: string | null; /** Count the rig, and other people, as being in the way. */ rig?: boolean; audience?: boolean; onProgress?: (done: number, total: number) => void } = {},
 ): SightlineResult {
   const seats = allSeats(objects),
-    blockers = occluders(objects),
-    targets = sampleActingArea(settings.actingArea, options.spacing ?? 1, settings.targetHeight);
-  const skip = targets.map((t) => containing(t, blockers));
+    blockers = occluders(objects, options.rig),
+    screen = objects.find((o) => o.id === options.targetId && isScreen(o)),
+    targets: Target[] = screen ? sampleScreen(screen) : sampleActingArea(settings.actingArea, options.spacing ?? 1, settings.targetHeight).map((at) => ({ at, normal: null }));
+  const behindPerson = options.audience ? audienceBlocker(seats) : null;
+  const skip = targets.map((t) => (screen ? new Set([screen.id]) : containing(t.at, blockers)));
   const wings = sampleWings(settings.actingArea);
   const wingSkip = wings.map((w) => containing(w, blockers));
   const pieces = blockers.filter((o) => o.group === "set" && o.kind !== "masking");
   const lost: Record<string, number> = Object.fromEntries(pieces.map((p) => [p.id, 0]));
   const results = seats.map((seat, i) => {
-    let seen = 0;
+    let seen = 0, people: true | undefined;
     const blocked = new Set<string>();
-    targets.forEach((target, t) => {
+    targets.forEach(({ at: target, normal }, t) => {
+      if (normal && dot(normal, sub(seat.eye, target)) <= 0) return;
       let clear = true;
       for (const o of blockers) {
         if (skip[t].has(o.id)) continue;
@@ -179,6 +281,7 @@ export function sightlines(
           blocked.add(o.id);
         }
       }
+      if (clear && behindPerson?.(i, target)) { clear = false; people = true; }
       if (clear) seen++;
     });
     for (const piece of pieces) {
@@ -197,6 +300,7 @@ export function sightlines(
       seat,
       visible: targets.length ? seen / targets.length : 0,
       blockers: Array.from(blocked),
+      ...(people ? { people } : {}),
       wings: wings.length ? wingsSeen / wings.length : 0,
     };
   });
@@ -220,10 +324,10 @@ export function wingsLine(result: SightlineResult) {
     ? `${n} of ${result.seats.length} seat${result.seats.length === 1 ? "" : "s"} see into the wings.`
     : "No seat sees into the wings.";
 }
-export function summaryLine(result: SightlineResult) {
+export function summaryLine(result: SightlineResult, target = "the full acting area", who = "seats") {
   const percent = Math.round(result.fullView * 100);
-  return `${percent}% of seats see the full acting area.${
-    result.worst ? ` ${result.worst.seats} seats lose ${result.worst.name}.` : ""
+  return `${percent}% of ${who} see ${target}.${
+    result.worst ? ` ${result.worst.seats} ${who} lose ${result.worst.name}.` : ""
   }`;
 }
 

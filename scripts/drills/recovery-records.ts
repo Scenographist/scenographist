@@ -41,7 +41,7 @@ function toWithdrawal(entry: WithdrawalEntry, projectId: string, userId: string)
   const owner = kind === "project" ? id : entry.projectId ?? projectId;
   switch (kind) {
     case "file": return { sequence, returned, projectId: owner, target: "media", id: `users/${userId}/projects/${owner}/files/${id}` };
-    case "review-link": case "api-token": case "admin-grant": return { sequence, returned, projectId: owner, target: "grant", id: `${kind}:${id}` };
+    case "review-link": case "api-token": case "admin-grant": case "file-check": return { sequence, returned, projectId: owner, target: "grant", id: `${kind}:${id}` };
     default: return { sequence, returned, projectId: owner, target: kind, id };
   }
 }
@@ -88,6 +88,15 @@ export function fromRecords(
   for (const { id, revision, editedAt } of restoredScenes) {
     const issued = records.issuedRevisions[id], live = records.liveRevisions?.[id] ?? null;
     if (issued === undefined) { missing.push(`an answer from the coordinator of scene ${id}`); continue; }
+    // Gone there without a word in the record: that database is the wrong one or was put back, or the record lost the deletion.
+    if (records.liveRevisions && live === null && !entries.some((entry, i) => {
+      const w = withdrawals[i];
+      return !w.returned && w.projectId === backup.projectId && last.get(`${w.target} ${w.id}`) === entry.sequence
+        && (w.target === "project" || (w.target === "scene" && w.id === id));
+    })) {
+      missing.push(`the real replaced database, or a complete withdrawal record: scene ${id} is not in that database, and the record has no deletion of it`);
+      continue;
+    }
     // First the account's record: if it lost its list, it may have lost deletions too, and no answer
     // about one scene can repair that.
     if (!edited.has(id)) {
@@ -114,5 +123,7 @@ export function fromRecords(
     sceneRevisions,
     /** For `planReopen`: the environment stays closed while one of these works. */
     adminGrants: withdrawals.filter(w => w.id.startsWith("admin-grant:")).map(w => w.id.slice("admin-grant:".length)),
+    /** For `planReopen`: files of this project whose safety check was withdrawn, by digest. */
+    revokedChecks: withdrawals.filter(w => w.projectId === backup.projectId && w.id.startsWith("file-check:")).map(w => w.id.slice("file-check:".length)),
   };
 }

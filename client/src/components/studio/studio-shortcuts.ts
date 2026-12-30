@@ -43,6 +43,8 @@ export function useStudioShortcuts(state: {
   setIsolated: (id: string | null) => void;
   setExplode: (update: (value: number) => number) => void;
   openDressAll: () => void;
+  /** The simple Studio has no modes: there the key works while Finish is open in Precision. */
+  finishOpen?: { current: boolean };
 }) {
   // Live values for shortcuts that register once.
   const live = useRef(state);
@@ -64,7 +66,7 @@ export function useStudioShortcuts(state: {
         label: "Dress: open Dress all",
         key: "shift+d",
         run: () => live.current.openDressAll(),
-        enabled: () => live.current.mode === "Dress" && !!live.current.scene,
+        enabled: () => (live.current.mode === "Dress" || !!live.current.finishOpen?.current) && !!live.current.scene,
       }),
       registerShortcut({
         id: "studio-select-all",

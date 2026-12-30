@@ -27,19 +27,21 @@ moves to Handed off without waiting for its next edit.
 
 - A brief box with example briefs, discipline and project selects, up to six
   reference images (uploaded through `POST /api/assets`), the cost line, and
-  "Start breakdown". That opens the New scene sheet with the brief filled in
-  and starts the breakdown. A project is created only if the user has none.
-  `N` focuses the brief; `⌘/Ctrl+Enter` in the brief starts it. That key is
+  "Review brief · free". That opens the New scene sheet on its review with the
+  brief filled in (`docs/free-breakdown-authoring.md`), and sends nothing. A new
+  project is created only when the sheet first sends something.
+  `N` focuses the brief; `⌘/Ctrl+Enter` in the brief opens the review. That key is
   handled in the field rather than the shortcut registry, because the New
-  scene sheet registers `mod+enter` (Draft blockout) while it is open. Before
-  any priced call the sheet prechecks the brief: under 12 words it shows a
-  checklist (length, place, something physical, scale) and sends nothing;
-  only length blocks, the other items are keyword hints.
-  The project line, the reason Start waits and Start stay in view at the
+  scene sheet registers `mod+enter` (Open the scene) while it is open. The
+  review lists the brief checks that did not pass (length, place, something
+  physical, scale). They are keyword hints; under 12 words only its paid
+  button is off, and nothing else.
+  The project line, the reason the review waits and its button stay in view at the
   bottom of the brief while its text scrolls, except in a window under 500 px
   high, and a control above scrolls clear of them when the keyboard reaches it.
-  What is typed, with its details, references and project, is kept in this browser
-  under the signed-in account (`client/src/lib/kept-brief.ts`, #514): a reload
+  What is typed here or in New scene, with its details, references and project, is
+  kept in this browser under the signed-in account (`client/src/lib/kept-brief.ts`,
+  #514; `docs/brief-drafts.md` says how the two share it): a reload
   brings them back, no other account reads them, and they go once a scene is
   made from the text or the person clears it. A reference image the scene did not
   receive stays. Two tabs share the one draft: the last edit is kept, and the
@@ -98,9 +100,24 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. `revision`, `currentTake` and `approvedTake` (`{ id, name, thumbnailUrl }` or `null`) say where the scene stands; `thumbnailUrl` is `null` until the Takes panel has drawn that take. `?project=` keeps the scenes of one project; a project that is not yours answers 404. |
 | `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
+
+## Project page
+
+`/projects/:id` (`client/src/pages/project.tsx`) lists the project's scenes
+first, from `GET /api/dashboard/scenes` filtered by project, then its newest
+files, its conversations, and links to its tasks, estimates and instructions.
+Each part is read alone: one that fails gives its reason and a Retry and hides
+no other. "No scenes in this project" shows only after the list was read.
+
+Messages, outputs, parameters and saved versions are at
+`/projects/:id/conversations`. `?chat=` opens one conversation and
+`?instructions=1` opens the project's title and instructions, once. That dialog
+reads them again when it opens and sends only what was changed. Draw goes there
+after Generate, because the message box reads the text Draw leaves.
+`/tasks?project=` shows one project's tasks.
 
 ## Render queue (#14)
 
@@ -128,10 +145,10 @@ Endpoints:
   return them.
 - Retry, "Retry all failed" and the toolbar "Retry all eligible · n" ask for
   confirmation with the cost line first. Only failed, non-superseded jobs are
-  eligible, matching the API. While a provider or kind filter is set, the
-  group retries post each shown job to `POST /api/jobs/:id/retry` instead of
-  the scene's retry-failed route, which would also retry the hidden jobs the
-  estimate does not cover.
+  eligible, matching the API. The group retries name exactly the shown jobs with
+  their prices, so a job hidden by a filter, or one that failed since, is never
+  sent under an estimate that does not cover it. A message names the jobs that
+  started and those that did not, with the reason.
 - Keys while `/queue` is mounted (registered in `client/src/lib/shortcuts.ts`,
   ignored while typing): T tree/flat, X clear filters, R retry the open or
   selected job (or reload after a load error), Shift+R retry all eligible,
@@ -145,7 +162,7 @@ Endpoints:
 | --- | --- |
 | `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
 | `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
-| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs. |
+| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs, or only `jobs: [{ id, price }]`. Price, balance and limits are checked for all of them first, together with `later`: the jobs of a run's other scenes, which are only checked here and sent in requests of their own. |
 | `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. Rate limited with `RL_GENERATION`, like the other job mutations. |
 | `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
 

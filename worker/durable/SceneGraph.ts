@@ -28,10 +28,11 @@ import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
-import { workspaceHelp } from "../../shared/workspace-repairs";
+import { workspaceHelp, type TriedValue } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
+import { repairProvenance } from "../services/scene";
 import { deriveStage, handoffSucceeded } from "../services/stage";
 import { assertRunning, readSwitches } from "../services/switches";
 import { noteSceneEdited } from "../services/withdrawals";
@@ -139,6 +140,13 @@ export class SceneGraph implements DurableObject {
     const url = new URL(request.url);
     // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
     if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: await this.registered() });
+    // Internal (#548): a restore reopens this scene at a number above all others. Never lowers it. No route leads here.
+    if (url.pathname === "/raise-issued-revision" && request.method === "POST") {
+      const { revision } = (await request.json()) as { revision: unknown };
+      if (!Number.isSafeInteger(revision) || (revision as number) < 0) return new Response(null, { status: 400 });
+      this.noteIssued(revision as number);
+      return Response.json({ revision: this.issuedRevision() });
+    }
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
@@ -188,6 +196,13 @@ export class SceneGraph implements DurableObject {
         pair[1].serializeAttachment(identity);
         try { await this.scheduleReviewExpiry(); }
         catch (error) { pair[1].close(1011, "Reconnect"); throw error; }
+        // Closing a revoked link's sockets could not reach this one before it was accepted.
+        const revoked = await this.env.DB.prepare("SELECT 1 FROM review_links WHERE id = ? AND revoked_at IS NULL").bind(identity.linkId ?? null).first()
+          .then((open) => !open, () => { pair[1].close(1011, "Reconnect"); throw new ApiError(503, "Review access could not be checked"); });
+        if (revoked) {
+          pair[1].close(4403, "Review link revoked");
+          return new Response(null, { status: 101, webSocket: pair[0] });
+        }
         if (this.reviewExpired(identity)) {
           this.refuseReviewer(pair[1], identity);
           return new Response(null, { status: 101, webSocket: pair[0] });
@@ -350,12 +365,12 @@ export class SceneGraph implements DurableObject {
         ? { ...input.action, quantity: { ...input.action.quantity, evidence: "designer-supplied" as const } } : input.action;
       const plan = workspacePlan(scene, action);
       if (plan.state !== "ready") {
-        const help = workspaceHelp(scene, action);
+        const tried: TriedValue[] = [], help = workspaceHelp(scene, action, tried);
         if (help?.state === "alternatives") {
           const made = await Promise.all(help.alternatives.map(a => offerDigest(a.action)));
           await this.state.storage.put(WORKSPACE_OFFERS, [...offers.filter(d => !made.includes(d)), ...made].slice(-32));
         }
-        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help });
+        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help, tried });
       }
       const id = crypto.randomUUID();
       const expires = Date.now() + APPROVAL_TTL;
@@ -525,36 +540,8 @@ export class SceneGraph implements DurableObject {
       // Editing a generated mesh's size never silently certifies its geometry.
       provenance[target.id] = target.provenance;
     }
-    // A part is a region of its parent's mesh (#23), so it can never be more
-    // exact than the parent: parts of a generated object are visual only,
-    // however they were drawn, and follow the parent when it is regenerated.
-    // Repair older asset-backed "exact" labels on the next committed revision,
-    // including untouched parents before deriving their mesh parts' labels.
-    for (const object of next.objects) {
-      if (object.asset && object.provenance !== "visual only") {
-        object.provenance = "visual only";
-        provenance[object.id] = "visual only";
-      }
-    }
-    const objectsById = new Map(next.objects.map((object) => [object.id, object]));
-    for (const part of next.objects) {
-      if (part.kind !== "part" || part.provenance === "visual only") continue;
-      let parent = objectsById.get(part.parentId!);
-      const seen = new Set([part.id]);
-      // A document need not list parents before descendants. Follow only
-      // mesh-region ancestry: an independently authored object under a
-      // generated object remains exact, since ordinary parents just organize.
-      while (parent && !seen.has(parent.id)) {
-        if (parent.provenance === "visual only") {
-          part.provenance = "visual only";
-          provenance[part.id] = part.provenance;
-          break;
-        }
-        if (parent.kind !== "part") break;
-        seen.add(parent.id);
-        parent = objectsById.get(parent.parentId!);
-      }
-    }
+    // Repair older labels on the next committed revision, untouched objects included.
+    for (const id of repairProvenance(next.objects)) provenance[id] = "visual only";
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))

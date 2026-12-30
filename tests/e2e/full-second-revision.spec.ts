@@ -12,15 +12,24 @@ import type { Take } from '../../shared/takes';
 import { emitterPosition, seedFullExhibition, transitionScore } from '../fixtures/experience/full-second-revision';
 import { apertureVolume, exhibitionBounds, exhibitionTitle, stopIds } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { objectRow, openObjects, simpleStudio, sizePanel, toAdvanced } from './simple-studio';
 
 // #150's whole A/B change, made by hand in Studio: aperture, route, emitter, cue.
 // second-revision.spec.ts covers the aperture alone, with undo and review.
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+/** The rule docs/handoff-packages.md gives a receiver for the snapshot's digest, written without the exporter's code. */
+const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, inner]) => [key, sorted(inner)])) : value;
+const snapshotDigest = (snapshot: unknown) => hash(JSON.stringify(sorted(snapshot)));
 const cueId = Q1_FIXTURE.transition.cue;
 const revisedStops = [stopIds[0], stopIds[2], stopIds[1], stopIds[3]];
 const primary = { engine: 'engine/scene.glb', previs: 'previs/cameras.usda', stage: 'stage/rig.mvr', bim: 'bim/scene.ifc' } as const;
+
+// The page and this test share one account's 100 requests a minute. Asking faster than
+// this spent 101 in 33 s, so the last read was sometimes refused (429).
+const onceASecond = { timeout: 30_000, intervals: [1_000] };
 
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
   const body = await reply.text();
@@ -50,14 +59,14 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
 
   // Guided: the two spatial edits.
   await page.goto(`/studio/${scene.id}`);
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await expect(simpleStudio(page)).toBeVisible();
   const open = async (name: string) => {
-    const row = page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name, exact: true });
-    await row.focus();
+    await openObjects(page);
+    await objectRow(page, name).focus();
     await page.keyboard.press('Enter');
-    return page.getByRole('complementary', { name: `${name} size and position` });
+    return sizePanel(page, name);
   };
-  const length = (await open('Display aperture')).getByLabel('Length', { exact: true });
+  const length = (await open('Display aperture')).getByLabel('Width', { exact: true });
   await length.fill('2.2');
   await length.press('Enter');
   await expect.poll(async () => objectOf(await read(), 'opening').size.width).toBe(2.2);
@@ -67,7 +76,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   await page.keyboard.press('Escape');
 
   // Advanced: the journey and the cue.
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+  await toAdvanced(page);
   await page.locator(`[data-journey-stop="${stopIds[2]}"]`).focus();
   await page.keyboard.press('Alt+ArrowUp');
   await expect.poll(async () => experienceOf(await read())?.routes[0].stopIds).toEqual(revisedStops);
@@ -109,7 +118,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   const packages: { kind: string; sha256: string; files: string[]; route: true; cue: boolean; emitter: boolean; assumptions: string[] }[] = [];
   for (const [kind, file] of Object.entries(primary)) {
     const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: b.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } } }), 202);
-    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, { timeout: 30_000 }).toBe('succeeded');
+    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, onceASecond).toBe('succeeded');
     const readiness = await payload<{ source: { take: unknown; revision: number }; assumptions: string[] }>(await api.get(`/api/exports/${id}/readiness`));
     expect(readiness.source).toMatchObject({ take: { id: b.id, name: 'B' }, revision: b.sceneRevision });
     const archive = await api.get(`/api/exports/${id}/archive`);
@@ -124,6 +133,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
     expect(timing.worldPositions, kind).toEqual([{ emitterId: Q1_FIXTURE.emitters[0].id, state: 'placed', position: to }]);
     const sheet = strFromU8(files['timing/cue-sheet.csv']).split('\r\n')[1];
     expect(sheet, kind).toContain(`"00:00:02:00",${hold.B.frame},24,2,${cueAt(revised)},${hold.B.sample},`);
+    expect(JSON.parse(strFromU8(files['package-info.json'])).source.snapshotSha256, kind).toBe(snapshotDigest(revised));
     // The MVR is itself a compressed archive, so read inside it as well.
     const entries = [...Object.values(files), ...(kind === 'stage' ? Object.values(unzipSync(files[file])) : [])];
     const mentions = (needle: string) => entries.some(entry => Buffer.from(entry).includes(needle));
@@ -133,12 +143,13 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   // The same four from A, exported after B is the working scene, so a receiver can measure 2.00 m against 2.20 m.
   for (const [kind, file] of Object.entries(primary)) {
     const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: a.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } } }), 202);
-    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, { timeout: 30_000 }).toBe('succeeded');
+    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, onceASecond).toBe('succeeded');
     const readiness = await payload<{ source: { take: unknown; revision: number } }>(await api.get(`/api/exports/${id}/readiness`));
     expect(readiness.source).toMatchObject({ take: { id: a.id, name: 'A' }, revision: a.sceneRevision });
     const bytes = await (await api.get(`/api/exports/${id}/archive`)).body(), files = unzipSync(bytes);
     expect(files[file]?.byteLength, file).toBeGreaterThan(0);
     expect(JSON.parse(strFromU8(files['experience/plan.json'])).routes[0].stopIds, kind).toEqual(experienceOf(original)!.routes[0].stopIds);
+    expect(JSON.parse(strFromU8(files['package-info.json'])).source.snapshotSha256, kind).toBe(snapshotDigest(original));
     await testInfo.attach(`${kind}-A.zip`, { body: bytes, contentType: 'application/zip' });
   }
   expect(packages.map(({ kind, cue, emitter }) => ({ kind, cue, emitter }))).toEqual(Object.keys(primary).map(kind => ({ kind, cue: true, emitter: true })));
@@ -148,6 +159,6 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
 
   expect(hash(JSON.stringify((await payload<Take>(await api.get(`/api/takes/${a.id}`))).snapshot))).toBe(aDigest);
   await testInfo.attach('full-second-revision-local', { contentType: 'application/json', body: JSON.stringify({
-    scope: 'local', a: { revision: a.sceneRevision, digest: aDigest, ...at(original), emitter: from }, b: { revision: b.sceneRevision, digest: hash(JSON.stringify(revised)), ...at(revised), emitter: to, stopIds: revisedStops }, packages,
+    scope: 'local', a: { revision: a.sceneRevision, digest: snapshotDigest(original), ...at(original), emitter: from }, b: { revision: b.sceneRevision, digest: snapshotDigest(revised), ...at(revised), emitter: to, stopIds: revisedStops }, packages,
   }, null, 2) });
 });

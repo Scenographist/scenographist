@@ -12,6 +12,6 @@ const out = resolve(
 );
 writeFileSync(
   out,
-  `${JSON.stringify({ date: "2026-12-11", ...runOfflineFixture() }, null, 2)}\n`,
+  `${JSON.stringify({ date: "2026-12-27", ...runOfflineFixture() }, null, 2)}\n`,
 );
 console.log(out.replace(resolve(import.meta.dirname, "../.."), "."));

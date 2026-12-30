@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { form } from './new-scene';
 
 // #149: the focused shell. The rail keeps Scenes and the active workspace;
 // Apps, Jobs, Files and Account are in More; workspaces switch from the
@@ -250,7 +251,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
     await row.tap();
-    await expect(sheet.getByTestId('creation-panel')).toBeVisible();
+    await expect(form(page)).toBeVisible();
     await expect(menu).toHaveCount(0);
     await expect(page).toHaveURL(/\/dashboard$/);
     await closeSheet(page, sheet);
@@ -262,7 +263,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await page.keyboard.press('Enter');
     await expect(row).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(sheet.getByTestId('creation-panel')).toBeVisible();
+    await expect(form(page)).toBeVisible();
     await expect(menu).toHaveCount(0);
     await closeSheet(page, sheet);
     await expect(more(page)).toBeFocused();

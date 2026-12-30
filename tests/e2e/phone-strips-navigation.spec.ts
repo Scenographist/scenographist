@@ -104,42 +104,23 @@ for (const width of [320, 390]) {
     await expect(page).toHaveURL(/\/dashboard$/);
   });
 
-  test(`Settings sections activate from the keyboard and both exits return at ${width}px`, async ({ page, context }) => {
+  test(`Settings sections activate from the keyboard and Back returns at ${width}px`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 844 });
     await fixtureOwner(context, 'phone-strips-nav');
     await page.goto('/dashboard');
     await page.goto('/settings');
-    const data = page.getByTestId('tab-data');
-    // #154 design: the Section chooser opens the list on phones.
-    const chooser = page.getByTestId('settings-section-chooser');
-    await tabTo(page, chooser);
+    const connections = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Connections', exact: true });
+    await tabTo(page, connections);
+    await onScreen(page, connections);
     await page.keyboard.press('Enter');
-    await expect(chooser).toHaveAttribute('aria-expanded', 'true');
-    await tabTo(page, data);
-    await page.keyboard.press('Enter');
-    await expect(data).toHaveAttribute('aria-current', 'page');
-    // Choosing collapses the list, returns focus to the chooser and names the section there.
-    await expect(chooser).toBeFocused();
-    await expect(chooser).toContainText('Data Controls');
-    await onScreen(page, chooser);
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('navigation', { name: 'Settings sections' }).locator('[aria-current="page"]')).toHaveCount(1);
-    await onScreen(page, data);
-    // Esc closes the chooser first, never the whole dialog.
-    await page.keyboard.press('Escape');
-    await expect(chooser).toHaveAttribute('aria-expanded', 'false');
-    await expect(chooser).toBeFocused();
-    await expect(page.getByTestId('settings-modal')).toBeVisible();
+    const heading = page.getByRole('heading', { name: 'Connections', exact: true });
+    await expect(heading).toBeFocused();
+    await onScreen(page, heading);
+    // The next Tab stays in the section.
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('settings-section-connections').locator(':focus')).toHaveCount(1);
+    // Going to a section adds nothing to the history: one Back leaves the page.
     await page.goBack();
-    await expect(page).toHaveURL(/\/dashboard$/);
-
-    await page.goto('/settings');
-    await page.getByTestId('settings-section-chooser').tap();
-    await page.getByTestId('tab-account').tap();
-    await expect(page.getByTestId('tab-account')).toHaveAttribute('aria-current', 'page');
-    const close = page.getByRole('button', { name: 'Close settings' });
-    await onScreen(page, close);
-    await close.tap();
     await expect(page).toHaveURL(/\/dashboard$/);
   });
 }

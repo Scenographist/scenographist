@@ -3,6 +3,7 @@
  * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
  * mint another token and cannot approve its own paid proposal.
  */
+import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { recordRevoked } from "../services/withdrawals";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -17,6 +18,8 @@ import {
   listProposals,
   rejectProposal,
 } from "../services/mcp/proposals";
+import { countRequest } from "../middleware/rateLimit";
+import { shownPriceSchema } from "../services/job-credits";
 import { ownedScene } from "../services/scene";
 import { liveProject, liveScene } from "../db/deleted";
 import { liveLinkState } from "../services/mcp/linkState";
@@ -40,7 +43,11 @@ const createTokenSchema = z
   })
   .strict();
 const approveSchema = z
-  .object({ rows: z.array(z.number().int().min(0)).min(1).max(50).optional() })
+  .object({
+    rows: z.array(z.number().int().min(0)).min(1).max(50).optional(),
+    /** What the app showed for each paid row, in order. */
+    prices: z.array(shownPriceSchema).max(50).optional(),
+  })
   .strict();
 
 interface TokenRow {
@@ -99,6 +106,9 @@ tokens.post("/api/tokens", async (c) => {
   }
   // Spending is a write; a read token cannot confirm paid calls.
   if (body.access === "read" && body.allowSpending) throw badRequest("A read-only token cannot spend credits");
+  await requireEntitlement(c.env, userId, "connector.kinds", body.clientKind);
+  const account = await requireEntitlement(c.env, userId, "token.count", 1);
+  const free = room(account, "token.count");
   const secret = `sgt_${randomToken()}`;
   const createdAt = now();
   const row: TokenRow = {
@@ -116,7 +126,7 @@ tokens.post("/api/tokens", async (c) => {
   };
   // Ending all of a person's access must not leave a token made at that moment.
   const inserted = await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)",
+    `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?) AND ${free.sql}`,
   )
     .bind(
       row.id,
@@ -132,9 +142,10 @@ tokens.post("/api/tokens", async (c) => {
       row.expires_at,
       await currentSessionId(c),
       userId,
+      ...free.args,
     )
     .run();
-  if (!inserted.meta.changes) throw unauthorized();
+  if (!inserted.meta.changes) throw await noRoom(c.env, account, "token.count") ?? unauthorized();
   // The secret is returned once; only its hash is stored.
   c.header("Cache-Control", "private, no-store");
   return c.json({ ...toToken(row), token: secret }, 201);
@@ -208,7 +219,10 @@ tokens.get("/api/live-links/proposals", async (c) => {
 
 tokens.post("/api/live-links/proposals/:id/approve", async (c) => {
   const body = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, approveSchema);
-  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), body.rows), 201);
+  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), {
+    ...body,
+    admit: () => countRequest(c, "RL_GENERATION"),
+  }), 201);
 });
 
 tokens.post("/api/live-links/proposals/:id/reject", async (c) => {
