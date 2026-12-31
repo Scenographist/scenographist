@@ -10,6 +10,7 @@ import DrawPage from "@/pages/draw";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SceneHistoryControls } from "@/components/studio/scene-history-controls";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
@@ -30,7 +31,7 @@ beforeEach(() => {
     if (pathname === "/api/usage/scenes") return Response.json({ scenes: [] });
     if (pathname === "/api/assets" && init?.method === "POST")
       return await new Promise<boolean>((done) => { finishUpload = done; }) ? Response.json({ key: "users/fixture/assets/sketch.png" }) : Response.json({ error: "Storage is busy" }, { status: 503 });
-    return Response.json([]);
+    return answerPaged(String(input), () => Response.json([]));
   }));
 });
 afterEach(() => {

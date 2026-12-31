@@ -10,6 +10,7 @@ import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut } from "@/lib/shortcuts";
 import type { ListedSession } from "@shared/session-api";
 import type { DashboardScene, NeedsYou, ProjectListItem } from "@shared/schema";
+import { answerPaged } from "@/test/paged-answer";
 import Dashboard from "./dashboard";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -45,7 +46,7 @@ beforeEach(() => {
     "/api/sessions?limit=3": () => Response.json({ items: [], counts: { active: 0, archived: 0 }, next: null }),
     "/api/assets": () => Response.json({ key: "users/account-home/plan.png" }),
   };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(url); return answers[url]?.() ?? new Response("not found", { status: 404 }); }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(url); return answerPaged(url, (path) => answers[path]?.() ?? new Response("not found", { status: 404 })); }));
   window.addEventListener("scenographist:new-scene", onOpen);
 });
 afterEach(() => {
@@ -195,7 +196,7 @@ it("All projects opens every project in the same place, in the order it was read
   const card = projects.getByTestId("home-project-p1");
   expect(card.textContent).toContain("Stage Design · Active · Concept");
   expect(card.textContent).toContain("Last scene: Gallery A, 12.0 m × 8.0 m");
-  expect(asked.filter((url) => url === "/api/projects")).toHaveLength(1);
+  expect(asked.filter((url) => url === "/api/projects?limit=24")).toHaveLength(1);
   fireEvent.click(projects.getByRole("link", { name: "Show fewer projects" }));
   expect(window.location.search).toBe("");
   expect(projects.getAllByRole("listitem")).toHaveLength(6);
@@ -213,16 +214,16 @@ it("?show=projects opens on the Projects heading, with search, both filters, bot
   const names = () => projects.queryAllByRole("listitem").map((item) => within(item).getByRole("heading").textContent);
   const search = projects.getByRole("searchbox", { name: "Search projects" });
   fireEvent.change(search, { target: { value: " GALLERY " } });
-  expect(names()).toEqual(["Gallery study"]);
+  await waitFor(() => expect(names()).toEqual(["Gallery study"]));
   expect(projects.getByTestId("projects-total").textContent).toBe("1 of 8 projects · 2 scenes");
   fireEvent.change(projects.getByLabelText("Filter by status"), { target: { value: "draft" } });
+  expect(await projects.findByText("No projects match “GALLERY” and these filters.")).toBeTruthy();
   expect(names()).toEqual([]);
-  expect(projects.getByText("No projects match “GALLERY” and these filters.")).toBeTruthy();
   act(() => handleShortcut(new KeyboardEvent("keydown", { key: "x" })));
   expect(names()).toHaveLength(8);
   expect(search).toHaveProperty("value", "");
   fireEvent.change(projects.getByLabelText("Filter by category"), { target: { value: "architecture-concept" } });
-  expect(names()).toEqual(["Depot retrospective"]);
+  await waitFor(() => expect(names()).toEqual(["Depot retrospective"]));
   fireEvent.click(projects.getByRole("button", { name: /^Clear/ }));
   expect(names()).toHaveLength(8);
   expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
@@ -405,10 +406,10 @@ it("each part that fails says so alone and is read again alone", async () => {
   fireEvent.click((await row()).getByRole("button", { name: /^Continue/ }));
   expect(opened).toEqual([{}]);
   answers["/api/projects"] = () => Response.json([project("p1", "Gallery study")]);
-  const scenesRead = asked.filter((url) => url === "/api/dashboard/scenes").length;
+  const scenesRead = asked.filter((url) => url === "/api/dashboard/scenes?limit=24").length;
   fireEvent.click(projects.getByRole("button", { name: "Retry reading projects" }));
   expect(await projects.findByRole("link", { name: "Gallery study" })).toBeTruthy();
-  expect(asked.filter((url) => url === "/api/dashboard/scenes")).toHaveLength(scenesRead);
+  expect(asked.filter((url) => url === "/api/dashboard/scenes?limit=24")).toHaveLength(scenesRead);
 });
 
 it("another account in the same tab never sees the projects of the one before", async () => {

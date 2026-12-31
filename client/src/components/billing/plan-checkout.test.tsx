@@ -5,6 +5,7 @@ import { markCheckoutPending, rememberPlanIntent, stripeRedirect } from "@/lib/p
 import { CONFIRMING_CHECK_MS } from "@/hooks/use-checkout-confirming";
 import { REFRESH_AFTER_MS } from "./plan-checkout-runner";
 import App from "@/App";
+import { answerPaged } from "@/test/paged-answer";
 
 // Authored fixtures, not live plan prices.
 const products = {
@@ -58,7 +59,7 @@ function serve(me: object | null | (() => object | null)) {
         const body = status();
         return body ? Response.json(body) : Response.json({ error: "Unavailable" }, { status: 503 });
       }
-      return Response.json([]);
+      return answerPaged(String(input), () => Response.json([]));
     }),
   );
 }

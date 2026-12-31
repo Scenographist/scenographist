@@ -10,6 +10,7 @@ import { measuredBytes } from "@/lib/file-totals";
 import { displayNameFor } from "@/components/app-shell-nav";
 import { formatBytes } from "@/lib/format-bytes";
 import App from "@/App";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -36,7 +37,7 @@ function serve(user: object | null, handler: Handler = () => undefined) {
     if (answer) return answer;
     if (url.pathname === "/api/auth/user") return user ? Response.json(user) : Response.json({ message: "Not authenticated" }, { status: 401 });
     if (url.pathname === "/api/stripe/products") return Response.json({ data: [] });
-    return Response.json([]);
+    return answerPaged(String(input), () => Response.json([]));
   }));
 }
 const open = () => {

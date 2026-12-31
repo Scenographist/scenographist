@@ -38,13 +38,20 @@ other. The page has, in this order:
 - Needs you, only while something waits. With nothing waiting it is under Scene
   options.
 - Projects (`components/dashboard/project-gallery.tsx`): the six used last, with the
-  last scene's floor to scale, Rename and Delete. "All projects"
+  last scene's floor to scale, Rename, Mark completed (then Mark active, or Mark draft with nothing in it) and Delete. "All projects"
   (`?show=projects`) opens all of them in the same place, the newest change first,
   with a search by name, category and status filters, a grid and a list layout,
   and New project.
 - Recent scenes, then All scenes (`?show=scenes`) with its search and three
   filters, Scene options (cost per scene) and Recently deleted. "All projects" and
   "All scenes" change between the two long lists.
+- Both long lists are read 24 at a time (`hooks/use-paged-list.ts`, #1089). "Show
+  more" adds the next 24 and says how many of how many are shown. The server
+  searches, 250 ms after typing stops, and filters. All counts are the server's
+  totals, so they are of the whole list. A scene edited between two pages is not
+  shown twice; when the count then does not add up, the rows that are shown are
+  read again. Leaving the page and coming back reads one page. Opening the home
+  sends nine requests, two of them for these lists.
 - `?show=` also brings that list's heading to the top and gives it the focus, until
   the person does something, also when that is before the list has arrived.
 - With no scene, Try a sample, Start blank and From brief take the place of
@@ -135,8 +142,9 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. `revision`, `currentTake` and `approvedTake` (`{ id, name, thumbnailUrl }` or `null`) say where the scene stands; `thumbnailUrl` is `null` until the Takes panel has drawn that take. `?project=` keeps the scenes of one project; a project that is not yours answers 404. |
+| `GET /api/dashboard/scenes` | With `limit`, a `DashboardScenePage`: a page of the scenes that match `q`, `discipline`, `stage` and `format`, the `cursor` of the `next`, the `total` and the `formats` of all scenes. Without it, one `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. `revision`, `currentTake` and `approvedTake` (`{ id, name, thumbnailUrl }` or `null`) say where the scene stands; `thumbnailUrl` is `null` until the Takes panel has drawn that take. `?project=` keeps the scenes of one project; a project that is not yours answers 404. |
 | `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
+| `GET /api/dashboard/scene-titles` | The id and title of every owned scene, newest first, for Commands and the side menu. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
 
 ## Project page

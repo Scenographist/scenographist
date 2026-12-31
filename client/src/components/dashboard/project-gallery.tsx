@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from "react";
 import { Link } from "wouter";
-import type { UseQueryResult } from "@tanstack/react-query";
 import { Grid3X3, List } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ItemMenu } from "@/components/lists/item-menu";
+import { MatchState, ShowMore } from "@/components/lists/show-more";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { Floor, PartState, partCard, partTitle } from "@/components/project/project-scenes";
+import { useAsked, usePagedList } from "@/hooks/use-paged-list";
 import { relativeTime } from "@/lib/relative-time";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { PROJECTS_HREF, SCENES_HREF } from "@/lib/workspaces";
 import { categoryInfo, chatTypeInfo, type ProjectCategory, type ProjectListItem, type ProjectStatus } from "@shared/schema";
+import type { Page } from "@shared/paging";
 
+export const PROJECTS = "/api/projects";
 /** The projects used last; the link beside them opens all, with search, filters and both layouts. */
 const SHOWN = 6;
 const statusLabels: Record<ProjectStatus, string> = { draft: "Draft", active: "Active", completed: "Completed" };
@@ -49,19 +52,21 @@ function ProjectItem({ project, facts, row }: { project: ProjectListItem; facts:
           </p>
           {lastScene && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Last scene: {lastScene.title}{facts && `, ${size}`}</p>}
         </div>
-        <div className="relative z-10 -mr-3"><ItemMenu item={{ kind: "project", id, title, scenes: sceneCount }} /></div>
+        <div className="relative z-10 -mr-3"><ItemMenu item={{ kind: "project", id, title, scenes: sceneCount, status: project.status, empty: !sceneCount && !project.lastMessage }} /></div>
       </div>
     </li>
   );
 }
 
 /**
- * Projects on the Studio home: the few used last, or `all` of them (?show=projects),
- * the newest change first. `list` is undefined until an answer can be believed.
+ * Projects on the Studio home: the few used last, or `all` of them (?show=projects), a page at a
+ * time, the newest change first. The server searches and filters, so a page never hides a match.
  */
-export function ProjectGallery({ query, list: read, all, scenes, clearFilters }: {
-  query: UseQueryResult<ProjectListItem[]>;
-  list?: ProjectListItem[];
+export function ProjectGallery({ projects: { query, ...unfiltered }, read, all, scenes, clearFilters }: {
+  /** All projects, without a filter. */
+  projects: ReturnType<typeof usePagedList<ProjectListItem>>;
+  /** Its answer; undefined until one can be believed. */
+  read?: Page<ProjectListItem>;
   all: boolean;
   /** Whether there is a list of all scenes to change to. */
   scenes: boolean;
@@ -69,15 +74,16 @@ export function ProjectGallery({ query, list: read, all, scenes, clearFilters }:
   clearFilters: MutableRefObject<(() => void) | null>;
 }) {
   // An empty list whose next read failed shows nothing, so it counts as not read.
-  const list = query.isError && !read?.length ? undefined : read;
+  const list = query.isError && !read?.total ? undefined : read;
   const [search, setSearch] = useState(""),
     [category, setCategory] = useState<ProjectCategory | "all">("all"),
     [status, setStatus] = useState<ProjectStatus | "all">("all"),
     [rows, setRows] = useState(false);
-  const needle = search.trim().toLowerCase();
+  const needle = search.trim(), asked = useAsked(search);
   const filtered = all && (!!needle || category !== "all" || status !== "all");
-  const found = !filtered ? list ?? [] : (list ?? []).filter((project) =>
-    project.title.toLowerCase().includes(needle) && (category === "all" || project.category === category) && (status === "all" || project.status === status));
+  const matches = usePagedList<ProjectListItem>(PROJECTS, filtered ? { q: asked, category: category === "all" ? "" : category, status: status === "all" ? "" : status } : {});
+  const settled = asked === needle && !matches.query.isPlaceholderData;
+  const found = filtered ? matches.query.data : list;
   const clear = useCallback(() => { setSearch(""); setCategory("all"); setStatus("all"); }, []);
   useEffect(() => {
     clearFilters.current = filtered ? clear : null;
@@ -96,25 +102,25 @@ export function ProjectGallery({ query, list: read, all, scenes, clearFilters }:
   return (
     <section aria-labelledby="home-projects" className={cn("space-y-3", filtered && "min-h-[60vh]")} data-testid="home-projects">
       <div className="flex flex-wrap items-center justify-between gap-x-4">
-        <h2 id="home-projects" tabIndex={-1} className={cn(partTitle, "scroll-mt-4")}>Projects{list?.length ? ` · ${list.length}` : ""}</h2>
+        <h2 id="home-projects" tabIndex={-1} className={cn(partTitle, "scroll-mt-4")}>Projects{list?.total ? ` · ${list.total}` : ""}</h2>
         {all ? (
           <div className="flex flex-wrap items-center gap-x-4">
             {scenes && <Link href={SCENES_HREF} className={link}>All scenes</Link>}
             {/* With no more than the short form shows, only the tools below go away. */}
-            {!!list?.length && <Link href="/dashboard" className={link} onClick={focusHeading}>{list.length > SHOWN ? "Show fewer projects" : "Hide search and filters"}</Link>}
+            {!!list?.total && <Link href="/dashboard" className={link} onClick={focusHeading}>{list.total > SHOWN ? "Show fewer projects" : "Hide search and filters"}</Link>}
           </div>
-        ) : (!list || list.length > 0) && <Link href={PROJECTS_HREF} className={link}>All projects</Link>}
+        ) : (!list || list.total > 0) && <Link href={PROJECTS_HREF} className={link}>All projects</Link>}
       </div>
       <PartState query={query} what="projects" again={!list} />
-      {list?.length === 0 && (
+      {list?.total === 0 && (
         <div className="space-y-3 rounded-md border border-dashed p-5 text-sm">
           <p>No projects yet. Your first scene makes one, and you can name it then.</p>
           {all && <Button className="min-h-11" onClick={() => openNewScene()}>New scene · free</Button>}
         </div>
       )}
-      {all && !!list?.length && (
+      {all && !!list?.total && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <input type="search" aria-label="Search projects" placeholder="Search by name" className={cn(field, "w-full sm:w-56")} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input type="search" aria-label="Search projects" placeholder="Search by name" maxLength={200} className={cn(field, "w-full sm:w-56")} value={search} onChange={(e) => setSearch(e.target.value)} />
           <select aria-label="Filter by category" className={field} value={category} onChange={(e) => setCategory(e.target.value as ProjectCategory | "all")}>
             <option value="all">All categories</option>
             {Object.entries(categoryInfo).map(([key, { name }]) => <option key={key} value={key}>{name}</option>)}
@@ -137,18 +143,23 @@ export function ProjectGallery({ query, list: read, all, scenes, clearFilters }:
             </Button>
           )}
           <p className="ml-auto text-xs text-muted-foreground" data-testid="projects-total" aria-live="polite">
-            {filtered && `${found.length} of `}{count(list.length, "project")} · {count(found.reduce((n, project) => n + project.sceneCount, 0), "scene")}
+            {filtered && found && `${found.total} of `}{count(list.total, "project")}
+            {/* Added up from the rows, so only once all of them are here. */}
+            {found && !found.next && ` · ${count(found.items.reduce((n, project) => n + project.sceneCount, 0), "scene")}`}
           </p>
         </div>
       )}
-      {filtered && !!list?.length && !found.length && (
-        <p className="text-sm">{needle ? <>No projects match “{search.trim()}”{category !== "all" || status !== "all" ? " and these filters" : ""}.</> : "No projects match these filters."}</p>
+      {filtered && !!list?.total && (
+        <MatchState query={matches.query} what="projects" settled={settled}>
+          <p className="text-sm">{needle ? <>No projects match “{needle}”{category !== "all" || status !== "all" ? " and these filters" : ""}.</> : "No projects match these filters."}</p>
+        </MatchState>
       )}
-      {!!found.length && (
+      {!!found?.items.length && (
         <ul className={cn("grid", all && rows ? "gap-2" : "gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))]")}>
-          {(all ? found : found.slice(0, SHOWN)).map((project) => <ProjectItem key={project.id} project={project} facts={all} row={all && rows} />)}
+          {(all ? found.items : found.items.slice(0, SHOWN)).map((project) => <ProjectItem key={project.id} project={project} facts={all} row={all && rows} />)}
         </ul>
       )}
+      {all && !!list?.total && <ShowMore list={filtered ? matches : { query, ...unfiltered }} what="projects" matching={filtered && settled} />}
     </section>
   );
 }

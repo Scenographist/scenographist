@@ -79,6 +79,7 @@ export function useFreeSceneRecovery(){
   changed();
   void queryClient.invalidateQueries({queryKey:['/api/projects']});
   void queryClient.invalidateQueries({queryKey:['/api/dashboard/scenes']});
+  void queryClient.invalidateQueries({queryKey:['/api/dashboard/scene-titles']});
   if(outcome.state==='saved')void queryClient.invalidateQueries({queryKey:[`/api/projects/${outcome.scene.projectId}/scenes`]});
  },[creationKey,clearCreation,user?.id]);
  /** This request's scene is being opened: nothing is left to tell about it, now or later. */

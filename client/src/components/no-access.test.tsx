@@ -5,6 +5,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import App from "@/App";
 import { LoadFailed } from "./no-access";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -20,7 +21,7 @@ function openProject(answer: () => Response) {
     const path = new URL(String(input), "http://access.test").pathname;
     if (path === "/api/auth/user") return Response.json(user);
     if (path === "/api/sessions") return Response.json({ items: [], next: null, counts: { active: 0, archived: 0 } });
-    return path === "/api/projects/project-7" ? answer() : Response.json([]);
+    return path === "/api/projects/project-7" ? answer() : answerPaged(String(input), () => Response.json([]));
   }));
   window.history.replaceState(null, "", "/projects/project-7");
   render(<App />);

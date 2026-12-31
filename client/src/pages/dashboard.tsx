@@ -8,7 +8,7 @@ import { markFirstRun } from "@/components/studio/first-steps-model";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link, useSearch } from "wouter";
 import { useId } from "react";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type Query, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,11 +18,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief, type DraftBase } from "@/components/dashboard/saved-brief";
 import type { BriefDraft, BriefFields } from "@shared/brief-draft";
-import { ProjectGallery } from "@/components/dashboard/project-gallery";
+import { PROJECTS, ProjectGallery } from "@/components/dashboard/project-gallery";
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { StartRow } from "@/components/dashboard/start-row";
 import { PartState, partTitle } from "@/components/project/project-scenes";
 import { ItemMenu } from "@/components/lists/item-menu";
+import { MatchState, ShowMore } from "@/components/lists/show-more";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { categoryFor } from "@/lib/project-category";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
@@ -39,6 +40,7 @@ import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { shownAccount } from "@/lib/shown-account";
+import { useAsked, usePagedList } from "@/hooks/use-paged-list";
 import { useKeptBrief } from "@/hooks/use-kept-brief";
 import { holdsWork, ownProject, readKeptBrief, type KeptBrief } from "@/lib/kept-brief";
 import { pictureRefusal } from "@/lib/picture-rule";
@@ -47,11 +49,13 @@ import { recentSessions, sessionHref } from "@/lib/sessions";
 import { cn } from "@/lib/utils";
 import type { ListedSession, SessionList } from "@shared/session-api";
 import { REFERENCE_IMAGE_TYPES } from "@shared/breakdown";
+import type { Page } from "@shared/paging";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
   sceneStages,
   stageLabels,
   type DashboardScene,
+  type DashboardScenePage,
   type NeedsYou,
   type NeedsYouItem,
   type Project,
@@ -79,9 +83,13 @@ const stageDescriptions: Record<SceneStage, string> = {
 /** Letter shortcuts stay off while a dialog or sheet is open over the page. */
 const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
+/** What the project line needs to know of a read. */
+const pick = ({ error, isFetching, refetch }: UseQueryResult<unknown>) => ({ error, fetching: isFetching, retry: () => void refetch() });
+
 /** The brief in its two forms, on one draft: the start row, and the full box while `open`. */
-function BriefBox({ projects, briefRef, open, first, toggle }: {
-  projects: UseQueryResult<Project[], Error>;
+function BriefBox({ projects: newest, briefRef, open, first, toggle }: {
+  /** The newest projects. */
+  projects: UseQueryResult<Page<Project>>;
   briefRef: RefObject<HTMLTextAreaElement>;
   open: boolean;
   /** No project and no scene yet. */
@@ -138,10 +146,17 @@ function BriefBox({ projects, briefRef, open, first, toggle }: {
   }, []);
   const file = useRef<HTMLInputElement>(null);
   const projectControl = useRef<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>(null);
+  // A saved draft stays with its project when another becomes the most recent one.
+  const own = ownProject(form);
+  // The newest projects are enough for the short row. To choose one, or to know that the
+  // draft's own is gone, the whole list is read, and only when it is longer than that.
+  const absent = !!own && !newest.data?.items.some((project) => project.id === own);
+  const whole = !!newest.data?.next && (open || absent);
+  const every = useQuery<Project[]>({ queryKey: [PROJECTS], staleTime: 0, enabled: whole });
+  const projects = whole ? { ...pick(every), data: every.data ?? (absent || every.error ? undefined : newest.data?.items) } : { ...pick(newest), data: newest.data?.items };
   const destination = briefDestination(
-    { data: projects.data, error: projects.error, fetching: projects.isFetching },
-    // A saved draft stays with its project when another becomes the most recent one.
-    ownProject(form),
+    projects,
+    own,
     newName,
     brief,
   );
@@ -211,9 +226,9 @@ function BriefBox({ projects, briefRef, open, first, toggle }: {
   /** From the row, on to the New scene form with what is here. The form has its own project list, so this waits for none. */
   function goOn(at?: { speak: true } | { sketch: true }) {
     if (uploading || !startsNow()) return;
-    const own = destination.state === "chosen" ? destination.projectId : ownProject(form);
+    const into = destination.state === "chosen" ? destination.projectId : own;
     openNewScene({
-      ...(own ? { projectId: own } : newName !== null ? { newProject: { title: newName, category: categoryFor[discipline] } } : {}),
+      ...(into ? { projectId: into } : newName !== null ? { newProject: { title: newName, category: categoryFor[discipline] } } : {}),
       ...(written ? typedHere : {}),
       ...at,
     });
@@ -369,7 +384,7 @@ function BriefBox({ projects, briefRef, open, first, toggle }: {
             newName={newName}
             onChoose={setProjectId}
             onName={setNewName}
-            onRetry={() => void projects.refetch()}
+            onRetry={projects.retry}
             touch={touch}
           />
           <div className="flex flex-wrap items-center justify-end gap-3">
@@ -724,6 +739,9 @@ export function bySavedTime(scenes: DashboardScene[]) {
   return scenes.map((s, i) => [s, i] as const).sort((a, b) => time(b[0]) - time(a[0]) || a[1] - b[1]).map(([s]) => s);
 }
 const savedLabel = (iso: string) => (Number.isNaN(Date.parse(iso)) ? "Saved" : `Saved ${relativeTime(iso)}`);
+const SCENES = "/api/dashboard/scenes";
+/** A list of projects that failed with nothing to show for it: the first page, a search or the brief's whole list. */
+const failedProjects = ({ queryKey: [path, part], state }: Query) => path === PROJECTS && (part === undefined || part === "pages") && state.status === "error" && state.data === undefined;
 const RECENT = 4;
 const touch = "h-11 sm:h-9";
 
@@ -974,10 +992,11 @@ function BesideThisStep() {
 
 export default function Dashboard() {
   const accountId = useAuth().user?.id ?? null;
-  const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
+  // The first page of each long list, without a filter: Resume, Recent, the projects and every count are read from these two.
+  const { query: scenes, ...moreScenes } = usePagedList<DashboardScene, DashboardScenePage>(SCENES);
   const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
-  const projects = useQuery<ProjectListItem[]>({ queryKey: ["/api/projects"], staleTime: 0 });
+  const allProjects = usePagedList<ProjectListItem>(PROJECTS), projects = allProjects.query;
   // The rail's own list, so beside the rail nothing more is asked for; a phone has no rail and reads it here.
   const sessions = useQuery<SessionList>(recentSessions);
   // Another account can take this tab over without a reload. The rail drops the lists it reads; these are this page's own.
@@ -987,6 +1006,9 @@ export default function Dashboard() {
       for (const url of ["/api/projects", "/api/dashboard/needs-you", "/api/usage/scenes"]) void client.resetQueries({ queryKey: [url] });
     seen.current = accountId ?? seen.current;
   }, [accountId, client]);
+  // New scene, Files and Tasks keep the whole list of projects. A visit here has always made them read it anew
+  // after a change on another device; it still does, once one of them needs it.
+  useEffect(() => { void client.invalidateQueries({ queryKey: [PROJECTS], exact: true, refetchType: "none" }); }, [client]);
   const assistance = useAssistanceAvailability();
   const [search, setSearch] = useState("");
   const [discipline, setDiscipline] = useState<Discipline | "all">("all"),
@@ -994,22 +1016,23 @@ export default function Dashboard() {
     [format, setFormat] = useState("all"),
     [briefOpen, setBriefOpen] = useState(() => !!readKeptBrief(accountId)?.open),
     [allOpen, setAllOpen] = useState(false);
-  const formats = useMemo(() => Array.from(new Set((scenes.data ?? []).flatMap((s) => s.handoffFormats))).sort(), [scenes.data]);
-  const needle = search.trim().toLowerCase();
-  const visible = (scenes.data ?? []).filter(
-    (s) =>
-      s.title.toLowerCase().includes(needle) &&
-      (discipline === "all" || s.discipline === discipline) &&
-      (stage === "all" || s.stage === stage) &&
-      (format === "all" || s.handoffFormats.includes(format)),
-  );
-  const sorted = useMemo(() => bySavedTime(scenes.data ?? []), [scenes.data]);
+  const formats = scenes.data?.formats ?? [];
+  const needle = search.trim(), asked = useAsked(search);
+  const filtersOn = !!needle || discipline !== "all" || stage !== "all" || format !== "all";
+  const one = (value: string) => (value === "all" ? "" : value);
+  const matches = usePagedList<DashboardScene, DashboardScenePage>(SCENES, { q: asked, discipline: one(discipline), stage: one(stage), format: one(format) });
+  const settled = asked === needle && !matches.query.isPlaceholderData;
+  const visible = filtersOn ? matches.query.data : scenes.data;
+  const sorted = useMemo(() => bySavedTime(scenes.data?.items ?? []), [scenes.data]);
   const latest = sorted[0];
+  // The newest scene's project is among the newest projects, unless many were edited since.
+  const projectOf = latest && projects.data?.items.find((p) => p.id === latest.projectId)?.title;
+  const resumeProject = useQuery<Project>({ queryKey: [PROJECTS, latest?.projectId], enabled: !!latest && !!projects.data?.next && projectOf === undefined });
   // A brief that was showing when the page was left shows again with its kept text (#514).
   useEffect(() => setBriefOpen(!!readKeptBrief(accountId)?.open), [accountId]);
   const { pendingCreation, refusedCreations } = useFreeSceneRecovery();
   // Only what the list says now: a cached empty list, on the way back from the first scene, is not a first run.
-  const noScenes = scenes.isSuccess && !scenes.isFetching ? scenes.data.length === 0 : null;
+  const noScenes = scenes.isSuccess && !scenes.isFetching ? scenes.data.total === 0 : null;
   useEffect(() => { if (noScenes !== null) markFirstRun(accountId, noScenes); }, [accountId, noScenes]);
   useEffect(() => {
     if (latest) rememberLastScene(accountId, latest);
@@ -1018,18 +1041,17 @@ export default function Dashboard() {
   // An earlier empty list may miss something just made, so it is read again before it is believed. By the time
   // of its answer: React Query's own count starts again when the lists are dropped for another account.
   const [readBefore] = useState({ scenes: scenes.dataUpdatedAt, projects: projects.dataUpdatedAt });
-  const believed = <T,>(query: UseQueryResult<T[]>, before: number) => query.data?.length === 0 && query.dataUpdatedAt === before ? undefined : query.data;
+  const believed = <T,>(query: UseQueryResult<Page<T>>, before: number) => query.data?.total === 0 && query.dataUpdatedAt === before ? undefined : query.data;
   const sceneList = believed(scenes, readBefore.scenes), projectList = believed(projects, readBefore.projects);
   const loading = scenes.isLoading || (!sceneList && scenes.isFetching);
-  const firstRun = !scenes.error && sceneList?.length === 0;
+  const firstRun = !scenes.error && sceneList?.total === 0;
   // Only what both lists say: a list that failed or is still read never makes this a first visit.
-  const firstVisit = firstRun && !projects.error && projectList?.length === 0;
+  const firstVisit = firstRun && !projects.error && projectList?.total === 0;
   const activity = !!needs.data?.items?.length || !!needs.data?.failedJobs?.count;
   // Once it failed, Needs you stays in its place: Retry leaves the focus on its heading, and the answer comes below it.
   const [needsFailedFor, setNeedsFailedFor] = useState<string | null>(null);
   if (needs.isError && needsFailedFor !== accountId) setNeedsFailedFor(accountId);
   const needsInView = activity || needs.isError || (!!accountId && needsFailedFor === accountId);
-  const filtersOn = !!needle || discipline !== "all" || stage !== "all" || format !== "all";
   const filter = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     setAllOpen(true); // the list a filter narrows comes into view
@@ -1061,13 +1083,13 @@ export default function Dashboard() {
   }, [!latest, firstRun]);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;
-  const failedRef = useRef({ scenes: false, projects: false });
-  failedRef.current = { scenes: !!scenes.error, projects: !!projects.error && !projects.data };
+  const failedRef = useRef(false);
+  failedRef.current = !!scenes.error;
   const latestRef = useRef(latest);
   latestRef.current = latest;
   const show = new URLSearchParams(useSearch()).get("show");
   useEffect(() => { if (show === "projects" || show === "scenes") setAllOpen(show === "scenes"); }, [show]);
-  const shown = show === "projects" ? "home-projects" : show === "scenes" && latest && !scenes.error ? "home-scenes" : null;
+  const shown = show === "projects" ? "home-projects" : show === "scenes" && latest ? "home-scenes" : null;
   const parts = useRef<HTMLDivElement>(null), brought = useRef<string | null>(null);
   // Watched from the moment the address asks for a list: a scene list can take long to arrive, and by then the
   // person may be typing. What they did stands: the heading comes up, and stays up, only until then.
@@ -1099,15 +1121,14 @@ export default function Dashboard() {
       sizes?.disconnect();
     };
   }, [show, shown]);
-  const refetch = scenes.refetch,
-    refetchProjects = projects.refetch;
+  const refetch = scenes.refetch;
   /** Asks for the scenes anew, so where the address asks for them their heading comes up with the answer. */
-  const refetchScenes = useCallback(() => { acted.current = false; void refetch(); }, [refetch]);
+  const refetchScenes = useCallback(() => { if (!latestRef.current) acted.current = false; void refetch(); }, [refetch]);
   // Every start opens the one sheet with the most recent project (as Scenes
   // always has), so a pending brief run of that project is restored, never
   // charged twice; with no project the sheet proposes one with the scene.
   const recentProject = useRef<string | undefined>(undefined);
-  recentProject.current = projects.data?.[0]?.id;
+  recentProject.current = projects.data?.items[0]?.id;
   const startScene = useCallback((start?: CreationStart) => {
     // A kept draft opens in the form with its own project; one that names a new project says so itself.
     const kept = readKeptBrief(accountId);
@@ -1180,10 +1201,10 @@ export default function Dashboard() {
     label: "Dashboard: retry loading scenes or projects",
     key: "r",
     run: useCallback(() => {
-      if (failedRef.current.scenes) refetchScenes();
-      if (failedRef.current.projects) void refetchProjects();
-    }, [refetchScenes, refetchProjects]),
-    enabled: useCallback(() => (failedRef.current.scenes || failedRef.current.projects) && noDialogOpen(), []),
+      if (failedRef.current) refetchScenes();
+      void client.refetchQueries({ type: "active", predicate: failedProjects });
+    }, [client, refetchScenes]),
+    enabled: useCallback(() => (failedRef.current || client.getQueryCache().findAll({ type: "active", predicate: failedProjects }).length > 0) && noDialogOpen(), [client]),
   });
   const briefToggle = (
     <Button
@@ -1200,19 +1221,21 @@ export default function Dashboard() {
   );
   const status = loading
     ? "Loading scenes"
-    : scenes.error
+    : scenes.error && !latest
       ? "List not loaded"
       : firstRun
         ? pendingCreation ? "No scenes yet · one not confirmed" : refusedCreations.length ? `No scenes yet · ${refusedCreations.length === 1 ? "one" : refusedCreations.length} not created` : "No scenes yet · nothing unsaved"
         : !sceneList ? "Scenes not read yet"
-        : `${scenes.data?.length ?? 0} ${scenes.data?.length === 1 ? "scene" : "scenes"}${latest ? ` · last ${savedLabel(latest.updatedAt).toLowerCase()}` : ""}`;
+        : `${sceneList.total} ${sceneList.total === 1 ? "scene" : "scenes"}${latest ? ` · last ${savedLabel(latest.updatedAt).toLowerCase()}` : ""}`;
   return (
     <div className="flex-1 overflow-auto">
       <div ref={parts} className="max-w-6xl mx-auto p-4 md:p-8 space-y-6 md:[@media(max-height:499px)]:p-4 md:[@media(max-height:499px)]:space-y-3">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="font-serif text-4xl leading-none sm:text-[2.75rem]">Studio</h1>
+          <h1 tabIndex={-1} className="font-serif text-4xl leading-none focus:outline-none sm:text-[2.75rem]">Studio</h1>
           <p className="text-xs font-mono text-muted-foreground" data-testid="scenes-status">{status}</p>
           {firstVisit && <p className="basis-full text-sm [@media(max-height:499px)]:hidden">Describe a space, check its parts, and get a scene with sizes you can change by hand.</p>}
+          {/* The scenes read before stay below; the full message is for a page that has none. */}
+          {scenes.isError && latest && <div className="basis-full text-sm" data-testid="scenes-failed"><PartState query={scenes} what="scenes" /></div>}
         </header>
         <CreationNotice />
         <div className={firstRun ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]" : undefined} data-testid={firstRun ? "first-run" : undefined}>
@@ -1221,7 +1244,7 @@ export default function Dashboard() {
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading scenes">
                 {[0, 1, 2].map((i) => <Skeleton key={i} className="h-36 w-full" />)}
               </div>
-            ) : scenes.error ? (
+            ) : scenes.error && !latest ? (
               <section role="alert" className="border rounded-md p-4 md:p-6 space-y-3" data-testid="scenes-failed">
                 <p className="flex flex-wrap items-center gap-2">
                   <StatusLabel intent="error"><X className="h-3 w-3" aria-hidden /> Scenes did not load</StatusLabel>
@@ -1250,7 +1273,7 @@ export default function Dashboard() {
                 )}
               </section>
             ) : latest ? (
-              <ResumeCard scene={latest} primaryRef={primaryLink} project={projects.data?.find((p) => p.id === latest.projectId)?.title}
+              <ResumeCard scene={latest} primaryRef={primaryLink} project={projectOf ?? resumeProject.data?.title}
                 waiting={waitingIn(latest.id, needs.data)}
                 proposal={sessions.data?.items.find((s) => s.waiting && !s.sceneDeleted && s.sceneId === latest.id)} />
             ) : sceneList ? null : <PartState query={scenes} what="scenes" again />}
@@ -1266,8 +1289,8 @@ export default function Dashboard() {
             {firstRun && <FirstScene briefToggle={briefToggle} primaryRef={primaryButton} onStart={startScene} />}
             {/* Zero activity folds into Scene options; anything waiting stays in view, and so does a failed read. */}
             {needsInView && <NeedsYouStrip data={needs.data} error={null} query={needs} />}
-            <ProjectGallery query={projects} list={projectList} all={show === "projects"} scenes={!!latest && !scenes.error} clearFilters={clearProjects} />
-            {latest && !scenes.error && (
+            <ProjectGallery projects={allProjects} read={projectList} all={show === "projects"} scenes={!!latest} clearFilters={clearProjects} />
+            {latest && (
               <>
                 <RecentRows scenes={sorted.slice(1, 1 + RECENT)} />
                 <details
@@ -1277,8 +1300,8 @@ export default function Dashboard() {
                   data-testid="all-scenes"
                 >
                   <summary id="home-scenes" className="scroll-mt-4 cursor-pointer p-3 min-h-11 flex items-center font-mono text-sm">
-                    All scenes ({scenes.data?.length ?? 0})
-                    {filtersOn && <span className="ml-2 text-xs text-muted-foreground">· filtered, {visible.length} shown</span>}
+                    All scenes ({scenes.data?.total ?? 0})
+                    {filtersOn && <span className="ml-2 text-xs text-muted-foreground">· filtered{settled && visible ? `, ${visible.total} found` : ""}</span>}
                   </summary>
                   {/* Above the list it narrows, so it stays put while the person types. The
                       floor stops a short result from pulling the page down with it. */}
@@ -1289,6 +1312,7 @@ export default function Dashboard() {
                       aria-label="Search scenes by name"
                       aria-keyshortcuts="/"
                       placeholder="Search by name  /"
+                      maxLength={200}
                       className={`border bg-background rounded p-2 text-sm w-full sm:w-56 ${touch}`}
                       value={search}
                       onChange={(e) => filter(setSearch)(e.target.value)}
@@ -1306,9 +1330,9 @@ export default function Dashboard() {
                         <option value="all">{formats.length ? "All handoff formats" : "Handoff formats · none written yet"}</option>
                         {formats.map((f) => <option key={f} value={f}>{f}</option>)}
                       </select>
-                      {scenes.data && (
+                      {scenes.data && visible && (
                         <span className="ml-auto text-xs font-mono text-muted-foreground" data-testid="scene-count" aria-live="polite">
-                          {visible.length} of {scenes.data.length} {scenes.data.length === 1 ? "scene" : "scenes"}
+                          {visible.total} of {scenes.data.total} {scenes.data.total === 1 ? "scene" : "scenes"}
                         </span>
                       )}
                       {filtersOn && (
@@ -1317,16 +1341,20 @@ export default function Dashboard() {
                         </Button>
                       )}
                     </div>
-                    {visible.length ? (
-                      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {visible.map((s) => <SceneCard key={s.id} scene={s} />)}
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-2">
-                        {needle ? <>No scenes match “{search.trim()}”{discipline !== "all" || stage !== "all" || format !== "all" ? " and these filters" : ""}.</> : "No scenes match these filters."}
-                        <Button variant="outline" size="sm" onClick={() => { clearFilters(); searchField.current?.focus(); }}>Clear filters</Button>
-                      </p>
+                    {filtersOn && (
+                      <MatchState query={matches.query} what="scenes" settled={settled}>
+                        <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-2">
+                          {needle ? <>No scenes match “{needle}”{discipline !== "all" || stage !== "all" || format !== "all" ? " and these filters" : ""}.</> : "No scenes match these filters."}
+                          <Button variant="outline" size="sm" onClick={() => { clearFilters(); searchField.current?.focus(); }}>Clear filters</Button>
+                        </p>
+                      </MatchState>
                     )}
+                    {!!visible?.items.length && (
+                      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                        {visible.items.map((s) => <SceneCard key={s.id} scene={s} />)}
+                      </div>
+                    )}
+                    <ShowMore list={filtersOn ? matches : { query: scenes, ...moreScenes }} what="scenes" matching={filtersOn && settled} />
                   </div>
                 </details>
               </>
