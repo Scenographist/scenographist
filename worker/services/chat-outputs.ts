@@ -1,9 +1,11 @@
 /**
- * Images a chat generated (#1373). A message names them in `outputs`; nothing
- * else points at the stored file, so deleting the message rows alone would
+ * Images a chat generated (#1373). A message names them in `outputs`, and since
+ * #1369 they are in the chat's own folder. Deleting the message rows alone would
  * leave files nobody can find or remove.
  */
 import type { Env } from "../env";
+import { sessionRoot } from "../lib/storage-keys";
+import { filesUnder } from "./chatFiles";
 
 /** The messages that are going: one chat's, or all of a project's. */
 export type ChatScope = { chat: string } | { project: string };
@@ -16,24 +18,25 @@ const value = (scope: ChatScope) => ("chat" in scope ? scope.chat : scope.projec
 export const selectOutputs = (db: D1Database, userId: string, scope: ChatScope) =>
   db.prepare(`SELECT outputs FROM chat_messages WHERE user_id = ? AND ${column(scope)} = ? AND outputs IS NOT NULL`).bind(userId, value(scope));
 
-/** Only names storeAsset gives (services/generation.ts), and only this user's. Anything else a row says is ignored. */
+/** Only names storeAsset gives (services/generation.ts) and their copies (chatFiles.ts), and only this user's. Anything else a row says is ignored. */
+const MADE = /^\/api\/assets\/(users\/([^/]+)\/(?:\d{4}-\d{2}-\d{2}|sessions\/[\w-]+(?:\/moved)?)\/asset-[\w-]+\.\w+)$/;
 function storedKeys(userId: string, rows: { outputs?: unknown }[]): string[] {
   const keys = new Set<string>();
   for (const row of rows) {
     let outputs: unknown;
     try { outputs = JSON.parse(String(row.outputs)); } catch { continue; }
     if (!Array.isArray(outputs)) continue;
-    for (const output of outputs) {
-      const url = (output as { url?: unknown } | null)?.url;
-      const found = typeof url === "string" ? /^\/api\/assets\/(users\/([^/]+)\/\d{4}-\d{2}-\d{2}\/asset-[\w-]+\.\w+)$/.exec(url) : null;
+    // `was` is where a copied picture was first.
+    for (const url of outputs.flatMap((output: { url?: unknown; was?: unknown } | null) => [output?.url, output?.was])) {
+      const found = typeof url === "string" ? MADE.exec(url) : null;
       if (found?.[2] === userId) keys.add(found[1]);
     }
   }
   return [...keys];
 }
 
-/** The API lets a person use the same image in a scene, a render or another chat. Those keep it. */
-async function unused(db: D1Database, userId: string, scope: ChatScope, keys: string[]): Promise<string[]> {
+/** The API lets a person use the same image in a scene, a render or another chat. Those keep it. A session's own jobs do not. */
+export async function unused(db: D1Database, userId: string, scope: ChatScope, keys: string[]): Promise<string[]> {
   if (!keys.length) return [];
   const going = "project" in scope ? "AND s.project_id <> ?3" : "AND ?3 IS NOT NULL";
   const { results } = await db.prepare(
@@ -44,14 +47,20 @@ async function unused(db: D1Database, userId: string, scope: ChatScope, keys: st
      AND NOT EXISTS (SELECT 1 FROM takes t JOIN scenes s ON s.id = t.scene_id WHERE t.user_id = ?1 ${going} AND instr(t.snapshot, k.value))
      AND NOT EXISTS (SELECT 1 FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id
        WHERE j.user_id = ?1 AND instr(COALESCE(j.request_json, ''), k.value)
-         ${"project" in scope ? "AND COALESCE(j.project_id, s.project_id, '') <> ?3" : ""})`,
+         ${"project" in scope ? "AND COALESCE(j.project_id, s.project_id, '') <> ?3" : "AND COALESCE(j.session_id, '') <> ?3"})`,
   ).bind(userId, JSON.stringify(keys), value(scope)).all<{ key: string }>();
   return results.map((row) => row.key);
 }
 
-/** Delete the files these rows name. Safe to repeat: a file already gone is not an error. */
-export async function removeOutputs(env: Bound, userId: string, scope: ChatScope, rows: { outputs?: unknown }[]): Promise<void> {
-  const keys = await unused(env.DB, userId, scope, storedKeys(userId, rows));
+/** The chats that are going. A session's folder goes with the session (sessions.ts). */
+const chatsOf = async (db: D1Database, userId: string, scope: ChatScope) => "chat" in scope ? [scope.chat]
+  : (await db.prepare("SELECT id FROM project_chats WHERE project_id = ? AND user_id = ? AND origin = 'chat'").bind(scope.project, userId).all<{ id: string }>()).results.map((r) => r.id);
+
+/** Delete the files these rows name, and what else is in the folders of these chats. Safe to repeat: a file already gone is not an error. */
+export async function removeOutputs(env: Bound, userId: string, scope: ChatScope, rows: { outputs?: unknown }[], chats: string[] = []): Promise<void> {
+  const inFolders: string[] = [];
+  for (const chat of chats) inFolders.push(...await filesUnder(env, sessionRoot(userId, chat)));
+  const keys = await unused(env.DB, userId, scope, Array.from(new Set([...storedKeys(userId, rows), ...inFolders])));
   if (!keys.length) return;
   // Queue keeps the line and its charge, but no longer names a file that is going.
   await env.DB.prepare(
@@ -66,9 +75,10 @@ export async function removeOutputs(env: Bound, userId: string, scope: ChatScope
  * while the files were going is read in the same batch and cleared after it.
  */
 export async function deleteWithOutputs(env: Bound, userId: string, scope: ChatScope, remove: D1PreparedStatement[]): Promise<D1Result[]> {
-  await removeOutputs(env, userId, scope, (await selectOutputs(env.DB, userId, scope).all()).results);
+  const chats = await chatsOf(env.DB, userId, scope);
+  await removeOutputs(env, userId, scope, (await selectOutputs(env.DB, userId, scope).all()).results, chats);
   const [late, ...done] = await env.DB.batch<{ outputs?: unknown }>([selectOutputs(env.DB, userId, scope), ...remove]);
-  await removeOutputs(env, userId, scope, late.results)
+  await removeOutputs(env, userId, scope, late.results, chats)
     .catch((e) => console.error("A deleted chat's last image was not removed:", e));
   return done;
 }

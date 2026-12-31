@@ -17,7 +17,7 @@ import type { PlanRefusal } from "../../shared/plans";
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
 import { quarantinePrefix } from "./project-quarantine";
-import { userRoot, estimateRoot } from "../lib/storage-keys";
+import { userRoot, estimateRoot, isMovedCopy } from "../lib/storage-keys";
 import { accountPlan, limitOf, limitRefusal } from "./entitlements";
 
 /**
@@ -30,7 +30,7 @@ export async function storedBytes(env: Pick<Env, "BUCKET">, userId: string, enou
     let cursor: string | undefined;
     do {
       const page = await env.BUCKET.list({ prefix, cursor });
-      for (const object of page.objects) if (replaces === undefined || object.key !== replaces) used += object.size;
+      for (const object of page.objects) if ((replaces === undefined || object.key !== replaces) && !isMovedCopy(object.key)) used += object.size;
       if (used > enough) return used;
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);

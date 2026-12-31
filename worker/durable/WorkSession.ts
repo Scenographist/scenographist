@@ -341,12 +341,12 @@ export class WorkSession extends DurableObject<Env> {
   /** Whether anything was ever kept here, deleted or not. */
   known() { return this.used(); }
   /** Removes everything but a mark, how many messages there were and the names of the files still to remove. Again gives the same. */
-  erase(owner: string): { files: string[]; messages: number } {
+  erase(owner: string, folder: string[] = []): { files: string[]; messages: number } {
     this.prepare();
     const before = this.read("deleted");
     if (before) return { files: before, messages: this.read("erased") ?? 0 };
     const messages = this.count();
-    const files = this.rows<{ value: string }>("SELECT value FROM messages ORDER BY seq").flatMap((r) => (JSON.parse(r.value) as SessionMessage).files);
+    const files = Array.from(new Set([...this.rows<{ value: string }>("SELECT value FROM messages ORDER BY seq").flatMap((r) => (JSON.parse(r.value) as SessionMessage).files), ...folder]));
     this.ctx.storage.transactionSync(() => {
       for (const table of ["messages", "operations", "turns", "manifests", "pins", "ledger", "state"]) this.rows(`DELETE FROM ${table}`);
       this.write("owner", owner);

@@ -56,10 +56,11 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0074 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
 | 0075 | #1498, service switches | Operator pauses cannot be set | Safe for the schema; earlier Worker ignores pauses |
 | 0078 | #1555, work sessions | Project chats and final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
+| 0098, provisional | #1632, session on jobs (#1369) | No job can be made or started | Safe: the earlier Worker does not write or read the column. Jobs asked in a session lose the check on it |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged. None of them was used, and they stay empty. The next free
-number after this branch is 0079; 0076 and 0077 are reserved on separate branches.
+number after this branch is 0099; 0076, 0077 and 0079 to 0097 are reserved on separate branches.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should

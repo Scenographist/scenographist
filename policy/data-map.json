@@ -70,7 +70,7 @@
     {"name": "workspace_credit_wallets", "holds": "Credit balance", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."}
   ],
   "files": [
-    {"name": "users/<date>", "holds": "Images made in a chat, and images added to a message", "readers": ["owner"], "removedIn": ["worker/services/chat-outputs.ts"], "note": "An image made in a chat goes with the chat, or with the project when that goes for good, unless a scene, take, render request or another chat uses it. An added image is never removed, and neither is removed with the account (#1373, #1117)."},
+    {"name": "users/<date>", "holds": "Images added to a message, and images a chat made before each chat had a folder", "readers": ["owner"], "removedIn": ["worker/services/chat-outputs.ts"], "note": "An image made in a chat goes with the chat, or with the project when that goes for good, unless a scene, take, render request or another chat uses it. An added image is never removed, and neither is removed with the account (#1373, #1117)."},
     {"name": "users/exports", "holds": "Finished packages", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/layouts", "holds": "Layout files from the machines", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/models", "holds": "Generated 3D models", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
@@ -79,6 +79,7 @@
     {"name": "users/projects/*/files", "holds": "Files a person added", "readers": ["owner"], "removedIn": ["worker/routes/assets.ts", "worker/services/projectFiles.ts"]},
     {"name": "users/projects/*/takes", "holds": "Files frozen in a take", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"], "note": "Removed with the project, not with the scene."},
     {"name": "users/publications", "holds": "Published takes", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
+    {"name": "users/sessions", "holds": "Files a chat or a work session made", "readers": ["owner"], "removedIn": ["worker/services/chat-outputs.ts"], "note": "Goes with its chat, session or project, except a file that a scene, take, render request or another chat uses (#1373). Not removed with the account (#1117)."},
     {"name": "users/worlds", "holds": "Generated worlds and uploaded scans", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "project-estimates", "holds": "Cost estimates of a project, and what the owner decided on them", "readers": ["owner"], "removedIn": ["worker/services/project-estimate-files.ts"]},
     {"name": "billing-checkouts", "holds": "Checkout attempts", "readers": ["the Worker only"], "note": "Never removed."},

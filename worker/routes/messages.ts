@@ -154,7 +154,7 @@ async function exchange(
 
   if (!userMessage) throw new ApiError(500, "Failed to save message");
 
-  const aiResponse = await generateChatResponse(c, project, body.content);
+  const aiResponse = await generateChatResponse(c, project, body.content, chat.id);
 
   const outputs = aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null;
   const assistantMessage = await c.env.DB.prepare(

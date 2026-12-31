@@ -14,6 +14,11 @@ function part(value: string): string {
 export const ALL_USERS = "users/";
 /** Everything of one user, except estimates and checkout attempts. Ends in a slash. */
 export const userRoot = (userId: string) => `${ALL_USERS}${part(userId)}/`;
+/** What one session or chat of this user made (#1369). Ends in a slash. */
+export const sessionRoot = (userId: string, sessionId: string) => `${userRoot(userId)}sessions/${part(sessionId)}/`;
+/** Copies of pictures from before each chat had its own folder. The first copy is kept, so these do not count twice. */
+export const movedRoot = (userId: string, sessionId: string) => `${sessionRoot(userId, sessionId)}moved/`;
+export const isMovedCopy = (key: string) => /^users\/[^/]+\/sessions\/[^/]+\/moved\//.test(key);
 /** Whether a key names a file of this user. */
 export const ownsKey = (userId: string, key: string) => key.startsWith(userRoot(userId)) && !key.includes("..");
 

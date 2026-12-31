@@ -14,7 +14,7 @@ import type { AIOutput } from "@shared/schema";
 import { describeApplied, projectPrompt, type AppliedInputs } from "../../shared/project-parameters";
 import { toProject, type ProjectRow } from "../db/rows";
 import { id, now } from "../lib/ids";
-import { userRoot } from "../lib/storage-keys";
+import { sessionRoot, userRoot } from "../lib/storage-keys";
 
 const TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
@@ -119,9 +119,12 @@ export async function storeAsset(
   body: ArrayBuffer | Uint8Array,
   contentType: string,
   extension: string,
+  /** The chat it is made for. Without one it goes in the folder of the day, as an upload does. */
+  chatId?: string,
 ): Promise<StoredAsset> {
   const userId = c.get("userId");
-  const key = `${userRoot(userId)}${new Date().toISOString().slice(0, 10)}/${id("asset")}.${extension}`;
+  const folder = chatId ? sessionRoot(userId, chatId) : `${userRoot(userId)}${new Date().toISOString().slice(0, 10)}/`;
+  const key = `${folder}${id("asset")}.${extension}`;
 
   await c.env.BUCKET.put(key, body, {
     httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
@@ -161,6 +164,7 @@ function refusalCode(error: unknown): number | null {
 export async function generateImage(
   c: Context<AppEnv>,
   options: GenerationOptions,
+  chatId?: string,
 ): Promise<GenerationResult> {
   if (executionRefused(c.env, "workersai")) return { success: false, error: HOSTED_OFF, retryable: false };
   const refinedPrompt = await refinePrompt(c, buildCombinedPrompt(options));
@@ -182,7 +186,7 @@ export async function generateImage(
     // FLUX returns base64; decode once here so what lands in R2 is real bytes
     // rather than a data URL, and nothing base64 reaches the client.
     const binary = Uint8Array.from(atob(response.image), (ch) => ch.charCodeAt(0));
-    const asset = await storeAsset(c, binary, "image/jpeg", "jpg");
+    const asset = await storeAsset(c, binary, "image/jpeg", "jpg", chatId);
 
     return {
       success: true,
@@ -233,6 +237,7 @@ export async function generateChatResponse(
   c: Context<AppEnv>,
   projectRow: ProjectRow,
   userContent: string,
+  chatId: string,
 ): Promise<ChatResponse> {
   const project = toProject(projectRow);
   const { context, applied } = projectPrompt(project);
@@ -243,7 +248,7 @@ export async function generateChatResponse(
     category: project.category,
     budgetLevel: project.designIntent.budgetLevel,
     context,
-  });
+  }, chatId);
 
   if (!result.success || !result.output) {
     return {

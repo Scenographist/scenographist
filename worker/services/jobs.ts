@@ -12,6 +12,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { GenerationMessage, GenerationRequest } from "../queue";
 import type { JobState } from "../durable/GenerationJob";
 import { toJob, type JobRow } from "../db/rows";
+import { liveSession } from "../db/deleted";
 import { jobId as newJobId, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
@@ -90,6 +91,9 @@ export async function insertJob(env: Env, input: JobInput): Promise<GenerationJo
     return toJob(earlier);
   }
   const { kind, provider, reference, cost } = quoteJob(env, input.request);
+  // Someone else's session and one that never was look the same.
+  if (input.request.sessionId && !(await env.DB.prepare(`SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND ${liveSession("project_chats")}`).bind(input.request.sessionId, input.userId).first()))
+    throw notFound("Session not found");
   await assertGeneration(env, input.userId, provider);
   const priced = { kind, provider, quality: quality(input.request), reference };
   await requireJobs(env, input.userId, [priced]);
@@ -180,8 +184,8 @@ async function writeJob(
     const added = await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key, retry_of${input.plan ? ", plan_id, plan_operation_id" : ""})
-     SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""} WHERE ${free.sql}`,
+       request_json, created_at, updated_at, dedupe_key, retry_of, session_id${input.plan ? ", plan_id, plan_operation_id" : ""})
+     SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""} WHERE ${free.sql}`,
     )
       .bind(
         jobId,
@@ -203,6 +207,7 @@ async function writeJob(
         time,
         dedupeKey,
         input.retryOf ?? null,
+        input.request.sessionId ?? null,
         ...(input.plan ? [input.plan.id, input.plan.operation] : []),
         ...free.args,
       )

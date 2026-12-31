@@ -128,6 +128,7 @@ describe("the two parts of a work session", () => {
       const get = env.WORK_SESSION.get.bind(env.WORK_SESSION), prepare = env.DB.prepare.bind(env.DB);
       let calls = 0;
       const failing = new WorkSessions({
+        BUCKET: env.BUCKET,
         DB: { prepare: (query: string) => { if (stop === "the row" && query.startsWith("DELETE")) throw new Error("stopped"); return prepare(query); } } as D1Database,
         WORK_SESSION: Object.assign(Object.create(env.WORK_SESSION), {
           idFromName: (name: string) => env.WORK_SESSION.idFromName(name),

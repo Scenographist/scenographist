@@ -7,12 +7,12 @@
  * Both run the same function, so each check is first shown to find the marker
  * in its own user's record. Models and providers are stand-ins; nothing leaves.
  * It reads bytes as they are, so text inside a compressed PDF is not seen.
- * To extend after #1377: add the assembled context to `modelInputs`.
  */
 import { env } from "cloudflare:test";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { pricePictures } from "./fixtures/picture-prices";
 import app from "../index";
+import { answerWithModel } from "../services/sessionContext";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import { flushTelemetry } from "../middleware/telemetry";
 import { ALL_USERS, estimateRoot, userRoot } from "../lib/storage-keys";
@@ -116,6 +116,16 @@ async function work(user: TestUser, mark: string): Promise<Seen> {
   for (const referenceKeys of [[], [image.key]])
     await post("/api/breakdowns", { projectId: project, brief: `${mark}: a raised oak platform, two tall columns and a painted wall for the opening scene.`, discipline: "stage", referenceKeys }, 201);
   await post(`${own}/commands/propose`, { instruction: `Make ${mark} feel more hopeful` }, 200);
+
+  // A work session: what its context gives a model (#1377). No model answers in one yet, so a stand-in is asked.
+  const { session } = await post("/api/sessions", { operationId: crypto.randomUUID(), projectId: project, sceneId: scene.id, title: mark }, 201);
+  await post(`/api/sessions/${session.id}/pins`, { id: crypto.randomUUID(), text: mark }, 201);
+  await answerWithModel(env, user.id, session.id, { operationId: crypto.randomUUID(), text: `${mark}: how wide is it?`, mentions: ["deck"], selection: [] }, async (documents) => {
+    seen.modelInputs.push(documents.map((d) => d.text).join(""));
+    return { text: mark, inputTokens: 1, outputTokens: 1 };
+  });
+  await call(user, `/api/sessions/${session.id}/context`);
+  await call(user, `/api/sessions/${session.id}/messages`);
 
   // Every path that sends them to a generation provider.
   await post("/api/generate", { prompt: mark, projectId: project, mode: "3D" }, 503); // Not offered: it has no price (#838).
@@ -252,7 +262,7 @@ it.each(["responses", "modelInputs", "providerInputs", "queue", "objects", "rows
 it("reached every model, provider and kind of package", () => {
   const hosts = new Set(of.bob.providerInputs.map((text) => new URL(text.split(" ")[0]).hostname));
   expect([...hosts].sort()).toEqual(expect.arrayContaining(["api.meshy.ai", "api.runpod.ai", "api.worldlabs.ai", "openapi.tripo3d.ai"]));
-  expect(of.bob.modelInputs.length).toBeGreaterThanOrEqual(6);
+  expect(of.bob.modelInputs.length).toBeGreaterThanOrEqual(7);
   const kinds = of.bob.rows.filter((r) => r.startsWith("export_packages ")).map((r) => JSON.parse(r.slice(r.indexOf("{"))).kind);
   expect(kinds.sort()).toEqual([...PACK_KINDS].sort());
 });
