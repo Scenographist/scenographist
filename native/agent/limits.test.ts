@@ -81,7 +81,7 @@ if (sudo) it('passes again as root, with real control groups', { timeout: 300_00
   const repo = path.join(import.meta.dirname, '../..'), at = mkdtempSync(path.join(tmpdir(), 'scn-checkout-'));
   chmodSync(at, 0o755);
   const run = spawnSync('sudo', ['-n', 'unshare', '--mount', 'sh', '-ec', 'mount --bind "$1" "$2"; cd "$2"; shift 2; exec "$@"', 'sh', repo, at,
-    process.execPath, '--import', 'tsx', '--test', '--test-reporter=tap', path.relative(repo, import.meta.filename), 'native/agent/isolation.test.ts'], { encoding: 'utf8' });
+    process.execPath, '--import', 'tsx', '--test', '--test-reporter=tap', path.relative(repo, import.meta.filename), 'native/agent/isolation.test.ts', 'native/agent/adversarial.test.ts'], { encoding: 'utf8' });
   rmdirSync(at);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /enforced by control groups, version/);

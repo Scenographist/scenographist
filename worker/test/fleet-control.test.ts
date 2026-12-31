@@ -16,7 +16,7 @@ const runtime = "a".repeat(64), other = "e".repeat(64), recipe = "b".repeat(64),
 
 async function rig(deviceClass: FleetDeviceClass = "gpu", bundle = runtime, now = at) {
   const code = generateToken();
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), now + MINUTE).run();
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, ?)").bind(await hashToken(code), now + MINUTE, deviceClass).run();
   const identity = await enrollFleetNode(env, { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: bundle }, now);
   const node = await authenticateFleetNode(env, `Bearer ${identity.credential}`, now);
   await beat(node, now, deviceClass, bundle);

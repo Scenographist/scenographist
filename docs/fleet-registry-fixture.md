@@ -4,7 +4,7 @@ The registry exercises enrollment and heartbeats in a Worker whose environment i
 
 - `POST /api/fleet/v1/enroll` accepts code, environment, pool, name, agent build and the digest of the installed worker bundle, which must be approved. It returns opaque node credentials once.
 - `POST /api/fleet/v1/rotate` replaces the current node credential. Credential version and digest fence other mutations.
-- `POST /api/fleet/v1/heartbeat` takes an increasing sequence and slots with device ID, device class (`cpu`, `gpu-simulated` or `gpu`), bytes and recipe/runtime digests. A stale sequence cannot age forward.
+- `POST /api/fleet/v1/heartbeat` takes an increasing sequence and slots with device ID, device class (`cpu`, `gpu-simulated` or `gpu`), bytes and recipe/runtime digests. A stale sequence cannot age forward. A device class other than `cpu` or the one its enrolment code allowed gets 422.
 - `GET /api/admin/fleet` provides bounded pool and node status to an existing Google-bound Super Admin. It does not include credentials, code hashes, hostnames or tenant identifiers.
 
 ## Registry observation
