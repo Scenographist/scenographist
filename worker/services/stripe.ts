@@ -259,20 +259,27 @@ export async function createPortalSession(
   });
 }
 
-/** Every active price with its product. Stripe answers at most 100 at a time. */
+/**
+ * Every active price with its product. Stripe answers at most 100 at a time.
+ * A list that cannot be read to its end is refused: a price missing from it would
+ * make a plan look unavailable, or free, when it is not.
+ */
 export async function listPrices(secretKey: string): Promise<{ data: unknown[] }> {
   const data: unknown[] = [];
+  const seen = new Set<unknown>();
   let after = "";
   for (let page = 0; page < 10; page++) {
     const next = await stripeRequest<{ data: Array<{ id?: unknown }>; has_more?: boolean }>(
       secretKey, `/prices?active=true&expand[]=data.product&limit=100${after}`);
     data.push(...next.data);
+    if (!next.has_more) return { data };
     const last = next.data[next.data.length - 1]?.id;
-    if (!next.has_more || typeof last !== "string") return { data };
+    if (typeof last !== "string" || seen.has(last)) break;
+    seen.add(last);
     after = `&starting_after=${encodeURIComponent(last)}`;
   }
-  console.error("Stripe has more than 1,000 active prices; the rest are not read");
-  return { data };
+  console.error("Stripe's price list could not be read to its end", { prices: data.length });
+  throw new ApiError(502, "The price list could not be read. Try again in a moment.");
 }
 
 /** The lookup key of one price. Null for a price without one. */
