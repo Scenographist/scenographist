@@ -92,6 +92,11 @@ test('it goes back to Plan or Front as they were, and picking another view leave
   await page.goto(scene.path);
   await ask(page, 'which seat sees least?');
   await expect(show).toBeVisible();
+  // The long answer can make the bar higher and the scene lower than the line after it. Once there and back
+  // first, so that the names below are compared in a scene of one height.
+  await show.click();
+  await look.getByRole('button').click();
+  await expect(status).toHaveText('Back to the view you had.');
   for (const name of ['Plan', 'Front']) {
     await page.getByRole('button', { name, exact: true }).click();
     const kind = name.toLowerCase();
@@ -99,10 +104,9 @@ test('it goes back to Plan or Front as they were, and picking another view leave
     const canvas = page.locator('[data-testid="guided-scene"] canvas').first(), box = (await canvas.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(700);
     const label = () => page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="canvas-names"] [data-name]')).filter((e) => e.style.display !== 'none').map((e) => `${e.dataset.name} ${e.style.transform}`).sort().join());
-    // The zoom eases out, for longer on a slow machine: the names must stand still first.
-    let were = '';
-    await expect.poll(async () => { const before = were; were = await label(); return were !== '' && were === before; }, { intervals: [700] }).toBe(true);
+    const were = await label();
     expect(were).toContain('translate');
     await show.click();
     await expect(look).toBeVisible();
