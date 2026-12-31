@@ -35,7 +35,9 @@ In code this is a **work session**: `sessions` and `X-Session-Id` already mean t
   cannot list a deleted session again.
 
 `worker/services/sessions.ts` is the only way in. Creating writes the row first, hidden, so private text always has a row
-that leads to it. Deleting marks the id, clears the conversation, then drops the row. Repeating either finishes it.
+that leads to it. Deleting marks the id and the row, clears the conversation, removes its files, and drops the row last. The
+session is gone for the person from the first of these. Repeating either finishes it, and the hourly clean-up finishes a
+deletion that nobody repeats.
 **The final deletion of a project clears its sessions first**, because the database would drop their rows by itself.
 While a scene is in Recently deleted, its sessions can still be read and forked, but no new one starts on it. When it is
 deleted for good they stay and name no scene. The old chat routes answer "not found" for a work session.
@@ -110,7 +112,26 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - `POST /api/commands/:id/undo` adds "Undone" to the session the change came from, unless that is archived or deleted.
 - While its scene is in Recently deleted, or when it has none, a session can be read, and Ask, Check and Apply say why not.
 - A project chat is only listed here. It is read and written by the project's routes, and any other session route answers 404.
-- Not here yet: routes for clear, fork and delete.
+
+| Route | Does |
+| --- | --- |
+| `POST /api/sessions/:id/clear` | Starts a fresh context, for the `generation` on the page. Sent again it clears nothing more; from a page further behind it is 409 |
+| `POST /api/sessions/:id/fork` | Copies the messages up to `through`. The same `operationId` gives the same copy. A list names the session a copy is from in `parent`, without a title once that one is deleted |
+| `DELETE /api/sessions/:id` | Deletes for good, also while something runs. It answers how many messages and files were removed, and what stays and why; sent again, the same |
+| `GET /api/sessions/:id/turns/:operationId` | One question and what became of it |
+| `POST /api/sessions/:id/turns/:operationId/cancel` | Stops a question that is queued or running. One that ended is answered as it is |
+
+No screen uses these five yet.
+
+## Turns
+
+A question is saved as **queued** before anything reads it. `start` lets it run, once and for one attempt, so a question that
+was cancelled first is never read and two requests never do the same work. It ends as **completed**, **failed** or
+**cancelled**. `turns` in a page of messages has the state of each question on it.
+
+- A failed turn says `too-long` (no end within two minutes, also when the request was killed), `stopped` (an error) or
+  `project-deleted`. It runs again under its own id, and `runs` counts them. A cancelled one needs a new question.
+- Nothing is charged for a question today, so a cancel has no credits to give back. A job is cancelled where jobs are.
 
 ## Screens
 
