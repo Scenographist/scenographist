@@ -120,6 +120,24 @@ it("starts checkout only for an active monthly price of a paid plan", async () =
   expect(sessions).toHaveBeenCalledTimes(1);
 });
 
+it("takes the same one price as the pages, in any order, and none when two claim the plan", async () => {
+  await resetDatabase();
+  const [plan] = prices;
+  const legacy = { ...plan, id: "price_legacy", lookup_key: "legacy", product: { ...plan.product, id: "prod_legacy" } };
+  const second = { ...plan, id: "price_second", unit_amount: 1, product: { ...plan.product, id: "prod_second" } };
+  let listed: object[] = [];
+  const sessions = vi.fn(() => Response.json({ id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.startsWith("https://api.stripe.com/v1/prices") ? Response.json({ data: listed }) : sessions())));
+  const user = await registerUser("checkout-one-offer@example.test");
+  const start = async (priceId: string) => (await requestAs(user, "/api/stripe/checkout", json("POST", { priceId }))).status;
+  for (listed of [[plan, second], [second, plan]])
+    for (const id of [plan.id, second.id]) expect([id, await start(id)]).toEqual([id, 400]);
+  expect(sessions).not.toHaveBeenCalled();
+  const orders = [[legacy, plan], [plan, legacy]];
+  for (listed of orders) expect(await start(legacy.id)).toBe(400);
+  for (listed of orders) expect(await start(plan.id)).toBe(200);
+});
+
 it("refuses a Production checkout with a valid price, before and after one was started", async () => {
   await resetDatabase();
   const user = await registerUser("checkout-production@example.test");

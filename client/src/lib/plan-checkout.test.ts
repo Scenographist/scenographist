@@ -10,6 +10,7 @@ import {
   planAction,
   planActionMessage,
   planIntentFromSearch,
+  planPriceText,
   priceForTier,
   rememberPlanIntent,
   isBillingUnavailable,
@@ -60,6 +61,37 @@ it("matches each plan by metadata tier and its flat monthly price only", () => {
   expect(priceForTier([product("studio", [price("p", { recurring: { interval: "month", interval_count: 3 }, lookup_key: "studio" })])], "studio")).toBeNull();
   expect(priceForTier([product("studio", [price("p", { lookup_key: "studio" })], { active: false })], "studio")).toBeNull();
   expect(priceForTier([], "studio")).toBeNull();
+});
+
+it("finds the one price for sale whatever else carries the plan's tag, in any order", () => {
+  const sold = product("studio", [price("price_sold", { lookup_key: "studio" })], { id: "prod_new" });
+  const others = [
+    product("studio", [price("price_legacy", { lookup_key: "legacy" })], { id: "prod_legacy" }),
+    product("studio", [], { id: "prod_empty" }),
+    product("studio", [price("price_retired", { lookup_key: "studio" })], { id: "prod_retired", active: false }),
+  ];
+  const free = { subscriptionTier: "concept", stripeCustomerId: null };
+  for (let at = 0; at <= others.length; at++) {
+    const listed = [...others.slice(0, at), sold, ...others.slice(at)];
+    for (const products of [listed, [...listed].reverse()]) {
+      expect(planAction(free, "studio", products)).toEqual({ kind: "checkout", priceId: "price_sold" });
+      expect(planPriceText(products, "studio")).toBe(planPriceText([sold], "studio"));
+    }
+  }
+  expect(priceForTier(others, "studio")).toBeNull();
+});
+
+it("sells nothing when two prices claim the same plan", () => {
+  const cheap = product("studio", [price("price_a", { unit_amount: 100, lookup_key: "studio" })], { id: "prod_a" });
+  const dear = product("studio", [price("price_b", { unit_amount: 9900, lookup_key: "studio" })], { id: "prod_b" });
+  for (const products of [[cheap, dear], [dear, cheap], [product("studio", [...cheap.prices, ...dear.prices])]]) {
+    expect(planAction({ subscriptionTier: "concept" }, "studio", products)).toEqual({ kind: "unavailable" });
+    expect(planPriceText(products, "studio")).toBeNull();
+  }
+  // A price on a second Concept product is a listed price: the plan is not shown as free.
+  const empty = product("concept", [], { id: "prod_empty" });
+  expect(planPriceText([empty], "concept")).toBe("Free");
+  expect(planPriceText([empty, product("concept", [price("price_paid")])], "concept")).toBeNull();
 });
 
 it("reads the stored plan and treats anything unknown as the free tier", () => {
