@@ -229,6 +229,133 @@ it("replaces a completed checkout only once this customer's own subscription has
   expect(created).toBe(2);
 });
 
+/** One account whose first checkout lost Stripe's reply, with a Stripe that remembers what it created. */
+async function lostReply(email: string, { customer = null as string | null, arrived = true } = {}) {
+  await resetDatabase();
+  const user = await registerUser(email);
+  if (customer) await env.DB.prepare("UPDATE users SET stripe_customer_id = ? WHERE id = ?").bind(customer, user.id).run();
+  const stripe = { created: [] as Record<string, unknown>[], lists: [] as URL[], keys: [] as string[], subscription: {}, lose: true,
+    list: null as null | ((url: URL) => object) };
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.pathname === "/v1/prices") return Response.json({ data: prices });
+    if (url.pathname.startsWith("/v1/subscriptions/")) return Response.json(stripe.subscription);
+    if (init?.method !== "POST") {
+      const one = url.pathname.split("/")[4];
+      if (one) {
+        const session = stripe.created.find((s) => s.id === one);
+        return Response.json(session ?? { error: { code: "resource_missing" } }, { status: session ? 200 : 404 });
+      }
+      stripe.lists.push(url);
+      return Response.json(stripe.list ? stripe.list(url) : { data: stripe.created, has_more: false });
+    }
+    const lose = stripe.lose;
+    stripe.lose = false;
+    const operation = new Headers(init.headers).get("Idempotency-Key")!;
+    stripe.keys.push(operation);
+    if (lose && !arrived) throw new Error("Synthetic request that never arrived");
+    const repeated = stripe.created.find((session) => session.operation === operation);
+    if (repeated) return Response.json(repeated);
+    const id = `cs_test_${stripe.created.length + 1}`;
+    stripe.created.push({ id, operation, url: `https://checkout.stripe.com/c/pay/${id}`, mode: "subscription", status: "open", customer: null, subscription: null, metadata: { userId: user.id } });
+    if (lose) throw new Error("Synthetic lost acknowledgement");
+    return Response.json(stripe.created.at(-1));
+  }));
+  const start = async (secret?: string) => {
+    const init = json("POST", { priceId: "price_studio_fixture" }), headers = new Headers(init.headers);
+    headers.set("Cookie", user.cookie);
+    return (await app.fetch(new Request(`${TEST_ORIGIN}/api/stripe/checkout`, { ...init, headers }), secret ? { ...env, STRIPE_SECRET_KEY: secret } : env)).status;
+  };
+  const key = `billing-checkouts/${user.id}`;
+  const attempt = async () => (await env.BUCKET.get(key))!.json<{ expiresAt: number; session: object | null }>();
+  /** As if the attempt had begun this many seconds ago. */
+  const age = async (seconds: number) =>
+    env.BUCKET.put(key, JSON.stringify({ ...await attempt(), expiresAt: Math.floor(Date.now() / 1000) + 3600 - seconds }));
+  expect(await start()).toBe(504);
+  expect((await attempt()).session).toBeNull();
+  return { user, stripe, start, attempt, age };
+}
+
+it.each([["created a page", true], ["never got the request", false]])("lets a buyer try again an hour after a lost reply when Stripe %s", async (_name, arrived) => {
+  const { stripe, start, attempt, age } = await lostReply("checkout-lost@example.test", { arrived });
+  const { expiresAt } = await attempt();
+  if (arrived) {
+    await age(3601);
+    // The clock alone releases nothing: Stripe still has an open page.
+    expect(await start()).toBe(409);
+    stripe.created[0].status = "expired";
+  }
+  await age(3601);
+  expect(await start()).toBe(200);
+  expect(new Set(stripe.keys).size).toBe(2);
+  expect((await attempt()).session).toMatchObject({ id: stripe.created.at(-1)!.id });
+  const asked = stripe.lists.at(-1)!.searchParams;
+  expect(Number(asked.get("created[lte]")) - Number(asked.get("created[gte]"))).toBe(3900);
+  expect(Math.abs(Number(asked.get("created[lte]")) - (expiresAt - 3601))).toBeLessThan(60);
+});
+
+it("repeats the same request within the hour, and does not ask what became of it", async () => {
+  const { stripe, start, age } = await lostReply("checkout-lost-soon@example.test");
+  await age(3500);
+  await start();
+  expect(new Set(stripe.keys).size).toBe(1);
+  expect(stripe.lists).toEqual([]);
+});
+
+it("keeps a lost checkout closed while Stripe's answer is missing, cut short or shows a purchase", async () => {
+  const { stripe, start, age } = await lostReply("checkout-lost-unknown@example.test", { customer: "cus_own" });
+  const own = { ...stripe.created[0] }, complete = { ...own, status: "complete", customer: "cus_own", subscription: "sub_1" };
+  const other = { ...own, id: "cs_test_other", metadata: { userId: "someone-else" } };
+  await age(90_000);
+  stripe.subscription = { id: "sub_1", customer: "cus_own", status: "active" };
+  for (const answer of [
+    {}, { data: [] }, { data: null, has_more: false }, { data: [], has_more: true }, { data: [other], has_more: true },
+    { data: [own], has_more: false }, { data: [{ ...own, status: null }], has_more: false },
+    { data: [complete], has_more: false }, { data: [{ ...complete, customer: "cus_other" }], has_more: false },
+    { data: [{ ...own, status: "expired" }, complete], has_more: false },
+  ]) {
+    stripe.list = () => answer;
+    expect([answer, await start()]).toEqual([answer, 409]);
+  }
+  expect(stripe.keys).toHaveLength(1);
+  // A page on the second list page counts too.
+  stripe.list = (url) => url.searchParams.get("starting_after") === "cs_test_other" ? { data: [own], has_more: false } : { data: [other], has_more: true };
+  expect(await start()).toBe(409);
+  // Other people's pages, and this person's own purchase of credits, say nothing about this one.
+  stripe.list = () => ({ data: [other, { ...complete, mode: "payment" }], has_more: false });
+  expect(await start()).toBe(200);
+  expect(stripe.created).toHaveLength(2);
+});
+
+it("opens one new checkout when two tabs try again at once", async () => {
+  const { stripe, start, age } = await lostReply("checkout-lost-tabs@example.test", { arrived: false });
+  await age(3601);
+  expect((await Promise.all([start(), start()])).sort()).toEqual([200, 200]);
+  expect(new Set(stripe.keys.slice(1)).size).toBe(1);
+});
+
+it("keeps working after the Stripe key is replaced, but not with a key of another account", async () => {
+  const { stripe, start, age, attempt } = await lostReply("checkout-rotated@example.test");
+  const replaced = "sk_test_replaced_synthetic";
+  // The first request could still count, and Stripe may not recognise it under another key.
+  expect(await start(replaced)).toBe(503);
+  expect(stripe.keys).toHaveLength(1);
+  stripe.created[0].status = "expired";
+  await age(3601);
+  expect(await start(replaced)).toBe(200);
+  // A stored page is resumed with either key of the account.
+  const stored = await attempt();
+  expect(await start()).toBe(200);
+  expect(await attempt()).toEqual(stored);
+  const page = stripe.created.pop()!;
+  for (const seconds of [0, 3601]) {
+    await age(seconds);
+    expect(await start("sk_test_other_account")).toBe(503);
+  }
+  stripe.created.push({ ...page, status: "expired" });
+  expect(await start()).toBe(200);
+});
+
 it("says on every device whether a payment is still being confirmed, and only then", async () => {
   await resetDatabase();
   const user = await registerUser("checkout-status@example.test");
