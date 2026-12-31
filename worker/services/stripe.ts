@@ -249,6 +249,22 @@ export async function listPrices(secretKey: string): Promise<{ data: unknown[] }
   return { data };
 }
 
+/** Stripe's own record of what happened between two times. Kept there for 30 days. */
+export async function listEvents(secretKey: string, types: string[], from: number, to: number): Promise<{ data: StripeEvent[]; complete: boolean }> {
+  const data: StripeEvent[] = [];
+  const query = `${types.map((type) => `types[]=${encodeURIComponent(type)}`).join("&")}&created[gte]=${from}&created[lte]=${to}&limit=100`;
+  let after = "";
+  for (let page = 0; page < 20; page++) {
+    const next = await stripeRequest<{ data: StripeEvent[]; has_more?: boolean }>(secretKey, `/events?${query}${after}`);
+    data.push(...next.data);
+    const last = next.data[next.data.length - 1]?.id;
+    if (!next.has_more) return { data, complete: true };
+    if (!last) break;
+    after = `&starting_after=${encodeURIComponent(last)}`;
+  }
+  return { data, complete: false };
+}
+
 /** The lookup key of one price. Null for a price without one. */
 export async function priceLookupKey(secretKey: string, priceId: string): Promise<string | null> {
   return (await stripeRequest<{ lookup_key?: string | null }>(secretKey, `/prices/${encodeURIComponent(priceId)}`)).lookup_key ?? null;

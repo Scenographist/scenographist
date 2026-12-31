@@ -32,10 +32,19 @@ does. Triggers in the same transaction update the rest:
 - **Comparison:** `GET /api/admin/credits/reconciliation`, and once a day in the hourly
   timer, compares the ledger with the totals, the reservations and the jobs. It
   reports, and never corrects. An open dispute marked as won by hand is not found here:
-  only Stripe knows the bank's answer. It does not read Stripe yet (#1199).
+  only Stripe knows the bank's answer. `GET /api/admin/credits/stripe-comparison`
+  does the same for Stripe, over the last 1 to 29 days, and once a day over the last two. It finds a payment whose
+  webhook never arrived, a refund the bank sent back or a dispute that opened or ended without our knowing, a
+  ledger row Stripe does not know, another amount, and `paid-without-credits`: money that arrived and gave
+  no credits, for example for a pack that is not in the list, or before credits were turned on. It is off until
+  credits are granted for money. It reads Stripe's event list, so a restricted key needs read access to events.
+- **Expected lines:** a finished result that could not be put in the scene keeps its credits for up to
+  7 days of tries. Until then the comparison lists it as `finished-job-not-settled` (after 2 hours) and
+  `reserved-for-over-a-day`. `GET /api/admin/credits/held` shows it as `notPlaced`, with `returnsAt`.
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
-`GET /api/billing/credits/history`. Settings and More read them through one hook,
+`GET /api/billing/credits/history`, and one month at a time with
+`GET /api/billing/credits/statement?month=2026-12` (`&format=csv` for a file). A month with more than 20,000 movements is refused, not cut off. A refund that the bank rejected before any credits were taken is not shown. Settings and More read the first two through one hook,
 `client/src/hooks/use-credit-account.ts`; the answers are typed in `shared/credit-account.ts`. An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
