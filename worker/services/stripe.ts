@@ -212,10 +212,40 @@ export async function createCheckoutSession(
   return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body, idempotencyKey: params.idempotencyKey });
 }
 
-export function getCheckoutSession(secretKey: string, id: string) {
-  return stripeRequest<{ id: string; status: "open" | "complete" | "expired" | null; customer: string | null; subscription: string | null }>(
-    secretKey, `/checkout/sessions/${encodeURIComponent(id)}`,
-  );
+export interface CheckoutSession {
+  id: string;
+  status: "open" | "complete" | "expired" | null;
+  customer: string | null;
+  subscription: string | null;
+}
+
+/** Null when the account behind this key has no such page. */
+export function getCheckoutSession(secretKey: string, id: string): Promise<CheckoutSession | null> {
+  return stripeRequest<CheckoutSession | null>(secretKey, `/checkout/sessions/${encodeURIComponent(id)}`, { missing: null });
+}
+
+/**
+ * The plan checkouts of one user that Stripe created in a period (Unix seconds).
+ * Null when the list could not be read to its end: then nothing is known.
+ */
+export async function planCheckoutsOf(
+  secretKey: string,
+  params: { userId: string; from: number; to: number },
+): Promise<CheckoutSession[] | null> {
+  type Listed = CheckoutSession & { mode?: string; metadata?: Record<string, string> | null };
+  const found: CheckoutSession[] = [];
+  let after = "";
+  for (let page = 0; page < 10; page++) {
+    const next = await stripeRequest<{ data?: Listed[]; has_more?: boolean }>(
+      secretKey, `/checkout/sessions?created[gte]=${params.from}&created[lte]=${params.to}&limit=100${after}`);
+    if (!Array.isArray(next.data) || typeof next.has_more !== "boolean") return null;
+    found.push(...next.data.filter((session) => session.mode === "subscription" && session.metadata?.userId === params.userId));
+    if (!next.has_more) return found;
+    const last = next.data[next.data.length - 1]?.id;
+    if (typeof last !== "string") return null;
+    after = `&starting_after=${encodeURIComponent(last)}`;
+  }
+  return null;
 }
 
 export async function createPortalSession(
