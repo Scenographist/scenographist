@@ -12,7 +12,7 @@ const fixtureSlots = [{ id: "slot-0", deviceId: "gpu-0", deviceClass: "gpu" as c
 const announce = { sequence: 1, agentBuild: "fixture-1", slots: fixtureSlots };
 async function grant(pool: string, expires = Date.now() + 60_000, environment = "test") {
   const code = generateToken();
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants (digest, environment, pool_id, expires_ms) VALUES (?, ?, ?, ?)")
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants (digest, environment, pool_id, expires_ms, device_class) VALUES (?, ?, ?, ?, 'gpu')")
     .bind(await hashToken(code), environment, pool, expires).run();
   return { code, environment, pool, name: "Repeated Host", agentBuild: "fixture-1", runtimeSha256: "a".repeat(64) };
 }

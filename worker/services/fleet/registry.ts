@@ -5,7 +5,7 @@ import { ApiError, notFound, unauthorized } from "../../lib/errors";
 import { failingNode } from "./health";
 import {
   FLEET_ROSTER_LIMIT, fleetRegistrySlotsSchema, fleetSecret,
-  type fleetEnrollmentSchema, type fleetHeartbeatSchema, type FleetRegistrySnapshot,
+  type FleetDeviceClass, type fleetEnrollmentSchema, type fleetHeartbeatSchema, type FleetRegistrySnapshot,
 } from "../../../shared/fleet";
 
 export const FRESHNESS_MS = 45_000;
@@ -23,6 +23,8 @@ export interface FleetIdentity {
   pool_id: string;
   credential_version: number;
   credential_digest: string;
+  /** What the operator let this node in as. Its own reports never change it. */
+  device_class: FleetDeviceClass;
 }
 
 export async function enrollFleetNode(env: Env, input: z.infer<typeof fleetEnrollmentSchema>, now = Date.now()) {
@@ -33,8 +35,8 @@ export async function enrollFleetNode(env: Env, input: z.infer<typeof fleetEnrol
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
     `INSERT INTO fleet_nodes
-      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build, receipt_key, release_digest)
-     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?, ?, ?
+      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build, receipt_key, release_digest, device_class)
+     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?, ?, ?, device_class
        FROM fleet_enrollment_grants
       WHERE digest = ? AND environment = ? AND pool_id = ? AND expires_ms > ?
         AND EXISTS (SELECT 1 FROM fleet_releases r WHERE r.environment = fleet_enrollment_grants.environment AND r.digest = ? AND r.state = 'approved')
@@ -51,7 +53,7 @@ export async function authenticateFleetNode(env: Env, header: string | undefined
   const parsed = fleetSecret.safeParse(header?.match(/^Bearer (.+)$/i)?.[1]);
   if (!parsed.success) throw unauthorized("Node authentication refused");
   const row = await env.DB.prepare(
-    `SELECT id, environment, pool_id, credential_version, credential_digest
+    `SELECT id, environment, pool_id, credential_version, credential_digest, device_class
        FROM fleet_nodes n WHERE credential_digest = ? AND environment = ?
          AND credential_expires_ms > ? AND desired_state <> 'revoked' AND ${validRelease}`,
   ).bind(await hashToken(parsed.data), env.ENVIRONMENT, now).first<FleetIdentity>();
@@ -89,11 +91,14 @@ export async function rotateFleetNode(env: Env, node: FleetIdentity, now = Date.
 
 export async function heartbeatFleetNode(env: Env, node: FleetIdentity, input: z.infer<typeof fleetHeartbeatSchema>, now = Date.now()) {
   requireLocalFleet(env);
+  // This stops a simulated node from naming itself a genuine GPU. It is not proof of hardware: nothing the node says is.
+  if (input.slots.some(slot => slot.deviceClass !== "cpu" && slot.deviceClass !== node.device_class)) throw new ApiError(422, "This node was not enrolled for that kind of device");
   const [, result] = await env.DB.batch([
     // The first word of a new node: one node given up for another tenant has now been replaced.
     env.DB.prepare(`UPDATE fleet_nodes SET replacement_due_ms = NULL WHERE id = (SELECT gone.id FROM fleet_nodes gone JOIN fleet_nodes n ON n.environment = gone.environment AND n.pool_id = gone.pool_id
-       WHERE n.id = ? AND n.environment = ? AND n.credential_digest = ? AND n.heartbeat_sequence = -1 AND gone.replacement_due_ms > ? ORDER BY gone.replacement_due_ms, gone.id LIMIT 1)`)
-      .bind(node.id, env.ENVIRONMENT, node.credential_digest, now),
+       WHERE n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked' AND ${validRelease}
+         AND n.heartbeat_sequence = -1 AND gone.replacement_due_ms > ? ORDER BY gone.replacement_due_ms, gone.id LIMIT 1)`)
+      .bind(node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now, now),
     env.DB.prepare(
     `UPDATE fleet_nodes AS n SET heartbeat_sequence = ?, last_seen_ms = ?, agent_build = ?, slots = ?
        WHERE id = ? AND environment = ? AND credential_version = ? AND credential_digest = ?
