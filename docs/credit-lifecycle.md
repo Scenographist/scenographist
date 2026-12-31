@@ -167,6 +167,44 @@ example for a job from before reservations; it is not shown as free. An image ge
 it has ended. It cannot be retried there. The row holds none of what the person wrote. Deleting its chat removes the
 file and keeps the row.
 
+## Paying for measured use
+
+Work on Scenographist's own machines is priced by what it used. **No such price is approved, so none
+can be quoted.** `GET /api/pricing` serves the list the Worker charges from; `metered` is null until then.
+
+- **Prices** are in `shared/pricing/tariff.ts`. A price is never edited: a change is a new version. Every
+  reservation keeps its version and is settled at it.
+- **Readings** are in `usage_events`, once per attempt and unit. A node sends them inside its signed result.
+  A changed number breaks the signature, and a reading longer than the attempt is refused. A signed-in
+  person cannot send any. Nodes do not send readings yet.
+- **The charge** is the readings of the accepted attempt, up to the reserved amount. The tariff says who
+  pays for failed attempts. All work counts towards the spending limit of everyone together. For the person
+  it counts only up to the reserved amount. **Owner decision:** whether failed work the operator pays for should
+  count on the person's own limit at all.
+- **The limits of a quote.** A metered quote states the most one attempt may use of each unit, and the reserved
+  amount covers that. A reading above it is not charged: the credits stay held for an admin. A quote for a price
+  version that does not exist, for two models, or without a limit for a unit is refused.
+- **Published prices** have a digest in `worker/test/usage.test.ts`. A price changed without a new version fails CI.
+- **A missing reading** keeps the credits reserved. It is never read as zero. An admin sees it under held credits.
+- **A lease that runs out for good** also stays held, because no node said how it ended.
+
+### Plans with several steps
+
+`worker/services/plan-credits.ts` reserves, settles and releases each step under `plan:<plan>:<step>:<attempt>`.
+It reserves all the steps it is given, or none, and a refusal uses up no step. `releasePlanStep` is for a step
+that never ran, `failPlanStep` for one that ran without a result: its cost counts towards the limits. Each call may be repeated. A step whose provider outcome is
+unknown must be left reserved.
+
+### Before the first metered job
+
+Three things are not built, because nothing can reserve metered credits yet:
+
+- An admin can settle a held reservation only at its full price or at zero, and only when its quote id starts
+  with `generation.`. A measured job needs an amount in between.
+- If the Worker stops after storing the last reading and before settling, nothing tries again. The credits stay
+  held until the node repeats its result or an admin settles them.
+- Nodes do not send readings.
+
 ## Held credits
 
 - They stay reserved, and are never returned or

@@ -21,7 +21,7 @@ import type { AppEnv, Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { now } from "../lib/ids";
 import { evaluateCapabilities } from "./capabilities";
-import { approvedCeiling } from "./pricing";
+import { PRICE_LIST_VERSION, approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
 import { assertGeneration } from "./switches";
 import { cannotPay, isCannotPay, reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
@@ -115,6 +115,7 @@ export async function runConfirmedImage<T>(
     id: capability,
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
     capMicrocredits: credits * MICRO,
+    rateVersion: PRICE_LIST_VERSION,
   }, {
     accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,

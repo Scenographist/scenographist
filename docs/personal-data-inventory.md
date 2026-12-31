@@ -11,10 +11,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (156)
+## Columns that can hold personal data (159)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
+| `account_deletions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `admin_audit` | `actor_user_id` | links the row to an account or names a person | retention to be decided |
 | `admin_audit` | `target` | subject of an admin action (can name an account) | retention to be decided |
 | `admin_audit` | `reason` | free text typed by a person | retention to be decided |
@@ -161,6 +162,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `tags` | structured data that can contain text a person typed | retention to be decided |
 | `telemetry_control` | `name` | free text typed by a person | retention to be decided |
 | `usage_counters` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `usage_events` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `usage_events` | `reported_by` | links the row to an account or names a person | retention to be decided |
 | `users` | `email` | email address | retention to be decided |
 | `users` | `password_hash` | sign-in secret or token (or its hash) | retention to be decided |
 | `users` | `first_name` | a person's name | retention to be decided |
@@ -172,10 +175,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (68)
+## Every table (70)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
+| `account_deletions` | `migrations/0089_account_deletions.sql` | 1 | `requested_at`, `delete_after`, `stage`, `stopped_subscriptions`, `finished_at` |
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
 | `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |
@@ -241,6 +245,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `migrations/0001_initial_schema.sql` | 5 | `id`, `project_id`, `sprint_id`, `status`, `priority`, `due_date`, `story_points`, `created_at`, `updated_at` |
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
 | `usage_counters` | `migrations/0083_plan_periods.sql` | 1 | `entitlement`, `period`, `used` |
+| `usage_events` | `migrations/0084_usage_events.sql` | 2 | `job_id`, `attempt_id`, `unit`, `quantity`, `model`, `model_version`, `outcome`, `started_ms`, `ended_ms` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at`, `plan_period_start`, `plan_period_end`, `plan_ends_at`, `past_due_since`, `past_due_tier` |
-| `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
+| `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits`, `rate_version`, `usage_scope`, `project_id` |
 | `workspace_credit_wallets` | `migrations/0073_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |

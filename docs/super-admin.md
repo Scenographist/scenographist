@@ -828,7 +828,7 @@ Planned maintenance shows from 7 days before it starts.
 - A refusal is a 503 with the reason you typed. `GET /api/capabilities` says `paused`, and
   read-only mode shows as a notice on every page.
 - Read-only mode also refuses connected tools and Stripe's messages; Stripe sends those
-  again for up to three days. It holds back the final deletion of things in Recently deleted and of private upload copies. Signing
+  again for up to three days. It holds back the final deletion of things in Recently deleted, of private upload copies and of accounts whose waiting period ended. Signing
   in and out, this console, review passwords, accepted jobs with the results render machines send, and the
   other hourly jobs still write. So do two reads: opening a review link counts the visit, and opening a
   breakdown that stopped long ago marks it failed. So it is **not** the closed state that a [restore](restore-maintenance.md) needs.
