@@ -3,7 +3,7 @@ import { hashToken } from "../auth/session";
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
 import type { PendingCheckout } from "../../shared/billing-status";
-import { createCheckoutSession, getCheckoutSession, getSubscription } from "./stripe";
+import { createCheckoutSession, getCheckoutSession, getSubscription, planCheckoutsOf, type CheckoutSession } from "./stripe";
 import { checkoutRoot } from "../lib/storage-keys";
 
 const CHECKOUT_LIFETIME_SECONDS = 60 * 60;
@@ -25,15 +25,42 @@ type Start = Pick<Attempt, "priceId" | "successUrl" | "cancelUrl" | "customerId"
 const pending = () => new ApiError(409, "A previous checkout still needs to be resolved. Open the original checkout or use billing.");
 const unreadable = () => new ApiError(503, "Payment is unavailable while the checkout status is being checked.");
 
-async function canReplace(secret: string, attempt: Attempt, currentCustomerId: string | null) {
-  if (!attempt.session) return false;
-  const remote = await getCheckoutSession(secret, attempt.session.id);
-  if (remote.id !== attempt.session.id) return false;
+/** Whether one payment page can no longer lead, or has not led, to a subscription that still bills. */
+async function isOver(secret: string, remote: CheckoutSession, currentCustomerId: string | null) {
   if (remote.status === "expired") return true;
   if (remote.status !== "complete" || !remote.subscription || !currentCustomerId || remote.customer !== currentCustomerId) return false;
   const subscription = await getSubscription(secret, remote.subscription);
   return subscription.id === remote.subscription && subscription.customer === currentCustomerId
     && (subscription.status === "canceled" || subscription.status === "incomplete_expired");
+}
+
+/** Stripe's clock and ours may differ by this much. */
+const CLOCK_MARGIN_SECONDS = 5 * 60;
+
+/** Whether Stripe says that an attempt whose hour has passed was not a purchase. */
+async function canReplace(secret: string, attempt: Attempt, currentCustomerId: string | null) {
+  if (attempt.session) {
+    const remote = await getCheckoutSession(secret, attempt.session.id);
+    return remote?.id === attempt.session.id && await isOver(secret, remote, currentCustomerId);
+  }
+  // Stripe's reply was lost, so ask what it created in that hour. A page it did create was never
+  // handed out: its address is only given to the buyer after it has been stored here.
+  const remotes = await planCheckoutsOf(secret, {
+    userId: attempt.userId, from: attempt.expiresAt - CHECKOUT_LIFETIME_SECONDS - CLOCK_MARGIN_SECONDS, to: attempt.expiresAt,
+  });
+  if (!remotes) return false;
+  for (const remote of remotes) if (!await isOver(secret, remote, currentCustomerId)) return false;
+  return true;
+}
+
+/**
+ * Whether an attempt begun with another key can be judged with this one. A payment page has the
+ * same id under every key of its Stripe account and mode, and is unknown to all others.
+ * Without a page, the same request must not be sent again under another key while it can still count.
+ */
+async function sameAccount(secret: string, attempt: Attempt, clock: number) {
+  if (!attempt.session) return attempt.expiresAt <= clock;
+  return (await getCheckoutSession(secret, attempt.session.id))?.id === attempt.session.id;
 }
 
 /** At most one unresolved Checkout per account. Pending state precedes the remote request.
@@ -55,7 +82,7 @@ export async function startBillingCheckout(
     if (previous && !previous.success) throw unreadable();
     const clock = Math.floor(Date.now() / 1000);
     if (previous?.success) {
-      if (previous.data.credentialDigest !== credentialDigest) throw unreadable();
+      if (previous.data.credentialDigest !== credentialDigest && !await sameAccount(secret, previous.data, clock)) throw unreadable();
       if (previous.data.expiresAt > clock) {
         if (previous.data.priceId !== input.priceId) throw pending();
         // The plan may have been withdrawn since: do not hand its payment page out again.
@@ -119,7 +146,7 @@ export async function pendingCheckout(
   if (!secret?.trim() || attempt.data.credentialDigest !== await hashToken(secret)) return "unknown";
   try {
     const remote = await getCheckoutSession(secret, attempt.data.session.id);
-    if (remote.id !== attempt.data.session.id) return "unknown";
+    if (remote?.id !== attempt.data.session.id) return "unknown";
     return remote.status === "complete" ? "confirming" : remote.status === "open" ? "open" : remote.status === "expired" ? "none" : "unknown";
   } catch {
     return "unknown";

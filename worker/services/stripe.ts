@@ -214,10 +214,40 @@ export async function createCheckoutSession(
   return stripeRequest(secretKey, "/checkout/sessions", { method: "POST", body, idempotencyKey: params.idempotencyKey });
 }
 
-export function getCheckoutSession(secretKey: string, id: string) {
-  return stripeRequest<{ id: string; status: "open" | "complete" | "expired" | null; customer: string | null; subscription: string | null }>(
-    secretKey, `/checkout/sessions/${encodeURIComponent(id)}`,
-  );
+export interface CheckoutSession {
+  id: string;
+  status: "open" | "complete" | "expired" | null;
+  customer: string | null;
+  subscription: string | null;
+}
+
+/** Null when the account behind this key has no such page. */
+export function getCheckoutSession(secretKey: string, id: string): Promise<CheckoutSession | null> {
+  return stripeRequest<CheckoutSession | null>(secretKey, `/checkout/sessions/${encodeURIComponent(id)}`, { missing: null });
+}
+
+/**
+ * The plan checkouts of one user that Stripe created in a period (Unix seconds).
+ * Null when the list could not be read to its end: then nothing is known.
+ */
+export async function planCheckoutsOf(
+  secretKey: string,
+  params: { userId: string; from: number; to: number },
+): Promise<CheckoutSession[] | null> {
+  type Listed = CheckoutSession & { mode?: string; metadata?: Record<string, string> | null };
+  const found: CheckoutSession[] = [];
+  let after = "";
+  for (let page = 0; page < 10; page++) {
+    const next = await stripeRequest<{ data?: Listed[]; has_more?: boolean }>(
+      secretKey, `/checkout/sessions?created[gte]=${params.from}&created[lte]=${params.to}&limit=100${after}`);
+    if (!Array.isArray(next.data) || typeof next.has_more !== "boolean") return null;
+    found.push(...next.data.filter((session) => session.mode === "subscription" && session.metadata?.userId === params.userId));
+    if (!next.has_more) return found;
+    const last = next.data[next.data.length - 1]?.id;
+    if (typeof last !== "string") return null;
+    after = `&starting_after=${encodeURIComponent(last)}`;
+  }
+  return null;
 }
 
 export async function createPortalSession(
@@ -233,20 +263,27 @@ export async function createPortalSession(
   });
 }
 
-/** Every active price with its product. Stripe answers at most 100 at a time. */
+/**
+ * Every active price with its product. Stripe answers at most 100 at a time.
+ * A list that cannot be read to its end is refused: a price missing from it would
+ * make a plan look unavailable, or free, when it is not.
+ */
 export async function listPrices(secretKey: string): Promise<{ data: unknown[] }> {
   const data: unknown[] = [];
+  const seen = new Set<unknown>();
   let after = "";
   for (let page = 0; page < 10; page++) {
     const next = await stripeRequest<{ data: Array<{ id?: unknown }>; has_more?: boolean }>(
       secretKey, `/prices?active=true&expand[]=data.product&limit=100${after}`);
     data.push(...next.data);
+    if (!next.has_more) return { data };
     const last = next.data[next.data.length - 1]?.id;
-    if (!next.has_more || typeof last !== "string") return { data };
+    if (typeof last !== "string" || seen.has(last)) break;
+    seen.add(last);
     after = `&starting_after=${encodeURIComponent(last)}`;
   }
-  console.error("Stripe has more than 1,000 active prices; the rest are not read");
-  return { data };
+  console.error("Stripe's price list could not be read to its end", { prices: data.length });
+  throw new ApiError(502, "The price list could not be read. Try again in a moment.");
 }
 
 /** Stripe's own record of what happened between two times. Kept there for 30 days. */

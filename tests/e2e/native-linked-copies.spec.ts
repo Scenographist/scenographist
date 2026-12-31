@@ -9,7 +9,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     test.setTimeout(120_000);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width, height });
-    await fixtureOwner(context, 'native-linked-copies');
+    // An owner per size: both sizes together come within a request or two of one account's limit of 100 a minute.
+    await fixtureOwner(context, `native-linked-copies-${width}`);
     const posts: string[] = [];
     page.on('request', request => { if (request.method() === 'POST') posts.push(new URL(request.url()).pathname); });
     const project = await (await context.request.post('/api/projects', { data: { title: 'Linked copies', category: 'stage-design', chatType: 'concept' } })).json();

@@ -2,7 +2,7 @@ import { renewsWhileLeaving } from "../services/account-deletion";
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
 import { creditStatement } from "../services/credit-statement";
-import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
+import { planOffer, planOnSale } from "../../shared/billing-sale";
 import { FREE_PLAN, paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus, PlanRenewal } from "../../shared/billing-status";
@@ -286,12 +286,10 @@ billing.post("/api/stripe/checkout", rateLimit("RL_GENERATION"), async (c) => {
     userId: user.id,
   }, async () => {
     const prices = await listPrices(secret);
-    const allowed = (prices.data as Array<Record<string, any>>).some(price => {
-      const product = price.product;
-      const tier = product?.metadata?.tier;
-      return price.id === body.priceId && product?.active === true
-        && planOnSale(tier) && isMonthlyPlanPrice(price, tier);
-    });
+    const sold = (prices.data as Array<Record<string, any>>).filter(price => price.product?.active === true);
+    const tier = sold.find(price => price.id === body.priceId)?.product.metadata?.tier;
+    // The same rule as the pages: of several prices for one plan, none is sold.
+    const allowed = planOnSale(tier) && planOffer(sold.filter(price => price.product.metadata?.tier === tier), tier)?.id === body.priceId;
     if (!allowed) throw badRequest("Choose an available monthly plan price");
   });
 
