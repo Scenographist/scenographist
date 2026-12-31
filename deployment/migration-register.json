@@ -96,8 +96,16 @@
       "workerRollback": "Safe for the schema. The older Worker does not enforce these limits."
     },
     {
-      "number": 78,
-      "name": "0078_work_sessions.sql",
+      "number": 79,
+      "name": "0079_dead_letters_and_alert_state.sql",
+      "pr": 1505,
+      "summary": "Adds dead_letters: queue messages that failed every delivery, by id. Adds alert_state: what operators were last told about each section of the operations console.",
+      "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails. Each hour an alert says that the database could not be read, if a destination is set.",
+      "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
+    },
+    {
+      "number": 81,
+      "name": "0081_work_sessions.sql",
       "pr": 1555,
       "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands.",
       "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",

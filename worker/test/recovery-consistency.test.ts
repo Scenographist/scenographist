@@ -68,7 +68,7 @@ it("reports missing objects, orphaned objects and retries without keys or prompt
 
   const report = await recoveryReport(env, { nowMs: now });
   expect(report.retries).toEqual({ continuationsLast24h: 1, failedLast24h: 1 });
-  expect(report.deadLetters.observable).toBe(false);
+  expect(report.deadLetters).toMatchObject({ observable: true, last24h: 0 });
   expect(report.missing).toEqual([
     { source: "generation_jobs", rowsChecked: 2, rowsWithMissingObjects: 1, sample: ["job-lost"], truncated: false },
     { source: "export_files", rowsChecked: 1, rowsWithMissingObjects: 1, sample: ["file-1"], truncated: false },
