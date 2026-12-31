@@ -39,6 +39,10 @@ function apply(db: Database, file: string) {
   db.exec("BEGIN");
   try { db.exec(sql.get(file)!); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
+/** A row that a migration adds on purpose to a table that may already hold some. */
+const ADDED: Record<string, { by: string; column: string; value: string }> = {
+  scheduled_runs: { by: "0079_", column: "task", value: "sendAlerts" },
+};
 const tables = (db: Database) => db.prepare(
   "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
 const rows = (db: Database, table: string) => db.prepare(`SELECT * FROM "${table}"`).all();
@@ -96,7 +100,9 @@ test("every earlier version upgrades to the same schema and keeps every row", ()
     for (const { name, rows: old } of saved) {
       const cleared = CLEARED[name] && files.slice(from).some(f => f.startsWith(CLEARED[name].by)) ? CLEARED[name].columns : [];
       const now = rows(db, name);
-      assert.equal(now.length, old.length, `${at}: rows of ${name}`);
+      const added = ADDED[name] && files.slice(from).some(f => f.startsWith(ADDED[name].by)) ? [ADDED[name]] : [];
+      assert.equal(now.length, old.length + added.length, `${at}: rows of ${name}`);
+      assert.deepEqual(now.slice(old.length).map((row, i) => row[added[i].column]), added.map(a => a.value), `${at}: added to ${name}`);
       old.forEach((row, i) => {
         for (const [column, value] of Object.entries(row))
           assert.deepEqual(now[i][column], cleared.includes(column) ? null : value, `${at}: ${name}.${column}`);

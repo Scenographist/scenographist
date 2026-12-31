@@ -494,6 +494,13 @@ const JOB_LABEL: Record<string, string> = {
   recoverExports: "Restart stuck exports",
   sweepQuarantine: "Remove held uploads nobody needs",
   sweepRevocations: "Confirm withdrawn access",
+  sendAlerts: "Send alerts to operators",
+};
+
+const ALERTING: Record<string, string> = {
+  on: "Alerting is on: a change in any section is sent within the hour.",
+  off: "Alerting is off: nobody is told when a section changes. It needs a destination (ALERT_WEBHOOK_URL).",
+  invalid: "Alerting is not working: the destination that was set is not an https address.",
 };
 
 function ScheduleSection({ data, now }: { data: ScheduleData; now: number }) {
@@ -646,6 +653,9 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
         <p className="text-xs text-muted-foreground" data-testid="admin-contract-notice">
           The server reports overview contract version {version}; this console reads version {SUPPORTED_CONTRACT_VERSION}. Fields it does not know are not shown.
         </p>
+      )}
+      {data && ALERTING[data.alerting ?? ""] && (
+        <p className="text-xs text-muted-foreground" data-testid="admin-alerting">{ALERTING[data.alerting ?? ""]}</p>
       )}
       {data && (
         <>

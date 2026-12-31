@@ -170,6 +170,21 @@ for (const [name, mutate, expected] of [
     "QUEUE_DLQ",
   ],
   [
+    "nothing reads the DLQ",
+    (f: any) => f.env.queues.consumers.pop(),
+    "QUEUE_DLQ_READER",
+  ],
+  [
+    "a DLQ reader that gives up at once",
+    (f: any) => (f.env.queues.consumers[1].max_retries = 0),
+    "QUEUE_DLQ_READER",
+  ],
+  [
+    "a DLQ the Worker cannot recognise",
+    (f: any) => (f.env.queues.consumers[0].dead_letter_queue = f.env.queues.consumers[1].queue = "lost-messages"),
+    "QUEUE_DLQ_NAME",
+  ],
+  [
     "wrong queue retries",
     (f: any) => (f.env.queues.consumers[0].max_retries = 100),
     "QUEUE_POLICY",

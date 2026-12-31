@@ -16,6 +16,16 @@ export function isMonthlyPlanPrice(price: {
     && (price.recurring.usage_type === undefined || price.recurring.usage_type === "licensed");
 }
 
+/**
+ * The one price that sells a plan, from the prices of every active product tagged with it.
+ * Null when there is none, and also when there are several: the order in which Stripe
+ * lists them must not decide what a buyer pays.
+ */
+export function planOffer<P extends Parameters<typeof isMonthlyPlanPrice>[0]>(prices: readonly P[], tier: PlanId): P | null {
+  const [offer, another] = prices.filter(price => isMonthlyPlanPrice(price, tier));
+  return offer && !another ? offer : null;
+}
+
 /** A paid plan that may be bought today. Checkout, plan buttons and sign-in links all ask here. */
 export function planOnSale(value: unknown): value is PaidPlan {
   return value !== FREE_PLAN && PLANS.some(plan => plan.open && plan.id === value);

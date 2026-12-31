@@ -5,7 +5,7 @@
  */
 import type { Env } from "../env";
 
-export const SCHEDULED_TASKS = ["sweepDeleted", "pruneTelemetry", "recoverExports", "sweepJobCredits", "sweepCredits", "sweepQuarantine", "sweepRevocations"] as const;
+export const SCHEDULED_TASKS = ["sweepDeleted", "pruneTelemetry", "recoverExports", "sweepJobCredits", "sweepCredits", "sweepQuarantine", "sweepRevocations", "sendAlerts"] as const;
 export type ScheduledTask = (typeof SCHEDULED_TASKS)[number];
 /** Two hourly runs missed, and some minutes for a slow one. */
 export const SCHEDULE_LATE_MS = (2 * 60 + 10) * 60 * 1000;

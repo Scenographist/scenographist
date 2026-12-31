@@ -10,7 +10,7 @@ import { busy, busyClass, Figure, Figures, RequestFailed, SectionStatusLabel, Ti
 export interface RecoveryData {
   generatedAt: string;
   retries: { continuationsLast24h: number; failedLast24h: number };
-  deadLetters: { observable: boolean; reason: string };
+  deadLetters: { observable: boolean; last24h?: number; reason: string };
   missing: { source: string; rowsChecked: number; rowsWithMissingObjects: number; sample: string[]; truncated: boolean }[];
   orphans: { objectsListed: number; orphanedObjects: number; orphanedOwners: string[]; truncated: boolean };
 }
@@ -93,7 +93,7 @@ export function RecoveryCheck({ onDenied }: { onDenied: () => void }) {
               value={formatCount(report.orphans?.orphanedObjects)}
               unit={`of ${formatCount(report.orphans?.objectsListed) ?? "?"} listed${report.orphans?.truncated ? ", partial" : ""}`}
             />
-            <Figure label="Dead letters" value={null} absent="not observable here" />
+            <Figure label="Dead letters, 24 h" value={formatCount(report.deadLetters?.last24h)} absent="not observable here" />
           </Figures>
           <p className="text-[11px] text-muted-foreground" data-testid="recovery-dead-letters">
             {safeText(report.deadLetters?.reason)}

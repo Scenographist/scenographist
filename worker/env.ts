@@ -105,6 +105,12 @@ export interface Env {
   READINESS_SECRET?: string;
 
   /**
+   * Where operator alerts are posted (#1123): an https address that takes
+   * `{ "text": ... }`. A secret. Unset means no alerts. See services/admin/alerts.ts.
+   */
+  ALERT_WEBHOOK_URL?: string;
+
+  /**
    * First-party execution policy (#372): "first-party-only" refuses every
    * hosted provider. Unset keeps today's behaviour. See services/executionPolicy.ts.
    */
