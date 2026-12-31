@@ -71,7 +71,7 @@ it("lists sessions and project chats with counts, and every row leads somewhere 
   expect([await link("c1"), (await row("c1")).textContent]).toEqual(["/projects/p1/conversations?chat=c1", expect.stringContaining("Project chat")]);
   expect(within(await row("c1")).queryByRole("button")).toBeNull();
   expect(screen.getByRole("button", { name: "Open · 5" }).getAttribute("aria-pressed")).toBe("true");
-  expect(screen.getByTestId("session-today").textContent).toContain("what you ask there is not saved in it");
+  expect(screen.getByTestId("session-today").textContent).toContain("It keeps what you ask there, the answers, text you have not sent yet");
 });
 
 it("archives and brings back, says so and puts focus on the sentence", async () => {

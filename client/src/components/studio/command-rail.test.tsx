@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import type { Scene, SceneObject } from "@shared/scene";
 import { registerShortcut } from "@/lib/shortcuts";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { sessionDesk } from "@/lib/session-desk";
 import { CommandRail, railExtras, type Applied, type Proposal, type RailMemory, type RailOutcome } from "./command-rail";
 import type { ViewportExtras } from "./viewport";
 
@@ -1187,4 +1188,156 @@ it.each(["bar", "overlay"] as const)("%s: says what it can read once the server 
   expect(note.className).toBe("sr-only");
   fireEvent.focus(input);
   expect(note.className).not.toBe("sr-only");
+});
+
+/* ------------------------------------------------------- in a session */
+
+const waits = (id = "p1") => ({ answer: { text: "Ring truss" }, waiting: { proposal: { id, words: "lower the truss", mentions: [], selection: [] }, check: { revision: 3, message: null, rows: one.rows } } });
+const noChange = { answer: { text: "I can't read that yet.\n\"make Ring truss 20 cm wider\"", event: null, refs: [] }, waiting: null };
+/** The rail as the page shows it for one session, with every request answered by the test. `read.now`: the proposal that the session has waiting. */
+function openSession(id = "s1", client = new QueryClient()) {
+  const calls: { path: string; body: any }[] = [], waiting: ((r: Response | Error) => void)[] = [], read: { now?: string | null } = {};
+  vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
+    const path = url.replace(/^\/api\/sessions\/?/, "");
+    // Reading and saving the text is tested with the desk (session-desk.test.ts).
+    if (path === id && read.now !== undefined) return Promise.resolve(Response.json({ session: {}, proposal: read.now && { id: read.now } }));
+    if (init.method !== "POST" || path.endsWith("/recheck")) return Promise.resolve(Response.json({ error: "x" }, { status: 503 }));
+    calls.push({ path, body: JSON.parse(String(init.body)) });
+    return new Promise<Response>((resolve, fail) => waiting.push((r) => (r instanceof Error ? fail(r) : resolve(r))));
+  }));
+  const answer = async (body: unknown, status = 200) => {
+    await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+    await act(async () => { waiting.shift()!(body instanceof Error ? body : new Response(JSON.stringify(body), { status })); });
+  };
+  const ghosts: (ViewportExtras | undefined)[] = [], applied: Applied[] = [];
+  let go: (next: { id?: string; variant?: "bar" | "overlay" }) => void = () => {};
+  function Page() {
+    const [state, setState] = useState<{ id: string; variant: "bar" | "overlay" }>({ id, variant: "bar" });
+    const desk = sessionDesk(client, "u1", scene, state.id), { outcome } = useSyncExternalStore(desk.subscribe, desk.get);
+    go = (next) => act(() => setState((now) => ({ ...now, ...next })));
+    return <CommandRail key={state.variant} scene={scene} variant={state.variant} memory={desk.memory} session={desk} outcome={outcome} onOutcome={desk.tell} onGhosts={(g) => ghosts.push(g)} onApplied={(a) => applied.push(a)} />;
+  }
+  const view = render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
+  const input = () => screen.getByLabelText("Command") as HTMLInputElement;
+  const ask = (text: string) => { fireEvent.change(input(), { target: { value: text } }); fireEvent.submit(input().closest("form")!); };
+  return { ...view, calls, read, answer, ghosts, applied, input, ask, client, go: (next: Parameters<typeof go>[0]) => go(next), said: () => screen.getByTestId("ask-status").textContent, button: (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement };
+}
+
+it("session: asks, applies as a whole under the proposal's id, and says Rejected only when the server has it", async () => {
+  const { ask, answer, said, calls, button, applied, input } = openSession();
+  ask("lower the truss");
+  await answer(waits());
+  expect(said()).toBe("Preview. Nothing has changed yet. Ring truss: height 9.0 m → 7.5 m");
+  fireEvent.click(button("Reject"));
+  await answer(new TypeError("Failed to fetch"));
+  expect(screen.getByRole("alert").textContent).toContain("It still waits.");
+  expect(said()).toContain("Preview.");
+  fireEvent.click(button("Reject"));
+  await answer({ session: {} });
+  expect(said()).toBe("Rejected. Nothing changed.");
+  ask("lower the truss");
+  await answer(waits("p2"));
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "Bad gateway" }, 502);
+  expect(said()).toContain("this may already be applied");
+  fireEvent.click(button(/^Apply/));
+  await answer({ applied: applyReply });
+  expect(calls.slice(-2).map((c) => c.body)).toEqual([{ proposalId: "p2", revision: 3 }, { proposalId: "p2", revision: 3 }]);
+  expect([applied, input().value]).toEqual([[applyReply], ""]);
+});
+
+it("session: the same words after a lost answer go out under the same id, and other words under a new one", async () => {
+  const { ask, answer, calls, button } = openSession();
+  ask("lower the truss");
+  await answer(new TypeError("Failed to fetch"));
+  fireEvent.click(button("Ask again"));
+  await answer(new TypeError("Failed to fetch"));
+  ask("lower the truss");
+  await answer(waits());
+  ask("raise it");
+  await answer(noChange);
+  const ids = calls.map((c) => c.body.operationId);
+  expect([ids[1], ids[2], ids[3] === ids[0]]).toEqual([ids[0], ids[0], false]);
+});
+
+it("session: an answer without a proposal lies over the one that waits, and Close shows it again", async () => {
+  const { ask, answer, said, button, ghosts, input, calls } = openSession();
+  ask("lower the truss");
+  await answer(waits());
+  ask("what does the last row see?");
+  await answer(noChange);
+  expect(said()).toBe("I can't read that yet. Nothing has changed. The change proposed before still waits: Close shows it.");
+  expect(drawn(ghosts)).toBe(0);
+  fireEvent.click(button("Close"));
+  expect(said()).toContain("Preview. Nothing has changed yet.");
+  expect(drawn(ghosts)).toBe(1);
+  expect([input().value, calls.length]).toEqual(["what does the last row see?", 2]);
+});
+
+it("session: an answer that comes while another session is shown is kept in its own", async () => {
+  const { ask, answer, said, input, go, button, applied } = openSession();
+  ask("lower the truss");
+  go({ id: "s2" });
+  expect([input().value, said()]).toEqual(["", ""]);
+  fireEvent.change(input(), { target: { value: "turn the platform" } });
+  await answer(waits());
+  expect([input().value, said()]).toEqual(["turn the platform", ""]);
+  go({ id: "s1" });
+  expect(input().value).toBe("lower the truss");
+  expect(said()).toContain("Preview. Nothing has changed yet.");
+  // The same for Apply, and through the other layout.
+  fireEvent.click(button(/^Apply/));
+  go({ id: "s2" });
+  await answer({ applied: applyReply });
+  expect([input().value, applied.length]).toEqual(["turn the platform", 1]);
+  go({ id: "s1", variant: "overlay" });
+  expect([input().value, screen.queryByRole("region", { name: "Proposed operations" })]).toEqual(["", null]);
+});
+
+it("session: a request that was still on its way when the layout changed is shown as such, and answered there", async () => {
+  const { ask, answer, go, said } = openSession();
+  ask("lower the truss");
+  go({ variant: "overlay" });
+  expect(screen.getByText(/Reading “lower the truss”/)).toBeTruthy();
+  go({ variant: "bar" });
+  expect(said()).toContain("Working on “lower the truss”");
+  await answer(waits());
+  expect(said()).toContain("Preview.");
+});
+
+it("session: a request that is too long is not sent, and stays", async () => {
+  const { ask, calls, input } = openSession();
+  ask("x".repeat(2001));
+  expect(screen.getByRole("alert").textContent).toContain("can have 2,000 characters, and this one has 2,001");
+  expect([calls.length, input().value.length]).toEqual([0, 2001]);
+});
+
+it("session: after an Apply without an answer, the next answer says of that change only what the session knows", async () => {
+  for (const known of ["applied", "waits", "nobody"]) {
+    const { ask, answer, said, button, read, unmount } = openSession();
+    ask("lower the truss");
+    await answer(waits());
+    fireEvent.click(button(/^Apply/));
+    await answer(new TypeError("Failed to fetch"));
+    if (known !== "nobody") read.now = known === "applied" ? null : "p1";
+    ask("what does the last row see?");
+    await answer(noChange);
+    if (known === "applied") {
+      await waitFor(() => expect(said()).toBe("The change that waited here was decided. The conversation says how. I can't read that yet."));
+      fireEvent.click(button("Close"));
+      expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+    } else if (known === "waits") {
+      await waitFor(() => expect(said()).toBe("I can't read that yet. Nothing has changed. The change proposed before still waits: Close shows it."));
+      fireEvent.click(button("Close"));
+      expect(said()).toContain("Preview. Nothing has changed yet.");
+    } else {
+      await waitFor(() => expect(said()).toBe("I can't read that yet. The change proposed before may already be applied: Close shows it."));
+      fireEvent.click(button("Close"));
+      expect(said()).toContain("this may already be applied");
+      fireEvent.click(button(/^Apply/));
+      await answer({ applied: applyReply });
+      expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+    }
+    unmount();
+  }
 });

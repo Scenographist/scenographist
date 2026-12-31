@@ -1,6 +1,6 @@
 # Sessions: the rules any storage must keep
 
-**These screens use it** ([below](#screens)); the Studio does not show a session yet. `shared/sessions.ts` says what a session is and what can be done with it.
+**The Studio and the session pages use it** ([below](#screens)). `shared/sessions.ts` says what a session is and what can be done with it.
 `worker/test/session-contract.ts` tests those rules against any storage: the real one below, and one in memory. The
 [routes](#routes) reach the real one.
 
@@ -121,10 +121,35 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
   When the scene has a take, the page also links to its newest one in Takes, where Branch is.
 - **A project's page** lists its five newest open sessions under its chats.
 - **The rail** has the three newest, New session and All sessions. On a phone, Sessions is in More.
-- A session opens its scene at `/studio/:sceneId?session=:id`. The Studio ignores the id until it shows sessions, and both
-  pages say that what is asked there is not saved in the session.
+- A session opens its scene at `/studio/:sceneId?session=:id`, where it goes on ([below](#in-the-studio)).
 - A session whose scene is in Recently deleted opens that page; one without a scene opens its project. On that project's page
   it is not a link.
+
+### In the Studio
+
+`client/src/lib/session-desk.ts` holds the conversation on screen; the simple Studio and the full workspace share it.
+
+- **Opening a scene makes no session.** The first question does, named after it, and the address then names the session.
+  The same creation is sent until it is confirmed, so a lost answer makes one.
+- A `?session=` that is unknown, someone else's, deleted, archived or about another scene opens the scene as usual and says
+  so. One that could not be read just now is not called gone: it can be tried again.
+- **The text** is saved two seconds after a change, and at once when the field is left or the window hidden. After a refusal
+  or without an answer it stays on the page and is tried again ten seconds later, or when the connection is back. The
+  browser asks before a page with unsaved words is closed. That includes text typed before there is a session.
+- When the text was changed elsewhere and here, **both are shown and the person chooses**. Nothing is saved until then. When
+  one of the two is empty, the other is kept.
+- **What waits** is read when the session opens and when the person comes back to the window: the proposal, checked on the
+  scene as it is now, or the question to answer. A question without an answer can be asked again under its own id. A change that was decided in
+  another window goes, with a sentence.
+- An answer without a proposal does not replace one that waits: closing the answer shows it again.
+- An answer that comes after the person went to another session or page is kept in the conversation it belongs to.
+- A proposal of a session is applied as a whole. Reject is said only once the server has it.
+- **Conversation** shows the messages, thirty at a time, with Undo on each applied change. It has Precision's place beside
+  the scene, one of them at a time, and is in the Ask sheet on a phone. In the full workspace, Commands opens it
+  in the simple Studio, and closing it goes back; the workspace that the browser keeps stays as it was chosen.
+- What is on the page is in memory, per account. The browser stores none of it.
+
+Not here yet: what changed in the scene while a proposal waited, and by which session. The bar lists the edits, as before.
 
 ## Four different things
 
