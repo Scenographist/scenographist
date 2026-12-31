@@ -26,7 +26,7 @@ const CLEARED: Record<string, { by: string; columns: string[] }> = {
 };
 /** Rows a later migration adds to a table that is there already. Exactly these, and nothing else. */
 const ADDED: Record<string, { by: string; rows: number }> = {
-  scheduled_runs: { by: "0089", rows: 1 },
+  scheduled_runs: { by: "0085", rows: 1 },
 };
 /** Values that a trigger or a fixed list requires and the column does not say. */
 const NEEDS: Record<string, Row> = {

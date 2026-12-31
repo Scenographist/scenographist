@@ -198,7 +198,7 @@
       "sha256": "337eeed807132f967c93a712d29921a5033feb0da7b73cbe98e2ea6648a93223"
     },
     {
-      "name": "0089_account_deletions.sql",
+      "name": "0085_account_deletions.sql",
       "sha256": "49a3cfc89c0988bcd80519b12b8133d5dcc18030c060b3beaa446efc715c9a5c"
     }
   ],
