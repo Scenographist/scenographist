@@ -8,7 +8,7 @@
  * assigns a subscriber's tier from the price's lookup key; the owner sets
  * both in Stripe (see the deployment handoff).
  */
-import { isMonthlyPlanPrice, planOnSale } from "@shared/billing-sale";
+import { planOffer, planOnSale } from "@shared/billing-sale";
 import { FREE_PLAN, paidPlan, planOf, type PaidPlan, type PlanTier } from "@shared/plans";
 import type { BillingStatus } from "@shared/billing-status";
 import { apiRequest } from "@/lib/queryClient";
@@ -49,33 +49,18 @@ export function currentTier(user: BillingUser | null | undefined): PlanTier {
   return planOf(user?.subscriptionTier);
 }
 
-/** The active product for a tier, by its metadata. */
-export function productForTier(products: StripeProduct[], tier: PlanTier) {
-  return products.find((p) => p.active && p.metadata?.tier === tier);
-}
-
-/** A product's flat monthly price, or null when it has none the app can show or sell. */
-export function monthlyPrice(product: StripeProduct | undefined): StripePrice | null {
-  const price = product?.prices.find(
-    (p) =>
-      p.active &&
-      typeof p.unit_amount === "number" &&
-      p.recurring?.interval === "month" &&
-      (p.recurring.usage_type === undefined || p.recurring.usage_type === "licensed") &&
-      (p.recurring.interval_count ?? 1) === 1,
-  );
-  return (price as StripePrice | undefined) ?? null;
-}
+/** The prices of every active product tagged with a tier. An older product can carry the same tag. */
+const pricesForTier = (products: StripeProduct[], tier: PlanTier) =>
+  products.filter((p) => p.active && p.metadata?.tier === tier).flatMap((p) => p.prices);
 
 /**
- * The price sold for a tier: its product's flat monthly price, which must also
- * carry the tier as its lookup key. The webhook assigns a subscriber's plan
+ * The price sold for a tier: the only flat monthly price of its products that also
+ * carries the tier as its lookup key. The webhook assigns a subscriber's plan
  * from the lookup key, so a price without it would take payment and leave the
  * buyer on the free tier.
  */
 export function priceForTier(products: StripeProduct[], tier: PlanTier): StripePrice | null {
-  const price = productForTier(products, tier)?.prices.find(candidate => isMonthlyPlanPrice(candidate, tier));
-  return (price as StripePrice | undefined) ?? null;
+  return planOffer(pricesForTier(products, tier), tier) as StripePrice | null;
 }
 
 /** How long a loaded price list is used before it is read again. */
@@ -88,7 +73,7 @@ export const PLAN_PRICES_FRESH_MS = 5 * 60 * 1000;
  */
 export function planPriceText(products: StripeProduct[], tier: PlanTier): string | null {
   const price = priceForTier(products, tier);
-  if (tier === FREE_PLAN && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
+  if (tier === FREE_PLAN && (price ? price.unit_amount === 0 : !pricesForTier(products, tier).some((p) => p.active)))
     return "Free";
   return price ? formatStripeUnitAmount(price.unit_amount, price.currency) : null;
 }
