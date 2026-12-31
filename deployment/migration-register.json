@@ -111,8 +111,8 @@
       "breaksPrevious": ["workspace_credit_reservations has a new or changed trigger, credit_reservation_terms"]
     },
     {
-      "number": 89,
-      "name": "0089_account_deletions.sql",
+      "number": 85,
+      "name": "0085_account_deletions.sql",
       "pr": 1515,
       "summary": "Adds account_deletions: accounts waiting to be deleted, and the record of finished deletions.",
       "workerFirst": "Every signed-in request, API token and review link fails.",
