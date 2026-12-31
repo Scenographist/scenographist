@@ -109,7 +109,7 @@ import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { useFirstSteps } from "@/components/studio/first-steps";
 import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
-import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
+import { GuidedStudio, VIEW_NAMES, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import type { PrecisionAt } from "@/components/studio/precision-panel";
 import { FinishRow, LightsRow } from "@/components/studio/precision-tools";
 import { Drafts, DraftsContext } from "@/lib/drafts";
@@ -195,7 +195,7 @@ export default function Studio() {
   const setTalking=useCallback((open:boolean)=>{ placeTalk(open); if(open) placePrecision(null); else fromFull.current=false; },[]);
   useEffect(()=>{ if(moved) shownTheWay=true; },[]);
   // Kept here so a trip through Field mode returns to the same Blockout view.
-  const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
+  const [blockoutView,setBlockoutView]=useState<"plan"|"perspective">("plan");
   const guidedButton=useRef<HTMLButtonElement>(null);
   const modeRef=useRef(mode);
   modeRef.current=mode;
@@ -1068,7 +1068,7 @@ export default function Studio() {
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
         history={history} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
-        view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
+        view={guidedView==="front"?"perspective":guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={trackPose}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
@@ -1430,14 +1430,14 @@ export default function Studio() {
 
 /** #156: after Back from Field, say what was kept; the workspace itself is as it was. */
 function FieldReturnNotice({ scene, selected, view, measurement, drafts, onDismiss }: {
-  scene: Scene; selected: string[]; view?: "perspective" | "plan"; measurement: Measured | null; drafts: number; onDismiss: () => void;
+  scene: Scene; selected: string[]; view?: GuidedView; measurement: Measured | null; drafts: number; onDismiss: () => void;
 }) {
   const object = selected.length === 1 ? scene.objects.find((o) => o.id === selected[0]) : undefined;
   const name = object ? (object.kind === "part" ? partParams(object).name : object.name) : undefined;
   const zoom = usePlanZoom(scene.id);
   const kept = [
-    view && (view === "plan" ? "Plan" : "3D"),
-    zoom !== 100 && view !== "perspective" ? `${view ? "" : "Plan "}zoom ${zoom}%` : undefined,
+    view && VIEW_NAMES[view],
+    zoom !== 100 && (!view || view === "plan") ? `${view ? "" : "Plan "}zoom ${zoom}%` : undefined,
     name ? `${name} selected` : selected.length > 1 ? `${selected.length} objects selected` : undefined,
     measurement !== null ? `${measuredLength(measurement.metres)} measurement` : undefined,
     drafts ? `${drafts} draft ${drafts === 1 ? "note" : "notes"}` : undefined,

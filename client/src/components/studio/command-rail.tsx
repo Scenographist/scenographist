@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
 import { objectBox, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { useWhatChanged, WhatChanged, whatItMeans } from "@/components/sessions/stale-proposal";
+import { AskVoice, type AskVoiceHandle } from "./ask-voice";
 import type { ViewportExtras } from "./viewport";
 import { WorkspaceEditDialog } from "./workspace-edit-dialog";
 
@@ -295,7 +296,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [foldedId, setFoldedId] = useState<string | null>(null),
     [active, setActive] = useState(0),
     [pickerClosed, setPickerClosed] = useState(false),
-    [focused, setFocused] = useState(false);
+    [focused, setFocused] = useState(false),
+    [heard, setHeard] = useState("");
+  const voice = useRef<AskVoiceHandle>(null);
   const client = useQueryClient();
   const actions = useShortcuts();
   // Said before anyone types (#1143). Only a hint: the server still decides on Send.
@@ -811,7 +814,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // An Undo can end while another preview is open: that is said too.
   const cut = offline && (sheet || !!text.trim() || !!proposal) && "No connection. Asking and Apply wait for it; what you typed is kept, and you can still edit by hand.";
   const held = !cut && talk?.unsaved && `What you typed is not saved in the session yet: it is kept on this page. ${talk.unsaved}`;
-  const said = planning || applying ? preview : [outcome?.text, cut, held, preview].filter(Boolean).join(" ");
+  const said = planning || applying ? [preview, heard].filter(Boolean).join(" ") : [outcome?.text, cut, held, heard, preview].filter(Boolean).join(" ");
   const reject = () => {
     if (session && proposal?.saved) {
       // Decided in the session, or it would be back with the next reading. One lost Apply is settled by it too.
@@ -835,9 +838,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     send(body);
     sayResult();
   };
-  /** The picker, then a running request, then the card. With none of them, Escape is the Studio's. */
+  /** The picker, then Voice, then a running request, then the card. With none of them, Escape is the Studio's. */
   const escapeBar = (e: KeyboardEvent) => {
     if (options > 0) setPickerClosed(true);
+    else if (voice.current?.stop()) { /* The words stay in the field. */ }
     else if (planning) stop();
     else if (applying) { /* It cannot be taken back, so the card stays. */ }
     else if (proposal && !folded) reject();
@@ -955,8 +959,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           }}
         >
           <label id={`${ids}-label`} htmlFor={`${ids}-ask`} className={sheet ? "sr-only" : "shrink-0 text-muted-foreground"}>Ask for a change</label>
-          <span className="flex min-w-0 flex-1 items-center gap-2 large-text:basis-[320px]">
+          <span className="flex min-w-0 flex-1 items-center gap-2 large-text:basis-[320px] large-text:flex-wrap large-text:justify-end">
             <span className="flex min-w-24 flex-1 border bg-background px-2">{field}</span>
+            <AskVoice ref={voice} text={text} onText={(next) => { setText(next); setActive(0); }} offline={offline} asking={planning} onProblem={() => input.current?.focus()} onStatus={setHeard} />
             <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || planning || applying || (offline && !text.startsWith("/"))}>Ask</Button>
           </span>
         </form>
