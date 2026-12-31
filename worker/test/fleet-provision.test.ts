@@ -52,7 +52,7 @@ const fleet: FleetView = {
   },
   storeGrant: async (id, expiresMs) => {
     const code = generateToken(), hash = await hashToken(code);
-    await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'cloud', ?)").bind(hash, expiresMs).run();
+    await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'cloud', ?, 'gpu')").bind(hash, expiresMs).run();
     grants.set(id, hash);
     return code;
   },

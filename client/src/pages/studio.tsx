@@ -31,9 +31,10 @@ import {
   CommandRail,
   type Applied,
   type CommandRailHandle,
-  type RailMemory,
   type RailOutcome,
 } from "@/components/studio/command-rail";
+import { Conversation, SessionNotice } from "@/components/sessions/conversation";
+import { useSessionDesk } from "@/lib/session-desk";
 import { paidNote, useUndoSource } from "@/components/studio/undo-source";
 import { toast } from "@/hooks/use-toast";
 import { SceneBrief } from "@/components/studio/scene-brief";
@@ -185,7 +186,13 @@ export default function Studio() {
   // Somebody who had only the full workspace finds it at once: Precision, which has the way there, is open the first time.
   const [moved,setMoved]=useState(()=>workspace==='guided'&&movedToSimple(account?.createdAt));
   // What is open in the simple Studio's Precision: kept through a visit to another layout, and not stored.
-  const [precision,setPrecision]=useState<PrecisionAt|null>(()=>moved&&!shownTheWay?{at:"top"}:null);
+  const [precision,placePrecision]=useState<PrecisionAt|null>(()=>moved&&!shownTheWay?{at:"top"}:null);
+  // The session's conversation has the same place beside the scene: one of them at a time.
+  const [talking,placeTalk]=useState(false);
+  // It was opened from the full workspace, and closing it goes back there. Not once something else is used here.
+  const fromFull=useRef(false);
+  const setPrecision=useCallback((at:PrecisionAt|null)=>{ placePrecision(at); if(at){ placeTalk(false); fromFull.current=false; } },[]);
+  const setTalking=useCallback((open:boolean)=>{ placeTalk(open); if(open) placePrecision(null); else fromFull.current=false; },[]);
   useEffect(()=>{ if(moved) shownTheWay=true; },[]);
   // Kept here so a trip through Field mode returns to the same Blockout view.
   const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
@@ -199,9 +206,19 @@ export default function Studio() {
   // throttled reports during an orbit can miss the last steps.
   const cameraPending=useRef(false);
   const reopenCamera=useCallback(()=>{cameraPending.current=true;},[]);
+  /** For this visit: what the person chose stays stored. */
+  const showWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
+    fromFull.current=false;
+    setWorkspace(next);
+    reopenCamera();
+    if(focus===null)return;
+    requestAnimationFrame(()=>{
+      if(focus)focus();
+      else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
+    });
+  },[reopenCamera]);
   const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
     storeStudioWorkspace(next);
-    setWorkspace(next);
     setMoved(false);
     // The person chose: a reload follows that choice, not the link's.
     if(requestedWorkspace&&id){
@@ -209,13 +226,8 @@ export default function Studio() {
       params.delete(STUDIO_WORKSPACE_PARAM);
       navigate(`/studio/${id}${params.size?`?${params}`:""}`,{replace:true});
     }
-    reopenCamera();
-    if(focus===null)return;
-    requestAnimationFrame(()=>{
-      if(focus)focus();
-      else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
-    });
-  },[reopenCamera,requestedWorkspace,id,search,navigate]);
+    showWorkspace(next,focus);
+  },[showWorkspace,requestedWorkspace,id,search,navigate]);
   const changeGuidance=useCallback((enabled:boolean)=>applyWorkspace(enabled?'guided':'advanced'),[applyWorkspace]);
   const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
   const guidedViewRef=useRef(guidedView);
@@ -275,8 +287,8 @@ export default function Studio() {
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
   const simple = guided && !fieldMode;
-  // Precision takes the width of the app's rail, and gives it back.
-  const railFolded = useRailFold(simple && !phone && !!precision && !!query.data);
+  // Precision and the conversation take the width of the app's rail, and give it back.
+  const railFolded = useRailFold(simple && !phone && (!!precision || talking) && !!query.data);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
@@ -373,17 +385,40 @@ export default function Studio() {
     [undone, setUndone] = useState<Set<string>>(new Set()),
     [undoing, setUndoing] = useState(false),
     undoRail = useRef<(commandId: string) => Promise<void>>(async () => {}),
-    // Typed text and the open proposal stay when the layout changes.
-    railMemory = useRef<RailMemory | null>(null),
-    // So do a prompt, a daylight setting and a cue that are not saved.
+    // A prompt, a daylight setting and a cue that are not saved stay when the layout changes.
     [drafts] = useState(() => new Drafts()),
-    [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
     [railWaiting, setRailWaiting] = useState<boolean | "answer">(false),
     [railFailed, setRailFailed] = useState<string | null>(null),
     // Opens Ask where it is a phone's sheet.
     askSheet = useRef<(() => void) | null>(null),
     shownScene = useRef(id);
   shownScene.current = id;
+  // The conversation (#1368). Without a session in the address nothing is made: the first question makes one, and the
+  // address then names it.
+  const linkedSession = searchParams.get("session");
+  const { desk, session } = useSessionDesk(account?.id, query.data, linkedSession);
+  const sessionId = session?.sessionId;
+  useEffect(() => {
+    if (!sessionId || sessionId === linkedSession) return;
+    const params = new URLSearchParams(search);
+    params.set("session", sessionId);
+    navigate(`/studio/${id}?${params}`, { replace: true });
+  }, [sessionId, linkedSession, search, id, navigate]);
+  const setRailOutcome = (outcome: RailOutcome | null) => desk?.tell(outcome);
+  const showTalk = useCallback(() => {
+    if (fieldMode) setFieldMode(false);
+    if (!guided) {
+      showWorkspace("guided", null);
+      fromFull.current = true;
+    }
+    setTalking(true);
+  }, [fieldMode, setFieldMode, guided, showWorkspace, setTalking]);
+  const closeTalk = () => {
+    const back = fromFull.current;
+    setTalking(false);
+    if (back) showWorkspace("advanced");
+  };
+  useShortcut({ id: "studio-conversation", label: "Studio: open the conversation of this session", key: "", run: showTalk, enabled: () => !!id && !!query.data });
   // Targeted undo of the last rail command, from the palette. ⌘Z reverses it
   // too, while it is the last change made here (undo-source.ts).
   const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
@@ -407,7 +442,6 @@ export default function Studio() {
     setComparing(null);
     setRailTake(null);
     setGhosts(undefined);
-    setRailOutcome(null);
   }, [id]);
   useEffect(
     () =>
@@ -612,7 +646,7 @@ export default function Studio() {
         <h1 className="truncate text-sm font-mono" title={scene?.title}>{scene?.title ?? "Studio"}</h1>
         {scene && !short && (
           <p className="truncate text-[11px] text-muted-foreground font-mono">
-            {scene.discipline} · {formatLength(scene.bounds.width)} ×{" "}
+            {session?.title && `Session ${session.title} · `}{scene.discipline} · {formatLength(scene.bounds.width)} ×{" "}
             {formatLength(scene.bounds.depth)} ×{" "}
             {formatLength(scene.bounds.height)} · revision {scene.revision}
           </p>
@@ -809,6 +843,7 @@ export default function Studio() {
         undoRow({ time: new Date().toISOString(), message: "Undid rail command", failed: false });
         if (shownScene.current === scene.id) setRailOutcome({ text: `Undone. ${paidNote(body?.command?.creditsCharged) || "Only that request was reversed."}` });
         void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
+        desk?.moved();
       })
       .catch((e: Error) => {
         const message = `Undo failed: ${serverReason(e.message)}`;
@@ -826,11 +861,9 @@ export default function Studio() {
     setTakesOpen(true);
   };
   const onApplied = (applied: Applied) => {
+    setRailOutcome({ text: applied.takeId ? `Applied. Saved as a take: “${applied.takeName}”.` : "Applied.", takeId: applied.takeId });
     // An answer can come after the layout, or the scene, was changed.
     if (shownScene.current !== scene.id) return;
-    setRailOutcome(applied.takeId
-      ? { text: `Applied. Saved as a take: “${applied.takeName}”.`, actions: [{ label: "Open", run: () => openTake(applied.takeId!) }, { label: "Share", run: openShare }] }
-      : { text: "Applied." });
     setRailRows((rows) => [
       ...rows.slice(-49),
       {
@@ -883,6 +916,7 @@ export default function Studio() {
       </div>
     ) : undefined;
   const project = projects.data?.find((p) => p.id === scene.projectId);
+  const told = session?.outcome, outcome = told && { ...told, actions: told.takeId ? [{ label: "Open", run: () => openTake(told.takeId!) }, { label: "Share", run: openShare }] : told.actions };
   const panelTabs = ["Outliner", "Viewport", "Inspector"].map((name) => (
     <Button
       size="sm"
@@ -975,7 +1009,10 @@ export default function Studio() {
         ref={rail}
         scene={scene}
         selected={selected}
-        memory={railMemory}
+        memory={desk?.memory}
+        session={desk ?? undefined}
+        outcome={outcome}
+        onOutcome={setRailOutcome}
         onGhosts={(g) => setGhosts(() => g)}
         onApplied={onApplied}
       />
@@ -1036,6 +1073,7 @@ export default function Studio() {
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
         measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => { setFieldReturn(false); focusFirstOf([fieldEntry.current, guidedButton.current]); }} />}
+      {desk && session?.problem && <SessionNotice desk={desk} problem={session.problem} />}
       {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={phone}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
@@ -1062,7 +1100,9 @@ export default function Studio() {
           onDock: (name) => { applyWorkspace("advanced"); setDock(name); showDock(); },
         }}
         project={project} precision={precision} onPrecision={setPrecision}
-        onMenu={railFolded ? () => { setPrecision(null); requestAnimationFrame(() => guidedButton.current?.focus({ preventScroll: true })); } : undefined}
+        talk={{ name: session?.title ?? null, open: talking, onOpen: setTalking, onClose: closeTalk,
+          content: <Conversation key={desk?.key} desk={desk?.key} sessionId={session?.sessionId ?? null} undone={undone} undoing={undoing} onUndo={(commandId) => void undo(commandId)} /> }}
+        onMenu={railFolded ? () => { setPrecision(null); setTalking(false); requestAnimationFrame(() => guidedButton.current?.focus({ preventScroll: true })); } : undefined}
         panels={{
           groups: <Outliner scene={scene} onAddWorld={addWorld} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending}
             isolated={isolated} onIsolate={setIsolated} hovered={hovered} onHover={setHovered} jobs={objectJobs}
@@ -1093,8 +1133,8 @@ export default function Studio() {
         askWaiting={railWaiting}
         askFailed={railFailed}
         ask={<CommandRail
-          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={railMemory} scene={scene} selected={selected}
-          waiting={query.pending || !!query.unsaved} outcome={railOutcome} onOutcome={setRailOutcome}
+          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={desk?.memory} session={desk ?? undefined} scene={scene} selected={selected}
+          waiting={query.pending || !!query.unsaved} outcome={outcome} onOutcome={setRailOutcome}
           onGhosts={(g) => setGhosts(() => g)} onApplied={onApplied}
         />}
       /> : <>

@@ -6,17 +6,23 @@
  * The simple Studio has it as a bar under the scene (variant "bar").
  * The server's rules read simple changes; what they cannot settle comes back as
  * a question or as examples, and the typed text stays.
+ * In the Studio it asks and applies in a session (session-desk.ts), which keeps the
+ * text, the question and the proposal. Without one it uses the scene's own routes,
+ * which can also apply a part of a proposal and paid work (#1474).
  */
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
+import { applicable, LONGEST_QUESTION, type SessionDesk } from "@/lib/session-desk";
+import { sessionReason } from "@/lib/sessions";
 import { nothingFocused } from "@/lib/return-focus";
 import { changedPrices, runOutcome, type NotStarted, type ShownPrice } from "@/lib/run-outcome";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { cn } from "@/lib/utils";
+import { uuid } from "@/lib/uuid";
 import { useCapability } from "@/hooks/use-assistance-availability";
 import { useConnection } from "@/components/app-chrome";
 import { Button } from "@/components/ui/button";
@@ -46,7 +52,8 @@ interface Base {
 export type RailRow =
   | (Base & { kind: "operation"; op: SceneOp | null; ops?: SceneOp[]; changes: RailChange[]; credits: number; free: boolean; provider?: string })
   | (Base & { kind: "blocked"; reason: string; violation: { code: string } | null })
-  | { kind: "choice"; phrase: string; candidates: { id: string; name: string }[] };
+  /** `question`: the server's own words for it. */
+  | { kind: "choice"; phrase: string; question?: string; candidates: { id: string; name: string }[] };
 export interface Proposal {
   revision: number;
   rows: RailRow[];
@@ -57,7 +64,7 @@ export interface Proposal {
   examples?: string[];
 }
 /** The request that produced a proposal; Apply sends this instruction, not newer text. */
-interface ProposeBody {
+export interface ProposeBody {
   instruction: string;
   /** Objects picked in the text, and every answer so far to "which one?". */
   mentions: string[];
@@ -84,9 +91,19 @@ interface ApplyBody {
   /** The price shown for each paid call, in order. */
   prices?: ShownPrice[];
 }
-/** With the objects as they were then: an edit since can have removed one, and it still has a name.
- *  `rest`: what an Apply did not start, offered again. */
-type Asked = Proposal & { request: ProposeBody; objects: SceneObject[]; rest?: true };
+/** With the objects as they were then: an edit since can have removed one, and it still has a name. */
+export type Asked = Proposal & { request: ProposeBody; objects: SceneObject[];
+  /** The session's id for it, which Apply and Reject name. It is applied as a whole. */
+  saved?: string;
+  /** Under an answer: the session's proposal that still waits. */
+  behind?: Asked;
+  /** An answer about a change that was decided already: the scene may have changed. */
+  settled?: boolean;
+  /** An answer: whether the change proposed before still waits. Missing when nobody could say. */
+  waits?: boolean;
+  /** What an Apply did not start, offered again. */
+  rest?: true;
+};
 /** What the rail holds, kept by the page while another layout is shown. */
 export interface RailMemory {
   sceneId: string;
@@ -95,6 +112,10 @@ export interface RailMemory {
   proposal: Asked | null;
   checked: Set<number>;
   attempt?: { key: string; operationId: string };
+  /** The last request without an answer, sent again under the same id: the session may have the answer. */
+  sentAs?: { key: string; operationId: string };
+  /** A request is on its way, perhaps sent by the rail of the layout before. */
+  asking: { body: ProposeBody; operationId: string } | null;
   /** An Apply is on its way, perhaps sent by the rail of the layout before. */
   applying: boolean;
   /** An Apply was sent and no answer to it was seen: it may have been applied. */
@@ -111,6 +132,10 @@ export interface RailMemory {
 /** What came of the last request, said in the bar's status line. */
 export interface RailOutcome {
   text: string;
+  /** It happened in another window: nothing here would explain it. */
+  elsewhere?: boolean;
+  /** The take that was saved with it. */
+  takeId?: string | null;
   actions?: { label: string; run: () => void }[];
 }
 
@@ -192,6 +217,8 @@ interface Props {
   /** overlay: over the bottom of the Advanced viewport. bar: in the page flow, under the scene. */
   variant?: "overlay" | "bar";
   memory?: MutableRefObject<RailMemory | null>;
+  /** The conversation it asks in. */
+  session?: SessionDesk;
   /** What is selected in the Studio, sent with a request so that "it" can be read. */
   selected?: string[];
   /** Bar: a hand edit is not saved yet, so what the preview was checked against is about to change. */
@@ -204,6 +231,25 @@ interface Props {
   onProposal?: (open: boolean | "answer") => void;
   /** Bar: why the last request or Apply failed, which a closed sheet does not show either. Null again with the next one. */
   onFailed?: (reason: string | null) => void;
+}
+
+const NEVER = () => () => {};
+/** The proposal that still waits under an answer. */
+const answeredOver = (shown: Asked | null) => (shown && !shown.saved && !shown.rows.some((r) => r.kind === "operation") && shown.behind) || null;
+
+/** Two texts that nobody has chosen between: the person does, and sees both. */
+function TwoTexts({ session, there, here, sheet }: { session: SessionDesk; there: string; here: string; sheet: boolean }) {
+  return (
+    <section role="alert" aria-label="Two texts" data-testid="draft-conflict" className={cn("mb-1 space-y-1 overflow-y-auto border border-amber-700 bg-background p-2 dark:border-amber-400", !sheet && "max-h-[30dvh]")}>
+      <p>Something else was typed in this session in another window or on another device. Choose the text to keep.</p>
+      {([["here", "Typed here", here], ["there", "Typed there", there]] as const).map(([which, name, text]) => (
+        <div key={which} className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-[1_1_12rem] whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="text-muted-foreground">{name}: </span>{text}</p>
+          <Button size="sm" type="button" variant="outline" onClick={() => session.choose(which)}>{which === "here" ? "Keep this one" : "Use this one"}</Button>
+        </div>
+      ))}
+    </section>
+  );
 }
 
 /** The edits saved since a preview was made, newest first, from the scene's own list of edits. */
@@ -233,13 +279,13 @@ function WhatChanged({ scene, since, known, log, failed, sheet }: { scene: Scene
 }
 
 /** The Studio page stays open from one scene to the next. The rail does not: a
- * request, a proposal and its Retry belong to the scene they were made for. */
+ * request, a proposal and its Retry belong to the scene and the session they were made for. */
 export const CommandRail = forwardRef<CommandRailHandle, Props>(function CommandRail(props, ref) {
-  return <SceneRail key={props.scene.id} ref={ref} {...props} />;
+  return <SceneRail key={`${props.scene.id} ${props.session?.key}`} ref={ref} {...props} />;
 });
 
 const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
-  { scene, onGhosts, onApplied, variant = "overlay", memory, selected: picked = [], waiting = false, outcome = null, onOutcome, sheet = false, onProposal, onFailed },
+  { scene, onGhosts, onApplied, variant = "overlay", memory, session, selected: picked = [], waiting = false, outcome = null, onOutcome, sheet = false, onProposal, onFailed },
   ref,
 ) {
   const bar = variant === "bar", ids = useId();
@@ -259,6 +305,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [error, setError] = useState(kept?.error ?? null),
     [failed, setFailed] = useState(kept?.failed ?? null),
     [asked, setAsked] = useState(kept?.asked ?? null),
+    [asking, setAsking] = useState(kept?.asking ?? null),
+    [rejecting, setRejecting] = useState(false),
     // Hides the outlines, and nothing else.
     [original, setOriginal] = useState(false),
     [active, setActive] = useState(0),
@@ -273,9 +321,11 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const noteId = unavailable ? "command-rail-unavailable" : "command-rail-reads", note = unavailable ?? reads;
   // Only what the browser knows for sure: a lost live update alone still lets a request through.
   const offline = !useConnection().online && bar;
-  // Each propose gets a number; a response for an older number (cancelled with
+  const talk = useSyncExternalStore(session?.subscribe ?? NEVER, () => session?.state ?? null);
+  // Each propose gets an id; a response for an older one (cancelled with
   // Esc, or overtaken) is ignored.
-  const latest = useRef(0);
+  const latest = useRef(kept?.asking?.operationId);
+  const sentAs = useRef(kept?.sentAs);
   const attempt = useRef<RailMemory["attempt"]>(kept?.attempt);
   // Requests outlive the rail: an answer for a scene left behind changes nothing here, and one for
   // a layout left behind goes to what the page keeps.
@@ -286,6 +336,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   }, []);
   const show = (now: RailMemory) => {
     attempt.current = now.attempt;
+    sentAs.current = now.sentAs;
+    latest.current = now.asking?.operationId;
     setText(now.text);
     setMentions(now.mentions);
     setProposal(now.proposal);
@@ -296,30 +348,34 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setError(now.error);
     setFailed(now.failed);
     setAsked(now.asked);
+    setAsking(now.asking);
   };
   // What this rail holds now, for an answer that comes later.
   const now = useRef<RailMemory>(null!);
-  now.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, applying, unanswered, outdated, error, failed, asked, show };
-  /** The answer to an Apply sent from a layout that is gone. False when the page shows another scene. */
-  const answerKept = (operationId: string, change: (now: RailMemory) => Partial<RailMemory>) => {
+  now.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, sentAs: sentAs.current, asking, applying, unanswered, outdated, error, failed, asked, show };
+  /** The answer to what was sent from a layout that is gone. False when the page shows another scene. */
+  const answerKept = (sent: (held: RailMemory) => { operationId: string } | null | undefined, operationId: string, change: (held: RailMemory) => Partial<RailMemory>) => {
     const held = memory?.current;
     if (held?.sceneId !== scene.id) return false;
     // After a visit to another scene the rail starts afresh: what it holds now is not what was sent.
-    if (held.attempt?.operationId === operationId) {
-      memory!.current = { ...held, applying: false, ...change(held) };
+    if (sent(held)?.operationId === operationId) {
+      memory!.current = { ...held, ...change(held) };
       held.show(memory!.current);
     }
     return true;
   };
 
   const reset = () => {
-    latest.current++;
-    setProposal(null);
-    setChecked(new Set());
+    latest.current = undefined;
+    setAsking(null);
+    // Closing an answer shows what still waits under it.
+    const under = answeredOver(proposal);
+    setProposal(under);
+    setChecked(applicable(under?.rows ?? []));
     setError(null);
     setFailed(null);
     setAsked(null);
-    setUnanswered(false);
+    setUnanswered(!!under && unanswered);
     setOutdated(false);
   };
 
@@ -328,30 +384,52 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     if (bar && (nothingFocused() || root.current?.contains(document.activeElement))) status.current?.focus();
   };
   const propose = useMutation({
-    mutationFn: async ({ body }: { body: ProposeBody; seq: number }) =>
-      (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal,
-    onSuccess: (p, { body, seq }) => {
-      if (left.current || seq !== latest.current) return;
-      setProposal({ ...p, request: body, objects: scene.objects });
+    mutationFn: async ({ body, operationId }: { body: ProposeBody; operationId: string }): Promise<Asked> =>
+      session ? session.ask(body, operationId)
+        : { ...(await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal, request: body, objects: scene.objects },
+    onSuccess: (p, { operationId }) => {
+      const answer = (now: Pick<RailMemory, "proposal" | "asked" | "unanswered">) => {
+        // What waits in the session is not gone when a later question gets an answer without a proposal.
+        const behind = session && !p.saved && p.waits !== false ? answeredOver(now.proposal) ?? (now.proposal?.saved ? now.proposal : undefined) : undefined;
+        return {
+          proposal: behind ? { ...p, behind } : p,
+          // An Apply of it that was never answered stays in doubt until the session says that it still waits.
+          unanswered: !!behind && !p.waits && now.unanswered,
+          checked: applicable(p.rows), asking: null, sentAs: undefined, outdated: false, error: null, failed: null,
+          // Still open while the server asks: which object, or for other words.
+          asked: p.rows.some((r) => r.kind !== "choice") ? null : now.asked,
+        };
+      };
+      if (left.current) return void answerKept((now) => now.asking, operationId, answer);
+      // It is in the session all the same, and what it proposes waits there.
+      if (operationId !== latest.current) return void session?.sync();
+      const now = answer({ proposal, asked, unanswered });
+      latest.current = sentAs.current = undefined;
+      setAsking(null);
+      setProposal(now.proposal);
       setError(null);
       setFailed(null);
-      // Still open while the server asks: which object, or for other words.
-      if (p.rows.some((r) => r.kind !== "choice")) setAsked(null);
-      setUnanswered(false);
+      setAsked(now.asked);
+      setUnanswered(now.unanswered);
       setOutdated(false);
-      setChecked(new Set(p.rows.flatMap((r) => (r.kind === "operation" ? [r.index] : []))));
+      setChecked(now.checked);
     },
-    onError: (e: Error, { body, seq }) => {
-      if (left.current || seq !== latest.current) return;
-      setError(serverReason(e.message));
+    onError: (e: Error, { body, operationId }) => {
+      const said = { error: reason(e), failed: body };
+      if (left.current) return void answerKept((now) => now.asking, operationId, () => ({ ...said, asking: null }));
+      if (operationId !== latest.current) return;
+      setAsking(null);
+      setError(said.error);
       setFailed(body);
     },
   });
-  const planning = propose.isPending && propose.variables?.seq === latest.current;
-  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, unanswered: false, outdated: false, error: null, failed: null, asked: null };
+  const planning = !!asking;
+  const reason = (e: Error) => session ? sessionReason(e) : serverReason(e.message);
+  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, applying: false, unanswered: false, outdated: false, error: null, failed: null, asked: null };
   const apply = useMutation({
-    mutationFn: async ({ body }: { body: ApplyBody; card: Asked; sent: Extract<RailRow, { kind: "operation" }>[] }) =>
-      (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
+    mutationFn: async ({ body, card }: { body: ApplyBody; card: Asked; sent: Extract<RailRow, { kind: "operation" }>[] }) =>
+      session && card.saved ? session.apply(card.saved, body.guard.baseRevision)
+        : (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
     onSuccess: (applied, { body, sent, card }) => {
       const notStarted = applied.notStarted ?? [];
       // Only what surely did not start can be applied again, as a new command.
@@ -367,24 +445,23 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         ...(now.text.trim() === body.instruction && !notStarted.length ? { text: "", mentions: [] } : {}),
       });
       if (left.current) {
-        if (answerKept(body.guard.operationId, ended)) onApplied(applied);
+        if (answerKept((held) => held.attempt, body.guard.operationId, ended)) onApplied(applied);
       } else {
         onApplied(applied);
-        latest.current++;
         const next = ended(now.current);
         if (next.text === "" || (notStarted.length && document.activeElement !== input.current)) sayResult();
-        show({ ...now.current, applying: false, ...next });
+        show({ ...now.current, ...next });
       }
       void client.invalidateQueries({
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
     onError: (e: Error, { body, sent, card }) => {
-      const reply = errorStatus(e), reason = refusalDetails(e)?.reason;
+      const reply = errorStatus(e), why = refusalDetails(e)?.reason;
       // Without a real answer the batch may have been saved: only the same operation id can tell, and
       // only once the server has looked for it. A sign-in or a rate limit comes before that.
       // An earlier delivery that is still being started is no result either.
-      const unknown = (was: boolean) => outcomeUnknown(e) || reply === 408 || reason === "in_progress" || reason === "unconfirmed" ||
+      const unknown = (was: boolean) => outcomeUnknown(e) || reply === 408 || why === "in_progress" || why === "unconfirmed" ||
         (was && ![400, 402, 409, 422].includes(reply!));
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
@@ -393,34 +470,46 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       const ended = (now: RailMemory): Partial<RailMemory> => {
         const lost = unknown(now.unanswered), prices = lost ? null : changedPrices(e), paid = sent.filter((r) => !r.free);
         return {
+          applying: false,
           outdated: moved,
           unanswered: lost,
-          error: moved ? null : lost && reason !== "in_progress" && body.prices
-            ? `${serverReason(e.message)} Apply again to see what started. Nothing is started or paid twice.` : serverReason(e.message),
+          error: moved ? null : lost && why !== "in_progress" && body.prices
+            ? `${serverReason(e.message)} Apply again to see what started. Nothing is started or paid twice.` : reason(e),
           // The card goes back to what was sent, so that applying again is that request.
-          ...(lost ? { proposal: card, checked: new Set(sent.map((r) => r.index)) } : {}),
+          // A session that is gone took its proposal along.
+          ...(lost && (now.proposal || !session) ? { proposal: card, checked: new Set(sent.map((r) => r.index)) } : {}),
           // The new price stands in the card, and applying again confirms it.
           ...(prices && now.proposal ? { proposal: { ...card, rows: card.rows.map((r) =>
             (r.kind === "operation" && paid.includes(r) ? { ...r, ...prices[paid.indexOf(r)] } : r)) } } : {}),
         };
       };
-      if (left.current) return void answerKept(body.guard.operationId, ended);
-      show({ ...now.current, applying: false, ...ended(now.current) });
+      if (left.current) return void answerKept((held) => held.attempt, body.guard.operationId, ended);
+      show({ ...now.current, ...ended(now.current) });
       if (bar && document.activeElement !== input.current) sayResult();
     },
   });
 
   const send = (body: ProposeBody) => {
     // One request at a time: a second submit while planning or applying is ignored.
-    if (planning || applying || offline) return;
-    // Another request would lose the only way to tell what became of the last one.
-    if (unanswered) return setError(`The last Apply has no answer yet. Apply again to see its result, or ${bar ? "close" : "discard"} it first.`);
+    if (planning || applying || rejecting || offline) return;
+    // Another request would lose the only way to tell what became of the last one. A session keeps it.
+    if (unanswered && !session) return setError(`The last Apply has no answer yet. Apply again to see its result, or ${bar ? "close" : "discard"} it first.`);
+    // Before a session is made for it.
+    if (session && body.instruction.length > LONGEST_QUESTION) {
+      setFailed(null);
+      return setError(`A request can have ${LONGEST_QUESTION.toLocaleString("en")} characters, and this one has ${body.instruction.length.toLocaleString("en")}. Nothing was sent, and your text is kept.`);
+    }
     setError(null);
     onOutcome?.(null);
     // An answer to an earlier request with nothing to choose or apply says nothing about this one, however it ends.
-    setProposal((now) => (now?.rows.length ? now : null));
+    setProposal((now) => (now?.rows.length || now?.saved ? now : answeredOver(now)));
     setAsked(body);
-    propose.mutate({ body, seq: ++latest.current });
+    const key = JSON.stringify(body);
+    if (sentAs.current?.key !== key) sentAs.current = { key, operationId: uuid() };
+    const { operationId } = sentAs.current;
+    latest.current = operationId;
+    setAsking({ body, operationId });
+    propose.mutate({ body, operationId });
   };
   const run = () => {
     const instructionText = text.trim();
@@ -454,7 +543,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     input.current?.focus();
   };
   const cancel = () => {
-    latest.current++;
+    latest.current = undefined;
+    setAsking(null);
     propose.reset();
   };
 
@@ -482,12 +572,15 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setActive(0);
     a.run();
   };
-  const rows = proposal?.rows ?? [];
+  const rows = proposal?.rows ?? [], conflict = talk?.conflict;
   const operations = rows.filter((r): r is Extract<RailRow, { kind: "operation" }> => r.kind === "operation");
   const selected = operations.filter((r) => checked.has(r.index));
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
   // The server's words when there is nothing to choose or apply.
   const answer = (!rows.length && proposal?.message) || null;
+  const doubted = unanswered && !!answeredOver(proposal);
+  const under = answeredOver(proposal) ? ` The change proposed before ${doubted ? "may already be applied" : "still waits"}: Close shows it.` : "";
+  const answered = `${answer}${proposal?.settled || doubted ? "" : " Nothing has changed."}${under}`;
   // A cost is only said beside work that has one.
   const priced = operations.some((r) => !r.free);
   const total = selected.reduce((s, r) => s + r.credits, 0);
@@ -496,16 +589,18 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const stale = bar && !!proposal && !applying && !unanswered && (outdated || scene.revision > proposal.revision);
   // Nothing to apply has nothing to compare either.
   const newer = useQuery<SceneLog[]>({ queryKey: [`/api/scenes/${scene.id}/ops?since=${proposal?.revision}`], enabled: stale && operations.length > 0, staleTime: 0 });
-  const canApply = !!proposal && !!selected.length && !applying && !(!!choice && !operations.length) && !stale && !(bar && waiting) && !offline;
+  const canApply = !!proposal && !!selected.length && !applying && !rejecting && !(!!choice && !operations.length) && !stale && !(bar && waiting) && !offline;
   // What was sent may be applied: another selection would be another request, and could not tell.
-  const fixed = applying || unanswered;
+  const fixed = applying || unanswered || !!proposal?.saved;
   const applySelected = () => {
     if (!proposal || !canApply) return;
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
-    if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
+    if (attempt.current?.key !== key) attempt.current = { key, operationId: proposal.saved ?? uuid() };
     const prices = selected.filter((r) => !r.free).map((r) => ({ credits: r.credits, provider: r.provider ?? "unknown" }));
     setApplying(true);
+    // How the change came to wait here says nothing about what comes of it.
+    onOutcome?.(null);
     apply.mutate({
       card: proposal,
       sent: selected,
@@ -523,7 +618,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   useEffect(() => {
     draw.current(proposal && !stale && !original ? railExtras(scene, operations.filter((r) => checked.has(r.index))) : undefined);
   }, [proposal, checked, stale, original]);
-  const open = !!proposal && (operations.length > 0 || "answer");
+  const open = proposal ? operations.length > 0 || "answer" : conflict ? "answer" : false;
   useEffect(() => onProposal?.(open), [onProposal, open]);
   const failure = planning || applying ? null : error ?? (outdated && proposal ? "The scene changed since this preview. Nothing was applied." : null);
   useEffect(() => { onFailed?.(failure); }, [onFailed, failure]);
@@ -533,8 +628,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   useEffect(() => () => draw.current(undefined), []);
   // Kept as it changes, not on the way out: the next layout's rail is drawn before this one is cleaned up.
   useEffect(() => {
-    if (memory) memory.current = { ...now.current, attempt: attempt.current };
-  }, [memory, scene.id, text, mentions, proposal, checked, applying, unanswered, outdated, error, failed, asked]);
+    if (memory) memory.current = { ...now.current, attempt: attempt.current, sentAs: sentAs.current };
+    session?.typed();
+  }, [memory, session, scene.id, text, mentions, proposal, checked, asking, applying, unanswered, outdated, error, failed, asked]);
   // A palette entry while a card is open. ⌘/Ctrl+Enter is taken globally by
   // the New scene sheet, so the rail handles it on its own keydown (below).
   useEffect(() => {
@@ -553,7 +649,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       {rows.map((row, i) =>
         row.kind === "choice" ? (
           <li key={`choice-${i}`} className="p-2 space-y-1">
-            <p>“{row.phrase}” matches more than one object. Choose one:</p>
+            <p>{row.question ?? `“${row.phrase}” matches more than one object. Choose one:`}</p>
             <div className="flex gap-2 flex-wrap">
               {/* One already chosen does not settle what is still unclear. */}
               {row.candidates.filter((c) => !proposal?.request.mentions.includes(c.id)).map((c) => (
@@ -661,7 +757,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       aria-activedescendant={options > 0 ? `command-rail-option-${activeIndex}` : undefined}
       value={text}
       onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      onBlur={() => { setFocused(false); void session?.save(); }}
       onChange={(e) => {
         setText(e.target.value);
         setActive(0);
@@ -683,8 +779,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           // Close an open picker first, then cancel planning, then clear the card.
           if (options > 0) setPickerClosed(true);
           else if (planning) cancel();
-          else if (!unanswered) {
-            reset();
+          else if (session || !unanswered) {
+            discard();
             input.current?.blur();
           }
         }
@@ -702,26 +798,35 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const single = bar && rows.length === 1 && selected.length === 1 && selected[0].free && !proposal?.discarded && !failed;
   const later = "Apply is off until your last edit is saved.";
   const lost = `No result came back, so this may already be applied. ${bar && waiting ? later : "Press Apply again to find out: it is never applied twice."}`;
-  const preview = planning ? `Working on “${propose.variables?.body.instruction}”. You can keep editing.`
+  const preview = planning ? `Working on “${asking.body.instruction}”. You can keep editing.`
     : applying ? "Applying…"
     : !proposal ? ""
-    : unanswered ? lost
-    : answer ? `${answer} Nothing has changed.`
+    : unanswered && !doubted ? lost
+    : answer ? answered
     : stale && operations.length ? "The scene changed since this preview. Nothing was applied."
-    : !operations.length ? (choice ? "Which one? Nothing has changed yet." : "Nothing here can be applied. Nothing has changed.")
+    : !operations.length ? (choice ? `Which one?${doubted ? under : " Nothing has changed yet."}` : "Nothing here can be applied. Nothing has changed.")
     : [proposal.rest ? "This part did not start." : "Preview. Nothing has changed yet.", waiting && later, single && `${selected[0].objectName}: ${selected[0].changes.map(changeText).join(", ")}`].filter(Boolean).join(" ");
   // An Undo can end while another preview is open: that is said too.
   const cut = offline && (sheet || !!text.trim() || !!proposal) && "No connection. Asking and Apply wait for it; what you typed is kept, and you can still edit by hand.";
-  const said = planning || applying ? preview : [outcome?.text, cut, preview].filter(Boolean).join(" ");
+  const held = !cut && talk?.unsaved && `What you typed is not saved in the session yet: it is kept on this page. ${talk.unsaved}`;
+  const said = planning || applying ? preview : [outcome?.text, cut, held, preview].filter(Boolean).join(" ");
   const reject = () => {
+    if (session && proposal?.saved) {
+      // Decided in the session, or it would be back with the next reading. One lost Apply is settled by it too.
+      if (rejecting || applying || offline) return;
+      setRejecting(true);
+      return void session.reject(proposal.saved, stale ? "Rejected. Nothing was applied." : "Rejected. Nothing changed.").then(() => { setRejecting(false); sayResult(); });
+    }
     reset();
-    onOutcome?.({ text: unanswered ? "Closed. That request may already be applied: check the scene or Takes."
+    // What still waited under an answer says enough itself.
+    onOutcome?.(under ? null : { text: unanswered ? "Closed. That request may already be applied: check the scene or Takes."
       : !operations.length ? "Closed. Nothing was applied." : stale ? "Rejected. Nothing was applied." : "Rejected. Nothing changed." });
     sayResult();
   };
+  const discard = () => proposal?.saved ? reject() : reset();
   const stop = () => {
     cancel();
-    if (!proposal) onOutcome?.({ text: "Stopped. Your text is kept." });
+    if (!proposal) onOutcome?.({ text: session ? "Stopped waiting. Your text is kept, and the answer will be in this session." : "Stopped. Your text is kept." });
     if (document.activeElement !== input.current) sayResult();
   };
   const askAgain = (body: ProposeBody) => {
@@ -742,8 +847,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const decide = proposal && (
     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
       {selected.length > 0 && !stale && <Button size="sm" variant="ghost" onClick={() => setOriginal(!original)}>{original ? "Show the change" : "Show original"}</Button>}
-      {stale && <Button size="sm" variant="outline" disabled={planning || offline} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
-      <Button size="sm" variant="outline" disabled={applying} onClick={reject}>{unanswered || !operations.length ? "Close" : "Reject"}</Button>
+      {(stale || (proposal.saved && !operations.length)) && <Button size="sm" variant="outline" disabled={planning || rejecting || offline} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
+      <Button size="sm" variant="outline" disabled={applying || rejecting || (!!proposal.saved && offline)} onClick={reject}>{!proposal.saved && (unanswered || !operations.length) ? "Close" : "Reject"}</Button>
       {operations.length > 0 && (
         <Button size="sm" disabled={!canApply} onClick={applySelected} aria-keyshortcuts="Control+Enter Meta+Enter">
           {single ? "Apply" : `Apply selected · ${selected.length}`} {!sheet && <kbd className="opacity-70">⌘⏎</kbd>}
@@ -768,6 +873,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         }
       }}
     >
+      {session && conflict && <TwoTexts session={session} there={conflict.text} here={text} sheet={sheet} />}
       {proposal && !single && (rows.length > 0 || !proposal.message) && (
         <section aria-label="Proposed operations" className={cn("mb-1 flex flex-col border bg-background", !sheet && "max-h-[21dvh] min-h-24")}>
           {/* Focusable, so that the keyboard can scroll it when every row is blocked. */}
@@ -843,6 +949,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const moved = outdated && !!proposal && !planning;
   const complaint = error ?? (moved ? "The scene changed since this preview. Nothing was applied" : null);
   const again = failed ?? (moved ? proposal.request : null);
+  const told = [outcome?.elsewhere && outcome.text, held].filter(Boolean).join(" ");
   return (
     <div
       className="absolute inset-x-3 bottom-3 z-10 flex flex-col gap-1 font-mono text-xs"
@@ -856,11 +963,13 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         }
       }}
     >
+      {session && conflict && <TwoTexts session={session} there={conflict.text} here={text} sheet={false} />}
+      {told && <p role="status" className="border bg-background/95 px-2 py-1">{told}</p>}
       {answer && (
         <section aria-label="Answer" className="space-y-2 border bg-background p-2 shadow-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <p role="status" className="min-w-0 flex-[1_1_16rem]">{answer} Nothing has changed.</p>
-            <Button size="sm" variant="ghost" onClick={() => { reset(); input.current?.focus(); }}>Close</Button>
+            <p role="status" className="min-w-0 flex-[1_1_16rem]">{answered}</p>
+            <Button size="sm" variant="ghost" disabled={rejecting} onClick={() => { discard(); input.current?.focus(); }}>{proposal?.saved ? "Reject" : "Close"}</Button>
           </div>
           {exampleList}
         </section>
@@ -879,7 +988,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               {selected.length} of {operations.length} selected{priced && " · free rows are local edits; credits are charged only for regeneration"}
             </p>
           )}
-          {fixed ? <p role="status" className="px-2" data-testid="apply-state">{applying ? "Applying…" : lost}</p> : selected.length > 0 && (
+          {applying || unanswered ? <p role="status" className="px-2" data-testid="apply-state">{applying ? "Applying…" : lost}</p> : selected.length > 0 && (
             <p className="px-2 text-muted-foreground" data-testid="ghost-legend">
               Dashed outlines in the viewport are proposed, not applied.
             </p>
@@ -890,9 +999,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               <span>Apply selected</span> · {selected.length}
               <kbd className="ml-1 opacity-70">⌘⏎</kbd>
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => {
-              reset();
-              if (unanswered) setError("The last Apply may have been carried out. Look at the scene and its jobs before you ask for it again.");
+            <Button size="sm" variant="ghost" disabled={rejecting || (applying && !!proposal.saved)} onClick={() => {
+              discard();
+              if (unanswered && !proposal.saved) setError("The last Apply may have been carried out. Look at the scene and its jobs before you ask for it again.");
             }}>
               Discard
             </Button>
@@ -936,7 +1045,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         {field}
         {planning && (
           <span role="status" className="truncate max-w-[50%]">
-            Reading “{propose.variables?.body.instruction}”… · Esc cancels
+            Reading “{asking.body.instruction}”… · Esc cancels
           </span>
         )}
         {!planning && (
