@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { queryClient } from "@/lib/queryClient";
+import { readAgain } from "@/lib/queryClient";
 import { AdminActionError, adminGet, adminPost, isDenied, safeText, type Grant, type GrantList } from "./api";
 import { cell, head, LoadingState, RequestFailed, ScrollRegion, Timestamp } from "./parts";
 import { currentAdminError, useVerifiedAdminData } from "./verified-read";
@@ -15,8 +15,8 @@ import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 const none = <span className="text-muted-foreground">none</span>;
 
 function refreshAfterChange() {
-  void queryClient.invalidateQueries({ queryKey: ["/api/admin/grants"] });
-  void queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/admin/audit") });
+  void readAgain({ queryKey: ["/api/admin/grants"] });
+  void readAgain({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/admin/audit") });
 }
 
 /** A refused action, with the server's reason and correlation id. */

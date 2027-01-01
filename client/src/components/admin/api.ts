@@ -130,6 +130,8 @@ export interface ScheduleData {
 export interface Overview {
   contractVersion?: number;
   generatedAt: string;
+  /** Whether changes are sent to operators (#1123); absent from earlier servers. */
+  alerting?: "on" | "off" | "invalid";
   sections: {
     api?: SectionEnvelope<ApiData>;
     queue?: SectionEnvelope<QueueData>;

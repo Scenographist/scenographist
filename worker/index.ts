@@ -38,6 +38,7 @@ import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sendAlerts } from "./services/admin/alerts";
 import { sweepCredits } from "./services/credit-ledger";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
@@ -48,6 +49,7 @@ import messageRoutes from "./routes/messages";
 import sessionRoutes from "./routes/sessions";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
+import soundRoutes from "./routes/sounds";
 import briefDraftRoutes from "./routes/briefDrafts";
 import accountSessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
@@ -66,6 +68,7 @@ import hostFileRoutes from "./routes/hostFiles";
 import clientErrorRoutes from "./routes/clientErrors";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
+import { handleDeadLetters, isDeadLetterQueue } from "./services/dead-letters";
 import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
 import { currentNotices } from "./services/admin/notices";
@@ -234,6 +237,7 @@ export function createApp(
   app.route("/", sessionRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
+  app.route("/", soundRoutes);
   app.route("/", briefDraftRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
@@ -318,7 +322,8 @@ export default {
       if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);
     }).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
     ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
+    ctx.waitUntil(watched(env,"sendAlerts",() => sendAlerts(env,controller.scheduledTime)).catch(cronFailure("Operator alert failed","sendAlerts",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
-  queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
+  queue: (batch: MessageBatch<QueueBody>, env: Env) => (isDeadLetterQueue(batch.queue) ? handleDeadLetters(batch, env) : handleQueueBatch(batch, env)),
 };

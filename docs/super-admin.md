@@ -780,6 +780,28 @@ type Grant = { userId: string; grantedAt: string; grantedBy: string | null;
 Errors are `{ "error": string, "correlationId": string }` with the status
 codes listed under "Granting and revoking".
 
+## Alerts (#1123)
+
+When a section changes state, operators can be told without opening the console. Once an hour the
+Worker compares every section with what it last sent and posts the changes as one message.
+
+- **Off until a destination is set:** `npx wrangler secret put ALERT_WEBHOOK_URL`. It is an https
+  address that takes `{"text": "..."}`, such as a Slack incoming webhook. Which one is an owner decision.
+  The overview says whether alerting is on, off or set wrongly.
+- One change is sent once, and so is the recovery. A new kind of problem in a section that is already
+  degraded is a change; a higher count of the same problem is not.
+- An hour without any request changes nothing, because nothing was measured. A rate-limited sign-in is
+  ordinary and is not sent. A single server error is sent.
+- Sections already degraded when alerting is turned on are sent
+  the first time. A section that changes and changes back within the hour is not sent.
+- A message has the environment, section names, states and the reasons shown in the console. No account,
+  prompt, address or id.
+- If the message is not accepted, the job counts as failed under Hourly jobs, and the same changes are
+  sent an hour later. `/api/ready` ignores this job, because the app itself still works.
+- If the database cannot be read, that is sent every hour until it can.
+- **It cannot report its own silence.** If the hourly schedule or Cloudflare stops, nothing is sent. That
+  needs a check from outside (#1323).
+
 ## Service notices (#1323)
 
 An operator can tell customers about a problem without a release. `/admin/notices` posts a

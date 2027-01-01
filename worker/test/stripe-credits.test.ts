@@ -556,4 +556,20 @@ describe("the Stripe client", () => {
     });
     expect((await listPrices("sk_test")).data).toHaveLength(101);
   });
+
+  it("refuses a price list that it cannot read to its end", async () => {
+    const page = (data: object[]) => async () => Response.json({ data, has_more: true });
+    let n = 0;
+    for (const [answer, reads] of [
+      [page([]), 1],
+      [page([{ id: "price_1" }, {}]), 1],
+      [page([{ id: "price_same" }]), 2],
+      [async () => Response.json({ data: [{ id: `price_${n++}` }], has_more: true }), 10],
+    ] as const) {
+      const stripe = vi.fn(answer);
+      vi.stubGlobal("fetch", stripe);
+      await expect(listPrices("sk_test")).rejects.toMatchObject({ status: 502 });
+      expect(stripe).toHaveBeenCalledTimes(reads);
+    }
+  });
 });

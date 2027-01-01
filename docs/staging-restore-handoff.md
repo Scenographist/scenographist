@@ -53,7 +53,7 @@ before recovery is called certified.
 | --- | --- | --- |
 | Read-only recovery report (missing rows, orphans, partial bounds) | On main | `GET /api/admin/recovery`, "Recovery check" panel |
 | Operations overview (#128): queue age, failed exports | #128 closed 9 December 2026 | `GET /api/admin/overview` |
-| Dead-letter depth | Not observable from the Worker | Cloudflare dashboard (read the DLQ depth there) |
+| Dead letters | Recorded in the last 24 hours | Recovery check; the depth of the queue itself is in the Cloudflare dashboard |
 | Staging source with its own resources | **Not verified.** Only production resources were seen in the connected inventory. | Owner |
 | Empty restore destination, separate from source and production | **Not provisioned** | Owner |
 | Deployment intent for each side, in the `deployment/intent.example.json` shape | Owner writes `deployment/staging-source.local.json` and `deployment/staging-restore.local.json` (both Git-ignored `*.local.json`) | Owner |
