@@ -166,7 +166,7 @@ function measuredLine(m: Measured) {
 export const NAMES_KEY = "scenographist.canvas-names";
 const stored = () => { try { return window.localStorage.getItem(NAMES_KEY) !== "off"; } catch { return true; } };
 /** The names, the plan's lines and its caption for one Studio view, with the command that hides them. */
-export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | "perspective", { active = true, few = false, measured = null }: { active?: boolean; few?: boolean; measured?: Measured | null } = {}) {
+export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | "perspective" | "front", { active = true, few = false, measured = null }: { active?: boolean; few?: boolean; measured?: Measured | null } = {}) {
   // The viewport writes lengths itself: it is told to draw again when the units change.
   const units = useDisplayUnits(), [shown, setShown] = useState(stored);
   const toggle = useCallback(() => setShown((was) => {

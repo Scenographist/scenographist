@@ -12,7 +12,10 @@ import { handleShortcut, registerShortcut, useShortcuts } from "@/lib/shortcuts"
 import { newWorldObject, type WorldParams } from "@shared/world";
 import type { SceneObject, SceneOp } from "@shared/scene";
 import { base, mount, obj, stubSvgGeometry } from "@/components/lens/lens-test-utils";
+import { Guided, guidedTools } from "./guided-studio.fixture";
 import { WorldInspector } from "./world-inspector";
+
+vi.mock("./viewport", async (original) => ({ ...await original<typeof import("./viewport")>(), Viewport: () => null }));
 
 beforeAll(() => {
   stubSvgGeometry();
@@ -99,4 +102,15 @@ it("Film Shoot, a selected World and a focused take register together and keep t
   } finally {
     off.forEach((fn) => fn());
   }
+});
+
+it("the simple Studio's Duplicate and Show only the selection are in Commands, and take no key", () => {
+  let commands: { id: string; key: string }[] = [];
+  function Probe() { commands = useShortcuts(); return null; }
+  render(<><Probe /><Guided scene={base("stage", [obj({ id: "bench", kind: "box", name: "Bench" })])} selected={["bench"]} tool="select" mobile={false} onSelect={() => {}} setSelected={() => {}} onEdit={() => {}} disabled={false}
+    assetUrl={(key) => key} history={{ pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} }} connection="live" view="front" onViewChange={() => {}} onCamera={() => {}}
+    onWorkspace={() => {}} onNext={() => {}} tools={guidedTools()} placeKeyAvailable guidedRef={{ current: null }} /></>);
+  expect(commands.filter((c) => /duplicate|alone/.test(c.id)).map((c) => c.key)).toEqual(["", ""]);
+  const keys = commands.map((c) => c.key).filter(Boolean);
+  expect(new Set(keys).size).toBe(keys.length);
 });

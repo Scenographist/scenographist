@@ -18,6 +18,8 @@ Only `text` is required. The answer (`scenographist.request/v1`) has one `kind`:
 | `generation-plan` | Several steps, or something other than a layout |
 | `unavailable` | None of it can be made here, with the reason from `/api/capabilities` |
 
+A work session uses the same facts and reasons, as sentences ([sessions.md](sessions.md#questions-the-scene-answers)).
+
 ## It asks instead of guessing
 
 - A word with two meanings is a question: "render" may be an image or a video.

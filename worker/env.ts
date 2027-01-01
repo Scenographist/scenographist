@@ -21,6 +21,8 @@ export interface Env {
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
   /** Live progress, one object per account (#1144). Absent until its release; pages then only poll. */
   USER_FEED?: DurableObjectNamespace<import("./durable/UserFeed").UserFeed>;
+  /** The private part of each work session, and one object per account for the ids of deleted ones (#1405). */
+  WORK_SESSION: DurableObjectNamespace<import("./durable/WorkSession").WorkSession>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;

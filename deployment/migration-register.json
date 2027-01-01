@@ -120,6 +120,22 @@
       "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
     },
     {
+      "number": 99,
+      "name": "0099_review_link_full_captions.sql",
+      "pr": 1549,
+      "summary": "Adds review_links.full_captions: whether a link was made to show stop notes and cue names.",
+      "workerFirst": "No review link can be made. Existing links open, without stop notes.",
+      "workerRollback": "Safe. Links the older Worker makes keep hiding stop notes."
+    },
+    {
+      "number": 100,
+      "name": "0100_work_sessions.sql",
+      "pr": 1555,
+      "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands.",
+      "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",
+      "workerRollback": "Not possible: the same release adds Durable Object v5 (WorkSession). On the schema alone the older Worker still runs, but shows work sessions as empty chats and leaves their private text behind when a project is deleted for good."
+    },
+    {
       "number": 106,
       "name": "0106_connector_connections.sql",
       "pr": 1502,

@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { strFromU8, unzipSync } from "fflate";
 import { beforeEach, expect, it } from "vitest";
 import {
-  accept, acceptAll, ASSUMED_SIZES_KEY, assumedSizes, assumedSizesSchema, countOpen, marksFromRows, openParts, type AssumedSizes,
+  accept, acceptAll, assumeAgain, ASSUMED_SIZES_KEY, assumedSizes, assumedSizesSchema, countOpen, marksFromRows, openParts, type AssumedSizes,
 } from "../../shared/assumed-sizes";
 import { layoutBreakdown, modelBreakdownSchema, normalizeBreakdownRows, type Breakdown } from "../../shared/breakdown";
 import { applyOps, bytes, MAX_SCENE_BYTES, MAX_SCENE_LOG_BYTES, MAX_SCENE_OBJECTS, type Scene, type SceneOp } from "../../shared/scene";
@@ -79,6 +79,11 @@ it("accepts one part or all, and only what is still open", () => {
   const resized = applyOps(scene, [resize("wall", 3)]), all = after(acceptAll(resized), resized);
   expect(countOpen(all)).toBe(0);
   expect(countOpen(applyOps(all, [resize("wall", 1)]))).toBe(1);
+  // Taken back, a part is assumed again and the others stay accepted.
+  const again = after(assumeAgain(after(acceptAll(scene)), 0));
+  expect(openParts(again).map((p) => p.part)).toEqual([0]);
+  expect(countOpen(after(assumeAgain(again, "room"), again))).toBe(2);
+  expect(assumeAgain({ settings: {} }, "room")).toBeNull();
   // Nothing was changed in place, and a scene without marks has nothing to accept.
   expect(scene).toEqual(marked());
   expect(acceptAll({ ...scene, settings: {} })).toBeNull();

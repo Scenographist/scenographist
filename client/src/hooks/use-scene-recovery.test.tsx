@@ -417,3 +417,22 @@ it("sends nothing when a fixture on the bar is locked, and says which", async ()
   expect(heights(result.current.data)).toEqual({ lx1: 6, a: 5.75, b: 5.75 });
   expect(result.current.refused).toMatchObject({ message: "LX 1 was not moved: b hangs on it and is locked", ops: lowerBar });
 });
+
+it("says which revision an edit was saved as, also after a lost reply or a conflict, and never for an undo", async () => {
+  const { result } = open(), saved = vi.fn();
+  await act(() => result.current.edit(widen(2), saved));
+  await act(() => result.current.undo());
+  expect([server.scene.revision, saved.mock.calls]).toEqual([3, [[2]]]);
+  server.mode = "lost-reply";
+  await act(() => result.current.edit(widen(3), saved));
+  await waitFor(() => expect(saved.mock.calls).toEqual([[2], [4]]));
+  server.mode = "offline";
+  await act(() => result.current.edit(widen(5), saved));
+  server.commit(rename("Theirs"), "user-a");
+  server.mode = "ok";
+  await back();
+  await waitFor(() => expect(result.current.conflict).not.toBeNull());
+  expect(saved).toHaveBeenCalledTimes(2);
+  await act(() => result.current.resolveConflict());
+  await waitFor(() => expect(saved.mock.calls).toEqual([[2], [4], [6]]));
+});

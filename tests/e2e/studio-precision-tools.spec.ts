@@ -23,7 +23,7 @@ async function open(page: Page, context: BrowserContext, group: string, ops: Sce
   await write(ops);
   // Whatever could start, save or be paid for.
   const sent: string[] = [];
-  page.on('request', (request) => { const path = new URL(request.url()).pathname; if (request.method() !== 'GET' && /^\/api\/(scenes|jobs|commands|generate)/.test(path) && !path.endsWith('/estimate')) sent.push(path.split('/').pop()!); });
+  page.on('request', (request) => { const path = new URL(request.url()).pathname; if (request.method() !== 'GET' && /^\/api\/(scenes|jobs|commands|generate|sessions\/)/.test(path) && !/\/(estimate|draft)$/.test(path)) sent.push(path.split('/').pop()!); });
   await page.route('**/estimate', async (route) => {
     const { objects } = route.request().postDataJSON() as { objects: { objectId: string; quality: 'draft' | 'final' }[] };
     const priced = objects.map((o) => ({ ...o, provider: 'fixture', credits: o.quality === 'draft' ? 7 : 30, minutes: 2 }));
@@ -203,14 +203,11 @@ test('daylight for an interior is a preview: it goes from the scene with its row
   expect(sent).toEqual([]);
 });
 
-for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale preview at ${width} × ${height} says what changed, with Ask again and Reject`, async ({ page, context }) => {
+for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale preview at ${width} × ${height} says what changed, is checked again by itself, and can be rejected`, async ({ page, context }) => {
   await page.setViewportSize({ width, height });
   const { read, write, sent } = await open(page, context, `stale-${width}`, pieces), command = page.getByRole('combobox', { name: 'Command' }), phone = width < 768;
-  const position = { x: -3, y: 0.25, z: 1 };
-  await page.route('**/commands/propose', async (route) => route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: [{ kind: 'operation', index: 0, call: { tool: 'move', input: { id: 'bench-1', position } }, tool: 'move', objectId: 'bench-1', objectName: 'Bench 1',
-    op: { type: 'move', id: 'bench-1', position }, changes: [{ field: 'x', before: -2.5, after: -3, unit: 'm' }], credits: 0, free: true }] } }));
   await page.locator('body').press('c');
-  await command.fill('move bench 1 by 0.5 m');
+  await command.fill('move bench 1 0.5 m stage right');
   await command.press('Enter');
   const said = page.getByTestId('ask-status'), changed = page.getByTestId('what-changed'), bar = page.getByTestId('ask-bar');
   await expect(said).toContainText('Preview. Nothing has changed yet.');
@@ -229,7 +226,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   await write([{ type: 'resize', id: 'bench-2', size: { width: 2.2, height: 0.5, depth: 0.8 } }]);
   await expect.poll(() => reads).toBeGreaterThan(0);
   await write([{ type: 'remove', id: 'plinth' }]);
-  await expect(said).toHaveText('The scene changed since this preview. Nothing was applied.');
+  await expect(said).toHaveText(`Checked on revision ${(await read()).revision}: it still fits. Nothing is applied until you choose.`);
   // Time for the second edit to reach the page before the old answer does.
   await page.waitForTimeout(500);
   release!();
@@ -241,20 +238,17 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   await fits(page);
   await axe(page, '[data-testid="ask-bar"]');
   await shot(page, `studio-stale-${width}`);
-  // Nothing has asked again or applied by itself.
-  expect(sent).toEqual(['propose']);
+  // It was only checked again, once or for each edit: nothing has asked again or applied by itself.
+  expect(sent.filter((path) => path !== 'recheck')).toEqual(['ask']);
   if (!phone) {
     expect(await unobstructedScene(page), 'with what changed').toBeGreaterThanOrEqual(0.6);
     await select(page, 'Bench 2');
     expect(await unobstructedScene(page), 'and the object bar').toBeGreaterThanOrEqual(0.6);
   }
-  await bar.getByRole('button', { name: 'Ask again' }).click();
-  await expect(said).toContainText('Preview. Nothing has changed yet.');
-  await expect(changed).toHaveCount(0);
   await write([{ type: 'move', id: 'bench-2', position: { x: 3, y: 0.25, z: 1 } }]);
-  await expect(changed.getByRole('listitem')).toHaveCount(1);
+  await expect(changed.getByRole('listitem')).toHaveCount(3);
   await bar.getByRole('button', { name: 'Reject' }).click();
   await expect(said).toHaveText('Rejected. Nothing was applied.');
-  expect(sent).toEqual(['propose', 'propose']);
+  expect(sent.filter((path) => path !== 'recheck')).toEqual(['ask', 'reject']);
   expect((await read()).objects.find((o) => o.id === 'bench-1')!.position.x).toBe(-2.5);
 });
