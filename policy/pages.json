@@ -18,6 +18,7 @@
     { "route": "/projects/:id/conversations", "name": "Project conversations", "heading": "Synthetic project", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/estimates", "name": "Project estimates", "heading": "Project estimates", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/references/:sourceId", "name": "Reference", "who": "owner", "test": "tests/e2e/reference-source.spec.ts", "screenReader": null },
+    { "route": "/projects/:id/references/conflict/:a/:b", "name": "Two statements that disagree", "who": "owner", "test": "tests/e2e/reference-conflict.spec.ts", "screenReader": null },
     { "route": "/projects/:id/deliveries", "name": "Project deliveries", "heading": "Who received what", "who": "owner", "screenReader": null },
     { "route": "/recently-deleted", "name": "Recently deleted", "heading": "Recently deleted", "who": "owner", "screenReader": null },
     { "route": "/queue", "name": "Render queue", "heading": "Renders", "who": "owner", "screenReader": null },

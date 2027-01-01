@@ -237,6 +237,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/evidence/sources/:sourceId/approvals": "owner",
   "GET /api/projects/:id/evidence": "owner",
   "POST /api/projects/:id/evidence": "owner",
+  "POST /api/projects/:id/evidence/resolve": "owner",
   "POST /api/projects/:id/evidence/:evidenceId/review": "owner",
   "POST /api/projects/:id/evidence/:evidenceId/correct": "owner",
   "GET /api/projects/:id/evidence/:evidenceId/citation": "owner",
@@ -636,9 +637,10 @@ async function ownerFixture(user: TestUser) {
     ).bind(user.id, scene.id, token.id),
   ]);
   const source = (await ok(await send(`/api/projects/${project}/evidence/sources`, json("POST", { fileId: file.id, name: MARK }), user), "evidence source")).id;
-  const evidence = (await ok(await send(`/api/projects/${project}/evidence`, json("POST", {
+  const read = async () => (await ok(await send(`/api/projects/${project}/evidence`, json("POST", {
     operationId: crypto.randomUUID(), sourceId: source, version: 1, text: MARK, decision: statement(file.id),
   }), user), "evidence")).id;
+  const evidence = await read(), evidence2 = await read();
   const connection = (await ok<{ connectionId: string }>(await send("/api/connections", json("POST", {
     connector: "speckle", label: MARK, host: "speckle.example.test", sceneId: scene.id,
   }), user), "connection")).connectionId;
@@ -672,7 +674,7 @@ async function ownerFixture(user: TestUser) {
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, sound: sound.assetId, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
     command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token, thread, notice,
-    source, evidence, nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
+    source, evidence, evidence2, nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
 }
 
@@ -742,6 +744,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/evidence/sources/:sourceId/versions": { baseVersion: 1, fileId: HEX },
     "POST /api/projects/:id/evidence/sources/:sourceId/approvals": { version: 1, purpose: "planning", audience: "changed", venue: "changed", outcome: "approved", expiresAt: null },
     "POST /api/projects/:id/evidence": { operationId: crypto.randomUUID(), sourceId: f.source, version: 1, text: "changed", decision: statement(f.file) },
+    "POST /api/projects/:id/evidence/resolve": { keep: f.evidence, drop: f.evidence2, baseRevisions: { keep: 1, drop: 1 }, rationale: "changed" },
     "POST /api/projects/:id/evidence/:evidenceId/review": { baseRevision: 1, version: 1, decision: "confirm", rationale: "changed" },
     "POST /api/projects/:id/evidence/:evidenceId/correct": { operationId: crypto.randomUUID(), baseRevision: 1, version: 1, text: "changed", decision: statement(f.file), rationale: "changed" },
     "PUT /api/chats/:chatId/evidence-sources": { pins: [{ sourceId: f.source, version: 1 }] },
@@ -987,6 +990,7 @@ describe("another user's ids inside an own request", () => {
       [`/api/projects/${mine.project}/evidence/sources/${a.source}`],
       [`/api/projects/${mine.project}/evidence/sources`, json("POST", { fileId: a.file })],
       [`/api/projects/${mine.project}/evidence/${a.evidence}/citation`],
+      [`/api/projects/${mine.project}/evidence/resolve`, json("POST", { keep: a.evidence, drop: a.evidence2, baseRevisions: { keep: 1, drop: 1 }, rationale: "x" })],
       [`/api/projects/${mine.project}/evidence?chatId=${a.chat}`],
       [`/api/takes/${mine.take}/diff/${a.take}`],
       [`/api/takes/${a.take}/diff/${mine.take}`],

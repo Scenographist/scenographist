@@ -528,3 +528,18 @@ it("a reference that is gone still gives the typed words back, and only to the a
   await screen.findByRole("heading", { name: "Reference not found" });
   expect(screen.queryByText("The opening is 2000 wide")).toBeNull();
 });
+
+it("leads from a statement to the one it disagrees with, also when confirming it is refused", async () => {
+  source.items = [item("evd_1"), item("evd_2", {}, width(2.2))];
+  const conflicts = [{ evidence: ["evd_9", "evd_2"], axis: "width", valuesMetres: [2, 2.2], outputs: ["opening"] }];
+  intercept = (path, method) => method === "GET" && path === "/api/projects/p1/evidence" ? Response.json({ results: [], more: false, conflicts, outdatedPins: [] })
+    : path.endsWith("/evd_2/review") ? Response.json({ error: "This conflicts with a confirmed size. Dismiss or correct that one first.", details: conflicts }, { status: 409 }) : undefined;
+  show();
+  const link = await screen.findByRole("link", { name: "Compare with 2.00 m" });
+  expect(link.getAttribute("href")).toBe("/projects/p1/references/conflict/evd_9/evd_2");
+  expect(row("evd_1").queryByRole("link")).toBeNull();
+  fireEvent.click(row("evd_2").getByRole("button", { name: /^Confirm/ }));
+  type("How you know it is right", "Measured");
+  press("Confirm");
+  expect((await screen.findByRole("link", { name: "Compare the two" })).getAttribute("href")).toBe("/projects/p1/references/conflict/evd_2/evd_9");
+});

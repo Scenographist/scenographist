@@ -7,8 +7,9 @@ import type { EvidenceSearch, EvidenceSource } from "@shared/project-evidence";
 import type { Project } from "@shared/schema";
 import { sourceName } from "@/components/dashboard/reference-conflicts";
 import { AddReferenceSheet } from "@/components/references/add-reference-sheet";
+import { ConflictList } from "@/components/references/conflict-list";
 import { fileNote } from "@/components/references/file-note";
-import { foldedWords, searchFits, useBriefStatements, useFreeFiles, useProjectFiles, useSources, useStatementSearch } from "@/components/references/use-evidence";
+import { foldedWords, searchFits, useBriefStatements, useConflicts, useFreeFiles, useProjectFiles, useSources, useStatementSearch } from "@/components/references/use-evidence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -105,6 +106,7 @@ function Library({ projectId, project, projects }: { projectId: string; project?
   const sourcesQuery = useSources(projectId), filesQuery = useProjectFiles(projectId), brief = useBriefStatements(projectId);
   const found = useStatementSearch(projectId, text);
   const free = useFreeFiles(projectId, sourcesQuery, filesQuery);
+  const disagreeing = useConflicts(projectId, !!sourcesQuery.data?.length), conflicts = disagreeing.data;
   const openAdd = useCallback((file?: ProjectFile) => { setMissed(null); setAdding({ file }); }, []);
   useShortcut({ id: "references-add", label: "Add a reference", key: "", run: useCallback(() => openAdd(), [openAdd]), enabled: useCallback(() => sourcesQuery.isSuccess, [sourcesQuery.isSuccess]), group: "Knowledge" });
   useEffect(() => { if (project) writeLastProject(project.id); }, [project]);
@@ -159,6 +161,11 @@ function Library({ projectId, project, projects }: { projectId: string; project?
         {text && <Button type="button" variant="ghost" className="min-h-11" onClick={() => { setText(""); search.current?.focus(); }}>Clear the search</Button>}
       </div>}
 
+      {!!conflicts?.length && <section aria-labelledby={`${id}-conflicts`} className="space-y-3">
+        <SectionTitle id={`${id}-conflicts`}>Sizes that disagree · {conflicts.length}</SectionTitle>
+        <ConflictList projectId={projectId} conflicts={conflicts} label="Sizes that disagree" />
+      </section>}
+      {!!sources?.length && (disagreeing.isError || disagreeing.isPaused) && <Failed onRetry={() => void disagreeing.refetch()}>{conflicts ? "Which sizes disagree could not be read again. It may be out of date." : "Which sizes disagree could not be read."}</Failed>}
       {missed && !adding && <Failed onRetry={() => openAdd(missed.file)}>{missed.message}</Failed>}
       {sources && (sourcesQuery.isRefetchError || sourcesQuery.isPaused) && <Failed onRetry={() => void sourcesQuery.refetch()}>This list could not be refreshed. It may be out of date.</Failed>}
       {!sources ? (sourcesQuery.isError || sourcesQuery.isPaused

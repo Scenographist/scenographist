@@ -28,6 +28,10 @@ export const newEvidence = z.object({ operationId, sourceId: z.string().max(100)
 /** `version` says which version was looked at, so an answer about an old one cannot confirm a new one. */
 export const reviewEvidence = z.object({ baseRevision: version, version, decision: z.enum(["confirm", "dismiss"]), rationale: words }).strict();
 export const correctEvidence = z.object({ operationId, baseRevision: version, version, text, decision, rationale: words }).strict();
+const revisions = z.object({ keep: version, drop: version }).strict();
+/** One decision about two sizes that disagree: confirm `keep` and dismiss `drop`, both as they were when somebody looked at them. */
+export const resolveEvidence = z.object({ keep: z.string().max(100), drop: z.string().max(100), baseRevisions: revisions, rationale: words }).strict()
+  .refine((v) => v.keep !== v.drop, "Choose two different statements");
 export const newApproval = evidenceUse.extend({
   version, outcome: z.enum(["approved", "changes-requested", "withdrawn"]), expiresAt: z.string().datetime().nullable(), note: words.optional(),
 }).strict();
@@ -70,6 +74,8 @@ export interface EvidenceCitation {
   replacedBy: string | null;
   url: string | null;
 }
+/** The citation of one statement, with the statement itself. */
+export interface CitedEvidence extends EvidenceCitation { item: EvidenceItem }
 export interface EvidenceConflict { evidence: [string, string]; axis: string; valuesMetres: number[]; outputs: string[] }
 export interface EvidenceSearch {
   results: { item: EvidenceItem; citation: EvidenceCitation }[];

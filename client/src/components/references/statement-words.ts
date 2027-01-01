@@ -1,5 +1,6 @@
 import type { EvidenceItem, EvidenceSource } from "@shared/project-evidence";
 import { lengthInput, METRES_PER_FOOT, METRES_PER_INCH } from "@shared/units";
+import { formatLength, type DisplayUnits } from "@/lib/units";
 import { inWords } from "./sheet";
 
 /** Units a drawing can carry, in metres. The server calls this the drawing's scale. */
@@ -14,6 +15,12 @@ export const metresText = (metres: number) => {
   const all = lengthInput(metres);
   return `${/\.\d\d|e/.test(all) ? all : metres.toFixed(2)} m`;
 };
+/** Two sizes in the units somebody works in. Feet are rounded, so two that then read the same also say their metres. */
+export function sizesText(metres: readonly number[], units: DisplayUnits): string[] {
+  if (units === "metric") return metres.map(metresText);
+  const texts = metres.map((one) => formatLength(one, units));
+  return new Set(texts).size === texts.length ? texts : texts.map((text, n) => `${text} (${metresText(metres[n])})`);
+}
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** What a statement claims, apart from its own words. */

@@ -259,6 +259,7 @@ const FREE = new Set([
   "POST /api/projects/:id/evidence/sources/:sourceId/versions",
   "POST /api/projects/:id/evidence/sources/:sourceId/approvals",
   "POST /api/projects/:id/evidence",
+  "POST /api/projects/:id/evidence/resolve",
   "POST /api/projects/:id/evidence/:evidenceId/review",
   "POST /api/projects/:id/evidence/:evidenceId/correct",
   "PUT /api/chats/:chatId/evidence-sources",

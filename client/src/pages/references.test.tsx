@@ -417,3 +417,20 @@ it("tells how to reach this project's brief, and does not promise to open it", a
   const brief = await screen.findByRole("region", { name: "Read in the saved brief · 1" });
   expect(brief.textContent).toContain("go to Scenes, choose Gallery study, then “Saved draft and experience details” and “Resume saved draft”.");
 });
+
+it("names the sizes that disagree, one link a pair, and says when that could not be read", async () => {
+  sources = [source(1, "Plan A-101.pdf")];
+  let answer: () => Response = () => Response.json({ error: "Busy" }, { status: 503 });
+  intercept = (path, method) => (method === "GET" && path === "/api/projects/p1/evidence" ? answer() : undefined);
+  show();
+  const failed = await screen.findByText("Which sizes disagree could not be read.");
+  const conflict = (n: number) => ({ evidence: ["evd_1", `evd_${n}`], axis: "width", valuesMetres: [2, n / 10], outputs: ["opening"] });
+  answer = () => Response.json({ results: [], more: false, conflicts: [22, 23, 24, 25, 26, 27].map(conflict), outdatedPins: [] });
+  fireEvent.click(within(failed.parentElement!).getByRole("button", { name: "Try again" }));
+  const link = await screen.findByRole("link", { name: "Width of “opening”: 2.00 m or 2.20 m" });
+  expect(link.getAttribute("href")).toBe("/projects/p1/references/conflict/evd_1/evd_22");
+  const list = within(screen.getByRole("list", { name: "Sizes that disagree" }));
+  expect(list.getAllByRole("link")).toHaveLength(5);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+  expect(list.getAllByRole("link")).toHaveLength(6);
+});

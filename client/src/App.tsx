@@ -58,6 +58,7 @@ const GalleryPage = import.meta.env.DEV ? lazyRoute(() => import("@/pages/galler
 const FieldModePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/field-mode-prototype")) : null;
 const ReferencesPage = lazyRoute(() => import("@/pages/references"));
 const ReferencePage = lazyRoute(() => import("@/pages/reference"));
+const ReferenceConflictPage = lazyRoute(() => import("@/pages/reference-conflict"));
 const HelpPage = lazyRoute(() => import("@/pages/help"));
 const KnowledgePage = lazyRoute(() => import("@/pages/knowledge"));
 const QueuePausePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/queue-pause-prototype")) : null;
@@ -138,6 +139,9 @@ function Router() {
         </Route>)}
         <Route path="/projects/:id/references/:sourceId">
           <Suspense fallback={<p role="status" className="p-6 text-sm">Opening the reference…</p>}><ReferencePage /></Suspense>
+        </Route>
+        <Route path="/projects/:id/references/conflict/:a/:b">
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening the two statements…</p>}><ReferenceConflictPage /></Suspense>
         </Route>
         <Route path="/projects/:id/deliveries">
           <Suspense fallback={<p role="status" className="p-8">Opening receipts…</p>}><ProjectDeliveries /></Suspense>

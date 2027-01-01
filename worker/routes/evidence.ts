@@ -1,10 +1,10 @@
 /** Private evidence of one project (docs/project-evidence.md). Owner only; every answer is no-store. */
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
-import { correctEvidence, evidenceUse, newApproval, newEvidence, newSource, replaceSource, reviewEvidence, setPins } from "../../shared/project-evidence";
+import { correctEvidence, evidenceUse, newApproval, newEvidence, newSource, replaceSource, resolveEvidence, reviewEvidence, setPins } from "../../shared/project-evidence";
 import { badRequest } from "../lib/errors";
 import {
-  addSource, addStatement, chatSources, citationOf, correctStatement, decideUse, findEvidence, listSources, removeSource, replaceVersion,
+  addSource, addStatement, chatSources, citationOf, correctStatement, decideUse, findEvidence, listSources, removeSource, replaceVersion, resolveConflict,
   reviewStatement, setChatSources, sourceDetail, type EvidenceScope,
 } from "../services/project-evidence";
 import { ownedChat } from "./messages";
@@ -56,6 +56,7 @@ evidence.post(base, async (c) => {
   const scope = await scopeOf(c), { item, added } = await addStatement(c.env, scope, await bodyOf(c, newEvidence));
   return c.json(item, added ? 201 : 200);
 });
+evidence.post(`${base}/resolve`, async (c) => c.json(await resolveConflict(c.env, await scopeOf(c), await bodyOf(c, resolveEvidence))));
 evidence.post(`${base}/:evidenceId/review`, async (c) =>
   c.json(await reviewStatement(c.env, await scopeOf(c), c.req.param("evidenceId"), await bodyOf(c, reviewEvidence))));
 evidence.post(`${base}/:evidenceId/correct`, async (c) => {

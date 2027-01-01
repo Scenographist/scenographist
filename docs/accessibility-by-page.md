@@ -25,6 +25,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Project conversations | `/projects/:id/conversations` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project estimates | `/projects/:id/estimates` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Reference | `/projects/:id/references/:sourceId` | Signed in | `reference-source.spec.ts` | **none recorded** |
+| Two statements that disagree | `/projects/:id/references/conflict/:a/:b` | Signed in | `reference-conflict.spec.ts` | **none recorded** |
 | Project deliveries | `/projects/:id/deliveries` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Recently deleted | `/recently-deleted` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Render queue | `/queue` | Signed in | `page-accessibility.spec.ts` | **none recorded** |

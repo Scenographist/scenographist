@@ -4,6 +4,7 @@ import { Link, useLocation, useRoute, useSearch } from "wouter";
 import type { EvidenceItem, EvidenceSourceDetail } from "@shared/project-evidence";
 import type { Project } from "@shared/schema";
 import { AddReferenceSheet } from "@/components/references/add-reference-sheet";
+import { conflictHref, DisagreesWith } from "@/components/references/conflict-list";
 import { fileNote } from "@/components/references/file-note";
 import { CompareVersions, fileOfVersion, Original } from "@/components/references/original";
 import type { TakenSize } from "@/components/references/pdf-page";
@@ -15,7 +16,7 @@ import { actionId, actionsOf, replacementOf, stateOfItem, StatementRow, type Ite
 import { claimOf, day, metresText, shortened, whyNotConfirm } from "@/components/references/statement-words";
 import { emptyUse, Uses } from "@/components/references/uses";
 import {
-  addStatement, correctStatement, failureOf, loadCitation, loadSource, recordUse, reviewStatement, sourceKey, useFreeFiles, useProjectFiles, useProjectNames,
+  addStatement, correctStatement, failureOf, loadCitation, loadSource, recordUse, reviewStatement, sourceKey, useConflicts, useFreeFiles, useProjectFiles, useProjectNames,
   useRefreshReferences, useSource, useSources, type Failure, type UseDecision,
 } from "@/components/references/use-evidence";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -106,6 +107,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
 
   const items = source.items, current = fileOfVersion(source, source.version, files);
   const active = items.filter((item) => item.status !== "dismissed"), past = items.filter((item) => item.status === "dismissed");
+  const disagreeing = useConflicts(projectId, active.some((item) => item.decision.intent.role === "dimension")), conflicts = disagreeing.data ?? [];
   const itemId = open?.itemId, openItem = items.find((item) => item.id === itemId);
   const writing = open?.form === "add" ? drafts.add : open?.form === "correct" ? drafts.correct[open.itemId] : undefined;
   const reasoning = open?.form === "confirm" || open?.form === "dismiss" ? drafts[open.form][open.itemId] : undefined;
@@ -193,7 +195,9 @@ function Reference({ account, projectId, project, source }: { account: string; p
     if (!other) return <p>{message}</p>;
     const cited = await loadCitation(projectId, other).catch(() => undefined), here = items.find((item) => item.id === other);
     return <p>{message} The sizes are {conflicts[0].valuesMetres.map(metresText).join(" and ")}.{" "}
-      {here ? <>The confirmed one is “{here.text}”, below.</> : cited && <>The confirmed one is in <Link href={`${sourceHref(projectId, cited.sourceId)}?statement=${encodeURIComponent(other)}`} className={linkClass}>{cited.sourceName}</Link>. What you typed stays here.</>}</p>;
+      {here ? <>The confirmed one is “{here.text}”, below.</> : cited && <>The confirmed one is in <Link href={`${sourceHref(projectId, cited.sourceId)}?statement=${encodeURIComponent(other)}`} className={linkClass}>{cited.sourceName}</Link>. What you typed stays here.</>}
+      {/* A correction being written is not stored yet, so there is no pair to open for it. */}
+      {itemId && open?.form === "confirm" && <> <Link href={conflictHref(projectId, itemId, other)} className={linkClass}>Compare the two</Link></>}</p>;
   };
 
   const saveStatement = async (content?: StatementContent) => {
@@ -284,7 +288,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
   };
   const retryFiles = () => { void filesQuery.refetch(); void reread(); };
   const rows = (list: EvidenceItem[]) => list.map((item) => <StatementRow key={item.id} item={item} items={items} source={source} shown={!writing && shownItem?.id === item.id}
-    onShow={() => pick(item)} onAct={(action) => start({ form: action, itemId: item.id })} />);
+    note={<DisagreesWith projectId={projectId} itemId={item.id} conflicts={conflicts} />} onShow={() => pick(item)} onAct={(action) => start({ form: action, itemId: item.id })} />);
   // Words whose statement was changed elsewhere, so that its row no longer has the button that leads back to them.
   const astray = (["correct", "confirm", "dismiss"] as const).flatMap((form) => Object.entries(drafts[form]).flatMap(([itemId, draft]) => {
     const item = items.find((one) => one.id === itemId);
@@ -355,6 +359,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
               : !items.length && !writing && <p className="text-sm text-muted-foreground">Nothing is written down yet. {current.kind === "pdf" ? "Mark a place and say what it says. “Sizes in the text” lists lines of a page you can start from." : "Nothing reads the file for you: mark a place and say what it says."}</p>}
             {active.length > 0 && <ul aria-label="Statements" className="space-y-2.5">{rows(active)}</ul>}
             {past.length > 0 && <details><summary className="min-h-11 cursor-pointer py-3 text-sm">Dismissed and corrected · {past.length}</summary><ul aria-label="Dismissed and corrected" className="space-y-2.5">{rows(past)}</ul></details>}
+            {active.length > 0 && (disagreeing.isError || disagreeing.isPaused) && <Failed onRetry={() => void disagreeing.refetch()}>Whether another statement gives a different size could not be read.</Failed>}
             {items.length >= ITEMS_SHOWN && <p className="text-xs text-muted-foreground">Only the {ITEMS_SHOWN} statements changed last are shown. Search in Knowledge finds others that were read in the version in use. Others that need another check, and dismissed ones, cannot be shown yet.</p>}
           </section>
 
