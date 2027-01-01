@@ -176,8 +176,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status`, `sha256`, `sha256_version` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source`, `expires_at`, `expired_at`, `cleared_at`, `receipts_indexed_at` |
 | `export_repairs` | `migrations/0026_export_take_source_cleanup.sql` | 2 | `id`, `package_id`, `target`, `attempts`, `progress`, `waiting_since`, `created_at`, `updated_at`, `resolved_at` |
-| `export_validation_requests` | `migrations/0083_export_validations.sql` | 0 | `package_id`, `requested_at`, `expires_at` |
-| `export_validations` | `migrations/0083_export_validations.sql` | 1 | `id`, `package_id`, `file_sha256`, `package_sha256`, `tool`, `tool_version`, `result`, `checks`, `report_key`, `ran_at`, `recorded_at` |
+| `export_validation_requests` | `migrations/0109_export_validations.sql` | 0 | `package_id`, `requested_at`, `expires_at` |
+| `export_validations` | `migrations/0109_export_validations.sql` | 1 | `id`, `package_id`, `file_sha256`, `package_sha256`, `tool`, `tool_version`, `result`, `checks`, `report_key`, `ran_at`, `recorded_at` |
 | `fleet_enrollment_grants` | `migrations/0031_fleet_registry.sql` | 0 | `digest`, `environment`, `pool_id`, `expires_ms` |
 | `fleet_fixture_attempts` | `migrations/0032_fleet_fixture_leases.sql` | 0 | `id`, `job_id`, `number`, `node_id`, `slot_id`, `started_ms`, `finished_ms`, `outcome`, `failure`, `progress_sequence`, `progress_phase`, `receipt` |
 | `fleet_fixture_jobs` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `environment`, `tenant_id`, `pool_id`, `request_id`, `manifest_digest`, `recipe_digest`, `runtime_digest`, `minimum_vram`, `slots_required`, `queued_ms`, `max_attempts`, `attempt_number`, `attempt_id`, `status`, `node_id`, `slot_id`, `deadline_ms`, `leased_ms`, `finished_ms`, `result_digest`, `attempt_limit_ms`, `not_before_ms`, `attempt_base` |
@@ -196,13 +196,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |
 | `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
 | `oauth_refresh_tokens` | `migrations/0019_mcp_oauth.sql` | 1 | `token_id`, `expires_at`, `used_at`, `created_at` |
-| `package_downloads` | `migrations/0085_package_shares.sql` | 1 | `id`, `grant_id`, `package_id`, `at` |
-| `package_receipt_claims` | `migrations/0085_package_shares.sql` | 0 | `package_id`, `sequence`, `number`, `source`, `aspect`, `result`, `recorded_at` |
-| `package_receipts` | `migrations/0085_package_shares.sql` | 0 | `package_id`, `sequence`, `digest`, `recipient`, `purpose`, `issued_at`, `file_digests`, `revoked_at` |
-| `package_share_grants` | `migrations/0085_package_shares.sql` | 3 | `id`, `package_id`, `receipt`, `receipt_digest`, `recipient`, `expires_at`, `revoked_at`, `download_count`, `last_download_at`, `created_at` |
+| `package_downloads` | `migrations/0111_package_shares.sql` | 1 | `id`, `grant_id`, `package_id`, `at` |
+| `package_receipt_claims` | `migrations/0111_package_shares.sql` | 0 | `package_id`, `sequence`, `number`, `source`, `aspect`, `result`, `recorded_at` |
+| `package_receipts` | `migrations/0111_package_shares.sql` | 0 | `package_id`, `sequence`, `digest`, `recipient`, `purpose`, `issued_at`, `file_digests`, `revoked_at` |
+| `package_share_grants` | `migrations/0111_package_shares.sql` | 3 | `id`, `package_id`, `receipt`, `receipt_digest`, `recipient`, `expires_at`, `revoked_at`, `download_count`, `last_download_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
 | `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
-| `project_estimate_archives` | `migrations/0085_package_shares.sql` | 0 | `project_id`, `estimate_id`, `archived_at` |
+| `project_estimate_archives` | `migrations/0111_package_shares.sql` | 0 | `project_id`, `estimate_id`, `archived_at` |
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
 | `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
