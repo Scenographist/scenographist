@@ -26,10 +26,10 @@ const draw = (scene: Scene, view: { sources: boolean; coverage: boolean }, camer
   return { group: world.getObjectByName("sound"), end };
 };
 
-it("opens the sound panel in Studio and saves a mute through a scene edit", () => {
+it("opens the sound panel in Studio and saves a mute through a scene edit", async () => {
   const scene = sounding(speaker());
   render(<Host scene={scene} />);
-  expect(screen.getByTestId("sound-panel")).toBeTruthy();
+  expect(await screen.findByTestId("sound-panel")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Mute Rain" }));
   const saved = soundLayoutOf(accept(scene, edits.at(-1)!));
   expect(saved.state === "present" && saved.layout.emitters[0].muted).toBe(true);

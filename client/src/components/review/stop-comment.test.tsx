@@ -87,6 +87,15 @@ it("labels stop threads with their own number and the latest take's", async () =
   ]);
 });
 
+it("marks the owner's reply on the review page, and no reviewer who typed Owner (#1090)", async () => {
+  serve([{ ...thread("a", 1, null), authorName: "Owner", replies: [
+    { id: "r1", authorName: "Owner", byOwner: true, body: "From the account" }, { id: "r2", authorName: "Owner", body: "From a link" },
+  ] }] as Parameters<typeof serve>[0]);
+  render(<ReviewPage token="t" />);
+  expect((await screen.findByText("From the account")).textContent).toBe("Owner From the account");
+  expect(screen.getByText("From a link").textContent).toBe("Owner: From a link");
+});
+
 it("offers no stop chooser when the take has no journey plan", async () => {
   vi.stubGlobal("fetch", vi.fn((url: string) => respond(200, url.endsWith("/comments")
     ? { threads: [], decisions: [] }

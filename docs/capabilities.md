@@ -31,6 +31,7 @@ States are evaluated in this order; the first that applies wins.
 | `disabled` | `price_missing`, `runtime_not_permitted`, `model_retired`, `model_not_allowed` | `price_missing`: the key is set, but objects and worlds in Studio have no approved price. The others: the binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `disabled` | `no_machine` | It runs only on a machine Scenographist operates, and none is ready. Checked after the first-party policy and before the other reasons. Expected until machines are approved, so it never degrades the admin section. | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
+| `disabled` | `paused` | An operator paused it ([super-admin.md](super-admin.md#pause-switches-and-read-only-mode-1329)). It replaces only `available` and `provider_failing`; a pause for one plan or account shows only to them. | When it was paused |
 | `available` | `ok` | | null |
 
 ## Sources
@@ -66,6 +67,8 @@ Generation capabilities are listed per registered adapter (`generation.<kind>.<p
 | 409: the id was used for a different request | `operation_reused` |
 | 409: the same request again | `already_submitted` while it is unresolved, `already_finished` after |
 
+A message sent again with its `operationId` gets the first one's saved message and reply (200, `replayed: true`), and nothing is made or charged. The page also sends `seen`, the newest message it shows (`null` for none): after a reload the id is lost, so the same message again is a repeat while its reply has not been shown, and a new request once it has. `POST /api/generate` and `POST /api/iterate` keep no link from an operation to its image, so they only answer `already_finished`; no page uses them.
+
 The credits are reserved first. A usable image settles the full price. A failure after the model answered charges nothing. If the Worker stops midway, or the call to the model fails without an answer, nobody knows whether it was billed: the credits stay reserved until someone resolves them, and nothing clears them automatically. After 15 minutes the account sees them under Settings, and the admin recovery report counts them. An admin can settle one once the provider's own records show what happened ([credits left reserved](super-admin.md#credits-left-reserved)).
 
 **Spend ceiling (#547).** `spendCeiling` in `worker/services/pricing.ts` holds the most credits one account, and all accounts together, may spend in a rolling number of days. It is checked in the statement that reserves the credits, so simultaneous requests cannot pass it together. Unresolved reservations always count, however old, so one that nobody settles uses up part of the ceiling and keeps the admin recovery report at "degraded". A request the model answered counts even when no image could be saved, though the person is not charged. Breakdown and scene-command requests reserve no credits, so the ceiling does not cover them. None is approved, so images stay off even with a price.
@@ -78,7 +81,7 @@ To offer images, the owner approves a price, adds one `image` / `workersai` row 
 
 | Id | Read by | Today |
 | --- | --- | --- |
-| `analysis.commands` | The command rail, which says so before anyone types | Model retired and hosted models refused |
+| `analysis.commands` | The command rail, which says before anyone types when it is not available | Available everywhere: fixed rules read simple changes, with no binding or model ([takes-and-command-rail.md](takes-and-command-rail.md)) |
 | `render.still` | **Render still** in Takes | `no_machine`; with a machine, `not_offered` until a render route exists (#1112, #391) |
 | `render.sequence`, `inference.first-party` | Nothing yet | As `render.still` |
 | `render.machine` | Nothing yet | Whether any machine is ready: active, in an open pool, seen in the last 45 seconds, with a valid credential and release, and not failing. Only yes or no is shown. Machines can enrol only in the test environment, so elsewhere it is always no |

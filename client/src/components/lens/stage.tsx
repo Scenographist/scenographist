@@ -25,6 +25,7 @@ import {
   isAudience,
   isScreen,
   seatName,
+  stageCentre,
   summaryLine,
   wingsLine,
   type SeatResult,
@@ -37,11 +38,12 @@ import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { seatView } from "@/lib/seat-view";
 import { HANG_DROP, mountProblems, rehangOps } from "@shared/lens/stage/mounting";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
 import { newId, Footprints, NumberField, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
 
-export { nextPatch };
+export { nextPatch, seatView };
 const adding = (object: SceneObjectInput): SceneOp => ({ type: "add", object });
 export const hangFixture = (bar: SceneObject, offset: number, type: FixtureParams["type"], existing: FixtureParams[], index: number) => adding(fixtureAt(bar, offset, type, existing, index, newId("fixture")));
 export const hangNext = (scene: Pick<Scene, "objects">, bar: SceneObject, type: FixtureParams["type"], offset?: number) => adding(fixtureNext(scene, bar, type, newId("fixture"), offset));
@@ -296,7 +298,9 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           </p>
         )}
         {patch.length ? (
-          <table className="w-full text-[11px]" aria-label="Patch table">
+          // Beside the scene it scrolls: squeezed, an address would be cut in half.
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[30rem] text-[11px]" aria-label="Patch table">
             <thead>
               <tr className="text-left text-muted-foreground">
                 <th>Ch</th><th>Fixture</th><th>Type</th><th>Position</th><th>DMX</th><th>Colour</th><th>Purpose</th><th />
@@ -359,6 +363,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
               })}
             </tbody>
           </table>
+          </div>
         ) : (
           <p className="text-xs text-muted-foreground">Add a bar, then hang fixtures on it.</p>
         )}
@@ -400,22 +405,6 @@ function runSightlines(objects: SceneObject[], settings: StageSettings, spacing:
   return { promise, cancel: () => worker.terminate() };
 }
 const heat = (v: number) => (v >= 0.999 ? "#34d399" : v >= 0.75 ? "#a3e635" : v >= 0.5 ? "#fbbf24" : v >= 0.25 ? "#fb923c" : "#f87171");
-export function seatView(seat: SeatResult["seat"], target: { x: number; y: number; z: number }) {
-  const dx = target.x - seat.eye.x,
-    dy = target.y - seat.eye.y,
-    dz = target.z - seat.eye.z;
-  return {
-    position: seat.eye,
-    rotation: {
-      x: (Math.atan2(dy, Math.hypot(dx, dz)) * 180) / Math.PI,
-      y: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-      z: 0,
-    },
-    fov: 50,
-    label: `${seatName(seat).replace("row", "Row")} · eye ${formatLength(seat.eye.y, undefined, 2)}`,
-  };
-}
-
 function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
   const settings = stageSettings(scene);
   const [result, setResult] = useState<SightlineResult | null>(null);
@@ -434,8 +423,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
   const who = blocks.some((o) => o.kind === "standing_area") ? "people" : "seats";
   const centre = useMemo(() => {
     if (screen) return screen.position;
-    const a = settings.actingArea;
-    return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: settings.targetHeight, z: a.reduce((s, p) => s + p.z, 0) / a.length };
+    return stageCentre(settings);
   }, [settings, screen]);
   useView(seat ? seatView(seat.seat, centre) : null);
   // Recompute when the scene changes; stale results are cleared, not shown.

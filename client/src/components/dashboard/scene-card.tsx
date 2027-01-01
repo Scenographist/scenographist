@@ -6,7 +6,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { StageBar } from "@/components/ui/stage-bar";
 import { ItemMenu } from "@/components/lists/item-menu";
 
-const decisionLabel = { approved: "Approved", changes_requested: "Changes requested" } as const;
+export const decisionLabel = { approved: "Approved", changes_requested: "Changes requested" } as const;
 
 /** Review status (#163): In review, the latest decision, or No review link. */
 function ReviewStatus({ review }: { review: SceneReviewStatus }) {
@@ -39,6 +39,9 @@ function ReviewStatus({ review }: { review: SceneReviewStatus }) {
     </div>
   );
 }
+
+/** 44 px on a phone. */
+const below = "inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-0";
 
 /** Takes are named "Take 1" by default, so the word is added only to other names. */
 export const takeLabel = (name: string) => (/^take\b/i.test(name) ? name : `take ${name}`);
@@ -86,7 +89,7 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
     <article className="border rounded-md p-4 space-y-3 hover:bg-accent transition-colors" data-testid={`scene-card-${scene.id}`}>
       <div className="flex items-start justify-between gap-2">
         <h2 className="font-serif text-lg leading-tight">
-          <Link href={`/studio/${scene.id}`} className="hover:underline underline-offset-4">
+          <Link href={`/studio/${scene.id}`} className="inline-flex min-h-11 items-center hover:underline underline-offset-4 sm:min-h-0">
             {scene.title}
           </Link>
         </h2>
@@ -99,11 +102,11 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
       <ReviewStatus review={review} />
       <div className="flex flex-wrap gap-3 text-xs">
         {(review.state !== "no_link" || review.openPins > 0) && (
-          <Link href={`/studio/${scene.id}?review=1`} className="underline underline-offset-4">
+          <Link href={`/studio/${scene.id}?review=1`} className={below}>
             Open review
           </Link>
         )}
-        <Link href={`/studio/${scene.id}?share=1`} className="underline underline-offset-4">
+        <Link href={`/studio/${scene.id}?share=1`} className={below}>
           Share a take
         </Link>
       </div>

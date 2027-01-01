@@ -4,6 +4,7 @@
  * for a scene with nothing dressed yet.
  */
 import { Link } from "wouter";
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import type { Scene, SceneOp } from "@shared/scene";
 import { dressableObjects, objectsToDress } from "@shared/dress";
 import type { RefusedEdit } from "@/hooks/use-scene";
@@ -11,6 +12,7 @@ import type { EditConflict } from "@/lib/scene-outbox";
 import { LoadFailed, noAccess } from "@/components/no-access";
 import { Button } from "@/components/ui/button";
 import { formatLength } from "@/lib/units";
+import { SCENES_HREF } from "@/lib/workspaces";
 
 /** The open scene is gone or no longer this account's. Any other failed
  * refresh leaves the loaded scene, and edits not saved yet, on screen. */
@@ -44,7 +46,7 @@ export function SceneLoadFailed({
       )}
       others={
         <>
-          <Link href="/studio" className="inline-flex items-center underline touch:min-h-11">
+          <Link href={SCENES_HREF} className="inline-flex items-center underline touch:min-h-11">
             All scenes
           </Link>
           <Button variant="outline" className="touch:min-h-11" onClick={onNewScene}>
@@ -64,6 +66,7 @@ export function describeOp(scene: Scene, op: SceneOp): string {
     const o = op.object;
     return `Add ${o.name} · ${formatLength(o.size.width)} × ${formatLength(o.size.depth)} at ${point(o.position.x, o.position.z)}`;
   }
+  if (op.type === "set scene setting" && op.key === ASSUMED_SIZES_KEY) return "Update assumed sizes";
   if (op.type === "set scene setting") return `Change scene setting ${op.key}`;
   const name = scene.objects.find((o) => o.id === op.id)?.name ?? op.id;
   switch (op.type) {
@@ -72,9 +75,13 @@ export function describeOp(scene: Scene, op: SceneOp): string {
     case "resize":
       return `Resize ${name} to ${formatLength(op.size.width)} × ${formatLength(op.size.depth)} × ${formatLength(op.size.height)}`;
     case "rotate":
-      return `Rotate ${name} to ${Math.round((op.rotation.y * 180) / Math.PI)}°`;
+      return `Rotate ${name} to ${Math.round(op.rotation.y)}°`;
     case "remove":
       return `Remove ${name}`;
+    case "set visible":
+      return `${op.visible ? "Show" : "Hide"} ${name}`;
+    case "set locked":
+      return `${op.locked ? "Lock" : "Unlock"} ${name}`;
     default:
       return `${op.type[0].toUpperCase()}${op.type.slice(1)} · ${name}`;
   }

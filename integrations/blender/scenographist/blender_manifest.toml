@@ -12,5 +12,5 @@ type = "add-on"
 blender_version_min = "5.3.1"
 
 [permissions]
-network = "List the scenes your token can read"
+network = "List your scenes and published takes, and download a take"
 files = "Open a downloaded take and save a return file"

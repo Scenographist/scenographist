@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, sizePanel } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #149: Connect is a switch, not a new start. The open scene, its selection
@@ -25,10 +26,10 @@ async function find(page: Page, text: string) {
   await page.getByRole('button', { name: /^Open commands/ }).click();
   await page.getByPlaceholder('Find a command').fill(text);
 }
-/** The one selected object by name: its row in the list, or the panel named after it where that stands in for the list. */
+/** The one selected object by name: its row in the list, or the bar or sheet named after it where that stands in for the list. */
 const row = (page: Page, name: string | RegExp) => page.getByRole('option', { name, selected: true });
 const selection = (page: Page, name: string) =>
-  page.getByRole('complementary', { name: `${name} size and position` }).or(row(page, new RegExp(`^${name}`))).first();
+  page.getByRole('toolbar', { name, exact: true }).or(sizePanel(page, name)).or(row(page, new RegExp(`^${name}`))).first();
 const settled = (page: Page) =>
   page.locator('[data-radix-popper-content-wrapper]').evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations({ subtree: true }).map((a) => a.finished))));
 
@@ -136,9 +137,10 @@ test('an object deleted while the person was on Connect is not selected on the w
   expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: now.revision, ops: [{ type: 'remove', id: 'screen' }] } })).status()).toBe(200);
   await page.locator('body').press('s');
   // The list is what Guided shows with nothing selected.
-  await expect(page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option')).toHaveCount(1);
+  const objects = await openObjects(page);
+  await expect(objects.getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('complementary', { name: / size and position$/ })).toHaveCount(0);
-  await expect(row(page, /./)).toHaveCount(0);
+  await expect(objects.getByRole('option', { selected: true })).toHaveCount(0);
 });
 
 test('a scene that was not found is not remembered: Connect goes back to the one that was open', async ({ page, context }) => {
@@ -170,9 +172,34 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await page.locator('body').press('g');
   await page.locator('body').press('c');
   await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', '/studio');
+  await expect(page.getByTestId('link-active-workspace')).toHaveCount(0);
   await chooser(page).click();
-  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/studio');
+  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/dashboard');
+});
+
+test('the rail does not offer a scene that was deleted, here or on another device', async ({ page, context }) => {
+  const { scene, project } = await harbour(context, 'return-deleted-scene');
+  const row = page.getByTestId('link-active-workspace');
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await page.getByTestId('link-scenes').click();
+  await expect(row).toContainText('Last open scene');
+  await page.getByRole('button', { name: `Actions for ${scene.title}` }).first().click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await page.getByRole('button', { name: 'Delete scene' }).click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+
+  // A whole project deleted elsewhere takes its scenes with it.
+  const other = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'South quay', discipline: 'stage' } })).json() as Scene;
+  await page.goto(`/studio/${other.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  expect((await context.request.delete(`/api/projects/${project.id}`)).ok()).toBe(true);
+  const read = page.waitForResponse('**/api/dashboard/scene-titles');
+  await page.goto('/files');
+  await read;
+  await expect(page.getByTestId('rail-files')).toBeVisible();
+  await expect(row).toHaveCount(0);
 });
 
 test('phone: the workspace name is whole, Connect keeps the scene, Projects has Back, at 390x844', async ({ page, context }) => {
@@ -204,7 +231,9 @@ test('phone: the workspace name is whole, Connect keeps the scene, Projects has 
   await page.goto('/tasks');
   await find(page, 'Go to Projects');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page).toHaveURL(/\/dashboard\?show=projects$/);
+  await expect(page.getByRole('heading', { name: 'Projects · 1' })).toBeFocused();
+  await page.getByRole('link', { name: 'Harbour light', exact: true }).click();
   await expect(chooser(page)).toHaveText('Projects');
   const back = page.getByRole('link', { name: 'Back to Scenes' });
   expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -218,7 +247,7 @@ test('a scene with many objects adds eight rows at most to Commands, and scenes 
   const { scene, project } = await harbour(context, 'return-names', flats);
   const other = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Mirror pavilion' } })).json() as Scene;
   const lists: string[] = [];
-  page.on('request', (r) => { if (new URL(r.url()).pathname === '/api/dashboard/scenes') lists.push(r.url()); });
+  page.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/dashboard/scene')) lists.push(r.url()); });
   await page.goto(`/studio/${scene.id}`);
   await expect(page.locator('canvas')).toHaveCount(1);
   await page.getByRole('button', { name: /^Open commands/ }).click();
@@ -273,7 +302,8 @@ test('New scene offers the project last worked in, and More says what runs and t
   await page.goto('/tasks');
   await expect(chooser(page)).toHaveText('Tasks');
   expect(asked).not.toContain('/api/billing/credits');
-  expect(asked).not.toContain('/api/generate/jobs');
+  // The rail reads this one for its running count, and says nothing when none run.
+  await expect(page.getByTestId('rail-jobs')).toHaveText('Renders');
   await page.getByTestId('button-more').click();
   await expect(page.getByTestId('more-credits')).toHaveText('No credit balance in this workspace');
   await expect(page.getByTestId('more-note-jobs')).toHaveText('Render queue');
@@ -311,7 +341,7 @@ test('Enter in Commands runs the name that was typed or pasted, and this scene\'
   // The scene list arrives after the last key.
   let release = () => {};
   const gate = new Promise<void>((done) => { release = done; });
-  await page.route('**/api/dashboard/scenes', async (route) => { await gate; await route.continue(); });
+  await page.route('**/api/dashboard/scene-titles', async (route) => { await gate; await route.continue(); });
   await page.reload();
   await expect(page.locator('canvas')).toHaveCount(1);
   await page.locator('body').press('g');

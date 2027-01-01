@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { getQueryFn } from "@/lib/queryClient";
-import { useScene } from "./use-scene";
+import { sceneReviewersKey, useScene } from "./use-scene";
 
 const scene = (id: string): Scene => ({ id, projectId: "project", title: id, discipline: "stage", revision: 1,
   bounds: { width: 24, height: 12, depth: 18 }, settings: {}, objects: [] });
@@ -144,6 +144,27 @@ it('undo and redo send validated inverse object operations, retain IDs/settings 
  expect(calls).toContainEqual({baseRevision:2,ops:[{type:'remove',id:'box'}]});
  client.clear();
 });
+it('accepting an assumed size keeps the steps before it, and any other setting still ends them',async()=>{
+ const {applyOps}=await import('@shared/scene');const {client,wrapper}=setup();let stored:Scene={...scene('marks'),objects:[historyBox]};
+ const assumed=(accepted:boolean)=>({type:'set scene setting' as const,key:'assumed-sizes',value:{version:1,parts:[{ids:['box'],assumed:{width:1},...(accepted?{accepted:['width']}:{})}]}});
+ client.setQueryData(['/api/scenes','marks'],stored);
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==='POST')stored={...applyOps(stored,JSON.parse(String(init.body)).ops),revision:stored.revision+1};
+  return Response.json(stored);
+ }));
+ const {result}=renderHook(()=>useScene('marks'),{wrapper});
+ await act(async()=>{await result.current.edit([assumed(true)]);});
+ // Ours, with nothing to undo in it.
+ expect([result.current.canUndo,result.current.own]).toEqual([false,true]);
+ await act(async()=>{await result.current.edit([{type:'resize',id:'box',size:{width:2,depth:1,height:1}},assumed(false)]);});
+ await act(async()=>{await result.current.edit([assumed(true)]);});
+ expect(result.current.canUndo).toBe(true);
+ await act(async()=>{await result.current.undo();});
+ expect(stored.objects[0].size.width).toBe(1);expect(stored.settings['assumed-sizes']).toMatchObject({parts:[{accepted:['width']}]});
+ await act(async()=>{await result.current.edit([{type:'set scene setting',key:'blockout',value:{structureLocked:false,centreLine:1,settingLine:0,northAngle:0}}]);});
+ expect([result.current.canUndo,result.current.canRedo,result.current.own]).toEqual([false,false,false]);
+ client.clear();
+});
 it('a refused undo preserves its history, and a foreign revision or scene switch cannot overwrite newer work',async()=>{
  const {applyOps}=await import('@shared/scene');const {client,wrapper}=setup();let stored={...scene('a'),objects:[historyBox]},refuse=false,posts=0;
  client.setQueryData(['/api/scenes','a'],stored);client.setQueryData(['/api/scenes','b'],scene('b'));
@@ -171,4 +192,34 @@ it('a late accepted edit acknowledgement cannot replace a newer scene or leave s
  act(()=>{client.setQueryData(['/api/scenes','ack'],stored);});
  await act(async()=>{accept(Response.json({...stored,revision:2,objects:[{...historyBox,size:{width:2,depth:1,height:1}}]}));await pending;});
  expect(result.current.data?.revision).toBe(3);expect(result.current.data?.objects[0].size.width).toBe(3);expect(result.current.canUndo).toBe(false);client.clear();
+});
+
+it("reads the review, the takes and the proposals again when the socket says they changed (#1094)", async () => {
+  const { client, wrapper } = setup();
+  client.setQueryData(["/api/scenes", "a"], scene("a"));
+  const keys = ["/api/scenes/a/review", "/api/scenes/a/takes", "/api/notifications", "/api/live-links/proposals?sceneId=a", "/api/scenes/b/review"];
+  const fresh = () => { for (const key of keys) client.setQueryData([key], {}); };
+  const stale = () => keys.filter((key) => client.getQueryState([key])?.isInvalidated);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(scene("a"))));
+  const { unmount } = renderHook(() => useScene("a"), { wrapper });
+  const socket = Socket.instances[0], say = (event: object) => act(() => socket.onmessage?.({ data: JSON.stringify(event) }));
+  fresh();
+  say({ type: "review", change: "comments" });
+  expect(stale()).toEqual(keys.slice(0, 3));
+  fresh();
+  say({ type: "proposal" });
+  expect(stale()).toEqual([keys[3]]);
+  // The page has just read these, so its first connection does not ask for them again.
+  fresh();
+  act(() => socket.onopen?.());
+  expect(stale()).toEqual([]);
+  // Coming back: whatever was sent while the socket was closed is read from the store.
+  act(() => { socket.onclose?.(); socket.onopen?.(); });
+  expect(stale()).toEqual(keys.slice(0, 4));
+  say({ type: "review-presence", reviewers: [{ sid: "x", linkId: "l", name: "Ada" }] });
+  expect(client.getQueryData(sceneReviewersKey("a"))).toHaveLength(1);
+  act(() => socket.onclose?.());
+  expect(client.getQueryData(sceneReviewersKey("a"))).toEqual([]);
+  unmount();
+  client.clear();
 });

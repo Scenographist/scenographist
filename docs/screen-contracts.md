@@ -23,13 +23,13 @@ and context; 38 is billing and accounts; 42 is private project knowledge; "Front
 
 | Action | Now | Missing | Answer needed | Access | Loading and errors | Issue | Session |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| List scenes | `GET /api/dashboard/scenes`, everything at once | Pages, search and filters: in PR 1464 | `DashboardScenePage` | session | Keep the rows while the next page loads | #1089 | 39, then Frontend |
-| List projects | `GET /api/projects`, everything at once | Same, in PR 1464 | `Page<ProjectListItem>` | session | Same | #1089 | 39, then Frontend |
-| Find a scene in the palette | `GET /api/dashboard/scenes` | A titles-only route: in PR 1464 | `{ id, title }[]` | session | Say so when offline | #1089 | 39, then Frontend |
+| List scenes | `GET /api/dashboard/scenes` with `limit`, `cursor`, `q`, `discipline`, `stage` and `format` on the Studio home; without `limit`, everything at once, for New scene, sessions and the project page | Scenes of one project | `DashboardScenePage` | session | Keep the rows while the next page loads | #1089 | Frontend |
+| List projects | `GET /api/projects` with `limit`, `cursor`, `q`, `category` and `status` on the Studio home; without `limit`, everything at once, for New scene, Files, Tasks and the full brief | Nothing | `Page<ProjectListItem>` | session | Same | #1089 | Frontend |
+| Find a scene in the palette, and name the last one in the rail | `GET /api/dashboard/scene-titles` | Nothing | `{ id, title }[]` | session | Say so when offline | #1089 | None |
 | See what needs you | `GET /api/dashboard/needs-you` | Nothing | `NeedsYou` | session | One failed part must not hide the rest | None | None |
 | Resume where I was | Kept in this browser | A small store per account | Keyed values with a version | session | Fall back to the newest scene | #1107 | 39 |
-| See if a project is active | `status` in `GET /api/projects` | Status from work done: in PR 1464 | `draft`, `active` or `completed` | session | None | #1087 | 39 |
-| Mark a project completed | `PATCH /api/projects/:id` accepts `status` | A button | `Project` | owner | Show the old status until saved | #1087 | Frontend |
+| See if a project is active | `status` in `GET /api/projects` | Nothing: a draft with a scene or a message in it reads active | `draft`, `active` or `completed` | session | None | #1087 | 39 |
+| Mark a project completed | `PATCH /api/projects/:id` accepts `status`; in a project's menu on the home and on its page | Nothing | `Project` | owner | Show the old status until saved | #1087 | None |
 | Delete and restore | `DELETE /api/projects/:id`, `DELETE /api/scenes/:id`, `GET /api/deleted` | Nothing | 204; `DeletedItem[]` | owner | Restoring takes 30 days at most | #353 | None |
 
 ## Project page
@@ -95,6 +95,16 @@ command names (#1413) and context sizes (#1411). Do not build a screen on a gues
 | Remove a reference, or delete its file | `DELETE /api/projects/:id/evidence/sources/:sourceId`, `GET /api/projects/:id/files/:fileId/uses`, `DELETE /api/projects/:id/files/:fileId` | Nothing | 204 | owner | Say first what goes; safe to repeat | #546 | None |
 | Read public help | `/help` and `/guides`, built into the app | `/knowledge`: articles, search and redirects | Static pages | public | Works signed out | #1424 to #1429 | 39 and Frontend |
 | Simple mode | None | A shorter path over the same routes | The same scenes | owner | One switch back to the full tools | #1430 | Frontend |
+
+## Settings: credits
+
+| Action | Now | Missing | Answer needed | Access | Loading and errors | Issue | Session |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| See the balance (also in More) | `GET /api/billing/credits` | Nothing | `CreditAccount` | session | A failed read says so and shows no zero | #1078 | 38 |
+| See what changed it | `GET /api/billing/credits/history` | Nothing | `CreditHistoryPage` | session | Say when older changes exist | #1078 | 38 |
+| See when the plan renews or ends (also on Plans) | `GET /api/billing/plan` | Nothing | `PlanRenewal` | session | Every field null: show no date | #1191 | 38 |
+| Buy credits (also on Plans) | `GET /api/billing/credits/top-ups`, `POST /api/billing/credits/top-up` | Approved packs and prices. Until then nothing is offered | `CreditOffers`; the address of the payment page | session | Not offered: no button, one line. Repeat the same operation id only after no answer | #1191 | 38 |
+| See what became of a purchase | `GET /api/billing/credits/purchases/:sessionId` | Nothing | `TopUpPurchase` | owner | Say added only for `added`. Ask again a few times, then by hand | #1191 | 38 |
 
 ## Keeping this true
 

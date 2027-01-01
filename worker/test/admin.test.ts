@@ -55,6 +55,11 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "POST", path: "/api/admin/users/someone/end-access", body: { reason: "test" } },
   { method: "GET", path: "/api/admin/world-copies" },
   { method: "POST", path: "/api/admin/world-copies", body: { digest: "0".repeat(64), reason: "test" } },
+  { method: "GET", path: "/api/admin/notices" },
+  { method: "GET", path: "/api/admin/switches" },
+  { method: "POST", path: "/api/admin/switches", body: { name: "checkout", scope: "all", paused: true } },
+  { method: "POST", path: "/api/admin/notices", body: { severity: "info", area: "Exports", body: "test" } },
+  { method: "POST", path: "/api/admin/notices/some-id/end", body: {} },
   { method: "GET", path: "/api/admin" },
   { method: "GET", path: "/api/admin/not-a-route" },
 ];
@@ -91,7 +96,7 @@ async function googleSignIn(testEnv: TestEnv, profile: GoogleProfile) {
     .getSetCookie()
     .map((c) => c.split(";")[0])
     .find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  expect(res.headers.get("location")).toBe("/projects");
+  expect(res.headers.get("location")).toBe("/dashboard");
   expect(session).toBeTruthy();
   const user = await env.DB.prepare("SELECT id FROM users WHERE google_id = ?")
     .bind(profile.sub)
@@ -960,7 +965,7 @@ type Overview = {
     { status: string; asOf: string; sourceAsOf: string | null; reason: string | null; data?: any }
   >;
 };
-const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
+const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities", "schedule"];
 
 /** Strings no admin response may ever contain. */
 const PRIVATE = {

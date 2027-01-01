@@ -1,4 +1,4 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { QueryClient, type QueryFilters, QueryFunction } from "@tanstack/react-query";
 
 export class ApiResponseError extends Error {
   constructor(message: string, readonly status: number, readonly correlationId: string | null) {
@@ -18,12 +18,14 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
   headers: Record<string, string> = {},
+  signal?: AbortSignal,
 ): Promise<Response> {
   const res = await fetch(url, {
     method,
     headers: data ? { "Content-Type": "application/json", ...headers } : headers,
     body: data ? JSON.stringify(data) : undefined,
     credentials: "include",
+    signal,
   });
 
   await throwIfResNotOk(res);
@@ -66,3 +68,13 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+/**
+ * Read again after a change. A first read that is still under way may have
+ * looked before the change was stored, and invalidating alone would wait for
+ * that answer and keep it. So it is dropped first.
+ */
+export async function readAgain(filters: QueryFilters) {
+  await queryClient.cancelQueries(filters);
+  await queryClient.invalidateQueries(filters);
+}

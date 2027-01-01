@@ -17,7 +17,12 @@ export interface PriceRow {
   quality: Quality;
   credits: number;
   minutes: number;
+  /** Work that starts from a picture. It costs the provider more, so it never uses the price for text. */
+  reference?: true;
 }
+
+/** Kept on every reservation. Change it whenever a row below changes. */
+export const PRICE_LIST_VERSION = "2026-12-provisional-1";
 
 export const priceTable: PriceRow[] = [
   // Meshy: draft = preview task (20 Meshy credits); final = preview + refine (30).
@@ -40,6 +45,9 @@ export const priceTable: PriceRow[] = [
   // row uses "draft".
   { kind: "breakdown", provider: "workersai", quality: "draft", credits: 1, minutes: 1 },
   { kind: "breakdown", provider: "workersai-vision", quality: "draft", credits: 2, minutes: 1 },
+  // Objects and worlds that start from a picture (`reference: true`) have no row:
+  // the owner has approved no price for them (docs/platform-owner-decisions.md, P30).
+  // Without one they are refused. Its credits are also what the spend limit counts.
   // SAM 3D image_layout has no production price until the owner records
   // measured GPU seconds and approves a row. No guessed price is offered.
 ];
@@ -51,21 +59,29 @@ export const priceTable: PriceRow[] = [
  * be enough for any account to spend without limit. It stays false until the
  * owner approves the prices.
  *
- * `charge` makes every priced job reserve its credits within the approved spend
- * ceiling (job-credits.ts). Only tests of what a job does turn it off.
+ * `charge` makes every job need an approved price and reserve its credits within
+ * the approved spend ceiling (job-credits.ts). Only tests of what a job does turn it off.
  */
 export const studioJobs = { approved: false, charge: true };
+
+/** Whether a generation request, or its stored JSON, makes an object or world from a picture. */
+export function startsFromPicture(request: unknown): boolean {
+  const { kind, referenceKey } = ((typeof request === "string" ? JSON.parse(request) : request) ?? {}) as { kind?: string; referenceKey?: unknown };
+  return (kind === "object" || kind === "world") && !!referenceKey;
+}
+
+export const findPrice = (kind: string, provider: string, quality: Quality, reference = false) =>
+  priceTable.find((r) => r.kind === kind && r.provider === provider && r.quality === quality && !!r.reference === reference);
 
 export function priceFor(
   kind: string,
   provider: string,
   quality: Quality,
+  reference = false,
 ): PriceRow {
-  const row = priceTable.find(
-    (r) => r.kind === kind && r.provider === provider && r.quality === quality,
-  );
+  const row = findPrice(kind, provider, quality, reference);
   if (!row)
-    throw badRequest(`No price for ${kind} on ${provider} at ${quality}`);
+    throw badRequest(`No price for ${kind} on ${provider} at ${quality}${reference ? " from a picture" : ""}`);
   if (
     !Number.isFinite(row.credits) ||
     row.credits <= 0 ||
@@ -101,10 +117,11 @@ export interface EstimateItem {
   kind: string;
   provider: string;
   quality: Quality;
+  reference?: boolean;
 }
 export function estimate(items: EstimateItem[]) {
   const objects = items.map((item) => {
-    const row = priceFor(item.kind, item.provider, item.quality);
+    const row = priceFor(item.kind, item.provider, item.quality, item.reference);
     return {
       objectId: item.objectId,
       provider: item.provider,

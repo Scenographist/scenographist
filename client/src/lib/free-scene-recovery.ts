@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useSyncExternalStore} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {useAuth} from '@/hooks/use-auth';
 import {queryClient} from '@/lib/queryClient';
-import {keptBriefUsed} from '@/lib/kept-brief';
+import {keptBriefUsed,keptProjectMade} from '@/lib/kept-brief';
 import {absentCreationSchema,creationOutcomeSchema,sceneCreationSchema,type CreationOutcome,type SceneCreation} from '@shared/scene-creation';
 /** What became of the last unconfirmed request, once the server has said so.
  * `unknown`: it was left behind while the server could not be asked. */
@@ -72,10 +72,14 @@ export function useFreeSceneRecovery(){
   if(!told.has(answer))
    recovered.set(creationKey,{...outcome,requestId:request.requestId,title:outcome.state==='saved'?outcome.scene.title:request.title});
   if(outcome.state!=='unknown')told.add(answer);
-  if(outcome.state==='saved')keptBriefUsed(user?.id,request.brief);
+  if(outcome.state==='saved'){
+   keptBriefUsed(user?.id,request.brief);
+   if(request.project.kind==='new')keptProjectMade(user?.id,request.project.title,outcome.scene.projectId);
+  }
   changed();
   void queryClient.invalidateQueries({queryKey:['/api/projects']});
   void queryClient.invalidateQueries({queryKey:['/api/dashboard/scenes']});
+  void queryClient.invalidateQueries({queryKey:['/api/dashboard/scene-titles']});
   if(outcome.state==='saved')void queryClient.invalidateQueries({queryKey:[`/api/projects/${outcome.scene.projectId}/scenes`]});
  },[creationKey,clearCreation,user?.id]);
  /** This request's scene is being opened: nothing is left to tell about it, now or later. */

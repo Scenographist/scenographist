@@ -25,7 +25,7 @@ node --import tsx --test native/agent/*.test.ts
 | --- | --- | --- |
 | Enrollment, identity, revocation (F1 #376) | S06 | `http-client.ts` speaks the `/api/fleet/v1` routes. They answer only in the test environment. |
 | Claims, leases, attempts, results (F2 #381) | S06 | Same routes, checked in `fleet-service.test.ts` against the real Worker in local emulation. The other tests use `testing/mock-control-plane.ts`. |
-| Immutable take inputs (A1 #374) | S05 | Not used yet; the render recipe (#391) reads it through a local adapter. |
+| Immutable take inputs (A1 #374) | S05 | The render and compute recipes read the compiled take (#445). |
 | Agent, transport policy, execution limits, restart | S07 | This directory. |
 
 The agent loop, executor and most tests use only the `ControlPlane` interface.

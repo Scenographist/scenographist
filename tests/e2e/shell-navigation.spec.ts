@@ -1,10 +1,12 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { form } from './new-scene';
 
-// #149: the focused shell. The rail keeps Scenes and the active workspace;
-// Apps, Jobs, Files and Account are in More; workspaces switch from the
-// breadcrumb chooser, G-sequences and Commands. Synthetic account and scene.
+// #149: the shell. The rail has Search, the pages, the open scene, sessions,
+// Help and Settings; More has Apps, Tasks and Account too, and on phones the
+// rail's rows; workspaces switch from the breadcrumb chooser, G-sequences and
+// Commands. Synthetic account and scene.
 test.use({ screenshot: 'off', trace: 'off' });
 
 async function scene(page: Page) {
@@ -15,7 +17,7 @@ const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.
 const chooser = (page: Page) => page.getByRole('button', { name: /Switch workspace$/ });
 // On phones More also holds New scene, and its name says so.
 const more = (page: Page) =>
-  page.getByRole('button', { name: `More: ${page.viewportSize()!.width < 768 ? 'new scene, ' : ''}apps, jobs, files, account`, exact: true });
+  page.getByRole('button', { name: `More: ${page.viewportSize()!.width < 768 ? 'new scene, ' : ''}renders, files, apps, account`, exact: true });
 // Popovers fade and zoom in for 150 ms. Scan or measure only once that has
 // finished: mid-fade the text is part-transparent, so axe blends it into the
 // background and reports contrast the settled panel does not have.
@@ -39,13 +41,14 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await page.goto(`/studio/${s.id}`);
   await expect(page.getByRole('heading', { name: s.title, exact: true })).toBeVisible();
 
-  // Rail: only Scenes and the active workspace.
+  // Rail: the pages, the open scene under its own name, and no Operations without the role.
   const rail = page.getByRole('navigation', { name: 'Primary' });
-  await expect(rail.getByRole('link', { name: 'Scenes', exact: true })).toBeVisible();
+  await expect(rail.getByTestId('link-scenes')).toHaveAttribute('href', '/dashboard');
   await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('aria-current', 'page');
-  await expect(rail.getByTestId('link-active-workspace')).toContainText('Studio');
-  for (const moved of ['link-apps', 'link-draw', 'link-voice', 'link-render-queue', 'button-user-menu', 'link-new-scene']) await expect(page.getByTestId(moved)).toHaveCount(0);
-  await expect(rail).toContainText('Apps, Jobs, Files and Account are in More');
+  await expect(rail.getByTestId('link-active-workspace')).toHaveText(`${s.title}Open scene`);
+  for (const moved of ['link-apps', 'link-draw', 'link-voice', 'link-render-queue', 'button-user-menu']) await expect(page.getByTestId(moved)).toHaveCount(0);
+  for (const [name, href] of [['New scene', '/projects/new'], ['Renders', '/queue'], ['Files', '/files'], ['Help', '/help'], ['Settings', '/settings']])
+    await expect(rail.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);
 
   // Compact breadcrumb: Scenes / workspace chooser; the clock left the top bar.
   const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
@@ -90,7 +93,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   // The top bar shows New scene here, so More does not repeat it.
   await expect(page.getByRole('banner').getByRole('link', { name: 'New scene', exact: true })).toBeVisible();
   await expect(menu.getByRole('link', { name: /^New scene/ })).toHaveCount(0);
-  for (const [name, href] of [['Apps', '/apps'], ['Jobs', '/queue'], ['Files', '/files'], ['Tasks', '/tasks']])
+  for (const [name, href] of [['Renders', '/queue'], ['Files', '/files'], ['All sessions', '/sessions'], ['Apps', '/apps'], ['Tasks', '/tasks']])
     await expect(menu.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute('href', href);
   const account = page.getByRole('region', { name: 'Account' });
   await expect(account).toContainText('@example.test');
@@ -104,17 +107,17 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await expect(more(page)).toBeFocused();
   // By keyboard, More starts on its first row, not on Sign out.
   await page.keyboard.press('Enter');
-  await expect(menu.getByRole('link', { name: /^Apps/ })).toBeFocused();
+  await expect(menu.getByRole('link', { name: /^Renders/ })).toBeFocused();
   // The row has focus a moment before the panel listens for Esc.
   await settled(page);
   await page.keyboard.press('Escape');
   await expect(more(page)).toBeFocused();
   await more(page).click();
-  await menu.getByRole('link', { name: /^Jobs/ }).click();
+  await menu.getByRole('link', { name: /^Renders/ }).click();
   await expect(page).toHaveURL(/\/queue$/);
-  await expect(chooser(page)).toHaveText('Jobs');
+  await expect(chooser(page)).toHaveText('Renders');
 
-  // The returning user's last workspace stays in the rail on a More page.
+  // The returning user's last scene stays in the rail on a More page.
   await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${s.id}?review=1`);
   await expect(rail.getByTestId('link-active-workspace')).not.toHaveAttribute('aria-current', 'page');
 
@@ -239,10 +242,10 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     await expect(page.getByRole('main').getByText('Harbour light exhibition').first()).toBeVisible();
     await expect(page.getByTestId('button-new-scene-header')).toBeHidden();
 
-    // Touch: the first row, 44 px, inside the screen.
+    // Touch: after Search and Studio, as in the rail; 44 px, inside the screen.
     await more(page).tap();
     await expect(row).toHaveText('New sceneBlank, sample or brief');
-    await expect(menu.getByRole('link').first()).toHaveAttribute('data-testid', 'menu-new-scene');
+    await expect(menu.getByRole('link').nth(1)).toHaveAttribute('data-testid', 'menu-new-scene');
     await settled(page);
     const box = (await row.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
@@ -250,19 +253,22 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect((await new AxeBuilder({ page }).include('[data-radix-popper-content-wrapper]').analyze()).violations.map((v) => v.id)).toEqual([]);
     await row.tap();
-    await expect(sheet.getByTestId('creation-panel')).toBeVisible();
+    await expect(form(page)).toBeVisible();
     await expect(menu).toHaveCount(0);
     await expect(page).toHaveURL(/\/dashboard$/);
     await closeSheet(page, sheet);
     await expect(more(page)).toBeFocused();
 
-    // Keyboard: More opens on its first row; Enter opens the sheet; Esc returns to More.
+    // Keyboard: More opens on its first row, Search; two rows on, Enter opens the sheet; Esc returns to More.
     await page.goto(`/projects/${project.id}`);
     await more(page).focus();
     await page.keyboard.press('Enter');
+    await expect(menu.getByTestId('menu-commands')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
     await expect(row).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(sheet.getByTestId('creation-panel')).toBeVisible();
+    await expect(form(page)).toBeVisible();
     await expect(menu).toHaveCount(0);
     await closeSheet(page, sheet);
     await expect(more(page)).toBeFocused();
@@ -329,3 +335,67 @@ for (const width of [390, 768, 1024, 1440]) {
     await expect(link).toBeFocused();
   });
 }
+
+test('the rail: keyboard order, current page, width, a long name and closing it', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'shell-rail');
+  const rail = page.getByRole('navigation', { name: 'Primary' }), width = async () => Math.round((await rail.boundingBox())!.width);
+  // With no scene there is no scene row, and Renders has no number when nothing runs.
+  await page.goto('/files');
+  await expect(rail.getByTestId('rail-files')).toHaveAttribute('aria-current', 'page');
+  await expect(rail.locator('[aria-current]')).toHaveCount(1);
+  await expect(rail.getByTestId('link-active-workspace')).toHaveCount(0);
+  await expect(rail.getByTestId('rail-jobs')).toHaveText('Renders');
+  await expect.poll(width).toBe(248);
+
+  await scene(page);
+  const project = (await (await context.request.get('/api/projects')).json() as { id: string }[])[0];
+  const long = `Harbour ${'light '.repeat(18)}`.trim();
+  const { id } = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: long } })).json() as { id: string };
+  await page.route('**/api/generate/jobs', (route) => route.fulfill({ json: [{ status: 'running' }, { status: 'running' }, { status: 'queued' }] }));
+  await page.goto(`/studio/${id}`);
+  const open = rail.getByTestId('link-active-workspace');
+  await expect(open).toHaveAttribute('aria-current', 'page');
+  // On a scene the rail stays as narrow as it was.
+  await expect.poll(width).toBe(160);
+  await expect(rail.getByTestId('rail-jobs')).toContainText('2 running');
+  expect((await new AxeBuilder({ page }).include('[role="navigation"][aria-label="Primary"]').analyze()).violations.map((v) => v.id)).toEqual([]);
+
+  await page.goto('/tasks');
+  await expect(open).toContainText(long);
+  await expect(open).toContainText('Last open scene');
+  await expect.poll(width).toBe(248);
+  expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const order = ['link-logo', 'rail-search', 'link-scenes', 'rail-new-scene', 'rail-jobs', 'link-active-workspace', 'rail-files'];
+  await rail.getByTestId('link-logo').focus();
+  for (const id of order) {
+    await expect(rail.getByTestId(id)).toBeFocused();
+    expect((await rail.getByTestId(id).boundingBox())!.height, id).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press('Tab');
+  }
+  await expect(rail.getByRole('link', { name: '+ New session' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(rail.getByTestId('rail-help')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(rail.getByTestId('rail-settings')).toBeFocused();
+  expect((await new AxeBuilder({ page }).include('[role="navigation"][aria-label="Primary"]').analyze()).violations.map((v) => v.id)).toEqual([]);
+
+  // Search opens Commands and has the focus back afterwards.
+  await rail.getByTestId('rail-search').press('Enter');
+  await expect(page.getByPlaceholder('Find a command')).toBeFocused();
+  await closeSheet(page);
+  await expect(rail.getByTestId('rail-search')).toBeFocused();
+
+  // Closed, it takes no focus and stays closed on another page; the same button brings it back.
+  const toggle = page.getByTestId('button-sidebar-toggle-desktop');
+  await toggle.click();
+  await expect(rail).toHaveCount(0);
+  await more(page).click();
+  await page.getByTestId('link-files').click();
+  await expect(page).toHaveURL(/\/files/);
+  await expect(rail).toHaveCount(0);
+  await toggle.click();
+  await expect(rail.getByTestId('rail-files')).toBeInViewport({ ratio: 1 });
+});

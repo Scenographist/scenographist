@@ -1,5 +1,5 @@
 /**
- * Runs the twelve kernels on a candidate program and writes a receipt (#446).
+ * Runs the kernels on a candidate program and writes a receipt (#446).
  *
  * The candidate is a separate program that reads jobs on stdin and prints
  * numbers. It is not trusted: it gets a time limit, a size limit and no say in

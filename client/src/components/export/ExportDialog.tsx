@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { AfterClose } from "@/components/ui/after-close";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { displayUnitsFor, formatLengthIn, formatVolume } from "@shared/units";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,9 @@ import { keepSettings, keptSettings } from "./kept-settings";
 import { ReceivingFiles } from "./receiving-files";
 import { PackageReceipts } from "./package-receipts";
 import { recordedStates, usePackageReceipts, type ReceiptsRead } from "./receipt-data";
+import { PackageLinks } from "./package-links";
+import { PackageValidation, validatedState } from "./package-validation";
+import { DeletePackage, expiryText } from "./package-lifetime";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
@@ -154,6 +158,8 @@ interface ExportDialogProps {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens the Share sheet on the chosen take, or the live scene (null), once this one has closed and returned focus. */
+  onShare?: (takeId: string | null) => void;
 }
 
 export function ExportDialog(props: ExportDialogProps) {
@@ -178,7 +184,8 @@ function exportOnce(sceneId: string, request: unknown) {
 
 type LastValid = { id: string; kind: PackKind };
 
-function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
+function ExportSession({ scene, open, onOpenChange, onShare }: ExportDialogProps) {
+  const sharing = useRef<{ takeId: string | null } | null>(null);
   const recommended = recommendedPack(scene.discipline);
   const queryClient = useQueryClient();
   const [view, setView] = useState<"setup" | "package">("setup");
@@ -427,6 +434,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto large-text:[&>*]:min-w-0">
+        <AfterClose run={() => sharing.current && onShare?.(sharing.current.takeId)} />
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>
@@ -774,6 +782,12 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     Export is held at 1 blocking.{lastValid ? ` Package ${lastValid.id} (${lastValidPack}) stays the last valid package.` : ""}
                   </p>
                 )}
+                {onShare && (
+                  <Button variant="ghost" className="min-h-11 px-2 text-primary" disabled={create.isPending} data-testid="export-to-share"
+                    onClick={() => { sharing.current = { takeId }; onOpenChange(false); }}>
+                    Share a link instead
+                  </Button>
+                )}
                 <ExportHistoryList history={history} onOpen={openPast} />
               </div>
             )}
@@ -787,6 +801,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 {status.data?.source && (
                   <p className="text-xs" data-testid="export-frozen-source">Source: {frozenLabel(status.data.source)}</p>
                 )}
+                {expiryText(status.data?.expiry) && <p className="text-xs" data-testid="export-expiry">{expiryText(status.data?.expiry)}</p>}
                 {past && <EarlierPackageNote past={past} liveRevision={scene.revision} disabled={create.isPending} onReuse={() => reuse(past)} />}
                 {status.isError && (
                   <p role="alert" className="text-sm text-destructive">
@@ -819,8 +834,12 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                   </p>
                 )}
                 {status.data && <DeliveryStates status={status.data} scene={scene} receipts={receipts} />}
+                {packageId && status.data?.status === "succeeded" && <PackageValidation packageId={packageId} />}
                 {packageId && status.data?.status === "succeeded" && status.data.source && (
                   <PackageReceipts key={packageId} packageId={packageId} take={status.data.source.take} receipts={receipts} />
+                )}
+                {packageId && status.data?.status === "succeeded" && !status.data.expiry?.expired && (
+                  <PackageLinks key={`links-${packageId}`} packageId={packageId} receipt={receipts.issued?.receipts.filter((r) => !r.revoked).at(-1)?.sequence ?? null} />
                 )}
                 {packageKind === "engine" && status.data?.status === "succeeded" && status.data.files.length > 0 && (
                   <p className="rounded-sm border px-3 py-2 text-xs" data-testid="export-collision-delivery">
@@ -831,7 +850,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 )}
                 <ul className="font-mono text-xs space-y-0.5">
                   {status.data?.files.map((f) => {
-                    const expired = expiredPaths.has(f.path);
+                    const expired = expiredPaths.has(f.path) || !!status.data?.expiry?.expired;
                     return (
                     <li key={f.path} className="flex justify-between gap-2" data-state={expired ? "expired" : f.status}>
                       {f.url && !expired ? (
@@ -878,7 +897,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                       {cancel.isPending ? "Cancelling…" : "Cancel export"}
                     </Button>
                   )}
-                  {status.data?.status === "succeeded" && status.data.files.length > 0 && (
+                  {status.data?.status === "succeeded" && status.data.files.length > 0 && !status.data.expiry?.expired && (
                     <Button className="min-h-11 sm:min-h-9" disabled={zip.isPending || zipError instanceof ExpiredFilesError} onClick={startZip} data-testid="export-zip">
                       {zip.isPending ? "Preparing ZIP…" : zipError && !(zipError instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
@@ -892,6 +911,14 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     <Button ref={retryRef} className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => create.mutate()}>
                       {create.isPending ? "Starting…" : "Retry export"}
                     </Button>
+                  )}
+                  {packageId && status.data && !running && (
+                    <DeletePackage key={packageId} packageId={packageId} onDeleted={() => {
+                      setLastValid((v) => (v?.id === packageId ? null : v));
+                      setPackageId(null);
+                      setPast(null);
+                      setView("setup");
+                    }} />
                   )}
                 </div>
               </div>
@@ -911,12 +938,12 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
 
 /**
  * Produced, independently validated and opened in a named receiver are three
- * states, never merged (#140). This app writes packages; it runs no separate
- * checker and hears from no receiver, so the last two stay "not yet" unless
- * the package's receipt holds a check somebody recorded; then they quote it.
+ * states, never merged (#140). Only results from a registered checker (#1099)
+ * make a package independently validated. Without one, the last two stay "not
+ * yet" or quote a check somebody typed into the package's receipt.
  */
 export function DeliveryStates({ status, scene, receipts }: { status: PackageStatus; scene: Scene; receipts: ReceiptsRead }) {
-  const recorded = recordedStates(receipts);
+  const recorded = recordedStates(receipts), tool = validatedState(status.validation);
   const total = status.files.length;
   const written = status.files.filter((f) => f.status === "succeeded").length;
   // The box that was exported, not the live scene's as it is now.
@@ -938,8 +965,8 @@ export function DeliveryStates({ status, scene, receipts }: { status: PackageSta
           <span aria-hidden>{produced.mark} </span>
           {produced.text}
         </li>
-        <li data-testid="delivery-validated" data-state={recorded?.checked.state ?? "not-yet"}>
-          {recorded ? <><span aria-hidden>{recorded.checked.mark} </span>{recorded.checked.text}</> : <>
+        <li data-testid="delivery-validated" data-state={tool?.state ?? recorded?.checked.state ?? "not-yet"} data-source={tool ? "tool" : recorded ? "person" : undefined}>
+          {tool ? <><span aria-hidden>{tool.mark} </span>{tool.text}</> : recorded ? <><span aria-hidden>{recorded.checked.mark} </span>{recorded.checked.text}{recorded.checked.state !== "not-yet" && <span className="block text-muted-foreground">Typed in by a person. Not independently validated.</span>}</> : <>
           <span aria-hidden>○ </span>Not independently validated · no separate checker has run on this package; the readiness check below is
           this app's own</>}
         </li>

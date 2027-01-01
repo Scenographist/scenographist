@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { ApiResponseError, apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { useShortcut } from "@/lib/shortcuts";
+import { TakeMaybeSavedError, saveWorkingTake, useWorkingTake } from "@/components/takes/working-take";
+import { AfterClose } from "@/components/ui/after-close";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,7 +26,10 @@ import {
 } from "@/components/ui/sheet";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
+import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ReviewSummary } from "./review-summary";
+import { showsStopNotes } from "./visit";
+import { newKey } from "./submission-key";
 
 export interface ReviewLinkSummary {
   id: string;
@@ -44,6 +49,40 @@ export interface ReviewLinkSummary {
 }
 
 const EXPIRY = { never: undefined, "24h": 24, "7d": 24 * 7, "30d": 24 * 30 } as const;
+/** The Take list's entry for the open scene. */
+const NOW = "now";
+/**
+ * One key per scene until the answer of a new link was shown. Trying again
+ * sends it again, also from a reopened sheet, and the server then answers with
+ * the link it already made instead of a second one. A refusal in between, such
+ * as 429 or 401, does not settle that request, so the key stays.
+ */
+const unanswered = new Map<string, string>();
+const keyFor = (sceneId: string) => {
+  const key = unanswered.get(sceneId) ?? newKey();
+  unanswered.set(sceneId, key);
+  return key;
+};
+
+/** How the open scene is being saved, as useScene says it. */
+interface Saving {
+  pending: boolean;
+  unsaved: string | null;
+  refused: unknown;
+  conflict: unknown;
+  connection: string;
+}
+/** Why the open scene cannot be saved as a take now; null when it can. */
+function heldReason({ pending, unsaved, refused, conflict, connection }: Saving) {
+  if (conflict) return "A change waits for your choice. Close this sheet and choose first.";
+  if (refused) return "Your last change was not accepted. Close this sheet to read why, then dismiss that message or make another change.";
+  if (connection === "reconnecting") return "The connection to Scenographist is lost. It is possible again once Studio has reconnected.";
+  if (unsaved) return "Your last changes are not saved yet.";
+  return pending ? "Your last change is still being saved." : null;
+}
+
+/** The reason as a whole sentence, so another can follow it. */
+const sentence = (error: Error) => serverReason(error.message).replace(/[.\s]*$/, ".");
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "never");
 
 /**
@@ -60,6 +99,11 @@ export function ShareSheet({
   focusReview = false,
   commentObjectId,
   commentDraft = "",
+  onOpenPlayback,
+  live,
+  saving,
+  startOn,
+  onExport,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -73,6 +117,15 @@ export function ShareSheet({
   commentObjectId?: string;
   /** The Field draft for that object. Its review fills it in from this browser; the link never has it. */
   commentDraft?: string;
+  /** Opens a playback comment at its time (#1091). */
+  onOpenPlayback?: (at: ReviewCueAnchor) => void;
+  /** The scene open in Studio. It can be shared as it is now; the project page has none. */
+  live?: Scene;
+  saving?: Saving;
+  /** What this opening starts on: a take, or null for the scene as it is now. Otherwise the current take. */
+  startOn?: string | null;
+  /** Opens the Export sheet on the chosen take, or the live scene (null), once this one has closed and returned focus. */
+  onExport?: (takeId: string | null) => void;
 }) {
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
@@ -82,23 +135,45 @@ export function ShareSheet({
   const [chosen, setChosen] = useState<string | undefined>(sceneId);
   useEffect(() => setChosen(sceneId ?? scenes.data?.[0]?.id), [sceneId, scenes.data]);
   const target = sceneId ?? chosen;
-  // Takes (#10) of the chosen scene, newest first; a link pins one of them.
+  // Takes (#10) of the chosen scene, newest first; a link pins one of them. It
+  // starts on the current take, the one the scene is on: after an older take is
+  // restored, the newest is no longer what the owner is working from.
   const takes = useQuery<{ takes: Take[] }>({
     queryKey: [`/api/scenes/${target}/takes`],
     enabled: open && !!target,
     // Takes and Export read this list too; a kept copy can miss the newest take.
     staleTime: 0,
   });
-  const takeList = [...(takes.data?.takes ?? [])].sort((a, b) => b.number - a.number);
-  const [takeId, setTakeId] = useState<string | undefined>();
-  useEffect(() => setTakeId(undefined), [target]);
-  const pickedTake = takeId ?? takeList[0]?.id;
+  // The take this sheet saved; the list may not have it yet.
+  const [saved, setSaved] = useState<Take | null>(null);
+  const listed = takes.data?.takes ?? [];
+  const unlisted = saved && saved.sceneId === target && !listed.some((t) => t.id === saved.id) ? [saved] : [];
+  const takeList = [...listed, ...unlisted].sort((a, b) => b.number - a.number);
+  // null is the scene as it is now; undefined is the current take.
+  const [picked, setPicked] = useState(startOn);
+  useEffect(() => { if (open) setPicked(startOn); }, [open, target, startOn]);
+  // A comment is pinned to an object in a saved take, so that mode offers takes only.
+  const scene = commentObjectId ? undefined : live;
+  const working = useWorkingTake(scene, listed, open && !!scene);
+  // Until it is known to match the current take, the scene is not swapped for that take.
+  const now = !!scene && (takes.data && !takeList.length ? true : picked === null && working.state !== "same");
+  const currentTake = (scene && working.current) ?? takeList.find((t) => t.current) ?? takeList[0];
+  const found = picked ? takeList.find((t) => t.id === picked) : undefined;
+  const shared = now || (picked && !found && takes.isFetching) ? undefined : found ?? currentTake;
+  const pickedTake = shared?.id, newestTake = takeList[0];
+  const compared = useWorkingTake(scene, listed, open && !!scene && !!pickedTake, pickedTake);
+  const held = scene && saving ? heldReason(saving) : null;
+  const offerNow = now || (!!scene && working.state === "changed" && compared.state !== "same" && compared.state !== "comparing");
+  // Newer than the chosen take: edits since the current one, or the current one itself.
+  const leftOut = !!shared && compared.state === "changed" && (working.state === "changed" || shared.number < (working.current?.number ?? 0));
   const commentTake = useQuery<Take>({
     queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
-    enabled: open && !!commentObjectId && !!pickedTake,
+    enabled: open && !!pickedTake,
   });
-  // "Latest" is known only once this opening has read the list.
-  const latestUnknown = !takeId && takes.isFetching;
+  const sharedSnapshot = now ? scene : commentTake.data?.snapshot;
+  const stopNotes = useMemo(() => !!sharedSnapshot && showsStopNotes(sharedSnapshot), [sharedSnapshot]);
+  // Which take is current is known only once this opening has read the list.
+  const currentUnknown = !found && !now && takes.isFetching;
   const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
   const commentBlocked = !!commentObjectId && (!commentTarget || commentTake.isFetching || !!commentTake.error);
   const links = useQuery<ReviewLinkSummary[]>({
@@ -121,6 +196,7 @@ export function ShareSheet({
   // Keep committed server changes, but never expose their token in a new scope.
   const scope = useRef(0);
   const pending = useRef(false);
+  const exporting = useRef<{ takeId: string | null } | null>(null);
   useLayoutEffect(() => {
     pending.current = false;
     setCreated(null);
@@ -133,37 +209,77 @@ export function ShareSheet({
   }, [open, target, commentObjectId, commentObjectId ? pickedTake : undefined]);
 
   async function create() {
-    if (!target || pending.current || commentBlocked || latestUnknown) return;
+    if (!target || pending.current || commentBlocked || currentUnknown || (now && held)) return;
     pending.current = true;
     const requestScope = scope.current;
     setState("working");
     setError("");
     setCreateFailed(false);
+    let takeId = pickedTake, savedNow = "";
     try {
-      const res = await apiRequest("POST", `/api/scenes/${target}/review-links`, {
+      if (now) {
+        const take = await saveWorkingTake(client, scene!).catch((failure: Error) => {
+          const unknown = failure instanceof TakeMaybeSavedError;
+          throw new Error(`No link was made. ${sentence(unknown ? failure.cause : failure)}${unknown ? " If the take was saved, trying again uses that one." : ""}`);
+        });
+        // Closed meanwhile: the take stays, but nobody would see the link.
+        if (scope.current !== requestScope) return;
+        // From here the sheet is on that take: if the link fails, trying again shares it, not a new one.
+        setSaved(take);
+        setPicked(take.id);
+        takeId = take.id;
+        savedNow = `Take ${take.number} is saved. `;
+      }
+    } catch (e) {
+      failCreate((e as Error).message, requestScope);
+      return;
+    }
+    try {
+      const send = () => apiRequest("POST", `/api/scenes/${target}/review-links`, {
         access: commentObjectId ? "comment" : access,
-        ...(pickedTake ? { takeId: pickedTake } : {}),
+        ...(takeId ? { takeId } : {}),
         ...(EXPIRY[expiry] ? { expiresInHours: EXPIRY[expiry] } : {}),
         ...(password ? { password } : {}),
+      }, { "Idempotency-Key": keyFor(target) });
+      const res = await send().catch((failure) => {
+        if (!(failure instanceof ApiResponseError && failure.status === 409)) throw failure;
+        // The link whose answer was lost has ended since, so this makes a new one.
+        unanswered.delete(target);
+        return send();
       });
       const body = (await res.json()) as { path: string };
       void client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
       if (scope.current !== requestScope) return;
+      unanswered.delete(target);
       const url = `${location.origin}${body.path}${commentObjectId ? `?object=${encodeURIComponent(commentObjectId)}` : ""}`;
       setCreated(url);
       setPassword("");
       await copy(url, requestScope);
     } catch (e) {
-      if (scope.current !== requestScope) return;
-      setState("failed");
-      setCreateFailed(true);
-      setError(e instanceof Error ? serverReason(e.message) : "Could not create the link");
+      // No answer, or a server failure: the link may exist all the same, and the list then shows it.
+      const lost = !(e instanceof ApiResponseError && e.status < 500);
+      if (lost) void client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
+      failCreate(`${savedNow}${sentence(e as Error)}${lost ? " If the link was made, trying again gives you that one." : ""}`, requestScope);
     } finally {
       if (scope.current === requestScope) {
         pending.current = false;
         setState((state) => state === "working" ? "idle" : state);
       }
     }
+  }
+  function failCreate(reason: string, requestScope: number) {
+    if (scope.current !== requestScope) return;
+    pending.current = false;
+    setState("failed");
+    setCreateFailed(true);
+    setError(reason);
+  }
+  /** Another choice is another link: "Retry" and what was said about the failed one no longer fit. */
+  function choiceChanged() {
+    if (!createFailed) return;
+    setState("idle");
+    setError("");
+    setCreateFailed(false);
   }
   async function copy(url: string, requestScope = scope.current) {
     setClip(null);
@@ -203,6 +319,11 @@ export function ShareSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-md overflow-y-auto" data-testid="share-sheet">
+        <AfterClose run={() => {
+          const next = exporting.current;
+          exporting.current = null;
+          if (next) onExport?.(next.takeId);
+        }} />
         <SheetHeader>
           <SheetTitle>Share for review</SheetTitle>
           <SheetDescription>
@@ -244,28 +365,48 @@ export function ShareSheet({
           {target && (
             <div className="space-y-1">
               <Label htmlFor="share-take">Take</Label>
-              <Select value={pickedTake} onValueChange={setTakeId} disabled={state === "working"}>
-                <SelectTrigger id="share-take" data-testid="share-take">
-                  <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Latest take"} />
+              <Select value={now ? NOW : pickedTake ?? ""} onValueChange={(v) => { setPicked(v === NOW ? null : v); choiceChanged(); }} disabled={state === "working"}>
+                <SelectTrigger id="share-take" data-testid="share-take" aria-describedby="share-take-notes">
+                  <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Current take"} />
                 </SelectTrigger>
                 <SelectContent>
+                  {offerNow && (
+                    <SelectItem value={NOW} disabled={!!held && !now}>
+                      The scene as it is now · saves Take {working.next}
+                    </SelectItem>
+                  )}
                   {takeList.map((t, i) => (
                     <SelectItem key={t.id} value={t.id}>
                       {t.name} · {new Date(t.createdAt).toLocaleDateString()}
-                      {i === 0 ? " · latest" : ""}
+                      {t.current && " · current"}
+                      {t.approved && " · approved"}
+                      {i === 0 && " · latest"}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {/* Read out when the choice, or how the scene is being saved, changes. */}
+              <div id="share-take-notes" aria-live="polite" className="space-y-1 text-xs text-muted-foreground">
+                {shared && newestTake && shared.id !== newestTake.id && (
+                  <p data-testid="share-older">
+                    This link shows {shared.name}{shared.current ? ", the current take" : ""}. {newestTake.name} is newer.
+                  </p>
+                )}
+                {now && <p data-testid="share-now-note">People with the link see the scene as it is now, kept as Take {working.next}. Later edits are not in it.</p>}
+                {leftOut && <p data-testid="share-left-out" className="text-foreground">Your newer changes are not in this link.</p>}
+                {scene && shared && compared.state === "unknown" && <p>Could not check whether you have newer changes than this link.</p>}
+                {offerNow && held && <p id="share-held" data-testid="share-held">The scene as it is now cannot be shared yet. {held}</p>}
+              </div>
               {takes.data && takeList.length === 0 && (
                 <p className="text-xs text-muted-foreground">{commentObjectId ? "No takes yet. Close this sheet and save a take with T before commenting." : "No takes yet. Creating a link saves one from the scene as it is now."}</p>
               )}
+              {(stopNotes || (pickedTake && (commentTake.isPending || commentTake.error) && !commentObjectId)) && <p className="text-xs text-muted-foreground" data-testid="share-stop-notes">{commentTake.error ? "Could not check this take for stop notes. Clients will see any it has." : stopNotes ? "Clients will see the notes written for the stops in this take." : "Checking this take for stop notes. Clients will see any it has."}</p>}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="share-access">Access</Label>
-              <Select value={commentObjectId ? "comment" : access} onValueChange={(v) => setAccess(v as "view" | "comment")} disabled={state === "working" || !!commentObjectId}>
+              <Select value={commentObjectId ? "comment" : access} onValueChange={(v) => { setAccess(v as "view" | "comment"); choiceChanged(); }} disabled={state === "working" || !!commentObjectId}>
                 <SelectTrigger id="share-access" data-testid="share-access">
                   <SelectValue />
                 </SelectTrigger>
@@ -277,7 +418,7 @@ export function ShareSheet({
             </div>
             <div className="space-y-1">
               <Label htmlFor="share-expiry">Expires</Label>
-              <Select value={expiry} onValueChange={(v) => setExpiry(v as keyof typeof EXPIRY)} disabled={state === "working"}>
+              <Select value={expiry} onValueChange={(v) => { setExpiry(v as keyof typeof EXPIRY); choiceChanged(); }} disabled={state === "working"}>
                 <SelectTrigger id="share-expiry" data-testid="share-expiry">
                   <SelectValue />
                 </SelectTrigger>
@@ -298,20 +439,24 @@ export function ShareSheet({
               disabled={state === "working"}
               autoComplete="new-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => { setPassword(e.target.value); choiceChanged(); }}
               placeholder="At least 4 characters"
             />
           </div>
           <Button
-            className="w-full aria-disabled:opacity-50"
+            className="h-auto min-h-11 w-full whitespace-normal sm:min-h-10 aria-disabled:opacity-50"
             // Busy stays focusable: disabling the focused button would drop
             // focus out of the sheet. The pending guard ignores a second press.
-            aria-disabled={state === "working" || undefined}
-            disabled={!target || takes.isLoading || latestUnknown || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
+            // The same goes for a connection that drops while it has focus.
+            aria-disabled={state === "working" || (now && !!held) || undefined}
+            aria-describedby={now && held ? "share-held" : undefined}
+            disabled={!target || takes.isLoading || currentUnknown || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >
-            {state === "working" ? "Creating link…" : createFailed ? "Retry" : "Create link"}
+            {state === "working"
+              ? now ? `Saving Take ${working.next}…` : "Creating link…"
+              : createFailed ? "Retry" : now ? `Save Take ${working.next} and create its link` : "Create link"}
           </Button>
           {state === "failed" && (
             <p role="alert" className="text-sm text-destructive">
@@ -341,6 +486,12 @@ export function ShareSheet({
               )}
               {commentObjectId && <Button asChild variant="outline" className="min-h-11"><a href={created}>Open saved-take review</a></Button>}
             </div>
+          )}
+          {onExport && !commentObjectId && (
+            <Button variant="ghost" className="min-h-11 px-2 text-primary" disabled={state === "working" || currentUnknown} data-testid="share-to-export"
+              onClick={() => { exporting.current = { takeId: pickedTake ?? null }; onOpenChange(false); }}>
+              Export files instead
+            </Button>
           )}
         </div>
         <div className="space-y-2">
@@ -378,7 +529,7 @@ export function ShareSheet({
         </div>
         {showReview && sceneId && open && (
           <div className="pt-4">
-            <ReviewSummary sceneId={sceneId} focus={focusReview} />
+            <ReviewSummary sceneId={sceneId} focus={focusReview} onOpenPlayback={onOpenPlayback} />
           </div>
         )}
       </SheetContent>

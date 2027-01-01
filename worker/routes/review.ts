@@ -1,4 +1,8 @@
+import { linkHours, reviewPolicy } from "../../shared/review-policy";
 import { recordRevoked } from "../services/withdrawals";
+import { notify } from "../services/notifications";
+import { stemResponse } from "./sounds";
+import { reviewStemKey, reviewStems, stemVersion } from "../services/sound-stems";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -10,6 +14,9 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET    /api/scenes/:id/viewpoints        named stops, in order (?takeId=)
  *   PUT    /api/scenes/:id/viewpoints        create, rename and reorder stops
  *   GET    /api/scenes/:id/review            decisions and comment threads
+ *   POST   /api/scenes/:id/review/threads/:threadId/replies   reply as the owner (#1090)
+ *   POST   /api/scenes/:id/review/threads/:threadId/resolve, .../reopen
+ *   POST   /api/takes/:id/review/comments    the owner's own comment on a take (#1091)
  *
  * The dashboard (#13, worker/routes/dashboard.ts) reads the latest decision
  * per scene and the pending-review and unresolved-comment counts from these
@@ -20,6 +27,8 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET  /api/review/:token                  take snapshot (counts a visit)
  *   GET  /api/review/:token/comments         threads, with "out of date" pins
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
+ *   GET  /api/review/:token/sounds           the take's sounds that are released now
+ *   GET  /api/review/:token/sounds/:assetId/:version/audio  a released sound of the take
  *   POST /api/review/:token/comments         pin or reply      (comment links;
  *                                            Idempotency-Key replays, #138)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
@@ -35,23 +44,26 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { reviewScene } from "../../shared/review-scene";
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
-import { scoreOf } from "../../shared/playback/score";
+import { cueTick } from "../../shared/playback/authoring";
+import { PLAYBACK_SETTINGS_KEY, scoreOf } from "../../shared/playback/score";
 import { isTick } from "../../shared/playback/ticks";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env, ReviewContext } from "../env";
-import { ownedScene } from "../services/scene";
+import { ownedScene, tellOwners } from "../services/scene";
 import { createTake } from "../services/takes";
 import { cameraOptics, cameraRay } from "../../shared/lens/film/optics";
 import type { CameraParams } from "../../shared/lens/film/schema";
 import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
+import { accountPlan, noRoom, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
-import { signGrant } from "../review/grant";
+import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { EXPERIENCE_KEY, experienceOf } from "../../shared/lens/experience/saved";
 import { sha256Hex } from "../../shared/export/take-publication";
 
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
@@ -74,8 +86,8 @@ export const createLinkSchema = z
     access: z.enum(["view", "comment"]),
     /** The take to share; defaults to the scene's latest take. */
     takeId: z.string().min(1).max(100).optional(),
-    /** Hours from now; omit for no expiry. */
-    expiresInHours: z.number().positive().max(24 * 365).optional(),
+    /** Hours from now. Null for no end; omit for the default (shared/review-policy.ts), which is no end while the owner has chosen none. */
+    expiresInHours: z.number().positive().max(24 * 365).nullable().optional(),
     password: z.string().min(4).max(200).optional(),
   })
   .strict();
@@ -100,16 +112,19 @@ const viewpointsSchema = z
       .max(50),
   })
   .strict();
+/** The words of a comment, with nothing about where it points or who wrote it. */
+const commentText = z.object({ body: z.string().trim().min(1).max(4000) }).strict();
+const playbackAnchor = z.object({ cueId: z.string().min(1).max(200), tick: z.number().refine(isTick) }).strict();
 const commentSchema = z
   .object({
     authorName: name,
-    body: z.string().trim().min(1).max(4000),
+    ...commentText.shape,
     parentId: z.string().max(100).optional(),
     objectId: z.string().max(100).optional(),
     anchor: vector.optional(),
     /** #138: a stable journey stop id from the take's experience plan. */
     stopId: z.string().min(1).max(100).optional(),
-    playback: z.object({ cueId: z.string().min(1).max(200), tick: z.number().refine(isTick) }).strict().optional(),
+    playback: playbackAnchor.optional(),
   })
   .strict()
   .refine((v) => v.parentId || (v.objectId && v.anchor) || v.stopId || v.playback, {
@@ -147,7 +162,8 @@ interface ViewpointRow {
 }
 export interface CommentRow {
   id: string;
-  link_id: string;
+  /** Absent for the owner's own comment on a take, which no link carries (#1091). */
+  link_id?: string | null;
   object_id: string | null;
   anchor_x: number | null;
   anchor_y: number | null;
@@ -165,6 +181,8 @@ export interface CommentRow {
   cue_scene_revision?: number | null;
   cue_rate_num?: number | null;
   cue_rate_den?: number | null;
+  /** #1090: the signed-in owner who wrote it; null for a reviewer on a link. */
+  author_user_id?: string | null;
   author_name: string;
   body: string;
   resolved_at: string | null;
@@ -232,8 +250,9 @@ export function threadsFor(
   const top = rows.filter((r) => !r.parent_id);
   return top.map((r) => ({
     id: r.id,
-    linkId: r.link_id,
-    pinNumber: r.pin_number,
+    /** Null for the owner's own comment on a take: only the owner is shown it. */
+    linkId: r.link_id ?? null,
+    pinNumber: r.pin_number ?? null,
     objectId: r.object_id,
     anchor: r.anchor_x === null ? null : { x: r.anchor_x, y: r.anchor_y, z: r.anchor_z },
     stopId: r.stop_id ?? null,
@@ -242,6 +261,8 @@ export function threadsFor(
     stop: r.stop_id ? carryStop(r.stop_id, snapshot, latest, takes) : null,
     playback: cueAnchor(r),
     authorName: r.author_name,
+    /** #1090: written by the signed-in owner, which a typed name cannot claim. */
+    byOwner: !!r.author_user_id,
     body: r.body,
     resolvedAt: r.resolved_at,
     createdAt: r.created_at,
@@ -249,7 +270,7 @@ export function threadsFor(
       !!r.object_id && !!snapshot && objectChanged(before.get(r.object_id), after.get(r.object_id)),
     replies: rows
       .filter((x) => x.parent_id === r.id)
-      .map((x) => ({ id: x.id, authorName: x.author_name, body: x.body, createdAt: x.created_at })),
+      .map((x) => ({ id: x.id, authorName: x.author_name, byOwner: !!x.author_user_id, body: x.body, createdAt: x.created_at })),
   }));
 }
 
@@ -391,12 +412,40 @@ function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
     typeof value === "string" && /^users\/[^/]+\//.test(value) ? byKey.get(value) ?? null : value)) as Scene;
 }
 
+/**
+ * An older link was sent when the page showed no stop notes, and cue names only
+ * in the cue comment form. Its copy of the take leaves out what that page hid.
+ */
+function withoutStopNotes(scene: Scene, access: ReviewLinkRow["access"]): Scene {
+  const settings = { ...scene.settings };
+  let plan = null;
+  try { plan = experienceOf(scene); } catch { /* The page cannot read such a plan either. */ }
+  const beats = plan?.routes.flatMap((route) => route.beats ?? []) ?? [];
+  if (plan) settings[EXPERIENCE_KEY] = { ...plan, routes: plan.routes.map(({ beats: _notes, ...route }) => route) };
+  else delete settings[EXPERIENCE_KEY];
+  const stored = scoreOf(scene);
+  if (stored.status === "ok") {
+    const { score } = stored;
+    settings[PLAYBACK_SETTINGS_KEY] = {
+      ...score,
+      cues: score.cues.map(({ label, ...cue }) => {
+        // The visit still follows a cue that only its note tied to a stop.
+        const stopId = cue.stopId ?? beats.find((beat) => beat.cueId === cue.id)?.stopId;
+        // The form lists the cues up to the end of the score.
+        const named = access === "comment" && cueTick(cue) <= score.durationTicks;
+        return { ...cue, ...(stopId ? { stopId } : {}), ...(named && label !== undefined ? { label } : {}) };
+      }),
+    };
+  } else delete settings[PLAYBACK_SETTINGS_KEY];
+  return { ...scene, settings };
+}
+
 function sceneStub(env: Env, sceneId: string) {
   return env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(sceneId));
 }
 
 /** Push an event to the reviewers on one link; failures never fail the write. */
-async function broadcast(env: Env, review: ReviewContext, event: unknown) {
+async function broadcast(env: Env, review: Pick<ReviewContext, "sceneId" | "ownerId" | "linkId">, event: unknown) {
   try {
     await sceneStub(env, review.sceneId).fetch(
       new Request("https://scene/review-broadcast", {
@@ -435,6 +484,14 @@ function toLinkSummary(r: ReviewLinkRow & { unresolved?: number; decision?: stri
   };
 }
 
+/** Room for one more comment, checked by the statement that adds it. A limit that is not decided is -1. */
+const COMMENT_ROOM = `(? < 0 OR (SELECT COUNT(*) FROM review_comments WHERE link_id = ?) < ?)
+  AND (? < 0 OR (SELECT COUNT(*) FROM review_comments WHERE link_id = ? AND created_at > ?) < ?)`;
+const commentRoom = (linkId: string) => {
+  const total = reviewPolicy.commentsPerLink ?? -1, day = reviewPolicy.commentsPerLinkPerDay ?? -1;
+  return [total, linkId, total, day, linkId, new Date(Date.now() - 86_400_000).toISOString(), day];
+};
+
 const review = new Hono<AppEnv>();
 
 // ---- Owner routes -----------------------------------------------------------
@@ -443,6 +500,20 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
   const body = await parseBody(c, createLinkSchema);
+  const hours = linkHours(body.expiresInHours);
+  if (hours === "too-long") throw new ApiError(400, `A review link can work for at most ${reviewPolicy.longestHours} hours.`, { reason: "link_too_long", longestHours: reviewPolicy.longestHours });
+  // An optional Idempotency-Key names one request, as for comments below: a
+  // repeat of it answers with the link that was made instead of a second one.
+  const header = c.req.header("Idempotency-Key");
+  if (header !== undefined && !operationKey.safeParse(header).success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  const token = header === undefined ? generateToken() : await linkToken(c.env.SESSION_SECRET, [userId, row.id, header, body]);
+  const tokenHash = await hashToken(token);
+  const made = () => c.env.DB.prepare("SELECT * FROM review_links WHERE token_hash = ?").bind(tokenHash).first<ReviewLinkRow>();
+  const before = header === undefined ? null : await made();
+  if (before) {
+    if (linkState(before) !== "active") throw new ApiError(409, "This link was already made and has ended. Create a new one.");
+    return c.json({ link: toLinkSummary(before), token, path: `/review/${token}` });
+  }
   let take = body.takeId
     ? await takeOf(c.env, userId, body.takeId)
     : await latestTake(c.env, userId, row.id);
@@ -453,16 +524,17 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
-  const token = generateToken();
+  // The write itself decides whether there is room, so a repeat never meets a limit that its own first try filled.
+  const account = await accountPlan(c.env.DB, userId), free = room(account, "review-link.count");
   const linkId = newId("rvw");
-  const expiresAt = body.expiresInHours
-    ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
-    : null;
+  const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString();
   // As for an API token: a person whose access ended while this ran makes no new link.
   const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
-       token_hash, access, expires_at, password_hash, created_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
+       token_hash, access, expires_at, password_hash, created_at, full_captions)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE ${free.sql}
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
+     ON CONFLICT(token_hash) DO NOTHING`,
   )
     .bind(
       linkId,
@@ -471,21 +543,21 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       chosen.id,
       chosen.name,
       chosen.scene_revision,
-      await hashToken(token),
+      tokenHash,
       body.access,
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
+      ...free.args,
       await currentSessionId(c),
       userId,
     )
     .run();
-  if (!inserted.meta.changes) throw unauthorized();
-  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
-    .bind(linkId)
-    .first<ReviewLinkRow>();
+  // No new row: the same request made the link a moment ago, the plan has no room, or this person's access ended.
+  const link = inserted.meta.changes || header !== undefined ? await made() : null;
+  if (!link) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
   // The token is shown once; only its hash is stored.
-  return c.json({ link: toLinkSummary(link!), token, path: `/review/${token}` }, 201);
+  return c.json({ link: toLinkSummary(link), token, path: `/review/${token}` }, 201);
 });
 
 review.get("/api/scenes/:id/review-links", async (c) => {
@@ -593,40 +665,138 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
   return c.json(await viewpointList(c.env.DB, sceneId, userId, takeId));
 });
 
+/** Every thread of a scene, link by link, then the owner's own comments on its takes. */
+async function ownerThreads(env: Env, userId: string, sceneId: string) {
+  const latestRow = await latestTake(env, userId, sceneId);
+  const latest = latestRow?.scene ?? null;
+  const rowsOf = async <T>(sql: string) => (await env.DB.prepare(sql).bind(sceneId, userId).all<T>()).results;
+  const links = await rowsOf<ReviewLinkRow>("SELECT * FROM review_links WHERE scene_id = ? AND user_id = ?");
+  const comments = await rowsOf<CommentRow>("SELECT * FROM review_comments WHERE scene_id = ? AND user_id = ? ORDER BY created_at");
+  const own = await rowsOf<CommentRow>("SELECT * FROM review_take_comments WHERE scene_id = ? AND user_id = ? ORDER BY created_at, rowid");
+  const groups = [
+    ...links.map((l) => ({ takeId: l.take_id!, takeName: l.take_name, rows: comments.filter((x) => x.link_id === l.id) })),
+    ...[...new Set(own.map((x) => x.take_id!))].map((takeId) => ({ takeId, takeName: null, rows: own.filter((x) => x.take_id === takeId) })),
+  ].filter((g) => g.rows.length);
+  return (
+    await Promise.all(
+      groups.map(async ({ takeId, takeName, rows }) => {
+        const source = await takeOf(env, userId, takeId);
+        return threadsFor(rows, source?.scene ?? null, latest, { source: takeRef(source), latest: takeRef(latestRow) })
+          .map((t) => ({ ...t, takeName: takeName ?? source?.name ?? "" }));
+      }),
+    )
+  ).flat();
+}
+
 review.get("/api/scenes/:id/review", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
-  const latestRow = await latestTake(c.env, userId, row.id);
-  const latest = latestRow?.scene ?? null;
-  const { results: links } = await c.env.DB.prepare(
-    "SELECT * FROM review_links WHERE scene_id = ? AND user_id = ?",
-  )
-    .bind(row.id, userId)
-    .all<ReviewLinkRow>();
-  const { results: comments } = await c.env.DB.prepare(
-    "SELECT * FROM review_comments WHERE scene_id = ? AND user_id = ? ORDER BY created_at",
-  )
-    .bind(row.id, userId)
-    .all<CommentRow>();
   const { results: decisions } = await c.env.DB.prepare(
     "SELECT * FROM review_decisions WHERE scene_id = ? AND user_id = ? ORDER BY created_at DESC",
   )
     .bind(row.id, userId)
     .all<DecisionRow>();
-  return c.json({
-    decisions: decisions.map(toDecision),
-    threads: (
-      await Promise.all(
-        links.map(async (l) => {
-          const source = await takeOf(c.env, userId, l.take_id!);
-          return threadsFor(comments.filter((x) => x.link_id === l.id), source?.scene ?? null, latest, {
-            source: takeRef(source),
-            latest: takeRef(latestRow),
-          }).map((t) => ({ ...t, takeName: l.take_name }));
-        }),
-      )
-    ).flat(),
+  return c.json({ decisions: decisions.map(toDecision), threads: await ownerThreads(c.env, userId, row.id) });
+});
+
+// ---- The owner's own words (#1090, #1091) -----------------------------------
+
+/**
+ * What a reviewer sees beside the owner's reply. The account's name and address
+ * are not shown to people who only have a link.
+ */
+const OWNER_NAME = "Owner";
+const ownerCommentSchema = z
+  .object({ ...commentText.shape, objectId: z.string().max(100).optional(), anchor: vector.optional(), playback: playbackAnchor.optional() })
+  .strict()
+  .refine((v) => (v.objectId ? !!v.anchor && !v.playback : !v.anchor && !!v.playback), {
+    message: "A comment needs objectId and anchor, or playback",
   });
+
+/** A thread sits on a review link, or on a take with only the owner to read it. */
+type Place = { sceneId: string; takeId: string | null; linkId: string | null };
+async function ownedThread(c: Context<AppEnv>): Promise<Place & { threadId: string }> {
+  const userId = c.get("userId"), threadId = c.req.param("threadId")!;
+  const scene = await ownedScene(c.env.DB, c.req.param("id")!, userId);
+  const row = await c.env.DB.prepare(
+    `SELECT link_id, take_id FROM review_comments WHERE id = ?1 AND scene_id = ?2 AND user_id = ?3 AND parent_id IS NULL
+     UNION ALL
+     SELECT NULL, take_id FROM review_take_comments WHERE id = ?1 AND scene_id = ?2 AND user_id = ?3 AND parent_id IS NULL`,
+  )
+    .bind(threadId, scene.id, userId)
+    .first<{ link_id: string | null; take_id: string | null }>();
+  if (!row) throw notFound("Thread not found");
+  return { sceneId: scene.id, takeId: row.take_id, linkId: row.link_id, threadId };
+}
+
+/** Show a change: reviewers on the thread's link, if it has one, get their list as they do from each other. */
+async function showOwnerChange(c: Context<AppEnv>, place: Place) {
+  if (!place.linkId) return tellOwners(c.env, c.get("userId"), place.sceneId, { type: "review" });
+  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?").bind(place.linkId).first<ReviewLinkRow>();
+  if (link)
+    await broadcast(c.env, { sceneId: place.sceneId, ownerId: c.get("userId"), linkId: link.id }, { type: "comments", threads: await threadsForLink(c.env, link) });
+}
+
+async function saveOwnerComment(c: Context<AppEnv>, place: Place, body: CommentBody, anchor: Anchors = { stopId: null, playback: null }) {
+  const userId = c.get("userId"), key = operationOf(c);
+  const [table, scope, scopeId] = place.linkId ? ["review_comments", "link_id", place.linkId] : ["review_take_comments", "take_id", place.takeId!];
+  const stored = () => c.env.DB.prepare(`SELECT * FROM ${table} WHERE ${scope} = ? AND operation_id = ?`).bind(scopeId, key).first<CommentRow>();
+  const done = async (id: string, replayed: boolean) => {
+    await showOwnerChange(c, place);
+    return c.json({ id, threads: await ownerThreads(c.env, userId, place.sceneId), ...(replayed ? { replayed } : {}) }, replayed ? 200 : 201);
+  };
+  const replayOf = (row: CommentRow) => {
+    if (!sameSubmission(row, body, userId)) throw notTheSame(row.id);
+    return done(row.id, true);
+  };
+  const before = key ? await stored() : null;
+  if (before) return replayOf(before);
+  const id = newId("cmt"), { playback } = anchor;
+  const values: Record<string, unknown> = {
+    id, user_id: userId, scene_id: place.sceneId, take_id: place.takeId, author_user_id: userId, author_name: body.authorName,
+    body: body.body, parent_id: body.parentId ?? null, object_id: body.objectId ?? null,
+    anchor_x: body.anchor?.x ?? null, anchor_y: body.anchor?.y ?? null, anchor_z: body.anchor?.z ?? null,
+    stop_id: anchor.stopId, cue_id: playback?.cueId ?? null, cue_tick: playback?.tick ?? null,
+    cue_scene_revision: playback?.sceneRevision ?? null, cue_rate_num: playback?.frameRate.num ?? null, cue_rate_den: playback?.frameRate.den ?? null,
+    operation_id: key, created_at: new Date().toISOString(), ...(place.linkId ? { link_id: place.linkId } : {}),
+  };
+  const inserted = await c.env.DB.prepare(
+    `INSERT INTO ${table} (${Object.keys(values).join(", ")}) VALUES (${Object.keys(values).map(() => "?").join(", ")})
+     ${key ? `ON CONFLICT (${scope}, operation_id) WHERE operation_id IS NOT NULL DO NOTHING` : ""}`,
+  )
+    .bind(...Object.values(values))
+    .run();
+  const winner = key && !inserted.meta.changes ? await stored() : null;
+  return winner ? replayOf(winner) : done(id, false);
+}
+
+review.post("/api/scenes/:id/review/threads/:threadId/replies", async (c) => {
+  const thread = await ownedThread(c);
+  const body = await parseBody(c, commentText);
+  return saveOwnerComment(c, thread, { ...body, authorName: OWNER_NAME, parentId: thread.threadId });
+});
+
+for (const [action, set] of [["resolve", "COALESCE(resolved_at, ?)"], ["reopen", "?"]] as const)
+  review.post(`/api/scenes/:id/review/threads/:threadId/${action}`, async (c) => {
+    const thread = await ownedThread(c);
+    await c.env.DB.prepare(`UPDATE ${thread.linkId ? "review_comments" : "review_take_comments"} SET resolved_at = ${set} WHERE id = ?`)
+      .bind(action === "resolve" ? new Date().toISOString() : null, thread.threadId)
+      .run();
+    await showOwnerChange(c, thread);
+    return c.json({ threads: await ownerThreads(c.env, c.get("userId"), thread.sceneId) });
+  });
+
+/**
+ * #1091: a comment on a saved take, on an object or at a cue. Whether reviewers
+ * should see these is the owner's decision and has not been made, so only the
+ * owner is shown them: they are stored apart from every review link.
+ */
+review.post("/api/takes/:id/review/comments", async (c) => {
+  const take = await takeOf(c.env, c.get("userId"), c.req.param("id"));
+  if (!take) throw notFound("Take not found");
+  await ownedScene(c.env.DB, take.scene_id, c.get("userId"));
+  const body = await parseBody(c, ownerCommentSchema);
+  return saveOwnerComment(c, { sceneId: take.scene_id, takeId: take.id, linkId: null }, { ...body, authorName: OWNER_NAME }, anchorsOn(take, body));
 });
 
 // ---- Anonymous routes (link token) -----------------------------------------
@@ -638,7 +808,7 @@ const assetReads = rateLimit("RL_REVIEW_ASSETS");
 /** Every anonymous review route spends exactly one review limiter. */
 review.use("/api/review/:token/*", async (c, next) => {
   const rest = c.req.path.split("/").slice(4);
-  if (rest[0] === "assets") return assetReads(c, next);
+  if (rest[0] === "assets" || rest[0] === "sounds") return assetReads(c, next);
   if (c.req.method === "POST" && (rest[0] === "unlock" || rest[0] === "comments")) return strict(c, next);
   return reads(c, next);
 });
@@ -679,6 +849,7 @@ review.get("/api/review/:token", async (c) => {
     .bind(openedAt, link.id)
     .run();
   const media = await reviewMedia(c.env, link.user_id, take);
+  const snapshot = reviewSnapshot(take.scene, media.byKey);
   c.header("Cache-Control", "private, no-store");
   return c.json({
     link: {
@@ -689,7 +860,7 @@ review.get("/api/review/:token", async (c) => {
       sceneName: scene.title,
       expiresAt: link.expires_at,
     },
-    scene: reviewSnapshot(take.scene, media.byKey),
+    scene: link.full_captions ? snapshot : withoutStopNotes(snapshot, link.access),
     viewpoints: [
       ...(await viewpoints(c.env.DB, link.scene_id, take.id)),
       ...cameraStops(take.scene),
@@ -763,6 +934,25 @@ review.get("/api/review/:token/assets/*", async (c) => {
   return new Response(object.body, { headers });
 });
 
+/** #1113, #1114: the sounds the frozen take uses, while they are released. */
+async function linkSound(c: Context<AppEnv>) {
+  const { link } = await loadLink(c);
+  const take = await linkTake(c.env, link);
+  const scene = await c.env.DB.prepare("SELECT project_id FROM scenes WHERE id = ? AND user_id = ?")
+    .bind(link.scene_id, link.user_id).first<{ project_id: string }>();
+  if (!scene) throw notFound("Sound not found");
+  return { userId: link.user_id, projectId: scene.project_id, take: take.scene };
+}
+review.get("/api/review/:token/sounds", async (c) => {
+  const { userId, projectId, take } = await linkSound(c);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await reviewStems(c.env, userId, projectId, take));
+});
+review.get("/api/review/:token/sounds/:assetId/:version/audio", async (c) => {
+  const { userId, projectId, take } = await linkSound(c);
+  return stemResponse(c, await reviewStemKey(c.env, userId, projectId, take, c.req.param("assetId"), stemVersion(c.req.param("version"))));
+});
+
 /**
  * #138: an optional `Idempotency-Key` header names one submission, so a Retry
  * after a lost acknowledgement answers with the stored comment instead of
@@ -771,10 +961,11 @@ review.get("/api/review/:token/assets/*", async (c) => {
  */
 const operationKey = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);
 type CommentBody = z.infer<typeof commentSchema>;
-/** The stored form of a submission, as the insert below writes it. */
-function sameSubmission(row: CommentRow, body: CommentBody) {
+/** The stored form of a submission, as the inserts write it. */
+function sameSubmission(row: CommentRow, body: CommentBody, authorId: string | null = null) {
   const reply = !!body.parentId;
   return (
+    (row.author_user_id ?? null) === authorId &&
     row.author_name === body.authorName &&
     row.body === body.body &&
     (row.parent_id ?? null) === (body.parentId ?? null) &&
@@ -788,9 +979,43 @@ function sameSubmission(row: CommentRow, body: CommentBody) {
     (body.playback !== undefined || (row.stop_id ?? null) === (reply ? null : (body.stopId ?? null)))
   );
 }
+const notTheSame = (id: string) =>
+  new ApiError(409, "This retry does not match the comment it repeats. Post it as a new comment.", { id });
+/** The request's Idempotency-Key, or null when it sent none. */
+function operationOf(c: Context<AppEnv>) {
+  const header = c.req.header("Idempotency-Key");
+  if (header === undefined) return null;
+  const parsed = operationKey.safeParse(header);
+  if (!parsed.success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  return parsed.data;
+}
+interface Anchors { stopId: string | null; playback: ReviewCueAnchor | null }
+/** Where a new comment points, checked against the frozen take it is made on. */
+function anchorsOn(take: TakeSnapshotRow & { scene: Scene }, body: Pick<CommentBody, "objectId" | "stopId" | "playback">): Anchors {
+  let stopId = body.stopId ?? null;
+  let playback: ReviewCueAnchor | null = null;
+  if (body.playback) {
+    const { cueId, tick } = body.playback;
+    const stored = scoreOf(take.scene);
+    if (stored.status !== "ok") throw badRequest("playback: no supported score in this take");
+    const cue = stored.score.cues.find((entry) => entry.id === cueId);
+    if (!cue) throw badRequest("playback: no such cue in this take");
+    if (tick > stored.score.durationTicks) throw badRequest("playback: tick is outside this take's score");
+    if (cue.stopId && reviewStops(take.scene).some((stop) => stop.id === cue.stopId)) stopId = cue.stopId;
+    playback = { takeId: take.id, sceneRevision: take.scene_revision, cueId, tick, frameRate: stored.score.frameRate };
+  }
+  if (body.objectId && !take.scene.objects.some((o) => o.id === body.objectId))
+    throw badRequest("objectId: no such object in this take");
+  if (body.stopId && !reviewStops(take.scene).some((s) => s.id === body.stopId))
+    throw badRequest("stopId: no such journey stop in this take");
+  return { stopId, playback };
+}
+/** Tell the owner, once per comment or decision (#1093). A repeat fills in a notice an earlier try could not store. */
+const noticeOf = (link: ReviewLinkRow, kind: "review_comment" | "review_decision", subjectId: string) =>
+  ({ userId: link.user_id, kind, sceneId: link.scene_id, takeId: link.take_id, subjectId, eventKey: `${kind}:${subjectId}` });
 async function replay(c: Context<AppEnv>, ctx: ReviewContext, link: ReviewLinkRow, row: CommentRow, body: CommentBody) {
-  if (!sameSubmission(row, body))
-    throw new ApiError(409, "This retry does not match the comment it repeats. Post it as a new comment.", { id: row.id });
+  if (!sameSubmission(row, body)) throw notTheSame(row.id);
+  await notify(c.env, noticeOf(link, "review_comment", row.id));
   const threads = await threadsForLink(c.env, link);
   // Like Reopen: a repeat broadcasts again so a viewer that missed the first
   // frame converges on the same list.
@@ -806,29 +1031,13 @@ review.post("/api/review/:token/comments", async (c) => {
   const { ctx, link } = await loadLink(c);
   requireComment(ctx);
   const body = await parseBody(c, commentSchema);
-  const header = c.req.header("Idempotency-Key");
-  let key: string | null = null;
-  if (header !== undefined) {
-    const parsed = operationKey.safeParse(header);
-    if (!parsed.success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
-    key = parsed.data;
+  const key = operationOf(c);
+  if (key) {
     const stored = await byOperation(c.env, link.id, key);
     if (stored) return replay(c, ctx, link, stored, body);
   }
   const take = await linkTake(c.env, link);
-  const snapshot = take.scene;
-  let stopId = body.parentId ? null : body.stopId ?? null;
-  let playback: ReviewCueAnchor | null = null;
-  if (body.playback) {
-    const { cueId, tick } = body.playback;
-    const stored = scoreOf(snapshot);
-    if (stored.status !== "ok") throw badRequest("playback: no supported score in this take");
-    const cue = stored.score.cues.find((entry) => entry.id === cueId);
-    if (!cue) throw badRequest("playback: no such cue in this take");
-    if (tick > stored.score.durationTicks) throw badRequest("playback: tick is outside this take's score");
-    if (cue.stopId && reviewStops(snapshot).some((stop) => stop.id === cue.stopId)) stopId = cue.stopId;
-    playback = { takeId: take.id, sceneRevision: take.scene_revision, cueId, tick, frameRate: stored.score.frameRate };
-  }
+  const { stopId, playback } = body.parentId ? { stopId: null, playback: null } : anchorsOn(take, body);
   let pin: number | null = null;
   if (body.parentId) {
     const parent = await c.env.DB.prepare(
@@ -838,10 +1047,6 @@ review.post("/api/review/:token/comments", async (c) => {
       .first();
     if (!parent) throw badRequest("parentId: no such thread on this link");
   } else {
-    if (body.objectId && !snapshot.objects.some((o) => o.id === body.objectId))
-      throw badRequest("objectId: no such object in this take");
-    if (body.stopId && !reviewStops(snapshot).some((s) => s.id === body.stopId))
-      throw badRequest("stopId: no such journey stop in this take");
     const max = await c.env.DB.prepare(
       "SELECT MAX(pin_number) AS n FROM review_comments WHERE link_id = ?",
     )
@@ -856,7 +1061,7 @@ review.post("/api/review/:token/comments", async (c) => {
     `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
        pin_number, parent_id, stop_id, author_name, body, created_at, operation_id,
        cue_id, cue_tick, cue_scene_revision, cue_rate_num, cue_rate_den)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${COMMENT_ROOM}
      ${onDuplicate}`,
   )
     .bind(
@@ -881,12 +1086,15 @@ review.post("/api/review/:token/comments", async (c) => {
       playback?.sceneRevision ?? null,
       playback?.frameRate.num ?? null,
       playback?.frameRate.den ?? null,
+      ...commentRoom(link.id),
     )
     .run();
   if (key && !inserted.meta.changes) {
     const winner = await byOperation(c.env, link.id, key);
     if (winner) return replay(c, ctx, link, winner, body);
   }
+  if (!inserted.meta.changes) throw new ApiError(429, "This review link has as many comments as it can take. Ask its owner for a new link.", { reason: "comment_limit" });
+  await notify(c.env, noticeOf(link, "review_comment", commentId));
   const threads = await threadsForLink(c.env, link);
   await broadcast(c.env, ctx, { type: "comments", threads });
   return c.json({ id: commentId, pinNumber: pin, threads }, 201);
@@ -947,6 +1155,7 @@ review.post("/api/review/:token/decision", async (c) => {
   const row = await c.env.DB.prepare("SELECT * FROM review_decisions WHERE id = ?")
     .bind(decisionId)
     .first<DecisionRow>();
+  await notify(c.env, noticeOf(link, "review_decision", decisionId));
   await broadcast(c.env, ctx, { type: "decision", decision: toDecision(row!) });
   return c.json(toDecision(row!), 201);
 });

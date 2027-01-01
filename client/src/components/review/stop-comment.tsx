@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReviewStop, ReviewStopCarry } from "@shared/review-stops";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,6 +34,7 @@ export function StopComment({
   onPost,
   selectedId,
   onSelect,
+  onWriting,
   author = "",
 }: {
   stops: ReviewStop[];
@@ -44,6 +45,8 @@ export function StopComment({
   onPost: (stopId: string, body: string, key: string) => Promise<void>;
   selectedId?: string | null;
   onSelect?: (id: string) => void;
+  /** Whether the form holds unsent text. */
+  onWriting?: (writing: boolean) => void;
 }) {
   const [choice, setChoice] = useState("");
   const [body, setBody] = useState("");
@@ -54,6 +57,12 @@ export function StopComment({
   // Only this form's own stop control changes it; clearing the text releases it.
   const [held, setHeld] = useState<string | null>(null);
   const submission = useSubmissionKey();
+  const writing = !!body.trim();
+  useEffect(() => {
+    onWriting?.(writing);
+    // A phone's drawer takes the form, and its text, away when it closes.
+    return () => onWriting?.(false);
+  }, [writing, onWriting]);
   if (stops.length === 0) return null;
   const valid = (id: string | null | undefined): id is string => !!id && stops.some((s) => s.id === id);
   const wanted = valid(held) ? held : (selectedId ?? choice);

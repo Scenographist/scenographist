@@ -6,7 +6,7 @@ A receipt says exactly what was handed over, to whom and for what (#559). It is 
 | --- | --- |
 | `POST /receipts` with `recipient`, `purpose`, optional `receiver`, `requires` and `rights` | Reads and hashes every stored file, then writes the receipt once. The same request again returns the same receipt with `reprint: true`. |
 | `GET /receipts` | Every receipt in the order issued, and the latest number. |
-| `GET /receipts/{n}` | The receipt and its digest, after hashing the stored files again. `state` is `current`, `held` or `revoked`. |
+| `GET /receipts/{n}` | The receipt and its digest, compared with the stored files as they are now. A file is hashed again only when it was replaced. `state` is `current`, `held` or `revoked`. |
 | `POST /receipts/{n}/claims` | Records one check somebody made. |
 | `POST /receipts/{n}/revoke` with `reason` | Marks it revoked. The receipt stays readable, and the first reason stands. |
 
@@ -32,6 +32,43 @@ A claim covers one aspect, such as geometry or sound, on named files in a named 
 
 Within one package, a later receipt for the same recipient and purpose that states other rights for a file also expires the earlier receipt's claims on that file. So does the day the rights end. Revoking that later receipt brings the claims back.
 
+Every claim is something a person typed. Its `source` says who: `owner`, or `recipient`. It is never shown as a separate check.
+
+## Lists and lookups (#1097)
+
+- `GET /api/projects/{id}/receipts` lists who received what in a project, newest first, with each receipt's links, download counts and checks. Owner only. In the app: the project's menu, Who received what.
+- `GET /api/receipt-verification?digest={sha256}` needs no account. For the digest of a receipt made here it answers whether that receipt was revoked and the SHA-256 of each file. It gives no names, dates or paths, and 404 for any other digest.
+
+Both read rows in the database, not the packages. The files beside each package stay the record. An hourly job adds rows for receipts issued before this existed, and for any that could not be added at the time.
+
+## Separate checks (#1099)
+
+A separate check is a result a registered tool sent, with the tool's name and version, what it expected, what it found, and the SHA-256 of the file and of the whole package. A result stops counting when either digest changes.
+
+| Route | Who | Result |
+| --- | --- | --- |
+| `POST /api/exports/{id}/validation` | Owner | Asks for a check. The checker can read the package for 24 hours. |
+| `GET /api/exports/{id}/validation` | Owner | Results that still hold, and their `summary`. |
+| `GET /api/exports/{id}/validation/{result}` | Owner | The report as the tool sent it. |
+| `/api/validation-runner/exports/{id}`, `/files/*`, `/results` | Checker | Paths and digests, one file, and sending a result. |
+
+- The checker sends `EXPORT_VALIDATION_SECRET` as a bearer token. While that secret is unset or shorter than 32 characters, asking for a check and every checker route answer 503.
+- The server works out passed or failed from the expected and found values. The checker cannot state it.
+- `summary.state` is `validated` only when every required file passed. Required files are those in `requires` on the current receipt, or every file when it names none. One failed file makes it `failed`. Some files passed is `partial`. No result is `not-yet`.
+- `summary` is also `validation` in the package status and in readiness.
+
+### The GLB checker (#1100)
+
+`scripts/export-validation/run-glb.mjs` checks every GLB of one package with the Khronos glTF Validator and sends the results. Ask for the check in the app first, then:
+
+```sh
+EXPORT_VALIDATION_SECRET=… node scripts/export-validation/run-glb.mjs https://ADDRESS PACKAGE_ID
+```
+
+It expects no errors against the glTF 2.0 specification, and records how many it found and the validator's version. Warnings are listed in the report and do not fail a file. If a file cannot be read, or the validator stops early, it sends nothing and exits with 2, so the package stays not yet checked.
+
+Nothing runs it on a schedule. Where it runs, and what that may cost, is an owner decision. It checks GLB files only: IFC, MVR, USD and drawings have no checker yet, so a package holding those is `partial` unless its receipt's `requires` names only the GLB files.
+
 ## Checking a delivery offline
 
 Send the receipt digest by a different route from the package. Save the `receipt` object as `receipt.json`, then:
@@ -44,7 +81,7 @@ It reads local files only and exits with an error for a missing, altered or extr
 
 ## Limits
 
-- A copy already delivered cannot be recalled. Revocation shows only when the owner reads the receipt.
+- A copy already delivered cannot be recalled. Revocation shows when the owner reads the receipt, or when somebody looks up its digest.
 - A receipt covers at most 512 files and 256 MB.
 - Claims are statements by the person who enters them. Scenographist does not check the reviewer's identity, and receipts are not signed.
 - Media rights are only what the issuer typed. They are not read from a file, a provider or a licence, and the file inside the package does not carry them.

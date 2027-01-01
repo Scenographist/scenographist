@@ -10,7 +10,8 @@ import "../../shared/registrations";
 import { sceneSchema, type Scene } from "../../shared/scene";
 import connectFixture from "../../docs/contracts/connect.v1.fixture.json";
 import { exchangeReceiptSchema } from "../../shared/connect-contract";
-import { MCP_TOOL_NAMES, SERVER_INFO } from "../services/mcp/server";
+import { SERVER_INFO } from "../services/mcp/server";
+import { MCP_TOOL_NAMES } from "../services/mcp/tools";
 import {
   PUBLISHER_ENDPOINT,
   TAKE_PUBLICATION,
@@ -163,7 +164,8 @@ describe("against the Connect v1 (#141) and MCP (#142) contracts on main", () =>
   it("is not a tool on the Scenographist MCP endpoint, which stays a separate server", () => {
     expect(SERVER_INFO.name).toBe("scenographist");
     expect(SERVER_INFO.name).not.toBe(PUBLISHER_ENDPOINT);
-    expect(MCP_TOOL_NAMES.filter((n) => /publish|take/i.test(n))).toEqual([]);
+    // Tools may read a publication and confirm an import (#1127); none publishes.
+    expect(MCP_TOOL_NAMES.filter((n) => /publi/i.test(n))).toEqual(["list_publications", "get_publication", "acknowledge_publication"]);
   });
 });
 

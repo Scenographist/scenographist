@@ -18,8 +18,7 @@ import { measureTake } from '../compute/measure';
 import { length, scale, sub, type Vec3 } from '../render/math';
 import type { Triangle } from '../render/scene';
 import { outputBackendRecord, selectBackend } from '../render/backend';
-import { encodeBundle, fileEntry, manifestDigest, type MeshFile } from '../render/take-manifest';
-import { fixtureTake } from '../render/testing/fixture';
+import { boxModel, frozenFixture, KEY_LIGHT, stored } from '../render/testing/fixture';
 import { deviceClassOf } from './http-client';
 import { probeIsolation } from './isolation';
 import { RECIPES } from './recipes';
@@ -27,45 +26,50 @@ import { enrolledAgent, tempConfig } from './testing/harness';
 import { MockControlPlane } from './testing/mock-control-plane';
 
 const near = (actual: number | null, expected: number, tolerance = 1e-9) => assert.ok(actual !== null && Math.abs(actual - expected) <= tolerance, `${actual} is not ${expected}`);
-const take = fixtureTake();
+const take = await frozenFixture();
 
-test('geometry: size, area and volume match the authored dimensions, in either mesh unit', () => {
-  const byId = Object.fromEntries(measureTake(take.bundle, take.digest).objects.map(o => [o.id, o]));
+test('geometry: size, area and volume match the authored dimensions, for scene objects and native parts', async () => {
+  const { objects, ...result } = measureTake(take.bundle, take.digest), byId = Object.fromEntries(objects.map(o => [o.id, o]));
   near(byId.floor.volume_m3, 8 * 0.1 * 8);
   near(byId.floor.area_m2, 2 * (64 + 0.8 + 0.8));
   near(byId['exhibit-1'].volume_m3, 0.7 ** 3);
-  // 3 × 2 m frame less a 2 × 1.5 m opening, 0.1 m deep, turned to run along Z.
-  near(byId.opening.volume_m3, (6 - 3) * 0.1);
-  near(byId.opening.bounds_m.max[2] - byId.opening.bounds_m.min[2], 3);
+  // A 3 × 2 m frame less a 2 × 1.5 m opening, 0.1 m deep, turned to run along Z. The frame itself is a group and has no surface.
+  const frame = objects.filter(o => o.id.startsWith('opening/')), edge = (k: 'min' | 'max', f: (...n: number[]) => number) => f(...frame.map(o => o.bounds_m[k][2]));
+  assert.deepEqual([frame.length, byId.opening], [4, undefined]);
+  near(frame.reduce((n, o) => n + o.volume_m3!, 0), (6 - 3) * 0.1, 1e-6);
+  near(edge('max', Math.max) - edge('min', Math.min), 3, 1e-6);
   // Turned 30°, so its bounds grow and its volume does not.
   near(byId['exhibit-2'].volume_m3, 0.7 ** 3);
   near(byId['exhibit-2'].bounds_m.max[0] - byId['exhibit-2'].bounds_m.min[0], 0.7 * (Math.cos(Math.PI / 6) + 0.5));
-  const metres = fixtureTake({ exhibitUnits: 'metres' });
-  near(measureTake(metres.bundle, metres.digest).objects.find(o => o.id === 'exhibit-1')!.volume_m3, 0.7 ** 3);
-  assert.throws(() => measureTake(take.bundle, metres.digest), /does not match the frozen take/);
+  assert.ok(!('notShown' in result));
+  const other = await frozenFixture({ take: 'B', objects: xs => xs.map(o => (o.id === 'speaker' ? { ...o, kind: 'prop' } : o)) });
+  assert.deepEqual(measureTake(other.bundle, other.digest).notShown, [{ id: 'speaker', reason: 'it is drawn as a box of its size' }]);
+  assert.throws(() => measureTake(take.bundle, other.digest), /does not match the pinned/);
 });
 
-test('geometry: an open surface has an area and no volume', () => {
-  const { raw } = fixtureTake(), file = 'meshes/exhibit.json', mesh = JSON.parse(Buffer.from(raw.files[file], 'base64').toString()) as MeshFile;
-  mesh.indices = mesh.indices.slice(3);
-  const bytes = Buffer.from(JSON.stringify(mesh));
-  raw.files[file] = bytes.toString('base64');
-  raw.manifest.files = raw.manifest.files.map(f => (f.path === file ? fileEntry(file, f.mediaType, bytes) : f));
-  const open = measureTake(encodeBundle(raw), manifestDigest(raw.manifest)).objects.find(o => o.id === 'exhibit-1')!;
-  assert.equal(open.volume_m3, null);
+test('geometry: an open surface has an area and no volume', async () => {
+  // A 1 m cube without one of its 12 triangles, as an uploaded model.
+  const model = boxModel([1, 1, 1], { skip: 1 }), uploaded = await frozenFixture({ model, objects: xs => xs.map(o => (o.id === 'exhibit-1' ? { ...o, ...stored(model) } : o)) });
+  const open = measureTake(uploaded.bundle, uploaded.digest).objects.find(o => o.id === 'exhibit-1')!;
+  assert.deepEqual([open.volume_m3, open.triangles], [null, 11]);
   near(open.area_m2, 5.5 * 0.49);
 });
 
-test('simulation: direct light follows the inverse square and cosine laws, and stops at an object', () => {
-  // The lamp is 60 cd at (1.5, 4, 2).
-  const point = (id: string, position_m: [number, number, number], normal: [number, number, number] = [0, 1, 0]) => ({ id, position_m, normal });
-  const { points } = directLight(take.bundle, { takeDigest: take.digest, points: [
-    point('below', [1.5, 0, 2]), point('aside', [3, 0, 2]), point('away', [1.5, 0, 2], [0, -1, 0]), point('behind-exhibit', [-0.45, 0.425, -2.16]),
+test('simulation: direct light follows the inverse square and cosine laws and the beam, and stops at an object', async () => {
+  const point = (id: string, position_m: Vec3, normal: Vec3 = [0, 1, 0]) => ({ id, position_m, normal });
+  const { position, focus } = KEY_LIGHT, axis = sub(focus, position), off = (p: Vec3) => { const d = sub(p, position); return Math.acos(d.reduce((n, v, k) => n + v * axis[k], 0) / length(d) / length(axis)) * 180 / Math.PI; };
+  // 60 cd at (1.5, 4, 2), in an even cone of 60° each side.
+  const lit: Vec3 = [1.5, 0, 2], aside: Vec3 = [3, 0, 2], outside: Vec3 = [3.9, 3.5, 3.9];
+  assert.ok(off(lit) < 60 && off(aside) < 60 && off(outside) > 60);
+  const { points, ...result } = directLight(take.bundle, { takeDigest: take.digest, points: [
+    point('below', lit), point('aside', aside), point('away', lit, [0, -1, 0]), point('behind-exhibit', [-0.45, 0.425, -2.16]), point('outside', outside),
   ] });
   near(points[0].lux, 60 / 16);
   near(points[1].lux, (60 * 4) / 18.25 ** 1.5);
   assert.deepEqual([points[2].lux, points[2].lights[0].blocked], [0, false]);
   assert.deepEqual([points[3].lux, points[3].lights[0].blocked], [0, true]);
+  assert.deepEqual([points[4].lux, points[4].lights[0].blocked], [0, false]);
+  assert.ok(!('notShown' in result));
   assert.throws(() => directLight(take.bundle, { takeDigest: take.digest, points: [] }), /1 to 1024/);
   assert.throws(() => directLight(take.bundle, { takeDigest: take.digest, points: [point('a', [0, 0, 0], [0, 0, 0])] }), /direction/);
 });
@@ -135,7 +139,7 @@ test('each recipe runs through the agent, isolated where this machine allows it,
     const meta = JSON.parse(Buffer.from(captured.get(`${jobId}/${outputs.at(-1)!.name}`)!).toString()) as { evidence: string };
     assert.equal(meta.evidence, 'cpu-reference');
   }
-  assert.deepEqual([results.bad.status, /does not match the frozen take/.test(results.bad.reason!)], ['failed', true]);
+  assert.deepEqual([results.bad.status, /does not match the pinned/.test(results.bad.reason!)], ['failed', true]);
   // The service accepts the same contracts, including one with no input.
   for (const { recipe, jobId: _, ...job } of jobs) fleetAssignmentSchema.parse({ schema: 'scenographist.fleet-assignment/v1', device: 'cpu', ...job, limits, recipe: { id: recipe, version: '1' },
     inputs: job.inputs.map(({ name, bytes, sha256 }) => ({ name, kind: 'scene-package', bytes, sha256 })) });

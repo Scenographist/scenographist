@@ -45,7 +45,7 @@ class Packages(unittest.TestCase):
             self.assertEqual((read.source, list(read.objects)), ({"sceneId": "scn", "revision": 1, "take": "Take 1"}, ["a", "b"]))
         self.assertEqual(read.objects["a"]["material"], {"id": "mat_oak", "look": [[1, 0, 0, 1], 0.5, 0]})
         package.read_take(path, "sha256 " + read.digest.upper())
-        self.refuses("digest you entered", package.read_take, path, "0" * 64)
+        self.refuses("digest it should have", package.read_take, path, "0" * 64)
 
     def test_every_listed_file_must_be_there_and_nothing_else(self):
         for words, edit in {

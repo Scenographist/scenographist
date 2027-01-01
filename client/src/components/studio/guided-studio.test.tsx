@@ -1,12 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useContext, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { useShortcuts } from "@/lib/shortcuts";
-import { GuidedStudio, type GuidedView, walkedScenes } from "./guided-studio";
+import { AskShown } from "./ask-voice";
+import { type GuidedView, walkedScenes } from "./guided-studio";
+import { Guided, guidedTools } from "./guided-studio.fixture";
+import type { PrecisionAt } from "./precision-panel";
+import type { ViewportExtras } from "./viewport";
 import { viewportBridge } from "./viewport-bridge";
 import {
   STUDIO_WORKSPACE_KEY,
   guidedNextAction,
+  movedToSimple,
   nudge,
   readStudioWorkspace,
   requestedStudioWorkspace,
@@ -14,7 +20,7 @@ import {
 } from "./guided-model";
 
 // WebGL is not available here; the stand-in records what Guided hands it.
-const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown }[] = [];
+const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown; extras?: unknown; onSelect?: (id: string, extend: boolean) => void }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => {
     viewports.push(props);
@@ -50,12 +56,18 @@ it("starts new users in Guided and never overwrites a stored choice", () => {
   expect(() => storeStudioWorkspace("guided", { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
 });
 
-it("keeps an existing account's implicit Advanced on a browser with no stored choice", () => {
-  const empty = { getItem: () => null };
-  // Accounts created before Guided existed only ever had Advanced.
-  expect(readStudioWorkspace(empty, "2026-03-04 10:00:00")).toBe("advanced");
-  expect(readStudioWorkspace(empty, "2026-12-18T23:59:59Z")).toBe("advanced");
-  expect(readStudioWorkspace({ getItem: () => { throw new Error("blocked"); } }, "2025-01-01 00:00:00")).toBe("advanced");
+it("opens an existing account in Guided too, unless it chose Advanced, and knows who had only Advanced", () => {
+  const empty = { getItem: () => null }, blocked = { getItem: () => { throw new Error("blocked"); } };
+  // The owner's decision: accounts created before Guided existed get it as well.
+  for (const [created, storage] of [["2026-03-04 10:00:00", empty], ["2026-12-18T23:59:59Z", empty], ["2025-01-01 00:00:00", blocked]] as const) {
+    expect(readStudioWorkspace(storage, created)).toBe("guided");
+    expect(movedToSimple(created, storage)).toBe(true);
+  }
+  // Who chose, either way, has seen the switch; a new account never had only Advanced.
+  for (const value of ["advanced", "guided"]) expect(movedToSimple("2025-01-01 00:00:00", { getItem: () => value })).toBe(false);
+  for (const created of ["2026-12-19 00:00:00", null, "not a date"]) expect(movedToSimple(created, empty)).toBe(false);
+  // Their stored Advanced is kept.
+  expect(readStudioWorkspace({ getItem: () => "advanced" }, "2025-01-01 00:00:00")).toBe("advanced");
   // New accounts, and an unknown age, start in Guided.
   expect(readStudioWorkspace(empty, "2026-12-19 00:00:00")).toBe("guided");
   expect(readStudioWorkspace(empty, null)).toBe("guided");
@@ -104,7 +116,7 @@ it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
   expect(nudge(bench, "forward", true)).toEqual({ x: 0, y: 0.25, z: 4 });
 });
 
-function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown; mobile?: boolean } = {}) {
+function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown; mobile?: boolean; precision?: PrecisionAt; ask?: ReactNode; extras?: ViewportExtras } = {}) {
   const edits: SceneOp[][] = [], selections: string[][] = [], views: GuidedView[] = [], workspaces: string[] = [], next: string[] = [];
   const ref = { current: null as HTMLButtonElement | null };
   const props = {
@@ -125,16 +137,19 @@ function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; v
     goTo: options.goTo as never,
     onWorkspace: (value: string) => workspaces.push(value),
     onNext: (action: { id: string }) => next.push(action.id),
-    tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
+    tools: guidedTools(),
     placeKeyAvailable: true,
     guidedRef: ref,
+    precision: options.precision,
+    ask: options.ask,
+    extras: options.extras,
   };
-  const view = render(<GuidedStudio {...props} />);
+  const view = render(<Guided {...props} />);
   return { ...view, props, edits, selections, views, workspaces, next };
 }
 
-it("shows one view, the selection and one next action, with expert controls listed once in Scene tools", () => {
-  const { next } = renderGuided();
+it("shows one view, the header and one next action, and keeps the rest in Precision", () => {
+  const { next, props } = renderGuided();
   expect(screen.getByRole("heading", { name: "Orbital Opera, main stage" })).toBeTruthy();
   expect(viewports.at(-1)?.view).toBe("perspective");
   expect(screen.getByText(/All changes saved/)).toBeTruthy();
@@ -145,22 +160,213 @@ it("shows one view, the selection and one next action, with expert controls list
   expect(next).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Export handoff" }));
   expect(next).toEqual(["export"]);
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  expect(props.tools.onShare).toHaveBeenCalledTimes(1);
+  // Nothing lies over the scene until something is selected or asked for.
+  expect(screen.queryByRole("listbox", { name: "Scene objects" })).toBeNull();
+  expect(screen.getByTestId("guided-selection-bar").textContent).toBe("Nothing selected");
+  const precision = screen.getByRole("button", { name: "Precision" });
+  expect(precision.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(precision);
+  const panel = screen.getByRole("complementary", { name: "Precision" });
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Precision" }));
+  fireEvent.keyDown(panel, { key: "Escape" });
+  expect(screen.queryByRole("complementary", { name: "Precision" })).toBeNull();
+});
+
+it("closes a phone's Scene tools with Escape", () => {
+  renderGuided({ mobile: true });
   fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
   const tools = screen.getByRole("region", { name: "Scene tools" });
-  for (const name of ["Second view and outliner", "Performance, fps and tris", "Scene JSON, console and history", "Image options", "Dressing, uses credits"])
-    expect(tools.textContent).toContain(name);
+  expect(tools.contains(document.activeElement)).toBe(true);
   fireEvent.keyDown(tools, { key: "Escape" });
   expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
 });
 
-it("walks inside Guided from Scene tools: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {
-  const { edits, selections, views, next, props, rerender } = renderGuided({ view: "plan", selected: ["Bench 2"] });
+it("has Ask in a sheet on a phone: it stays as it was while closed, and says that a proposal waits", () => {
+  const askRef = { current: null as (() => void) | null };
+  const { props, next, rerender } = renderGuided({ mobile: true, ask: <input aria-label="Command" /> });
+  const show = (extra: object) => rerender(<Guided {...props} askRef={askRef} {...extra} />);
+  const field = screen.getByLabelText("Command") as HTMLInputElement, seen = () => !field.closest("[hidden]");
+  expect(seen()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  expect([seen(), document.activeElement === field]).toEqual([true, true]);
+  field.value = "lower the bench";
+  fireEvent.keyDown(field, { key: "Escape" });
+  show({ askWaiting: true });
+  expect([seen(), field.isConnected, field.value]).toEqual([false, true, "lower the bench"]);
+  expect(announced()).toBe("A proposal waits under Ask. Nothing has changed yet.");
+  // A question or examples: nothing there can be applied, so it is not called a proposal.
+  show({ askWaiting: "answer" });
+  expect(announced()).toBe("An answer waits under Ask. Nothing has changed yet.");
+  fireEvent.click(screen.getByRole("button", { name: "Ask · 1 waiting" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Ask for a change" }));
+  // One sheet at a time, also from the page's C key; a pick on the scene opens nothing over Ask.
+  show({ askWaiting: true, selected: ["Bench 2"] });
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  expect([seen(), !!screen.queryByRole("complementary", { name: "Bench 2 size and position" })]).toEqual([false, true]);
+  act(() => askRef.current!());
+  expect([seen(), !!screen.queryByRole("complementary", { name: "Bench 2 size and position" })]).toEqual([true, false]);
+  // The next action is at the top of Scene tools, and a walk leaves no way to Ask.
   fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
-  const walk = screen.getByRole("button", { name: "Walk" }) as HTMLButtonElement;
+  expect(seen()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(askRef.current).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(next).toEqual([]);
+  // The same field goes on under the scene when a tablet is turned.
+  show({ mobile: false });
+  expect([seen(), field.isConnected, field.value]).toEqual([true, true, "lower the bench"]);
+});
+
+it("says on a phone that a request failed while Ask was closed, and why", () => {
+  const { props, rerender } = renderGuided({ mobile: true, objects: [], ask: <input aria-label="Command" /> });
+  const show = (extra: object) => rerender(<Guided {...props} {...extra} />);
+  show({ askFailed: "The wall is locked.", askWaiting: true });
+  expect(announced()).toBe("Ask failed. The wall is locked. Your text is kept under Ask.");
+  // An empty scene's next action is in Scene tools while Ask has its place.
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  expect(screen.getByRole("button", { name: "Place a platform" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Ask · failed" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Ask for a change" }));
+  show({ askWaiting: true });
+  expect(screen.getByRole("button", { name: "Ask · 1 waiting" })).toBeTruthy();
+});
+
+it("does not open the sizes behind a phone's open Ask when the selected object is tapped again", () => {
+  const { selections } = renderGuided({ mobile: true, selected: ["Bench 2"], ask: <input aria-label="Command" /> });
+  const tap = () => act(() => viewports.at(-1)!.onSelect!("Bench 2", false));
+  const sizes = () => screen.queryByRole("complementary", { name: "Bench 2 size and position" });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  tap();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(sizes()).toBeNull();
+  tap();
+  expect([!!sizes(), selections.length]).toEqual([true, 2]);
+});
+
+it("goes on in Ask when a tablet is turned: its sheet opens, and the field keeps the focus and the caret", () => {
+  const { props, rerender } = renderGuided({ ask: <input aria-label="Command" /> });
+  const field = screen.getByLabelText("Command") as HTMLInputElement;
+  field.focus();
+  for (const mobile of [true, false, true]) {
+    rerender(<Guided {...props} mobile={mobile} />);
+    expect([document.activeElement === field, !!field.closest("[hidden]")]).toEqual([true, false]);
+  }
+});
+
+it("keeps Place a platform on a phone with an empty scene, unless a proposal waits", () => {
+  const { props, rerender } = renderGuided({ mobile: true, objects: [], ask: <input aria-label="Command" /> });
+  expect(screen.getByRole("button", { name: "Place a platform" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ask/ })).toBeNull();
+  rerender(<Guided {...props} askWaiting />);
+  expect(screen.getByRole("button", { name: "Ask · 1 waiting" })).toBeTruthy();
+});
+
+it("sets or puts back a typed size on a phone, whose number keys have no Enter or Escape", () => {
+  const { edits } = renderGuided({ mobile: true, selected: ["Bench 2"] });
+  fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  const width = () => screen.getByLabelText("Width") as HTMLInputElement;
+  expect(width().inputMode).toBe("decimal");
+  const type = (value: string) => { width().focus(); fireEvent.change(width(), { target: { value } }); };
+  type("3,4");
+  const back = screen.getByRole("button", { name: "Back to 3.00 m" });
+  // The press does not leave the field first, which would save.
+  expect(fireEvent.pointerDown(back)).toBe(false);
+  fireEvent.click(back);
+  expect([width().value, edits.length, screen.queryByRole("button", { name: /^Set width/ })]).toEqual(["3", 0, null]);
+  type("3,4");
+  fireEvent.click(screen.getByRole("button", { name: "Set width 3.40 m" }));
+  expect(edits).toEqual([[{ type: "resize", id: "Bench 2", size: { width: 3.4, height: 0.5, depth: 0.6 } }]]);
+  type("wide");
+  expect((screen.getByRole("button", { name: "Not a length yet" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("gives a phone's bottom row to the keyboard, and takes it back with the page's height or once no field is in use", () => {
+  const tall = window.innerHeight, height = (value: number) => act(() => { Object.defineProperty(window, "innerHeight", { value, configurable: true, writable: true }); window.dispatchEvent(new Event("resize")); });
+  try {
+    height(844);
+    renderGuided({ mobile: true, selected: ["Bench 2"] });
+    fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+    const row = () => !!screen.queryByRole("navigation", { name: "Studio actions" });
+    expect(row()).toBe(true);
+    height(499);
+    expect(row()).toBe(false);
+    act(() => (document.activeElement as HTMLElement).blur());
+    height(500);
+    expect(row()).toBe(false);
+    height(844);
+    expect(row()).toBe(true);
+    // Lower without a field in use, as a window is: it stays.
+    height(499);
+    expect(row()).toBe(true);
+    // Beside another app the window stays low: the row is back a moment after the field is left, not under that press.
+    height(844);
+    vi.useFakeTimers();
+    act(() => screen.getByLabelText("Width").focus());
+    height(420);
+    expect(row()).toBe(false);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(row()).toBe(false);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(row()).toBe(true);
+  } finally { vi.useRealTimers(); height(tall); }
+});
+
+it("has Front beside Plan and 3D: it only looks, and the camera of 3D is neither given nor reported", () => {
+  const goTo = { position: { x: 1, y: 2, z: 3 }, target: { x: 0, y: 0, z: 0 }, key: "kept" };
+  const { views, props, rerender, selections } = renderGuided({ goTo });
+  expect(screen.getByRole("group", { name: "View" }).textContent).toBe("Plan3DFrontVisitor");
+  fireEvent.click(screen.getByRole("button", { name: "Front" }));
+  expect(views).toEqual(["front"]);
+  rerender(<Guided {...props} view="front" />);
+  expect(screen.getByRole("button", { name: "Front" }).getAttribute("aria-pressed")).toBe("true");
+  expect(viewports.at(-1)).toMatchObject({ view: "front", goTo: undefined, onCamera: undefined });
+  viewports.at(-1)!.onSelect!("Bench 1", false);
+  expect(selections).toEqual([["Bench 1"]]);
+  // A walk needs 3D, and comes back here.
+  fireEvent.click(screen.getByRole("button", { name: "Visitor" }));
+  rerender(<Guided {...props} view="perspective" />);
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(views).toEqual(["front", "perspective", "front"]);
+  expect(announced()).toBe("Stopped walking. Front is open.");
+  rerender(<Guided {...props} view="perspective" />);
+  expect(viewports.at(-1)).toMatchObject({ goTo, onCamera: props.onCamera });
+});
+
+it("has Front in a phone's Scene tools, whose header has room for two views beside the selection", () => {
+  const { views, props, rerender } = renderGuided({ mobile: true });
+  expect(screen.getByRole("group", { name: "View" }).textContent).toBe("Plan3D");
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Front view" }));
+  expect([views, screen.queryByRole("region", { name: "Scene tools" })]).toEqual([["front"], null]);
+  rerender(<Guided {...props} view="front" />);
+  expect(screen.getByRole("button", { name: "Front", pressed: true })).toBeTruthy();
+});
+
+it("says in every view that Ask is out of sight, which ends Voice: a closed sheet and a walk", () => {
+  function Shown() { return <output>{String(useContext(AskShown))}</output>; }
+  const { props, rerender } = renderGuided({ ask: <Shown /> }), shown = () => document.querySelector("output")!.textContent;
+  expect(shown()).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Visitor" }));
+  expect(shown()).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  rerender(<Guided {...props} mobile />);
+  expect(shown()).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  expect(shown()).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(shown()).toBe("false");
+});
+
+it("walks inside Guided from Visitor: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {
+  const { edits, selections, views, next, props, rerender } = renderGuided({ view: "plan", selected: ["Bench 2"] });
+  const walk = screen.getByRole("button", { name: "Visitor" }) as HTMLButtonElement;
   expect(walk.disabled).toBe(false);
   fireEvent.click(walk);
   expect(views).toEqual(["perspective"]);
-  rerender(<GuidedStudio {...props} view="perspective" />);
+  rerender(<Guided {...props} view="perspective" />);
   if (!screen.queryByRole("group", { name: "Walking the scene" })) throw new Error("the walk ended with the change of view");
   expect(viewportBridge.get().view).toMatchObject({ restore: true, position: { y: 1.6 } });
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Stop walking" }));
@@ -182,10 +388,10 @@ it("only looks while walking: the canvas has no selection to drag or pick, and s
   expect(viewports.at(-1)).toMatchObject({ selected: [], onSelect: undefined, onEdit: undefined });
   for (const key of ["p", "X", "K", "N"]) fireEvent.keyDown(document.body, { key, shiftKey: key !== "p" });
   expect(views).toEqual([]);
-  expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Precision" })).toBeNull();
   expect(screen.getByRole("group", { name: "Walking the scene" })).toBeTruthy();
   // Plan, chosen in the middle of a walk, ends it out loud.
-  rerender(<GuidedStudio {...props} view="plan" />);
+  rerender(<Guided {...props} view="plan" />);
   expect(screen.queryByRole("group", { name: "Walking the scene" })).toBeNull();
   expect(screen.getByTestId("guided-announcer").textContent).toBe("Stopped walking. Plan is open.");
   expect(viewports.at(-1)).toMatchObject({ selected: ["Bench 2"] });
@@ -248,21 +454,23 @@ it("keeps the scene in view after the first add on a phone, and Adjust opens the
     if (op.type !== "add") throw new Error("expected an add");
     const added = op.object as SceneObject;
     // The selection can land a render before the object does.
-    rerender(<GuidedStudio {...props} selected={[added.id]} />);
-    rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+    rerender(<Guided {...props} selected={[added.id]} />);
+    rerender(<Guided {...props} selected={[added.id]} scene={scene([added])} />);
     const sheet = () => screen.queryByRole("complementary", { name: `${added.name} size and position` });
-    expect(!!sheet()).toBe(!mobile);
+    expect(sheet()).toBeNull();
+    // A wide screen has its bar on the scene.
+    expect(!!screen.queryByRole("toolbar", { name: added.name })).toBe(!mobile);
     if (mobile) {
       expect(screen.getByTestId("guided-selection-bar").textContent).toContain(`Selected ${added.name}`);
       fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
       expect(sheet()).toBeTruthy();
-      expect(document.activeElement).toBe(screen.getByLabelText("Length"));
+      expect(document.activeElement).toBe(screen.getByLabelText("Width"));
       // Undo then Redo brings it back without covering the scene; a later pick opens the sheet.
-      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([])} />);
-      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+      rerender(<Guided {...props} selected={[added.id]} scene={scene([])} />);
+      rerender(<Guided {...props} selected={[added.id]} scene={scene([added])} />);
       expect(sheet()).toBeNull();
-      rerender(<GuidedStudio {...props} selected={[]} scene={scene([added])} />);
-      rerender(<GuidedStudio {...props} selected={[added.id]} scene={scene([added])} />);
+      rerender(<Guided {...props} selected={[]} scene={scene([added])} />);
+      rerender(<Guided {...props} selected={[added.id]} scene={scene([added])} />);
       expect(sheet()).toBeTruthy();
     }
     cleanup();
@@ -273,25 +481,25 @@ it("says a held edit is not saved yet, on a phone and on a desktop", () => {
   for (const mobile of [true, false]) {
     const { props, rerender } = renderGuided({ mobile });
     expect(screen.getByTestId("guided-save-state").textContent).toContain("saved");
-    rerender(<GuidedStudio {...props} history={{ ...props.history, unsaved: "offline" }} />);
+    rerender(<Guided {...props} history={{ ...props.history, unsaved: "offline" }} />);
     expect(screen.getByTestId("guided-save-state").textContent).toContain("Not saved yet");
     expect(screen.getByTestId("guided-save-state").textContent).not.toContain("All changes saved");
     cleanup();
   }
 });
 
-it("opens the size panel for a scene pick after an arrow key stayed on the selected row", () => {
-  const { props, rerender } = renderGuided({ selected: ["Bench 1"] });
+it("opens a phone's size sheet for a scene pick after an arrow key stayed on the selected row", () => {
+  const { props, rerender } = renderGuided({ selected: ["Bench 1"], mobile: true });
   fireEvent.keyDown(screen.getByRole("option", { name: "Bench 1" }), { key: "Home" });
-  rerender(<GuidedStudio {...props} selected={["Bench 1", "Bench 2"]} />);
-  rerender(<GuidedStudio {...props} selected={["Bench 1"]} />);
+  rerender(<Guided {...props} selected={["Bench 1", "Bench 2"]} />);
+  rerender(<Guided {...props} selected={["Bench 1"]} />);
   expect(screen.getByRole("complementary", { name: "Bench 1 size and position" })).toBeTruthy();
 });
 
 it("edits the selected bench's size, nudges it with arrow keys and places it from the plan", () => {
-  const { edits, views, rerender, props } = renderGuided({ selected: ["Bench 2"] });
-  const panel = screen.getByRole("complementary", { name: "Bench 2 size and position" });
-  const length = screen.getByLabelText("Length") as HTMLInputElement;
+  const { edits, views, rerender, props } = renderGuided({ selected: ["Bench 2"], precision: { at: "top" } });
+  const panel = panelOf();
+  const length = screen.getByLabelText("Width") as HTMLInputElement;
   expect(length.value).toBe("3");
   fireEvent.change(length, { target: { value: "3.2" } });
   fireEvent.blur(length);
@@ -302,15 +510,15 @@ it("edits the selected bench's size, nudges it with arrow keys and places it fro
   expect(edits.at(-1)).toEqual([{ type: "move", id: "Bench 2", position: { x: 1, y: 0.25, z: 2 } }]);
   fireEvent.click(screen.getByRole("button", { name: /^Place/ }));
   expect(views).toEqual(["plan"]);
-  rerender(<GuidedStudio {...props} view="plan" />);
+  rerender(<Guided {...props} view="plan" />);
   fireEvent.click(screen.getByRole("button", { name: "Click plan" }));
   expect(edits.at(-1)).toEqual([{ type: "move", id: "Bench 2", position: { x: 2, y: 0.25, z: -1 } }]);
   expect(panel.isConnected).toBe(true);
 });
 
 it("keeps a locked object's controls disabled and says why", () => {
-  renderGuided({ objects: [object("Bench 2", { locked: true })], selected: ["Bench 2"] });
-  expect(screen.getByLabelText("Length").matches(":disabled")).toBe(true);
+  renderGuided({ objects: [object("Bench 2", { locked: true })], selected: ["Bench 2"], precision: { at: "top" } });
+  expect(screen.getByLabelText("Width").matches(":disabled")).toBe(true);
   expect(screen.getByText("Size · locked")).toBeTruthy();
   expect((screen.getByRole("button", { name: /^Place/ }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -331,7 +539,7 @@ it("registers every Guided control in the command palette", () => {
   });
 });
 
-const panelOf = () => screen.getByRole("complementary", { name: "Bench 2 size and position" });
+const panelOf = () => screen.getByRole("region", { name: "Bench 2 size and position" });
 const announced = () => screen.getByTestId("guided-announcer").textContent;
 const widened = (width: number, revision = 3): Scene => ({ ...scene([object("Bench 1"), object("Bench 2", { size: { width: 3, height: 0.5, depth: width } })]), revision });
 function resize(value: string) {
@@ -340,8 +548,8 @@ function resize(value: string) {
   fireEvent.blur(depth);
 }
 
-it("renames in the panel with the scene's own rename rule, and Esc keeps the name", () => {
-  const { edits, rerender, props } = renderGuided({ selected: ["Bench 2"] });
+it("renames in Precision with the scene's own rename rule, and Esc keeps the name", () => {
+  const { edits, rerender, props } = renderGuided({ selected: ["Bench 2"], precision: { at: "top" } });
   fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
   const name = () => screen.getByLabelText("Name") as HTMLInputElement;
   expect(document.activeElement).toBe(name());
@@ -363,13 +571,13 @@ it("renames in the panel with the scene's own rename rule, and Esc keeps the nam
   expect(edits).toEqual([[{ type: "rename", id: "Bench 2", name: "Quay bench" }]]);
   expect(announced()).toBe("");
   const renamed = { ...props.scene, revision: 4, objects: props.scene.objects.map((o) => o.id === "Bench 2" ? { ...o, name: "Quay bench" } : o) };
-  rerender(<GuidedStudio {...props} scene={renamed} />);
+  rerender(<Guided {...props} scene={renamed} />);
   expect(announced()).toBe("Renamed to Quay bench.");
 });
 
 it("shows a peer's rename in an untouched name field and never puts the old name back", () => {
-  const { edits, rerender, props } = renderGuided({ selected: ["Bench 2"] });
-  const named = (name: string, revision: number) => rerender(<GuidedStudio {...props} scene={{ ...props.scene, revision, objects: props.scene.objects.map((o) => o.id === "Bench 2" ? { ...o, name } : o) }} />);
+  const { edits, rerender, props } = renderGuided({ selected: ["Bench 2"], precision: { at: "top" } });
+  const named = (name: string, revision: number) => rerender(<Guided {...props} scene={{ ...props.scene, revision, objects: props.scene.objects.map((o) => o.id === "Bench 2" ? { ...o, name } : o) }} />);
   const name = () => screen.getByLabelText("Name") as HTMLInputElement;
   const warns = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
   fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
@@ -390,15 +598,14 @@ it("shows a peer's rename in an untouched name field and never puts the old name
   expect(edits).toEqual([[{ type: "rename", id: "Bench 2", name: "Mine" }]]);
 });
 
-it("offers rename as a command that opens the panel on the name, only with one object selected", () => {
+it("offers rename as a command that opens Precision on the name, only with one object selected", () => {
   let commands: ReturnType<typeof useShortcuts> = [];
   function Probe() { commands = useShortcuts(); return null; }
   render(<Probe />);
   const { rerender, props } = renderGuided();
   const command = () => commands.find((c) => c.id === "studio-guided-rename")!;
   expect(command().enabled!()).toBe(false);
-  rerender(<GuidedStudio {...props} selected={["Bench 2"]} />);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  rerender(<Guided {...props} selected={["Bench 2"]} />);
   expect(screen.queryByRole("complementary")).toBeNull();
   expect(command().enabled!()).toBe(true);
   act(() => command().run());
@@ -406,9 +613,9 @@ it("offers rename as a command that opens the panel on the name, only with one o
 });
 
 it("never says applied for an edit that was refused, met a conflict or is still held", () => {
-  const { rerender, props } = renderGuided({ selected: ["Bench 2"] });
+  const { rerender, props } = renderGuided({ selected: ["Bench 2"], precision: { at: "top" } });
   const show = (depth: number, revision: number, history: object = {}, refusedMessage?: string) =>
-    rerender(<GuidedStudio {...props} scene={widened(depth, revision)} refusedMessage={refusedMessage} history={{ ...props.history, ...history }} />);
+    rerender(<Guided {...props} scene={widened(depth, revision)} refusedMessage={refusedMessage} history={{ ...props.history, ...history }} />);
   // Saved: said once, then a refusal takes it back.
   resize("0.9");
   show(0.9, 3, { pending: true });
@@ -447,9 +654,9 @@ it("never says applied for an edit that was refused, met a conflict or is still 
 });
 
 it("warns before a reload while a typed size or name is not applied, and Esc clears it", () => {
-  renderGuided({ selected: ["Bench 2"] });
+  renderGuided({ selected: ["Bench 2"], precision: { at: "top" } });
   const warns = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-  const length = screen.getByLabelText("Length") as HTMLInputElement;
+  const length = screen.getByLabelText("Width") as HTMLInputElement;
   expect(warns()).toBe(false);
   length.focus();
   fireEvent.change(length, { target: { value: "3.4" } });
@@ -457,10 +664,59 @@ it("warns before a reload while a typed size or name is not applied, and Esc cle
   fireEvent.keyDown(length, { key: "Escape" });
   expect(length.value).toBe("3");
   expect(warns()).toBe(false);
-  if (!screen.queryByRole("complementary")) fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  // Precision stays: Esc only put the saved size back.
   fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Quay" } });
   expect(warns()).toBe(true);
   fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
   expect(warns()).toBe(false);
+});
+
+it("has the ask bar under the scene, and keeps it mounted out of sight during a walk", () => {
+  renderGuided({ ask: <input aria-label="Command" defaultValue="lower the bench" /> });
+  const field = screen.getByLabelText("Command");
+  expect(screen.getByTestId("guided-scene").contains(field)).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(field.isConnected).toBe(true);
+  expect(field.closest("[hidden]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(field.closest("[hidden]")).toBeNull();
+});
+
+it("draws a proposal's outlines, and not during a walk", () => {
+  const outlines: ViewportExtras = () => {};
+  const { edits } = renderGuided({ extras: outlines });
+  expect(viewports.at(-1)?.extras).toBe(outlines);
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(viewports.at(-1)?.extras).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(viewports.at(-1)?.extras).toBe(outlines);
+  expect(edits).toEqual([]);
+});
+
+it("keeps a typed size and name, and the focus, when a tablet is turned over the width of a phone", () => {
+  const { edits, props, rerender } = renderGuided({ selected: ["Bench 2"], mobile: true });
+  const turn = (mobile: boolean) => rerender(<Guided {...props} mobile={mobile} />);
+  const sheet = () => screen.queryByRole("complementary", { name: "Bench 2 size and position" });
+  fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  const width = () => screen.getByLabelText("Width") as HTMLInputElement;
+  width().focus();
+  fireEvent.change(width(), { target: { value: "3.7" } });
+  for (const mobile of [false, true, false]) {
+    turn(mobile);
+    expect([!!sheet(), width().value, document.activeElement === width()]).toEqual([mobile, "3.7", true]);
+  }
+  expect(edits).toEqual([]);
+  fireEvent.keyDown(width(), { key: "Escape" });
+  expect(width().value).toBe("3");
+  turn(true);
+  if (!sheet()) fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
+  const name = () => screen.getByLabelText("Name") as HTMLInputElement;
+  fireEvent.change(name(), { target: { value: "Quay" } });
+  for (const mobile of [false, true]) { turn(mobile); expect(name().value).toBe("Quay"); }
+  expect(edits).toEqual([]);
+  fireEvent.keyDown(name(), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
+  expect(name().value).toBe("Bench 2");
 });

@@ -176,6 +176,8 @@ export class FixtureProvisioner {
     if (enrolment && [...this.instances.values()].filter(i => i.granted).length >= enrolment.nodeCap) return refuse('enrolled node limit');
     instance.granted = true;
     const code = await this.deps.fleet.storeGrant(instanceId, Math.min(this.deps.clock.now() + lifetime, instance.endsAtMs));
+    // Its machine may have been destroyed while the grant was being stored; revoking then found nothing yet.
+    if (this.instances.get(instanceId)?.state !== 'running') { await this.deps.fleet.revoke(instanceId); return refuse('the machine ended meanwhile'); }
     this.record('grant-issued', instanceId, 'single use', who);
     return code;
   }

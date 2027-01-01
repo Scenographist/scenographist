@@ -24,17 +24,3 @@ export async function briefDestinationKnown(page: Page) {
   await openBrief(page);
   await expect(page.getByRole('region', { name: 'Brief' }).getByTestId('brief-destination')).toHaveAttribute('data-state', /^(chosen|new)$/);
 }
-
-/** #362: scene cards sit under All scenes (N), below Resume and Recent. */
-export async function openAllScenes(page: Page) {
-  const all = page.getByTestId('all-scenes');
-  if (!(await all.evaluate((d) => (d as HTMLDetailsElement).open))) await all.locator('summary').click();
-  await expect(all).toHaveJSProperty('open', true);
-}
-
-/** #362: filters, Needs you and usage sit in the Scene options disclosure. */
-export async function openSceneOptions(page: Page) {
-  const options = page.getByTestId('scene-options');
-  if (!(await options.evaluate((d) => (d as HTMLDetailsElement).open))) await options.locator('summary').click();
-  await expect(options).toHaveJSProperty('open', true);
-}

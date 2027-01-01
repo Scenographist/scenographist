@@ -21,7 +21,7 @@ import {
   type SceneOp,
 } from "./scene";
 import { primitiveDefaults, primitiveGroup } from "./blockout-geometry";
-import { qualitySchema } from "./dress";
+import { UNDRESSED_KINDS, qualitySchema } from "./dress";
 import { PLACEABLE, placeComponent, placeInputSchema, type PlaceInput } from "./equipment/place";
 
 type JsonSchema = Record<string, unknown>;
@@ -83,7 +83,10 @@ const regenerateInput = z
   .strict();
 
 export interface SceneTool<S extends z.ZodTypeAny = z.ZodTypeAny, N extends string = string> {
+  /** Letters, digits, "_" and "-" only (#1284): some assistants refuse any other name. */
   name: N;
+  /** Short name people read. */
+  title: string;
   description: string;
   input: S;
   /** Hand-written JSON Schema of `input`, for model interfaces. */
@@ -104,6 +107,7 @@ function tool<S extends z.ZodTypeAny, N extends string>(t: SceneTool<S, N>) {
 export const sceneTools = [
   tool({
     name: "move",
+    title: "Move object",
     description: "Move an object so its box centre is at position (metres; y is height of the centre).",
     input: opInput("move"),
     jsonSchema: object({ id: idJson, position: vectorJson("New box centre in metres") }, ["id", "position"]),
@@ -113,15 +117,18 @@ export const sceneTools = [
   }),
   tool({
     name: "resize",
+    title: "Resize object",
     description: "Set an object's box size in metres. The centre stays where it is, so to keep the base in place, also move it by half the change in height.",
-    input: opInput("resize"),
+    // keepBase is for the server's own rules, so it is not in the schema a model reads.
+    input: opInput("resize").extend({ keepBase: z.literal(true).optional() }).strict(),
     jsonSchema: object({ id: idJson, size: sizeJson }, ["id", "size"]),
     spendsCredits: false,
     operation: "resize",
-    toOp: (i) => ({ type: "resize", ...i }) as SceneOp,
+    toOp: ({ keepBase: _, ...i }) => ({ type: "resize", ...i }) as SceneOp,
   }),
   tool({
     name: "rotate",
+    title: "Rotate object",
     description: "Set an object's rotation in degrees about x, y (vertical) and z.",
     input: opInput("rotate"),
     jsonSchema: object({ id: idJson, rotation: vectorJson("Rotation in degrees") }, ["id", "rotation"]),
@@ -130,7 +137,8 @@ export const sceneTools = [
     toOp: (i) => ({ type: "rotate", ...i }) as SceneOp,
   }),
   tool({
-    name: "set material",
+    name: "set_material",
+    title: "Set material",
     description: "Set the material name of a whole object, or of one part with partId; null clears it.",
     input: opInput("set material"),
     jsonSchema: object(
@@ -148,6 +156,7 @@ export const sceneTools = [
   }),
   tool({
     name: "add",
+    title: "Add grey shape",
     description: "Add a grey blockout primitive with a name, box centre and size in metres.",
     input: addInput,
     jsonSchema: object(
@@ -188,7 +197,8 @@ export const sceneTools = [
     },
   }),
   tool({
-    name: "place equipment",
+    name: "place_equipment",
+    title: "Place stage equipment",
     description:
       "Add one piece of stage equipment, audience or camera with working defaults. Everything but type is optional. Lights hang on a lighting bar or truss (on), next to the last one unless along is given. A projector goes square to its projection surface (on) at throw distance. A loudspeaker takes a side. Seating, standing areas, loudspeakers and cameras turn to face the object in on. A hoist goes over on; a cable runs from on to to. Give an id to a piece that a later call names in on or to.",
     input: placeInputSchema,
@@ -213,6 +223,7 @@ export const sceneTools = [
   }),
   tool({
     name: "remove",
+    title: "Remove object",
     description: "Remove an object from the scene.",
     input: opInput("remove"),
     jsonSchema: object({ id: idJson }, ["id"]),
@@ -222,6 +233,7 @@ export const sceneTools = [
   }),
   tool({
     name: "regenerate",
+    title: "Propose a new model for an object",
     description: "Generate a new model for an object in place (draft or final quality). Spends credits.",
     input: regenerateInput,
     jsonSchema: object(
@@ -239,22 +251,61 @@ export const sceneTools = [
 
 export type SceneToolName = (typeof sceneTools)[number]["name"];
 export const sceneToolNames = sceneTools.map((t) => t.name) as [SceneToolName, ...SceneToolName[]];
+/**
+ * Names with a space, used before #1284. Tools that were set up earlier and proposals that
+ * were stored earlier still send them, so they keep working. They are not listed.
+ */
+export const TOOL_ALIASES: Readonly<Record<string, SceneToolName>> = { "set material": "set_material", "place equipment": "place_equipment" };
+const currentName = (name: unknown) =>
+  typeof name === "string" && Object.hasOwn(TOOL_ALIASES, name) ? TOOL_ALIASES[name] : name;
 export function findTool(name: string): SceneTool | undefined {
-  return (sceneTools as readonly SceneTool[]).find((t) => t.name === name);
+  return (sceneTools as readonly SceneTool[]).find((t) => t.name === currentName(name));
 }
+
+const generatedKinds = blockoutKinds.filter((kind) => !UNDRESSED_KINDS.has(kind));
+/**
+ * Scene tools only a connector may call (#1288). They are kept out of
+ * `sceneTools`, so the command rail and its model are never offered them.
+ */
+export const generateObjectTool = tool({
+  name: "generate_object",
+  title: "Propose a new object",
+  description:
+    "Propose a new object: a grey shape of the given kind, box centre and size in metres, and a generated model for it from the prompt. Spends credits, so it only makes a proposal.",
+  input: addInput
+    .extend({ prompt: z.string().min(1).max(2000), quality: qualitySchema.default("draft") })
+    .refine((i) => !UNDRESSED_KINDS.has(i.kind), { path: ["kind"], message: "This kind has no generated model" }),
+  jsonSchema: object(
+    {
+      kind: { type: "string", enum: generatedKinds },
+      name: { type: "string", minLength: 1, maxLength: 200 },
+      position: vectorJson("Box centre in metres"),
+      size: sizeJson,
+      prompt: { type: "string", minLength: 1, maxLength: 2000 },
+      quality: { type: "string", enum: ["draft", "final"] },
+    },
+    ["kind", "name", "position", "size", "prompt"],
+  ),
+  spendsCredits: true,
+  operation: "add",
+  toOp: ({ prompt: _prompt, quality: _quality, ...shape }, newId, scene) => sceneTools.find((t) => t.name === "add")!.toOp!(shape, newId, scene),
+});
 
 /** A tool call as the model, the rail and the MCP server send it. */
 export const toolCallSchema = z
-  .object({ tool: z.enum(sceneToolNames), input: z.record(z.string(), z.unknown()) })
+  .object({ tool: z.preprocess(currentName, z.enum(sceneToolNames)), input: z.record(z.string(), z.unknown()) })
   .strict();
 export type ToolCall = z.infer<typeof toolCallSchema>;
+/** A stored connector proposal also holds the connector's own tools. */
+export type ConnectorCall = ToolCall | { tool: "generate_object"; input: Record<string, unknown> };
 
-/** Parse a call against its tool's schema; null when it fails. */
-export function parseToolCall(raw: unknown): { tool: SceneTool; input: Record<string, unknown> } | null {
-  const call = toolCallSchema.safeParse(raw);
-  if (!call.success) return null;
-  const tool = findTool(call.data.tool)!;
-  const input = tool.input.safeParse(call.data.input);
+/** Parse a call against its tool's schema; null when it fails. `connector` also accepts the connector's own tools. */
+export function parseToolCall(raw: unknown, connector = false): { tool: SceneTool; input: Record<string, unknown> } | null {
+  const own = connector && (raw as ConnectorCall | null)?.tool === generateObjectTool.name;
+  const call = own ? null : toolCallSchema.safeParse(raw);
+  if (call && !call.success) return null;
+  const tool: SceneTool = call ? findTool(call.data.tool)! : generateObjectTool;
+  const input = tool.input.safeParse(call ? call.data.input : (raw as ConnectorCall).input);
   if (!input.success) return null;
   const record = z.record(z.string(), z.unknown()).safeParse(input.data);
   return record.success ? { tool, input: record.data } : null;

@@ -66,7 +66,7 @@ function scene(triangles: Triangle[], materials: Mat[], lights: ResolvedScene['l
     takeId: 'oracle', takeDigest: 'oracle',
     instances,
     materials: materials.map((m, i) => ({ id: `m${i}`, version: 1, base: m.base, unlit: m.unlit, texture: null })),
-    lights, triangles, unitConversions: 0,
+    lights, triangles,
   };
 }
 /** Screen-facing rectangle at depth d in front of a camera at the origin looking down -Z. */

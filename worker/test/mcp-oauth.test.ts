@@ -94,7 +94,7 @@ const tokenRequest = (form: Record<string, string>) =>
 
 /** The whole flow: consent, code, token. */
 async function connect(
-  options: { scope?: string; project?: string; access?: string; as?: TestUser } = {},
+  options: { scope?: string; project?: string; access?: string; as?: TestUser; allow?: string[] } = {},
 ) {
   const { verifier, challenge } = await pkce();
   const query = authorizeQuery(challenge, { scope: options.scope ?? "scenes:read" });
@@ -104,6 +104,7 @@ async function connect(
     decision: "allow",
     project_id: options.project ?? "",
     ...(options.access ? { access: options.access } : {}),
+    ...Object.fromEntries((options.allow ?? []).map((s) => [`allow_${s}`, "yes"])),
   });
   expect(res.status).toBe(302);
   const back = new URL(res.headers.get("Location")!);
@@ -155,7 +156,7 @@ describe("discovery", () => {
       expect(await res.json()).toMatchObject({
         resource: RESOURCE,
         authorization_servers: [ORIGIN],
-        scopes_supported: ["scenes:read", "scenes:write"],
+        scopes_supported: ["scenes:read", "scenes:write", "projects:write", "export", "generate", "render"],
         bearer_methods_supported: ["header"],
       });
     }
@@ -539,4 +540,86 @@ it("uses PUBLIC_ORIGIN as issuer and resource when it is an https origin", async
     { ...env, PUBLIC_ORIGIN: "https://studio.example.test" } as typeof env,
   );
   expect(await res.json()).toMatchObject({ resource: "https://studio.example.test/api/mcp", authorization_servers: ["https://studio.example.test"] });
+});
+
+describe("permissions beyond scenes (#1287)", () => {
+  const all = "scenes:read scenes:write projects:write export";
+  const names = async (tok: string) =>
+    ((await (await rpc(tok, "tools/list")).json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
+
+  it("the consent page shows each one that was asked for, and no other", async () => {
+    const { challenge } = await pkce();
+    const page = async (scope: string) =>
+      (await requestAs(user, `/api/oauth/authorize?${authorizeQuery(challenge, { scope })}`)).text();
+    const full = await page(all);
+    expect(full).toContain('name="allow_projects:write"');
+    expect(full).toContain("Start new projects and scenes");
+    expect(full).toContain('name="allow_export"');
+    expect(full).toContain("Make export packages and download them");
+    expect(await page("scenes:read scenes:write")).not.toContain("allow_");
+    expect(await page("scenes:read export")).not.toContain("allow_projects:write");
+  });
+
+  it("grants only what was left ticked", async () => {
+    const some = await connect({ scope: all, access: "write", allow: ["export"] });
+    expect(some.scope).toBe("scenes:read scenes:write export");
+    expect(await names(some.access_token)).toContain("create_export");
+    expect(await names(some.access_token)).not.toContain("create_project");
+    // A box the page never offered is ignored.
+    const extra = await connect({ scope: "scenes:read scenes:write", access: "write", allow: ["export", "projects:write"] });
+    expect(extra.scope).toBe("scenes:read scenes:write");
+  });
+
+  it("read-only drops the permission to start work", async () => {
+    const t = await connect({ scope: all, access: "read", allow: ["projects:write", "export"] });
+    expect(t.scope).toBe("scenes:read export");
+  });
+
+  it("a missing permission is a challenge that names it with what the grant already has", async () => {
+    const t = await connect({ scope: "scenes:read export", allow: ["export"] });
+    const refused = await rpc(t.access_token, "tools/call", { name: "create_project", arguments: { title: "x", category: "stage-design" } });
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("WWW-Authenticate")).toContain('scope="scenes:read scenes:write projects:write export"');
+  });
+
+  it("a refresh keeps or narrows the permissions, never widens them", async () => {
+    const t = await connect({ scope: all, access: "write", allow: ["export"] });
+    const refresh = (token: string, scope?: string) =>
+      tokenRequest({ grant_type: "refresh_token", refresh_token: token, client_id: CLIENT, resource: RESOURCE, ...(scope ? { scope } : {}) });
+    const kept = (await (await refresh(t.refresh_token)).json()) as { scope: string; refresh_token: string };
+    expect(kept.scope).toBe("scenes:read scenes:write export");
+    expect((await refresh(kept.refresh_token, all)).status).toBe(400);
+    const narrowed = (await (await refresh(kept.refresh_token, "scenes:read")).json()) as { scope: string; access_token: string };
+    expect(narrowed.scope).toBe("scenes:read");
+    expect(await names(narrowed.access_token)).not.toContain("create_export");
+  });
+});
+
+describe("a sign-in in the scene's link rows (#1283)", () => {
+  const rows = async (sceneId: string) =>
+    ((await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as { clients: any[] }).clients;
+
+  it("appears while its sign-in can be renewed, in the project it was given, and goes when revoked", async () => {
+    const t = await connect({ project: projectA });
+    expect(await rows(sceneA)).toMatchObject([{ kind: "other", label: "Synthetic MCP client", signIn: true, state: "waiting" }]);
+    expect(await rows(sceneB)).toEqual([]);
+    await rpc(t.access_token, "tools/call", { name: "get_scene", arguments: { sceneId: sceneA } });
+    const [row] = await rows(sceneA);
+    expect(row).toMatchObject({ state: "connected", sceneTitle: "Scene A" });
+    // The hour-long access token has ended; the sign-in has not.
+    await env.DB.prepare("UPDATE api_tokens SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").bind(row.id).run();
+    expect(await rows(sceneA)).toHaveLength(1);
+    expect((await requestAs(user, `/api/tokens/${row.id}`, { method: "DELETE" })).status).toBe(204);
+    expect(await rows(sceneA)).toEqual([]);
+  });
+
+  it("is named Claude when its code goes to claude.ai, whatever it calls itself", async () => {
+    const redirect = "https://claude.ai/api/mcp/auth_callback";
+    doc = clientDoc({ client_name: "Something else", redirect_uris: [redirect] });
+    const { verifier, challenge } = await pkce();
+    const res = await consent(user, authorizeQuery(challenge, { redirect_uri: redirect }), { decision: "allow", project_id: "" });
+    const code = new URL(res.headers.get("Location")!).searchParams.get("code")!;
+    expect((await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: CLIENT, code_verifier: verifier, resource: RESOURCE })).status).toBe(200);
+    expect(await rows(sceneA)).toMatchObject([{ kind: "claude", label: "Something else", signIn: true }]);
+  });
 });

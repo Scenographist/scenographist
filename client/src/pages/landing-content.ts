@@ -5,14 +5,6 @@
  * holds no claims of its own.
  */
 
-export type PlanTier = "concept" | "studio" | "production";
-
-export const PLAN_TIERS: ReadonlyArray<{ tier: PlanTier; name: string; highlighted: boolean }> = [
-  { tier: "concept", name: "Concept", highlighted: false },
-  { tier: "studio", name: "Studio", highlighted: true },
-  { tier: "production", name: "Production", highlighted: false },
-];
-
 export const HERO = {
   headline: "Imagine the space.",
   headlineAccent: "Build it for real.",
@@ -104,9 +96,6 @@ export const SHOWCASE: ReadonlyArray<ShowcaseItem> = [
     src: "/landing/scenographist-slider4.webp",
   },
 ];
-
-/** The public guide index in this app (#550); it needs no account. */
-export const DOCS_URL = "/guides";
 
 export const FOOTER_LINKS: ReadonlyArray<{ label: string; href: string }> = [
   { label: "About", href: "https://scenographist.com/about" },

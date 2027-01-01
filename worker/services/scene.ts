@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import type { SceneBatch, SceneObject, SceneOrigin } from "../../shared/scene";
-import { notFound } from "../lib/errors";
+import { ApiError, notFound } from "../lib/errors";
 import { liveScene, seesDeleted } from "../db/deleted";
 import { type SceneRow } from "../db/rows";
 
@@ -86,6 +86,32 @@ export async function sceneRequest(
     ? response
     : new Response(response.body, response);
 }
+/** Tell the owner's open editors of a scene. The change it is about is already stored, so this never fails it. */
+export async function tellOwners(env: Env, userId: string, sceneId: string, event: { type: string }) {
+  try {
+    await sceneRequest(env, userId, sceneId, "/notify", "POST", event);
+  } catch (e) {
+    console.error("Open editors were not told", e);
+  }
+}
+/** The scene did not answer, or kept changing. The same step can work later. */
+export class SceneUnavailable extends Error {}
+/** Nothing in the scene waits for this result any more. */
+export class ResultUnwanted extends Error {}
+/** The scene cannot be read: it is gone, or in Recently deleted and may come back. */
+export class SceneRemoved extends ResultUnwanted {}
+
+/** An answer from the scene, so that silence is never read as "done" or as "gone". */
+export async function sceneAnswer(request: Promise<Response>): Promise<Response> {
+  const response = await request.catch((error) => {
+    if (error instanceof ApiError && error.status === 404) return new Response(null, { status: 404 });
+    throw new SceneUnavailable("The scene did not answer");
+  });
+  if (response.status === 404) throw new SceneRemoved("The scene was removed before this was finished");
+  if (response.status >= 500) throw new SceneUnavailable("The scene did not answer");
+  return response;
+}
+
 export function writeScene(
   env: Env,
   userId: string,
