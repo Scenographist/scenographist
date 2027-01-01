@@ -487,7 +487,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     try {
       const made = await drawingFile(canvas, reopened ? photo.name : markupFileName(photo.name), snapshot, under.current?.id ?? null);
       if (!made) throw new Error("The markup could not be rendered.");
-      const receipt = await uploadProjectFile(source.projectId, made.file);
+      // Made from the file that is open, also when that is an earlier drawing.
+      const receipt = await uploadProjectFile(source.projectId, made.file, { origin: "markup", sourceFileId: photo.id });
       setStrokesNote(made.kept ? "" : "Saved as a picture only: its strokes cannot be changed later.");
       setSaveState({ kind: "saved", file: receipt.file, actions: snapshot });
       return receipt.file;
@@ -506,15 +507,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     try {
       const file = await saveMarkup();
       if (!file) return;
-      const key = `project_${source.projectId}_human_outputs`;
-      let outputs: Array<{ id: string; name: string; type: string; url: string }> = [];
       try {
-        const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
-        if (Array.isArray(parsed)) outputs = parsed;
-      } catch { /* Start a fresh list. */ }
-      outputs = [...outputs.filter(o => o.id !== file.id), { id: file.id, name: file.name, type: "image", url: file.url }];
-      try {
-        localStorage.setItem(key, JSON.stringify(outputs));
         sessionStorage.setItem(`project_${source.projectId}_initial_prompt`,
           `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached markup (${file.name}).`);
         sessionStorage.setItem(`project_${source.projectId}_initial_output`, type === "vector" ? "cad" : "image");

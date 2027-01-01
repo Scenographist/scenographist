@@ -18,6 +18,7 @@ import { handleQueueBatch, type QueueBody } from "../queue";
 import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
+import { encodeWav16 } from "../../shared/sound/wav";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
 import { providerGlb } from "./fixtures/provider-assets";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -94,6 +95,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/review/:token/decision": "link-token",
   "GET /api/review/:token/live": "link-token",
   "GET /api/review/:token/assets/*": "link-token",
+  "GET /api/review/:token/sounds": "link-token",
+  "GET /api/review/:token/sounds/:assetId/:version/audio": "link-token",
   "GET /api/mcp": "bearer",
   "POST /api/mcp": "bearer",
   "DELETE /api/mcp": "bearer",
@@ -171,6 +174,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/jobs/tree": "session",
 
   "GET /api/assets/*": "owner",
+  "DELETE /api/assets/*": "owner",
   "GET /api/projects/:id": "owner",
   "PATCH /api/projects/:id": "owner",
   "DELETE /api/projects/:id": "owner",
@@ -184,6 +188,15 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/files": "owner",
   "GET /api/projects/:id/files/:fileId": "owner",
   "DELETE /api/projects/:id/files/:fileId": "owner",
+  "GET /api/projects/:id/files/:fileId/uses": "owner",
+  "PUT /api/projects/:id/files/:fileId/thumbnail": "owner",
+  "GET /api/projects/:id/resources": "owner",
+  "GET /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds/:assetId": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/release": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/withdraw": "owner",
+  "GET /api/projects/:id/sounds/:assetId/:version/audio": "owner",
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
@@ -371,6 +384,7 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
 const GLB = providerGlb();
+const WAV = encodeWav16([Float32Array.of(0, 0.5, 0, -0.5)], 48000);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
 const PURCHASE = "cs_test_matrixOwner";
@@ -476,6 +490,9 @@ async function ownerFixture(user: TestUser) {
   const token = await ok<{ id: string; token: string }>(
     await send("/api/tokens", json("POST", { label: MARK, clientKind: "blender", sceneId: scene.id }), user), "token");
   const file = await ok(await upload(user, project, PNG), "file");
+  const sound = await ok<{ assetId: string }>(await send(`/api/projects/${project}/sounds`, {
+    method: "POST", headers: { "Content-Type": "audio/wav", "X-Filename": `${MARK}.wav` }, body: WAV,
+  }, user), "sound");
   const asset = await ok<{ key: string }>(
     await send("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: PNG }, user), "asset");
   await ok(await send(`/api/projects/${project}/brief-draft`, json("PUT", {
@@ -545,7 +562,7 @@ async function ownerFixture(user: TestUser) {
     creation, connection, plan,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
-    file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
+    file: file.id, sound: sound.assetId, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
     command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
@@ -556,6 +573,7 @@ function ownerPath(route: string, f: Ids): string {
   const { path } = split(route);
   const special: Record<string, string> = {
     "GET /api/assets/*": `/api/assets/${f.asset}`,
+    "DELETE /api/assets/*": `/api/assets/${f.asset}`,
     "GET /api/exports/:id/files/*": `/api/exports/${f.pkg}/files/engine/manifest.json`,
     "GET /api/takes/:id/publication/files/*": f.publicationFile,
     "POST /api/breakdowns/:id/retry": `/api/breakdowns/${f.failedBreakdown}/retry`,
@@ -581,7 +599,7 @@ function ownerPath(route: string, f: Ids): string {
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
     .replace(/:(id|sceneId|chatId|sessionId)\b/, id)
-    .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":sequence", "1").replace(":fileId", f.file).replace(":assetId", f.sound).replace(":version", "1").replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":previewId", "preview-a").replace(":estimateId", f.estimate).replace(":format", "csv").replace(":step", "video");
 }
@@ -598,6 +616,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
+    "POST /api/projects/:id/sounds/:assetId/:version/release": { basis: "own", holder: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
     "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
@@ -668,8 +687,10 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
 function ownerRequest(route: string, f: Ids, revision?: number): [string, RequestInit] {
   const { method } = split(route);
   const path = ownerPath(route, f);
-  if (route === "POST /api/projects/:id/files")
+  if (route === "POST /api/projects/:id/files" || route === "PUT /api/projects/:id/files/:fileId/thumbnail")
     return [path, { method, headers: { "Content-Type": "image/png" }, body: PNG }];
+  if (/^POST \/api\/projects\/:id\/sounds(\/:assetId)?$/.test(route))
+    return [path, { method, headers: { "Content-Type": "audio/wav" }, body: WAV }];
   if (path.endsWith("/live")) return [path, { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } }];
   if (method === "GET" || method === "HEAD" || method === "DELETE") return [path, { method, headers: { Origin: TEST_ORIGIN } }];
   return [path, json(method, ownerBody(route, f, revision))];
@@ -783,7 +804,7 @@ describe("another signed-in user", () => {
     const wrong: string[] = [];
     for (const route of routesOf("owner")) {
       const res = await send(...ownerRequest(route, a), bob);
-      const expected = route === "GET /api/assets/*" ? 403 : 404;
+      const expected = route.endsWith(" /api/assets/*") ? 403 : 404;
       const status = res.status;
       refusals.set(route, await answer(res.clone()));
       const shown = await leaks(res);

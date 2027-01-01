@@ -7,6 +7,7 @@
  * written, queued or sent. Every other route that changes something is listed
  * in FREE, so a new one cannot be added without deciding.
  */
+import { encodeWav16 } from "../../shared/sound/wav";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -34,7 +35,7 @@ import { createScene, edit, primitive } from "./scene-fixtures";
 
 const undo: (() => unknown)[] = [];
 const set: typeof setPlanValue = (...args) => { const back = setPlanValue(...args); undo.push(back); return back; };
-let user: TestUser, project: string, scene: string, chat: string, image: string, sent: GenerationMessage[];
+let user: TestUser, project: string, scene: string, chat: string, image: string, projectFile: string, sent: GenerationMessage[];
 const model = vi.fn(), start = vi.fn(async () => ({ taskId: "remote", stage: "model", quality: "draft" as const }));
 const settings = env as unknown as Record<string, unknown>;
 const KEYS = { MESHY_API_KEY: "synthetic", TRIPO_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic", SAM3D_API_KEY: "synthetic",
@@ -86,6 +87,9 @@ beforeEach(async () => {
   ])).status).toBe(200);
   const png = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
   image = ((await (await requestAs(user, "/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: png })).json()) as { key: string }).key;
+  const uploaded = await requestAs(user, `/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "source.png" }, body: png });
+  expect(uploaded.ok).toBe(true);
+  projectFile = ((await uploaded.json()) as { id: string }).id;
   chat = ((await (await requestAs(user, `/api/projects/${project}/chats`, json("POST", { title: "C" }))).json()) as { id: string }).id;
   const failed = "INSERT INTO generation_jobs (id, user_id, project_id, scene_id, object_id, kind, mode, prompt, status, error, provider, quality, output_keys, request_json, created_at, updated_at) VALUES (?, ?, ?, ?, 'deck', 'object', '3D', 'Synthetic', 'failed', 'Synthetic', 'tripo', 'draft', '[]', ?, ?, ?)";
   await env.DB.prepare(failed).bind("job-failed", user.id, project, scene, JSON.stringify(deck()), new Date().toISOString(), new Date().toISOString()).run();
@@ -179,7 +183,10 @@ const GATED: Case[] = [
   ["POST /api/tokens", "connector.kinds", () => post("/api/tokens", { label: "T", clientKind: "blender" })()],
   ["POST /api/scenes/:id/review-links", "review-link.count", () => post("/api/scenes/SCENE/review-links", { access: "comment" })()],
   ["POST /api/assets", "storage.bytes", () => requestAs(user, "/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
-  ["POST /api/projects/:id/files", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "a.png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
+  // A byte more than the picture that is already stored: the same bytes again would take no new space.
+  ["POST /api/projects/:id/files", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "a.png" }, body: Uint8Array.from(`${atob(calibratedPhotoPng)}\0`, (c) => c.charCodeAt(0)) })],
+  ["PUT /api/projects/:id/files/:fileId/thumbnail", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files/${projectFile}/thumbnail`, { method: "PUT", headers: { "Content-Type": "image/png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
+  ["POST /api/projects/:id/sounds", "storage.bytes", () => requestAs(user, `/api/projects/${project}/sounds`, { method: "POST", headers: { "Content-Type": "audio/wav", "X-Filename": "a.wav" }, body: encodeWav16([new Float32Array(480).fill(0.1)], 48_000) })],
 ];
 /** Gated too, and tested on their own below or in the test file named. */
 const GATED_ELSEWHERE: Record<string, string> = {
@@ -191,6 +198,7 @@ const GATED_ELSEWHERE: Record<string, string> = {
   "POST /api/scenes/:sceneId/jobs/retry-failed": "jobs.open, below",
   "PUT /api/worlds/scans/upload": "storage.bytes, limits.test.ts",
   "POST /api/projects/:id/estimates": "storage.bytes, limits.test.ts",
+  "POST /api/projects/:id/sounds/:assetId": "storage.bytes, sound-stems.test.ts",
   "POST /api/scenes/:id/commands/apply": "jobs.open, when a command generates: insertJob, below",
   "POST /api/live-links/proposals/:id/approve": "jobs.open, when a proposal generates: insertJob, below",
   "POST /api/stripe/webhook": "credits.monthly, stripe-credits.test.ts",
@@ -262,6 +270,10 @@ const FREE = new Set([
   "POST /api/projects/:id/versions",
   "POST /api/projects/:id/scenes",
   "DELETE /api/projects/:id/files/:fileId",
+  "DELETE /api/assets/*",
+  // Saying who may hear a sound that is already stored, and ending that.
+  "POST /api/projects/:id/sounds/:assetId/:version/release",
+  "POST /api/projects/:id/sounds/:assetId/:version/withdraw",
   "PUT /api/projects/:id/brief-draft",
   "DELETE /api/projects/:id/brief-draft",
   "POST /api/projects/:id/brief-draft/assertions",
