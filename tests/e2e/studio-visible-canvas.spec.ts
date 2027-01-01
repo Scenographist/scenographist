@@ -299,7 +299,7 @@ test('a phone switches Plan and 3D, keeps selection and camera, and draws and ed
   await page.setViewportSize({ width: 390, height: 844 });
   const paid: string[] = [];
   page.on('request', r => { if (r.method() === 'POST' && /\/(generate|dress|breakdown|image-layout)/.test(r.url())) paid.push(r.url()); });
-  const { api, scene } = await open(page);
+  const { api, scene } = await open(page, { group: 'visible-canvas-phone' });
   const read = async () => await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
   const view = page.getByRole('group', { name: 'Scene view' });
   await expect(view.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
@@ -385,8 +385,10 @@ test('Guided keeps a usable scene and a reachable object list at every size', as
 
 test('a scene opened after another one keeps its own camera', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { api, scene } = await open(page);
-  const other = await (await api.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Second scene', bounds: { width: 24, depth: 18, height: 12 } } })).json() as Scene;
+  const { api, scene } = await open(page, { group: 'visible-canvas-two-scenes' });
+  const made = await api.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Second scene', bounds: { width: 24, depth: 18, height: 12 } } });
+  expect(made.ok()).toBe(true);
+  const other = await made.json() as Scene;
   const readout = page.getByText(/tris · orbit/).last();
   const angle = async () => /orbit (-?\d+)/.exec((await readout.textContent()) ?? '')?.[1];
   await expect.poll(angle).toBeTruthy();
