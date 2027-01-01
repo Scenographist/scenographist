@@ -36,8 +36,8 @@ export function sceneIdOf(location: string): string | undefined {
 
 /** Which workspace the current route is, or null for Scenes and other pages. */
 export function currentWorkspace(location: string, search = ""): WorkspaceId | null {
-  if (location === "/studio" || location.startsWith("/studio/")) {
-    return sceneIdOf(location) && new URLSearchParams(search).get("review") === "1" ? "review" : "studio";
+  if (sceneIdOf(location)) {
+    return new URLSearchParams(search).get("review") === "1" ? "review" : "studio";
   }
   if (location === "/apps") return "connect";
   if (location === "/admin" || location.startsWith("/admin/")) return "operations";
@@ -53,7 +53,7 @@ export function workspaceHref(id: WorkspaceId, sceneId?: string): string | null 
     case "first-project":
       return "/projects/new";
     case "studio":
-      return sceneId ? `/studio/${encodeURIComponent(sceneId)}` : "/studio";
+      return sceneId ? `/studio/${encodeURIComponent(sceneId)}` : "/dashboard";
     case "review":
       return sceneId ? `/studio/${encodeURIComponent(sceneId)}?review=1` : null;
     case "connect":
@@ -83,6 +83,9 @@ export function locationLabel(location: string, search = ""): string {
   if (id) return workspace(id).label;
   return ROUTE_LABELS[location.split("/")[1]] ?? "Workspace";
 }
+
+/** The Studio home on all projects, or on all scenes. */
+export const PROJECTS_HREF = "/dashboard?show=projects", SCENES_HREF = "/dashboard?show=scenes";
 
 export function onScenes(location: string): boolean {
   return location === "/dashboard";

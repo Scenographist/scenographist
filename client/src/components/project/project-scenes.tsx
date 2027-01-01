@@ -8,6 +8,7 @@ import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { formatLength } from "@/lib/units";
 import { relativeTime } from "@/lib/relative-time";
 import { serverReason } from "@/lib/request-reason";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { stageLabels, type DashboardScene, type SceneReviewStatus } from "@shared/schema";
 
 export const partTitle = "text-xs uppercase tracking-wider text-muted-foreground focus:outline-none";
@@ -27,7 +28,7 @@ export function PartState({ query, what, again = false }: { query: UseQueryResul
           onClick={(event) => {
             if (query.isFetching) return;
             // This button goes while the list is read again; its heading stays.
-            event.currentTarget.closest<HTMLElement>("section, header")?.querySelector<HTMLElement>("h1, h2")?.focus();
+            event.currentTarget.closest<HTMLElement>("section, header, details")?.querySelector<HTMLElement>("h1, h2, summary")?.focus();
             void query.refetch();
           }}
         >
@@ -121,7 +122,7 @@ export function ProjectScenes({ projectId, query, scenes, elsewhere }: {
           <p>{elsewhere.length === 0 ? "You have no scenes in other projects either." : `Your ${elsewhere.length === 1 ? "one scene is in another project" : `${elsewhere.length} scenes are in other projects`}.`}</p>
           <div className="flex flex-wrap gap-2.5">
             <NewSceneHere projectId={projectId} first />
-            <Button asChild variant="outline" className="min-h-11"><Link href="/projects">All projects</Link></Button>
+            <Button asChild variant="outline" className="min-h-11"><Link href={PROJECTS_HREF}>All projects</Link></Button>
             {elsewhere[0] && <ResumeScene scene={elsewhere[0]} />}
           </div>
         </div>

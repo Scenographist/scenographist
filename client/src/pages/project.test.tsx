@@ -88,7 +88,7 @@ it("says a project has no scenes only once the list is read, and where the other
   const empty = within(await screen.findByTestId("project-empty"));
   expect(empty.getByText("Your 2 scenes are in other projects.")).toBeTruthy();
   expect(empty.getByRole("button", { name: "+ New scene here" })).toBeTruthy();
-  expect(href("All projects", empty)).toBe("/projects");
+  expect(href("All projects", empty)).toBe("/dashboard?show=projects");
   expect(href("Resume Scene b", empty)).toBe("/studio/b");
 });
 
@@ -238,4 +238,48 @@ it("tasks opened from a project show only its tasks, and a project that is gone 
   act(() => window.history.pushState(null, "", "/tasks?project=gone"));
   await waitFor(() => expect(screen.getByText("Task loose")).toBeTruthy());
   expect(screen.queryByText(/^Only tasks of/)).toBeNull();
+});
+
+it("marks the project completed and active again, and shows the old status until that is saved", async () => {
+  const sent: unknown[] = [];
+  let status = "active", fail = true;
+  open("/projects/p1", { "/api/dashboard/scenes": [scene("one", "p1", 2)], "/api/projects/p1": () => Response.json({ id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status }) });
+  const read = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return read(input, init);
+    if (fail) return down();
+    sent.push(JSON.parse(String(init.body)));
+    ({ status } = JSON.parse(String(init.body)));
+    return Response.json({});
+  }));
+  await screen.findByRole("heading", { level: 1, name: "Gallery study" });
+  const press = async (name: string) => {
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Project options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
+  };
+  await press("Mark completed");
+  expect(await screen.findByText("The status was not changed")).toBeTruthy();
+  expect(screen.queryByText("· Completed")).toBeNull();
+  fail = false;
+  await press("Mark completed");
+  expect(await screen.findByText("· Completed")).toBeTruthy();
+  await press("Mark active");
+  await waitFor(() => expect(screen.queryByText("· Completed")).toBeNull());
+  expect(sent).toEqual([{ status: "completed" }, { status: "active" }]);
+});
+
+it("a completed project with nothing in it goes back to draft", async () => {
+  const sent: unknown[] = [];
+  open("/projects/p1", { "/api/dashboard/scenes": [], "/api/projects/p1": { id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status: "completed" } });
+  const read = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return read(input, init);
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  }));
+  await screen.findByText("· Completed");
+  await waitFor(() => expect(queryClient.getQueryData(["/api/dashboard/scenes"])).toEqual([]));
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Project options" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Mark draft" }));
+  await waitFor(() => expect(sent).toEqual([{ status: "draft" }]));
 });

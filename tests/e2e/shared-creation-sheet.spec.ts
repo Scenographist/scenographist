@@ -31,7 +31,7 @@ test('every entry opens the same free sheet; closing writes nothing; one press o
     ['Projects N', async () => { await page.goto('/projects'); await page.getByRole('button', { name: 'New scene · free' }).waitFor(); await page.keyboard.press('n'); }],
     // #362: a newcomer's Scenes page offers Start blank beside Try a sample.
     ['Scenes', async () => { await page.goto('/dashboard'); await page.getByTestId('first-run').getByRole('button', { name: /^Start blank/ }).click(); }],
-    ['Studio', async () => { await page.goto('/studio'); await page.getByRole('button', { name: 'Create project and scene · 0 credits' }).click(); }],
+    ['The old Studio address', async () => { await page.goto('/studio'); await page.getByTestId('first-run').getByRole('button', { name: /^Start blank/ }).click(); }],
   ];
   for (const [name, enter] of entries) {
     await enter();
@@ -78,7 +78,7 @@ test('several projects: the most recent is selected, another can be chosen, Ente
   await make('Synthetic mirror pavilion');
   const writes = watchWrites(page);
   await page.goto('/projects');
-  const opener = page.getByTestId('button-new-project');
+  const opener = page.getByTestId('button-new-scene-header');
   await opener.click();
   await expectProject(page, 'Synthetic mirror pavilion');
   await page.keyboard.press('Escape');

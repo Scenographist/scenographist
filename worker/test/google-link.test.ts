@@ -58,7 +58,7 @@ it("ends the earlier password, sessions, codes and tokens when the owner links G
   expect([await login(ADDRESS), await session(first.cookie), await tool(theirs)]).toEqual([200, 200, 200]);
 
   const owner = await google(profile("sub-owner"));
-  expect([owner.location, await session(owner.cookie)]).toEqual(["/projects", 200]);
+  expect([owner.location, await session(owner.cookie)]).toEqual(["/dashboard", 200]);
   expect([await login(ADDRESS), await session(first.cookie), await tool(theirs)]).toEqual([401, 401, 401]);
   expect([await login("other@example.test"), await session(other.cookie), await tool(others)]).toEqual([200, 200, 200]);
   expect(await rows("SELECT token_hash FROM oauth_refresh_tokens WHERE used_at IS NULL")).toEqual([{ token_hash: `r-${other.id}` }]);

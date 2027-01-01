@@ -6,6 +6,7 @@ import axe from "axe-core";
 import { queryClient } from "@/lib/queryClient";
 import { safeText } from "@/components/admin/api";
 import App from "@/App";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -102,7 +103,7 @@ function serve(admin: Handler, user: object | null = me(true)) {
         adminInits.push(init);
         return admin(url, adminCalls.length, init);
       }
-      return Response.json([]);
+      return answerPaged(String(input), () => Response.json([]));
     }),
   );
 }
@@ -1349,7 +1350,7 @@ describe("edge states (11 Dec)", () => {
     fireEvent.keyDown(lookup, { key: "s" });
     expect(window.location.pathname).toBe("/admin");
     fireEvent.keyDown(document.body, { key: "s" });
-    await waitFor(() => expect(window.location.pathname).toBe("/studio"));
+    await waitFor(() => expect(window.location.pathname).toBe("/dashboard"));
   });
 
   it("access refused on a later view: focus lands on the denied message, not the page body", async () => {

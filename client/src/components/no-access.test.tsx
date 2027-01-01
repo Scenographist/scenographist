@@ -5,6 +5,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import App from "@/App";
 import { LoadFailed } from "./no-access";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -20,7 +21,7 @@ function openProject(answer: () => Response) {
     const path = new URL(String(input), "http://access.test").pathname;
     if (path === "/api/auth/user") return Response.json(user);
     if (path === "/api/sessions") return Response.json({ items: [], next: null, counts: { active: 0, archived: 0 } });
-    return path === "/api/projects/project-7" ? answer() : Response.json([]);
+    return path === "/api/projects/project-7" ? answer() : answerPaged(String(input), () => Response.json([]));
   }));
   window.history.replaceState(null, "", "/projects/project-7");
   render(<App />);
@@ -45,7 +46,7 @@ it.each([403, 404])("says a project cannot be opened after a %i, with ways on", 
   const title = await heading("You cannot open this project");
   expect(document.activeElement).toBe(title);
   expect(screen.getByText("It was deleted, or it belongs to another account.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/recently-deleted");
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
@@ -91,6 +92,6 @@ it("says there is no page at an unknown address, not that something was deleted"
   act(() => window.history.pushState(null, "", "/no-such-page"));
   await heading("You cannot open this page");
   expect(screen.getByText(/^There is no page at this address/)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   expect(screen.queryByText(/deleted/)).toBeNull();
 });

@@ -53,7 +53,7 @@ describe("X sign-in", () => {
     expect([target.origin, target.searchParams.get("code_challenge_method")]).toEqual(["https://twitter.com", "S256"]);
     const outbound = provider();
     const res = await callback(`?code=stub-code&state=${state}`, cookies);
-    expect([res.status, res.headers.get("Location")]).toEqual([302, "/projects"]);
+    expect([res.status, res.headers.get("Location")]).toEqual([302, "/dashboard"]);
 
     const [, init] = outbound.mock.calls[0]!;
     const sent = init!.body as URLSearchParams;
@@ -111,7 +111,7 @@ describe("X sign-in", () => {
     for (const id of ["x-1", "x-1", "x-2"]) {
       const { cookies, state } = await start();
       const outbound = provider({ data: { id, name: "ada@example.com" } });
-      expect((await callback(`?code=c&state=${state}`, cookies)).headers.get("Location")).toBe("/projects");
+      expect((await callback(`?code=c&state=${state}`, cookies)).headers.get("Location")).toBe("/dashboard");
       outbound.mockRestore();
     }
     expect((await users()).map((u) => u.twitter_id).sort()).toEqual([null, "x-1", "x-2"].sort());
@@ -193,7 +193,7 @@ describe("billing portal", () => {
     const sent = new URLSearchParams(String(init!.body));
     expect(String(url)).toBe("https://api.stripe.com/v1/billing_portal/sessions");
     expect(sent.get("customer")).toBe("cus_alice");
-    expect(new URL(sent.get("return_url")!).pathname).toBe("/projects");
+    expect(new URL(sent.get("return_url")!).pathname).toBe("/dashboard");
   });
 });
 

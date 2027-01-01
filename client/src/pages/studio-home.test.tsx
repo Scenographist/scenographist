@@ -3,11 +3,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ItemDialogs, openDelete } from "@/components/lists/item-dialogs";
 import { NewSceneSheet, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
 import { readKeptBrief } from "@/lib/kept-brief";
 import { getQueryFn } from "@/lib/queryClient";
+import { handleShortcut } from "@/lib/shortcuts";
 import type { ListedSession } from "@shared/session-api";
 import type { DashboardScene, NeedsYou, ProjectListItem } from "@shared/schema";
+import { answerPaged } from "@/test/paged-answer";
 import Dashboard from "./dashboard";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -32,6 +35,7 @@ let answers: Record<string, () => Response | Promise<Response>>, asked: string[]
 const onOpen = (e: Event) => opened.push((e as CustomEvent<NewSceneInput>).detail);
 beforeEach(() => {
   localStorage.clear();
+  window.history.replaceState(null, "", "/dashboard");
   asked = []; opened = [];
   answers = {
     "/api/auth/user": () => Response.json({ id: "account-home", email: "home@example.test" }),
@@ -42,7 +46,7 @@ beforeEach(() => {
     "/api/sessions?limit=3": () => Response.json({ items: [], counts: { active: 0, archived: 0 }, next: null }),
     "/api/assets": () => Response.json({ key: "users/account-home/plan.png" }),
   };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(url); return answers[url]?.() ?? new Response("not found", { status: 404 }); }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(url); return answerPaged(url, (path) => answers[path]?.() ?? new Response("not found", { status: 404 })); }));
   window.addEventListener("scenographist:new-scene", onOpen);
 });
 afterEach(() => {
@@ -160,7 +164,7 @@ it("shows the newest projects with their scenes, last change, kind and last scen
   show();
   const projects = within(await screen.findByRole("region", { name: "Projects · 8" }));
   expect(projects.getAllByRole("listitem")).toHaveLength(6);
-  expect(projects.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(projects.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   const card = within(projects.getByTestId("home-project-p1"));
   expect(card.getByRole("link", { name: "Gallery study" }).getAttribute("href")).toBe("/projects/p1");
   expect(card.getByText("2 scenes · changed just now")).toBeTruthy();
@@ -170,6 +174,181 @@ it("shows the newest projects with their scenes, last change, kind and last scen
   const empty = within(projects.getByTestId("home-project-p2"));
   expect(empty.getByText(/^No scenes yet · changed/)).toBeTruthy();
   expect(empty.queryByRole("img")).toBeNull();
+});
+
+const many = () => [
+  project("p1", "Gallery study", { sceneCount: 2 }), project("p2", "Depot retrospective", { category: "architecture-concept", status: "draft", sceneCount: 0, lastScene: null }),
+  ...Array.from({ length: 6 }, (_, i) => project(`q${i}`, `Project ${i}`, { status: "completed" })),
+];
+const gallery = async (heading = "Projects · 8") => within(await screen.findByRole("region", { name: heading }));
+
+it("All projects opens every project in the same place, in the order it was read, and Show fewer brings the six back", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  show();
+  const projects = await gallery();
+  expect(projects.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(projects.getByRole("link", { name: "All projects" }));
+  expect(window.location.search).toBe("?show=projects");
+  expect(projects.getAllByRole("listitem").map((item) => within(item).getByRole("heading").textContent)).toEqual(many().map((p) => p.title));
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+  expect(projects.getByTestId("projects-total").textContent).toBe("8 projects · 8 scenes");
+  // The fuller card also says the status, the kind of project and the size.
+  const card = projects.getByTestId("home-project-p1");
+  expect(card.textContent).toContain("Stage Design · Active · Concept");
+  expect(card.textContent).toContain("Last scene: Gallery A, 12.0 m × 8.0 m");
+  expect(asked.filter((url) => url === "/api/projects?limit=24")).toHaveLength(1);
+  fireEvent.click(projects.getByRole("link", { name: "Show fewer projects" }));
+  expect(window.location.search).toBe("");
+  expect(projects.getAllByRole("listitem")).toHaveLength(6);
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+});
+
+it("?show=projects opens on the Projects heading, with search, both filters, both layouts and X", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show();
+  await settled();
+  const projects = await gallery();
+  // Not on Resume, which has the focus otherwise.
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+  const names = () => projects.queryAllByRole("listitem").map((item) => within(item).getByRole("heading").textContent);
+  const search = projects.getByRole("searchbox", { name: "Search projects" });
+  fireEvent.change(search, { target: { value: " GALLERY " } });
+  await waitFor(() => expect(names()).toEqual(["Gallery study"]));
+  expect(projects.getByTestId("projects-total").textContent).toBe("1 of 8 projects · 2 scenes");
+  fireEvent.change(projects.getByLabelText("Filter by status"), { target: { value: "draft" } });
+  expect(await projects.findByText("No projects match “GALLERY” and these filters.")).toBeTruthy();
+  expect(names()).toEqual([]);
+  act(() => handleShortcut(new KeyboardEvent("keydown", { key: "x" })));
+  expect(names()).toHaveLength(8);
+  expect(search).toHaveProperty("value", "");
+  fireEvent.change(projects.getByLabelText("Filter by category"), { target: { value: "architecture-concept" } });
+  await waitFor(() => expect(names()).toEqual(["Depot retrospective"]));
+  fireEvent.click(projects.getByRole("button", { name: /^Clear/ }));
+  expect(names()).toHaveLength(8);
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+  fireEvent.click(projects.getByRole("button", { name: "List view" }));
+  expect(projects.getByRole("button", { name: "List view" }).getAttribute("aria-pressed")).toBe("true");
+  expect(projects.queryByRole("img")).toBeNull();
+  expect(names()).toHaveLength(8);
+  expect(projects.getByRole("button", { name: "Actions for Gallery study" })).toBeTruthy();
+  fireEvent.click(projects.getByRole("button", { name: "New project · free" }));
+  expect(opened).toEqual([{ newProject: { title: "New project", category: "stage-design" } }]);
+});
+
+it("changes between all projects and all scenes, with one of the long lists open at a time", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show();
+  await settled();
+  const projects = await gallery();
+  const scenes = screen.getByTestId("all-scenes") as HTMLDetailsElement;
+  expect(scenes.open).toBe(false);
+  fireEvent.click(projects.getByRole("link", { name: "All scenes" }));
+  expect(window.location.search).toBe("?show=scenes");
+  expect(scenes.open).toBe(true);
+  expect(document.activeElement).toBe(scenes.querySelector("summary"));
+  expect(projects.getAllByRole("listitem")).toHaveLength(6);
+  fireEvent.click(projects.getByRole("link", { name: "All projects" }));
+  expect(scenes.open).toBe(false);
+  expect(projects.getAllByRole("listitem")).toHaveLength(8);
+});
+
+it("a scene list that fails and comes back does not take the focus from where the person went on", async () => {
+  window.history.replaceState(null, "", "/dashboard?show=scenes");
+  const queries = client();
+  show(null, queries);
+  await settled();
+  expect(document.activeElement).toBe(screen.getByTestId("all-scenes").querySelector("summary"));
+  const box = (await row()).getByRole("textbox");
+  box.focus();
+  answers["/api/dashboard/scenes"] = down;
+  await act(() => queries.refetchQueries({ queryKey: ["/api/dashboard/scenes"] }));
+  expect(await screen.findByTestId("scenes-failed")).toBeTruthy();
+  answers["/api/dashboard/scenes"] = () => Response.json([scene]);
+  await act(() => queries.refetchQueries({ queryKey: ["/api/dashboard/scenes"] }));
+  await settled();
+  expect(document.activeElement).toBe(box);
+});
+
+it.each(["types", "scrolls"])("a scene list that arrives late leaves the page to the person who already %s", async (what) => {
+  let answer!: (response: Response) => void;
+  answers["/api/dashboard/scenes"] = () => new Promise<Response>((resolve) => { answer = resolve; });
+  window.history.replaceState(null, "", "/dashboard?show=scenes");
+  const up = vi.spyOn(Element.prototype, "scrollIntoView");
+  const queries = client();
+  // Signed in before the page opens, as in the app.
+  queries.setQueryData(["/api/auth/user"], { id: "account-home", email: "home@example.test" });
+  show(null, queries);
+  const box = (await row()).getByRole("textbox");
+  expect(screen.getByRole("status", { name: "Loading scenes" })).toBeTruthy();
+  if (what === "types") {
+    box.focus();
+    fireEvent.keyDown(box, { key: "A" });
+    fireEvent.change(box, { target: { value: "A" } });
+  } else fireEvent.wheel(box);
+  await act(async () => answer(Response.json([scene])));
+  await settled();
+  const heading = screen.getByTestId("all-scenes").querySelector("summary");
+  expect(document.activeElement).not.toBe(heading);
+  if (what === "types") expect(document.activeElement).toBe(box);
+  expect(up.mock.contexts).not.toContain(heading);
+  up.mockRestore();
+});
+
+it.each(["Retry", "R"])("%s on ?show=scenes asks for the scenes again, so their heading takes the focus", async (how) => {
+  answers["/api/dashboard/scenes"] = down;
+  window.history.replaceState(null, "", "/dashboard?show=scenes");
+  show();
+  const retry = within(await screen.findByTestId("scenes-failed")).getByRole("button", { name: /^Retry/ });
+  answers["/api/dashboard/scenes"] = () => Response.json([scene]);
+  fireEvent.keyDown(retry, { key: how === "R" ? "r" : "Enter" });
+  if (how === "R") act(() => handleShortcut(new KeyboardEvent("keydown", { key: "r" })));
+  else fireEvent.click(retry);
+  await settled();
+  expect(document.activeElement).toBe(screen.getByTestId("all-scenes").querySelector("summary"));
+});
+
+it("offers Show fewer projects only where fewer would show", async () => {
+  answers["/api/projects"] = () => Response.json([project("p1", "Gallery study")]);
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show();
+  const projects = await gallery("Projects · 1");
+  expect(projects.queryByRole("link", { name: "Show fewer projects" })).toBeNull();
+  fireEvent.click(projects.getByRole("link", { name: "Hide search and filters" }));
+  expect(window.location.search).toBe("");
+  expect(projects.queryByRole("searchbox")).toBeNull();
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 1" }));
+});
+
+it("a deleted project leaves the focus on the project list, not at the top of the page", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  answers["/api/projects/p2"] = () => new Response(null, { status: 204 });
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show(<ItemDialogs />);
+  await settled();
+  const projects = await gallery();
+  answers["/api/projects"] = () => Response.json(many().filter((p) => p.id !== "p2"));
+  projects.getByRole("button", { name: "Actions for Depot retrospective" }).focus();
+  openDelete({ kind: "project", id: "p2", title: "Depot retrospective", scenes: 0 });
+  fireEvent.click(await screen.findByRole("button", { name: "Delete project" }));
+  const heading = await screen.findByRole("heading", { name: "Projects · 7" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
+it("?show=projects says so when there is no project, or when they could not be read", async () => {
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  answers["/api/projects"] = down;
+  show();
+  const projects = await gallery("Projects");
+  expect((await projects.findByRole("alert")).textContent).toContain("Your projects could not be read. Synthetic outage");
+  expect(screen.getByTestId("all-scenes")).toBeTruthy();
+  answers["/api/projects"] = () => Response.json([]);
+  fireEvent.click(projects.getByRole("button", { name: "Retry reading projects" }));
+  expect(await projects.findByText(/^No projects yet\./)).toBeTruthy();
+  expect(projects.queryByRole("link", { name: /^(Show fewer|Hide|All projects)/ })).toBeNull();
+  fireEvent.click(projects.getByRole("button", { name: "New scene · free" }));
+  expect(opened).toEqual([{}]);
 });
 
 it("a first visit asks what to make, above the sample, blank and brief, and reviews the answer", async () => {
@@ -227,10 +406,10 @@ it("each part that fails says so alone and is read again alone", async () => {
   fireEvent.click((await row()).getByRole("button", { name: /^Continue/ }));
   expect(opened).toEqual([{}]);
   answers["/api/projects"] = () => Response.json([project("p1", "Gallery study")]);
-  const scenesRead = asked.filter((url) => url === "/api/dashboard/scenes").length;
+  const scenesRead = asked.filter((url) => url === "/api/dashboard/scenes?limit=24").length;
   fireEvent.click(projects.getByRole("button", { name: "Retry reading projects" }));
   expect(await projects.findByRole("link", { name: "Gallery study" })).toBeTruthy();
-  expect(asked.filter((url) => url === "/api/dashboard/scenes")).toHaveLength(scenesRead);
+  expect(asked.filter((url) => url === "/api/dashboard/scenes?limit=24")).toHaveLength(scenesRead);
 });
 
 it("another account in the same tab never sees the projects of the one before", async () => {

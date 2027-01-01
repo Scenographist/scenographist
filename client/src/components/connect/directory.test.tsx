@@ -82,7 +82,7 @@ describe("Connect directory (#141)", () => {
     const takes = screen.getByTestId("connector-frozen-takes");
     expect(takes.textContent).toContain("Available");
     expect(takes.textContent).toContain("does not send the package to anyone");
-    expect(within(takes).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/studio");
+    expect(within(takes).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/dashboard");
     const speckle = screen.getByTestId("connector-speckle");
     expect(speckle.textContent).toContain("Not available yet");
     expect(speckle.textContent).toContain("cannot connect to Speckle");

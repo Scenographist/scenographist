@@ -146,7 +146,7 @@ test('a failed list keeps the last scene and New scene reachable, keeps the brie
   await expect(page.getByTestId('resume').getByRole('heading', { name: 'Mirror pavilion' })).toBeVisible();
 
   let fail = true;
-  await page.route('**/api/dashboard/scenes', (route) => fail
+  await page.route(/\/api\/dashboard\/scenes(\?|$)/, (route) => fail
     ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic list outage' }) })
     : route.continue());
   await page.reload();

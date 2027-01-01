@@ -12,7 +12,7 @@
     { "route": "/dashboard", "name": "Studio home", "heading": "Studio", "who": "owner", "screenReader": null },
     { "route": "/sessions", "name": "Sessions", "heading": "All sessions", "who": "owner", "screenReader": null },
     { "route": "/sessions/new", "name": "New session", "heading": "New session", "who": "owner", "screenReader": null },
-    { "route": "/projects", "name": "Projects", "heading": "Projects", "who": "owner", "screenReader": null },
+    { "route": "/projects", "name": "All projects, in the studio home", "heading": "Studio", "who": "owner", "screenReader": null },
     { "route": "/projects/new", "name": "New scene", "heading": "New scene", "who": "owner", "screenReader": null },
     { "route": "/projects/:id", "name": "Project", "heading": "Synthetic project", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/conversations", "name": "Project conversations", "heading": "Synthetic project", "who": "owner", "screenReader": null },

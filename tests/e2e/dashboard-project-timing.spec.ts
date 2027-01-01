@@ -29,7 +29,7 @@ test('a held project list blocks click and keyboard alike, then the brief starts
   const project = await (await context.request.post('/api/projects', { data: { title: 'Existing recent project', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
-  await page.route('**/api/projects', async (route) => { if (route.request().method() !== 'GET') return route.continue(); const response = await route.fetch(); await held; await route.fulfill({ response }); });
+  await page.route(/\/api\/projects(\?|$)/, async (route) => { if (route.request().method() !== 'GET') return route.continue(); const response = await route.fetch(); await held; await route.fulfill({ response }); });
   const writes = recordWrites(page);
   try {
     await page.goto('/dashboard');
@@ -86,7 +86,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await fixtureOwner(context, `project-timing-failure-${width}`);
     const project = await (await context.request.post('/api/projects', { data: { title: 'Orbital Opera, main stage', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
-    await page.route('**/api/projects', (route) => route.request().method() === 'GET'
+    await page.route(/\/api\/projects(\?|$)/, (route) => route.request().method() === 'GET'
       ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic outage' }) })
       : route.continue(), { times: 1 });
     const writes = recordWrites(page);
