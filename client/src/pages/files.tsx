@@ -10,6 +10,7 @@ import {
   FileImage,
   File,
   FileText,
+  FileAudio,
   MoreHorizontal,
   Grid,
   List,
@@ -53,27 +54,30 @@ export { uploadContentType } from "@/lib/project-file-upload";
 import { readLastProject, writeLastProject } from "@/lib/last-project";
 import { readUnconfirmed, writeUnconfirmed, type UnconfirmedUpload } from "@/lib/unconfirmed-uploads";
 
-type FileKind = "image" | "document" | "cad";
+type FileKind = "image" | "document" | "audio" | "cad";
 type ViewMode = "grid" | "list";
-type FilterType = "all" | "images" | "documents" | "cad";
+type FilterType = "all" | "images" | "documents" | "sounds" | "cad";
 
 const FILTERS: { value: FilterType; label: string; kind?: FileKind }[] = [
   { value: "all", label: "All" },
   { value: "images", label: "Images", kind: "image" },
   { value: "documents", label: "Docs", kind: "document" },
+  { value: "sounds", label: "Sounds", kind: "audio" },
   { value: "cad", label: "3D & CAD", kind: "cad" },
 ];
 
 /** The type in words, as the filter names it, so an icon is never the only sign. */
-const kindNames: Record<FileKind, string> = { image: "Image", document: "Document", cad: "3D & CAD" };
+const kindNames: Record<FileKind, string> = { image: "Image", document: "Document", audio: "Sound", cad: "3D & CAD" };
 const kindIcons: Record<FileKind, React.ComponentType<{ className?: string }>> = {
   image: FileImage,
   document: FileText,
+  audio: FileAudio,
   cad: File,
 };
 function kindOf(contentType: string): FileKind {
   if (contentType.startsWith("image/")) return "image";
   if (contentType === "application/pdf") return "document";
+  if (contentType.startsWith("audio/")) return "audio";
   return "cad";
 }
 
@@ -202,7 +206,7 @@ export default function FilesPage() {
     [files, searchQuery],
   );
   const counts = useMemo(() => {
-    const result = { all: searched.length, images: 0, documents: 0, cad: 0 } as Record<FilterType, number>;
+    const result = { all: searched.length, images: 0, documents: 0, sounds: 0, cad: 0 } as Record<FilterType, number>;
     for (const file of searched) {
       const filter = FILTERS.find((f) => f.kind === kindOf(file.contentType));
       if (filter) result[filter.value] += 1;

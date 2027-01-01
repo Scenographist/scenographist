@@ -104,6 +104,14 @@
       "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
     },
     {
+      "number": 80,
+      "name": "0080_sound_stem_versions.sql",
+      "pr": 1563,
+      "summary": "Adds sound_stem_versions: uploaded sounds of a project, their rights and their release.",
+      "workerFirst": "The Sounds list, uploads and playback fail. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read the table; the sound files stay listed in Files."
+    },
+    {
       "number": 81,
       "name": "0081_work_sessions.sql",
       "pr": 1555,

@@ -122,6 +122,7 @@ take, the owner's own views and exports are not changed.
 | Native parts | geometry, placing and colours. No names. |
 | Experience plan | venue, rooms (name and outline), routes, stops and what was written for each stop. No room notes, points of interest, equipment, sequence or assumed speed. |
 | Playback score | frame rate, length, and cues with their names and times. No tracks, levels, loop or what a cue changes. |
+| Sound | where each sound plays, its name, loudness and distance, and which file version it uses. Not the file's name or its rights; the audio only while that version is released. |
 | Any other setting | nothing |
 
 A new setting or field is therefore not sent until it is added there, with its

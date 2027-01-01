@@ -194,6 +194,10 @@
       "sha256": "36d375254e02893a337a67f3911bec1a811e728e4c9b3b40443287934d7194bd"
     },
     {
+      "name": "0080_sound_stem_versions.sql",
+      "sha256": "f894a7ea00e7d7432a160e61aa44275e2fc3ab86be1a520383500489e950677e"
+    },
+    {
       "name": "0081_work_sessions.sql",
       "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
     }
