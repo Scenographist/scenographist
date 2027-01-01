@@ -42,6 +42,7 @@
     {"name": "oauth_refresh_tokens", "holds": "Refresh tokens as hashes", "readers": ["the Worker only"], "goesWith": ["api_tokens"], "deletedIn": [], "note": "An expired one keeps its row."},
     {"name": "password_resets", "holds": "Password reset links as hashes", "readers": ["the Worker only"], "goesWith": ["users"], "deletedIn": ["worker/services/password-recovery.ts"], "limit": {"file": "worker/services/password-recovery.ts", "constant": "HOUR", "hours": 1}, "note": "Old ones are removed when the next reset is asked for."},
     {"name": "project_chats", "holds": "Conversations: title and dates", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": ["worker/routes/projects.ts"]},
+    {"name": "project_files", "holds": "The list of each project's files: name, type, size and where it came from", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": ["worker/services/project-file-index.ts"], "note": "Rebuilt from storage every hour."},
     {"name": "project_media_versions", "holds": "Uploads waiting for a check, and the result", "readers": ["the Worker only"], "goesWith": ["projects", "users"], "deletedIn": ["worker/services/quarantine-sweep.ts"], "note": "The sweep removes an undecided upload after QUARANTINE_RETENTION_DAYS. While that is not set, it stays until its project goes."},
     {"name": "project_versions", "holds": "Named project versions", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": []},
     {"name": "projects", "holds": "Projects, with instructions, parameters and the latest message", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/routes/projects.ts"], "limit": {"file": "shared/schema.ts", "constant": "DELETED_DAYS", "days": 30}, "note": "The period starts when a person deletes it."},
@@ -73,7 +74,7 @@
     {"name": "workspace_credit_wallets", "holds": "Credit balance", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."}
   ],
   "files": [
-    {"name": "users/<date>", "holds": "Images made in a chat, and images added to a message", "readers": ["owner"], "removedIn": ["worker/services/chat-outputs.ts"], "note": "An image made in a chat goes with the chat, or with the project when that goes for good, unless a scene, take, render request or another chat uses it. An added image is never removed, and neither is removed with the account (#1373, #1117)."},
+    {"name": "users/<date>", "holds": "Images made in a chat, and images added to a message", "readers": ["owner"], "removedIn": ["worker/services/chat-outputs.ts", "worker/services/unused-assets.ts"], "note": "An image made in a chat goes with the chat, or with the project when that goes for good, unless a scene, take, render request or another chat uses it. The owner can delete one that nothing uses. Once ASSET_RETENTION_DAYS is set, the hourly sweep does too, after that many days. Neither is removed with the account (#1373, #1117)."},
     {"name": "users/exports", "holds": "Finished packages", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/layouts", "holds": "Layout files from the machines", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/models", "holds": "Generated 3D models", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
@@ -81,6 +82,7 @@
     {"name": "users/projects/*/cad", "holds": "Meshes built from CAD parts", "readers": ["owner"], "removedIn": ["worker/services/cad-design.ts"]},
     {"name": "users/projects/*/files", "holds": "Files a person added", "readers": ["owner", "reviewer link (released sounds of its take)"], "removedIn": ["worker/routes/assets.ts", "worker/services/projectFiles.ts"]},
     {"name": "users/projects/*/takes", "holds": "Files frozen in a take", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"], "note": "Removed with the project, not with the scene."},
+    {"name": "users/projects/*/thumbs", "holds": "Small versions of project images", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"]},
     {"name": "users/publications", "holds": "Published takes", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "users/worlds", "holds": "Generated worlds and uploaded scans", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "project-estimates", "holds": "Cost estimates of a project, and what the owner decided on them", "readers": ["owner"], "removedIn": ["worker/services/project-estimate-files.ts"]},

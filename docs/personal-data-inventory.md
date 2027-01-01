@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (155)
+## Columns that can hold personal data (157)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -100,6 +100,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `password_resets` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_chats` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_chats` | `title` | free text typed by a person | retention to be decided |
+| `project_files` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `project_files` | `name` | free text typed by a person | retention to be decided |
 | `project_media_versions` | `verifier` | sign-in secret or token (or its hash) | retention to be decided |
 | `project_versions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_versions` | `description` | free text typed by a person | retention to be decided |
@@ -171,7 +173,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (69)
+## Every table (70)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -215,9 +217,10 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `oauth_refresh_tokens` | `migrations/0019_mcp_oauth.sql` | 1 | `token_id`, `expires_at`, `used_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
 | `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
+| `project_files` | `migrations/0085_project_files.sql` | 2 | `project_id`, `id`, `content_type`, `size`, `origin`, `source_file_id`, `thumbnail`, `created_at` |
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
-| `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
+| `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at`, `files_indexed_at` |
 | `request_errors` | `migrations/0013_admin.sql` | 0 | `correlation_id`, `at`, `route`, `status`, `duration_ms`, `job_id`, `export_id` |
 | `request_rollups` | `migrations/0013_admin.sql` | 0 | `minute`, `route`, `status_class`, `count`, `total_ms`, `max_ms` |
 | `review_comments` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |

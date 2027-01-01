@@ -110,6 +110,14 @@
       "summary": "Adds sound_stem_versions: uploaded sounds of a project, their rights and their release.",
       "workerFirst": "The Sounds list, uploads and playback fail. Nothing else reads it.",
       "workerRollback": "Safe. The older Worker does not read the table; the sound files stay listed in Files."
+    },
+    {
+      "number": 85,
+      "name": "0085_project_files.sql",
+      "pr": 1481,
+      "summary": "Adds project_files, the paged list of each project's files, and projects.files_indexed_at.",
+      "workerFirst": "Listing, saving and deleting project files fails.",
+      "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
     }
   ]
 }

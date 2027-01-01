@@ -220,7 +220,15 @@ it("says when the file behind a sound was deleted, and stops serving it", async 
   const stem = await add(tone(0.5));
   await release(stem);
   const { token } = await linkWith(stem);
-  expect((await requestAs(owner, `/api/projects/${project}/files/${stem.sha256}`, { method: "DELETE" })).status).toBe(204);
+  const file = `/api/projects/${project}/files/${stem.sha256}`;
+  const blocked = await requestAs(owner, file, { method: "DELETE" });
+  expect(blocked.status).toBe(409);
+  expect(await blocked.json()).toMatchObject({ details: { reason: "file_in_use", usedBy: expect.arrayContaining([
+    { kind: "sound", id: `${stem.assetId}:${stem.version}`, name: stem.name, deleted: false },
+    expect.objectContaining({ kind: "take" }),
+  ]) } });
+  expect((await requestAs(owner, stem.url)).status).toBe(200);
+  expect((await requestAs(owner, `${file}?confirm=used`, { method: "DELETE" })).status).toBe(204);
   expect(await list()).toMatchObject([{ state: "released", available: false }]);
   expect((await requestAs(owner, stem.url)).status).toBe(404);
   expect((await heard(token, stem)).status).toBe(404);
