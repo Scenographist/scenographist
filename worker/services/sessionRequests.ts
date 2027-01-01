@@ -77,12 +77,11 @@ export async function askInSession(env: Env, userId: string, sessionId: string, 
   const scene = await readScene(env, userId, sceneId);
   // New each time, so a late result of an earlier request is told apart (docs/sessions.md, "Asking again").
   const attempt = crypto.randomUUID();
-  const question = await store.begin(userId, sessionId, { operationId, kind: "reply", startedAt: now(), baseRevision: scene.revision, attempt }, {
+  const question = await store.begin(userId, sessionId, { operationId, kind: "reply", startedAt: now(), baseRevision: scene.revision, attempt, queued: true }, {
     id: `question-${operationId}`, role: "user", text: input.text, refs: input.mentions.map((id) => ({ kind: "object", id, sceneId })),
   });
-  const running = async () => (await store.get(userId, sessionId)).running.find((r) => r.operationId === operationId);
-  // Another attempt here means another request already does the work; none means it is answered.
-  if ((await running())?.attempt === attempt) {
+  // Not when another request already does the work, when it is answered, or when the person cancelled it by now.
+  if (await store.start(userId, sessionId, operationId, attempt)) {
     let result: Finish;
     try {
       result = read(scene, input, attempt);
@@ -94,8 +93,10 @@ export async function askInSession(env: Env, userId: string, sessionId: string, 
   }
   const [last] = await store.messages(userId, sessionId, { limit: 1, operationId });
   if (last.role === "user") {
-    if (await running()) return { question, answer: null, waiting: null };
-    throw new ApiError(409, "This question was not answered. Ask it again.");
+    const [{ state }] = await store.turns(userId, sessionId, [operationId]);
+    if (state === "queued" || state === "running") return { question, answer: null, waiting: null };
+    if (state === "cancelled") throw new ApiError(409, "This question was cancelled. Ask it as a new one.", { turn: state });
+    throw new ApiError(409, "This question was not answered. Ask it again.", { turn: state });
   }
   const { event } = last;
   const proposal = event?.kind === "proposal" && event.outcome === null ? await store.proposal(userId, sessionId) : null;
@@ -165,7 +166,7 @@ export async function applyInSession(env: Env, userId: string, sessionId: string
   return { session: await settleApplied(store, userId, sessionId, proposalId, applied), applied };
 }
 
-export async function rejectInSession(env: Env, userId: string, sessionId: string, proposalId: string): Promise<Session> {
+export async function rejectInSession(env: Env, userId: string, sessionId: string, proposalId: string, outcome: "rejected" | "set-aside"): Promise<Session> {
   const store = new WorkSessions(env), { sceneId } = await store.get(userId, sessionId);
   // A proposal can be turned down after its scene was deleted; nothing is applied to that scene any more.
   if (sceneId !== null) {
@@ -177,7 +178,7 @@ export async function rejectInSession(env: Env, userId: string, sessionId: strin
       throw new ApiError(409, ALREADY_APPLIED);
     }
   }
-  return store.settleProposal(userId, sessionId, proposalId, "rejected");
+  return store.settleProposal(userId, sessionId, proposalId, outcome);
 }
 
 /** Adds "Undone" to the conversation. The undo itself is done, so nothing here can fail it. */

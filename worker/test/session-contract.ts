@@ -48,6 +48,7 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
         (id) => s.store.get(s.b, id), (id) => s.store.messages(s.b, id, { limit: 5 }), (id) => s.store.rename(s.b, id, "x"), (id) => s.store.select(s.b, id, []), (id) => s.store.note(s.b, id, say("x")),
         (id) => s.store.begin(s.b, id, work(), say("x")), (id) => s.store.draft(s.b, id), (id) => s.store.saveDraft(s.b, id, { version: 0, text: "x", refs: [] }),
         (id) => s.store.archive(s.b, id), (id) => s.store.reopen(s.b, id), (id) => s.store.clear(s.b, id), (id) => s.store.fork(s.b, id, { id: `s-${++n}`, through: 1 }), (id) => s.store.remove(s.b, id),
+        (id) => s.store.start(s.b, id, op.operationId, crypto.randomUUID()), (id) => s.store.turns(s.b, id, [op.operationId]), (id) => s.store.cancel(s.b, id, op.operationId),
         (id) => s.store.proposal(s.b, id), (id) => s.store.keepProposal(s.b, id, propose("x"), say("x")), (id) => s.store.settleProposal(s.b, id, waiting.id, "applied"),
       ];
       for (const call of calls) {
@@ -352,6 +353,61 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect(cleared.generation).toBe(1);
       expect(await texts(one)).toEqual(["old", "new"]);
       expect(sendable(cleared, await s.store.messages(s.a, one, { limit: 9 })).map((m) => m.text)).toEqual(["new"]);
+    });
+
+    it("clears once for the generation on the page, and refuses a page that is further behind", async () => {
+      await s.store.note(s.a, one, say("old"));
+      await s.store.clear(s.a, one, 0);
+      await s.store.note(s.a, one, say("new"));
+      expect(await s.store.clear(s.a, one, 0)).toMatchObject({ generation: 1, clearedThrough: 1 });
+      expect(await s.store.clear(s.a, one, 1)).toMatchObject({ generation: 2, clearedThrough: 2 });
+      await refused(s.store.clear(s.a, one, 0), "conflict");
+      await refused(s.store.clear(s.a, one, 3), "conflict");
+    });
+
+    it("runs a queued question once, and never one that was cancelled first", async () => {
+      const attempt = crypto.randomUUID(), op = work({ attempt, queued: true }), state = async () => (await s.store.turns(s.a, one, [op.operationId]))[0];
+      await s.store.begin(s.a, one, op, say("question"));
+      expect((await s.store.get(s.a, one)).running).toEqual([op]);
+      expect(await state()).toMatchObject({ state: "queued", runs: 1, endedAt: null, error: null, usage: null });
+      expect(await s.store.start(s.a, one, op.operationId, crypto.randomUUID())).toBe(false);
+      expect([await s.store.start(s.a, one, op.operationId, attempt), await s.store.start(s.a, one, op.operationId, attempt)]).toEqual([true, false]);
+      expect((await s.store.get(s.a, one)).running[0]).not.toHaveProperty("queued");
+      expect(await state()).toMatchObject({ state: "running" });
+      expect(await s.store.finish(s.a, one, op.operationId, answer("reply"), attempt)).toBe(true);
+      expect(await state()).toMatchObject({ state: "completed", endedAt: expect.any(String), error: null, usage: { inputTokens: 10, outputTokens: 5 } });
+      expect(await s.store.start(s.a, one, op.operationId, attempt)).toBe(false);
+
+      const late = work({ attempt, queued: true });
+      await s.store.begin(s.a, one, late, say("cancelled"));
+      for (let i = 0; i < 2; i++) expect(await s.store.cancel(s.a, one, late.operationId)).toMatchObject({ state: "cancelled", error: null });
+      expect([await s.store.start(s.a, one, late.operationId, attempt), await s.store.finish(s.a, one, late.operationId, answer("late"), attempt)]).toEqual([false, false]);
+      expect(await texts(one)).toEqual(["question", "reply", "cancelled"]);
+      expect((await s.store.get(s.a, one)).running).toEqual([]);
+    });
+
+    it("says why a turn failed and how often it ran, also when it was never started", async () => {
+      const op = work({ attempt: crypto.randomUUID(), queued: true }), question = say("question"), state = async () => (await s.store.turns(s.a, one, [op.operationId]))[0];
+      await s.store.begin(s.a, one, op, question);
+      s.later(REPLY_LIMIT_MS);
+      expect(await state()).toMatchObject({ state: "failed", runs: 1, error: "too-long" });
+      const again = { ...op, attempt: crypto.randomUUID() };
+      await s.store.begin(s.a, one, again, question);
+      expect(await state()).toMatchObject({ state: "queued", runs: 2, endedAt: null, error: null });
+      await s.store.finish(s.a, one, op.operationId, { outcome: "failed" }, again.attempt);
+      expect(await state()).toMatchObject({ state: "failed", runs: 2, error: "stopped" });
+    });
+
+    it("cancels neither what ended nor a job, and knows only its own turns", async () => {
+      const op = work(), job = work({ kind: "job" });
+      await s.store.begin(s.a, one, op, say("question"));
+      await s.store.finish(s.a, one, op.operationId, answer("reply"));
+      expect(await s.store.cancel(s.a, one, op.operationId)).toMatchObject({ state: "completed" });
+      await s.store.begin(s.a, one, job, say("render"));
+      await refused(s.store.cancel(s.a, one, job.operationId), "busy");
+      await refused(s.store.cancel(s.a, two, op.operationId), "not-found");
+      expect(await s.store.turns(s.a, two, [op.operationId])).toEqual([]);
+      expect((await s.store.turns(s.a, one, [job.operationId, crypto.randomUUID(), op.operationId])).map((t) => t.state)).toEqual(["running", "completed"]);
     });
 
     it("does not archive or clear while something runs", async () => {

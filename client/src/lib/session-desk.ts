@@ -11,7 +11,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Applied, Asked, ProposeBody, RailMemory, RailOutcome, RailRow } from "@/components/studio/command-rail";
-import type { Scene } from "@shared/scene";
+import { lockedOperationTypes, type Scene, type SceneOp } from "@shared/scene";
 import type { MessageList, OpenSession } from "@shared/session-api";
 import type { Session, SessionDraft, SessionMessage, SessionProposal } from "@shared/sessions";
 import { apiRequest } from "./queryClient";
@@ -34,10 +34,12 @@ export interface DeskState {
   conflict: SessionDraft | null;
   /** Why the typed text could not be saved. It is tried again. */
   unsaved: string | null;
+  /** Why the proposal could not be checked on the scene as it is now. */
+  unchecked: string | null;
   outcome: RailOutcome | null;
 }
 /** The parts of the server's answers that a screen reads. */
-interface Checked { proposal: SessionProposal; check: { revision: number; message: string | null; rows: RailRow[] } }
+interface Checked { proposal: SessionProposal; check: { answer: Asked["verdict"]; revision: number; message: string | null; rows: RailRow[] } }
 interface Answer { answer: SessionMessage | null; waiting: Checked | null }
 type Typed = Pick<SessionDraft, "text" | "refs">;
 
@@ -72,10 +74,15 @@ export class SessionDesk {
   /** What was asked here: the proposals that came of it, and the words of a question while no answer came. */
   private own = new Set<string>();
   private seen = "";
+  private checking: Promise<void> | null = null;
+  /** Each object changed by hand on this page, and the revision that its last such edit was saved as. */
+  private byHand = new Map<string, number>();
+  /** The proposal that one of them set aside, and the name of the object. */
+  private aside: { proposal: SessionProposal; name: string } | null = null;
 
   constructor(private client: QueryClient, public scene: Scene, asked: string | null, private moveTo: (sessionId: string) => void) {
     this.asked = asked;
-    this.state = { sessionId: asked, title: null, problem: null, conflict: null, unsaved: null, outcome: null };
+    this.state = { sessionId: asked, title: null, problem: null, conflict: null, unsaved: null, unchecked: null, outcome: null };
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
   get = () => this.state;
@@ -109,7 +116,7 @@ export class SessionDesk {
     // The proposal waits in that session: it cannot be applied from here.
     if (waitingId(this.memory.current)) this.change({ ...NO_PROPOSAL, asked: null });
     // Said once: it is asked for again each time the person comes back, in case it can be used after all.
-    this.set({ sessionId: null, title: null, problem: this.state.sessionId ? problem : this.state.problem, conflict: null, unsaved: null });
+    this.set({ sessionId: null, title: null, problem: this.state.sessionId ? problem : this.state.problem, conflict: null, unsaved: null, unchecked: null });
   }
   private refused(e: unknown) {
     if (!this.state.sessionId) return;
@@ -224,10 +231,79 @@ export class SessionDesk {
     }
   }
 
+  /** What the waiting proposal means on the scene as it is now, when the scene moved on under it. */
+  recheck = (): Promise<void> => this.checking ??= this.check().finally(() => { this.checking = null; });
+  private async check() {
+    const id = this.state.sessionId, shown = this.memory.current?.proposal;
+    if (!id || !shown?.saved) return;
+    // A question asked in the meantime takes nothing from the answer, as long as the same proposal is shown.
+    // An Apply does: what comes of it is said first, and the rail then has it checked again.
+    const current = () => { const now = this.memory.current; return now?.proposal === shown && !now.applying && !now.unanswered; };
+    if (this.state.unchecked) this.set({ unchecked: null });
+    let checked: Checked;
+    try {
+      checked = await this.call<Checked>("POST", `/${id}/proposal/recheck`, { proposalId: shown.saved });
+    } catch (e) {
+      this.refused(e);
+      // Decided in the meantime: what the session has now says so.
+      if (errorStatus(e) === 409) await this.sync();
+      if (current()) this.set({ unchecked: sessionReason(e) });
+      return;
+    }
+    if (!current() || (await this.setAside(checked)) || !current()) return;
+    const proposal = this.proposed(checked);
+    this.change({ proposal, checked: applicable(proposal.rows), outdated: false });
+  }
+  /** Edits by hand, once they are saved: one of the object that a proposal is about sets that proposal aside. */
+  edited = (ops: SceneOp[], revision: number) => ops.forEach((op) => {
+    // Renaming, hiding or locking it is no other answer to what was asked.
+    if ("id" in op && (lockedOperationTypes.has(op.type) || op.type === "set material")) this.byHand.set(op.id, revision);
+  });
+  /** True when the proposal does not wait any more. */
+  private async setAside({ proposal }: Checked): Promise<boolean> {
+    const id = proposal.calls.map((call) => String(call.input.id)).find((about) => (this.byHand.get(about) ?? 0) > proposal.baseRevision);
+    if (!id) return false;
+    const name = [...this.scene.objects, ...(this.memory.current?.proposal?.objects ?? [])].find((o) => o.id === id)?.name ?? "The object";
+    this.aside = { proposal, name };
+    const turn = ++this.turn;
+    let asked: boolean;
+    try {
+      await this.call("POST", `/${this.state.sessionId}/proposal/reject`, { proposalId: proposal.id, outcome: "set-aside" });
+      asked = turn !== this.turn;
+    } catch (e) {
+      this.refused(e);
+      // Without an answer it may be set aside all the same, and the next reading then says so.
+      if (errorStatus(e)) this.aside = null;
+      if (errorStatus(e) === 409) await this.sync();
+      return false;
+    } finally {
+      this.turn++;
+      this.moved();
+    }
+    const shown = this.memory.current?.proposal;
+    if (waitingId(this.memory.current) !== proposal.id) return true;
+    const { said, back } = this.wasAside({ proposal, name });
+    // What was asked in the meantime stays, with its answer or the reason why it has none.
+    this.change({ ...(!asked && { ...NO_PROPOSAL, asked: null }), proposal: shown && !shown.saved ? { ...shown, behind: undefined } : null, checked: new Set(), ...back });
+    this.tell({ elsewhere: true, text: said });
+    return true;
+  }
+  /** How that is said, and the words for the field when it is empty: it can be typed in until the answer comes. */
+  private wasAside({ proposal: { words, mentions }, name }: { proposal: SessionProposal; name: string }): { said: string; back: Partial<RailMemory> } {
+    const kept = this.now().text.trim();
+    return {
+      said: `${name} was changed by hand. The proposal was made for how it was before, so it was set aside. ${!kept || kept === words ? "Your words are in the field, to ask again." : "Your words are in the conversation."}`,
+      back: kept ? {} : { text: words, mentions: this.names({ text: words, refs: mentions.map((ref) => ({ kind: "object", id: ref })) }) },
+    };
+  }
   private proposed({ proposal, check }: Checked): Asked {
     const rows = check.rows, idle = rows.every((r) => r.kind === "operation" && !r.changes.length);
+    const shown = this.memory.current?.proposal, before = shown?.saved === proposal.id ? shown : shown?.behind?.saved === proposal.id ? shown.behind : null;
+    // Checked on a revision that this page does not show yet.
+    if (check.revision > this.scene.revision) void this.client.invalidateQueries({ queryKey: ["/api/scenes", this.scene.id], exact: true });
     return {
-      revision: check.revision, discarded: 0, saved: proposal.id, objects: this.scene.objects,
+      revision: check.revision, discarded: 0, saved: proposal.id, objects: before?.objects ?? this.scene.objects,
+      since: proposal.baseRevision, verdict: check.answer, then: this.scene.revision === proposal.baseRevision ? this.scene.objects : before?.then,
       rows: check.message || idle ? [] : rows,
       message: check.message ?? (idle ? "The scene is already like that." : null),
       request: { instruction: proposal.words, mentions: proposal.mentions, ...(proposal.selection.length && { selection: proposal.selection }) },
@@ -298,8 +374,11 @@ export class SessionDesk {
     const now = this.memory.current?.proposal ?? null, open = now && !now.saved ? now : null;
     if (waits) Object.assign(change, NO_PROPOSAL, { proposal: open ? { ...open, behind: waits } : waits, checked: applicable(waits.rows) });
     else if (!proposal && shown) Object.assign(change, NO_PROPOSAL, { proposal: open && { ...open, behind: undefined } });
+    // Set aside here, and the answer to that was lost.
+    const aside = !proposal && this.aside?.proposal.id === shown ? this.wasAside(this.aside) : null;
+    if (aside) Object.assign(change, aside.back);
     if (shown && proposal?.id !== shown)
-      this.tell({ elsewhere: true, text: proposal ? this.own.has(proposal.id) || this.own.has(proposal.words) ? "The answer to your last question came: the change waits here now." : "Another change was asked for in another window, and waits here now." : "The change that waited here was decided in another window. The conversation says how." });
+      this.tell({ elsewhere: true, text: aside ? aside.said : proposal ? this.own.has(proposal.id) || this.own.has(proposal.words) ? "The answer to your last question came: the change waits here now." : "Another change was asked for in another window, and waits here now." : "The change that waited here was decided in another window. The conversation says how." });
     const last = newest.at(-1), question = last?.role === "user" ? last : newest.at(-2);
     if (last && question?.role === "user") {
       const asked = { instruction: question.text, mentions: question.refs.map((ref) => ref.id) };
@@ -440,7 +519,7 @@ export function useSessionDesk(account: string | undefined, scene: Scene | undef
   const state = useSyncExternalStore(desk?.subscribe ?? NEVER, () => desk?.state ?? null);
   useEffect(() => {
     if (!desk) return;
-    const look = () => void (document.visibilityState === "hidden" ? desk.save() : desk.sync().then(desk.save));
+    const look = () => void (document.visibilityState === "hidden" ? desk.save() : desk.sync().then(() => { if (desk.get().unchecked) void desk.recheck(); return desk.save(); }));
     look();
     window.addEventListener("focus", look);
     window.addEventListener("online", look);

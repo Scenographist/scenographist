@@ -79,7 +79,7 @@ How a request is read (`POST /api/scenes/:id/commands/propose`):
 
 How a waiting proposal is checked again (`POST /api/scenes/:id/commands/recheck`,
 `worker/services/proposalRecheck.ts`). It saves nothing and calls no model. A
-[session](sessions.md) checks its waiting proposal with it when it is opened.
+[session](sessions.md#when-the-scene-changed) checks its waiting proposal with it when it is opened and when the scene moves on.
 
 - `same`: it still fits. `rows` holds fresh before and after values. `changes`
   is empty when the scene already has that value.
@@ -123,7 +123,8 @@ The ask bar and one Undo (the simple Studio):
 - When the scene moves past the revision a preview was checked against, the bar says
   so, clears the outlines and turns Apply off. It lists the edits saved since, newest
   first, from the scene's own list of edits. Ask again sends the request again;
-  nothing asks by itself, because requests are rate limited. Apply
+  nothing asks by itself, because requests are rate limited. In a session
+  the proposal is only [checked again](sessions.md#when-the-scene-changed), which asks nothing. Apply
   is also off while a hand edit is not saved yet, and the bar says so.
 - If no answer came to an Apply, the bar says that it may already be applied. Apply
   then repeats the same operation id, so it is never applied twice. Until an answer

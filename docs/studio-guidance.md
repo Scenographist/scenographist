@@ -55,17 +55,37 @@ clear: there it is the last row of Scene tools.
 ## The simple Studio on a computer and a tablet
 
 From 768 px, unless the window is under 500 px high and under 1024 px wide, Guided shows the scene, one header and the ask bar. Nothing else lies on
-the scene until it is asked for, except Plan, 3D and Visitor at the top and the next
+the scene until it is asked for, except Plan, 3D, Front and Visitor at the top and the next
 action at the bottom left. Visitor is the walk above.
 
+**Front** is the scene from the audience's side, without perspective, so that heights and
+widths can be compared; it has a scale bar, and writes the width and the height of the
+selection. It is to look and select: it does not turn, has no handles and none of Plan's
+lines, and leaves out a World, as Plan does. Wheel or pinch zooms. It never changes the
+camera of 3D, which is as it was on the way back. On a phone it is in Scene tools, and in the
+header while it is open. Field has no Front and shows 3D meanwhile.
+
 **The object bar.** One selected object has a bar on the scene: its name and status,
-Width, Height, From floor, Place (P), Lock and More. Under 1200 px Place and Lock are in
-Precision only. From floor moves the object; a tilted one has none, because its lowest
-point is not under its centre. Enter or leaving a field saves, Escape keeps the old
+Width, Height, From floor, Place (P), Lock, Duplicate and More, and from 1600 px Show
+only this. Under 1200 px all between From floor and More is in Precision only. A phone has
+Place in the size sheet, and Duplicate and Show only this at the top of Scene tools. From floor
+moves the object; a tilted one has none, because its lowest point is not under its centre. Enter or leaving a field saves, Escape keeps the old
 value, and a line says so while a size is typed, or why it cannot be saved. Lock and Place
 pressed while a size saves are kept, and follow it. A lock says why the fields are off.
 Several objects have "Edit together" instead. A part or a World has no size there: its
 fields are in Precision.
+
+**Duplicate** adds one object, saved and undone like any other edit: the same size, turn,
+material and notes under the next free name ("Bench 2"), 0.5 m beside the first on the
+nearest side that is free and inside the room, and selected. An opening stays in its wall,
+whichever way the wall is turned; one in a wall that leans, or with no room left, has no Duplicate.
+It is there for basic shapes only, not for a World, a part, a CAD part, an object with a model
+or with children, or a locked one. In a full room it is refused with the scene's own reason.
+
+**Show only this** draws only what is selected, on this screen alone. A line on the scene says
+so, with Show all. It follows the selection and ends with it, with Show all, or when the simple
+Studio is left; a walk is through the whole scene. Hide and show in Groups, hide and lock are
+saved edits, and it is neither of them.
 
 **Precision** is one panel beside the scene, opened from the header, with More, with
 Shift+K, with O (at the object list) or with I (at all fields). It has the selection's
@@ -149,7 +169,12 @@ request. A walk hides the bar and keeps what is in it. The pickers and the reaso
 commands are unavailable lie over the scene, so that typing does not resize it. At
 1440 × 900 the bar at rest is one row, and at least 60% of the window stays clear
 scene, also with the object bar; an open preview takes more. At large text the
-scene keeps a height that has room for what is on it, and scrolls under the bar. How requests,
+scene keeps a height that has room for what is on it, and scrolls under the bar. **Voice** puts
+what is said into the field and never sends it. Before the first time in a visit a note says
+where speech goes. Typing, Stop, Escape, sending, closing Ask, leaving the page and a lost
+connection end it, and what was heard stays in the field. A browser without speech, a refused
+microphone and a site that turns the microphone off are said in the line above the field. The
+app's pages leave the microphone on (`client/public/_headers`). How requests,
 stale previews and Undo work is in `takes-and-command-rail.md`.
 
 ## The path for a second revision (#543)

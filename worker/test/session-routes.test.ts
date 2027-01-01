@@ -2,7 +2,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
-import { REPLY_LIMIT_MS, sessionMessage, sessionProposal, sessionSchema, type Session, type SessionMessage } from "../../shared/sessions";
+import { REPLY_LIMIT_MS, sessionMessage, sessionProposal, sessionSchema, type Session, type SessionMessage, type Turn } from "../../shared/sessions";
 import type { MessageList, OpenSession, SessionList } from "../../shared/session-api";
 import type { Scene, SceneOp } from "../../shared/scene";
 import { WorkSession } from "../durable/WorkSession";
@@ -154,7 +154,7 @@ describe("the list, names and state", () => {
     const page = await made<MessageList>("GET", `/${id}/messages?limit=3`);
     expect([page.items.map((m) => m.seq), page.next, page.total]).toEqual([[2, 3, 4], "2", 4]);
     expect(await made<MessageList>("GET", `/${id}/messages?limit=3&cursor=${page.next}`)).toMatchObject({ items: [{ seq: 1, text: "note 1" }], next: null, total: 4 });
-    expect(await made("GET", `/${await start("Empty")}/messages`)).toEqual({ items: [], next: null, total: 0 });
+    expect(await made("GET", `/${await start("Empty")}/messages`)).toEqual({ items: [], turns: [], next: null, total: 0 });
     for (const message of page.items) sessionMessage.parse(message);
   });
 });
@@ -221,6 +221,91 @@ describe("asking", () => {
     const two = await start("Another");
     await ask(widen);
     expect([await conversation(two), (await made<OpenSession>("GET", `/${two}`)).proposal]).toEqual([[], null]);
+  });
+});
+
+describe("a question as a turn", () => {
+  const turn = async (operationId: string) => (await made<{ turn: Turn }>("GET", `/${id}/turns/${operationId}`)).turn;
+
+  it("is listed with its question, and says when it was answered", async () => {
+    const { question: asked } = await ask(widen);
+    const { items, turns } = await made<MessageList>("GET", `/${id}/messages`);
+    expect([items.length, turns]).toEqual([2, [await turn(asked.operationId!)]]);
+    expect(turns[0]).toMatchObject({ state: "completed", runs: 1, error: null });
+    expect((await call("GET", `/${id}/turns/${crypto.randomUUID()}`)).status).toBe(404);
+  });
+
+  it("is read by nothing when it is cancelled before it starts, and then needs a new question", async () => {
+    const input = question(widen), begin = WorkSessions.prototype.begin;
+    vi.spyOn(WorkSessions.prototype, "begin").mockImplementationOnce(async function (this: WorkSessions, ...args) {
+      const saved = await begin.apply(this, args);
+      expect((await turn(input.operationId)).state).toBe("queued");
+      expect((await made<{ turn: Turn }>("POST", `/${id}/turns/${input.operationId}/cancel`, {})).turn.state).toBe("cancelled");
+      return saved;
+    });
+    for (let i = 0; i < 2; i++) expect(await call("POST", `/${id}/ask`, input)).toMatchObject({ status: 409, body: { details: { turn: "cancelled" } } });
+    expect((await conversation()).map((m) => m.role)).toEqual(["user"]);
+    expect((await made<OpenSession>("GET", `/${id}`)).session).toMatchObject({ running: [], waiting: false });
+    await ask(widen);
+  });
+
+  it("stays visible as failed when the request was killed, and runs again under its own id", async () => {
+    const input = question(widen);
+    vi.spyOn(WorkSessions.prototype, "start").mockRejectedValueOnce(new Error("killed"));
+    expect((await call("POST", `/${id}/ask`, input)).status).toBe(500);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + REPLY_LIMIT_MS });
+    const { items, turns } = await made<MessageList>("GET", `/${id}/messages`);
+    expect([items.map((m) => m.text), turns]).toMatchObject([[widen], [{ state: "failed", error: "too-long" }]]);
+    expect((await made<SessionAnswer>("POST", `/${id}/ask`, input)).answer).not.toBeNull();
+    expect(await turn(input.operationId)).toMatchObject({ state: "completed", runs: 2 });
+    expect(await conversation()).toHaveLength(2);
+  });
+});
+
+describe("clear, fork and delete", () => {
+  it("clears once, also when it is sent again, and keeps the messages and the draft", async () => {
+    await ask(widen);
+    await made("PUT", `/${id}/draft`, { version: 0, text: MARK, refs: [] });
+    const before = await conversation();
+    for (let i = 0; i < 2; i++) expect((await made<{ session: Session }>("POST", `/${id}/clear`, { generation: 0 })).session).toMatchObject({ generation: 1, clearedThrough: 2 });
+    expect([await conversation(), await made("GET", `/${id}/draft`)]).toEqual([before, { draft: { version: 1, text: MARK, refs: [] } }]);
+    expect(await call("POST", `/${id}/clear`, { generation: 5 })).toMatchObject({ status: 409, body: { details: { problem: "conflict" } } });
+    expect((await call("POST", `/${id}/clear`, {})).status).toBe(400);
+  });
+
+  it("copies up to a message once, shows where the copy is from, and the copy outlives the first", async () => {
+    await ask(widen);
+    await ask(MARK);
+    const input = { operationId: crypto.randomUUID(), through: 2 };
+    const copy = (await made<{ session: Session }>("POST", `/${id}/fork`, input, 201)).session;
+    expect((await made<{ session: Session }>("POST", `/${id}/fork`, input, 201)).session.id).toBe(copy.id);
+    expect(copy).toMatchObject({ origin: "fork", waiting: false, parent: { sessionId: id, through: 2 } });
+    expect((await made<OpenSession>("GET", `/${copy.id}`)).proposal).toBeNull();
+    expect((await conversation(copy.id)).map((m) => m.text)).not.toContain(MARK);
+    const parents = async () => Object.fromEntries((await made<SessionList>("GET", "")).items.map((s) => [s.id, s.parent]));
+    expect(await parents()).toEqual({ [id]: null, [copy.id]: { id, title: "The reveal" } });
+    const said = await conversation(copy.id);
+    await made("DELETE", `/${id}`);
+    expect([await parents(), await conversation(copy.id)]).toEqual([{ [copy.id]: { id, title: null } }, said]);
+  });
+
+  it("deletes the session and its files, says what stays, and answers the same when asked again", async () => {
+    const { waiting } = await ask(widen);
+    await apply(waiting!.proposal.id, scene.revision);
+    const file = `users/${user.id}/sessions/${id}/a.png`, store = new WorkSessions(env), operationId = crypto.randomUUID();
+    await env.BUCKET.put(file, "x");
+    await store.begin(user.id, id, { operationId, kind: "job", startedAt: new Date().toISOString() }, { id: "q", role: "user", text: MARK, refs: [] });
+    await store.finish(user.id, id, operationId, { outcome: "succeeded", message: { id: "f", role: "assistant", text: MARK, refs: [], files: [file] }, usage: {} });
+    expect((await call("DELETE", `/${id}`, undefined, other)).status).toBe(404);
+    const deleted = { sessionId: id, removed: { messages: 5, files: 1 }, kept: [{ what: "scene-changes" }, { what: "recovery-copies" }] };
+    const receipts = [await made("DELETE", `/${id}`), await made("DELETE", `/${id}`)];
+    expect(receipts[0]).toMatchObject({ deleted });
+    expect(receipts[1]).toEqual(receipts[0]);
+    expect(JSON.stringify(receipts)).not.toContain(MARK);
+    expect([await env.BUCKET.head(file), await width()]).toEqual([null, 2.2]);
+    expect((await call("GET", `/${id}`)).status).toBe(404);
+    expect((await call("DELETE", "/session-never")).status).toBe(404);
+    expect((await made<SessionList>("GET", "")).items).toEqual([]);
   });
 });
 
@@ -340,6 +425,18 @@ describe("the waiting proposal", () => {
     expect([await width(), await count("takes")]).toEqual([2, 0]);
   });
 
+  it("can be set aside instead of turned down, which the conversation tells apart, and never says applied that way", async () => {
+    const proposal = await propose(), aside = { proposalId: proposal.id, outcome: "set-aside" };
+    for (const outcome of ["applied", "later"]) expect((await call("POST", `/${id}/proposal/reject`, { ...aside, outcome })).status, outcome).toBe(400);
+    // Sent again after a lost answer, too.
+    for (let i = 0; i < 2; i++) expect((await made<{ session: Session }>("POST", `/${id}/proposal/reject`, aside)).session.waiting).toBe(false);
+    expect((await events()).at(-1)).toEqual({ kind: "proposal", proposalId: proposal.id, outcome: "set-aside" });
+    expect((await call("POST", `/${id}/proposal/reject`, { proposalId: proposal.id })).status).toBe(409);
+    expect((await apply(proposal.id, scene.revision)).status).toBe(409);
+    expect((await call("POST", `/${id}/proposal/reject`, aside, other)).status).toBe(404);
+    expect(await width()).toBe(2);
+  });
+
   it("still undoes when the session is archived, and leaves its conversation alone", async () => {
     const proposal = await propose(), { command } = (await apply(proposal.id, scene.revision)).body.applied;
     await made("PATCH", `/${id}`, { state: "archived" });
@@ -363,11 +460,13 @@ it("stays readable while its scene is deleted, says so when asked, and has nothi
 });
 
 it("answers another person 404 on every route, and lets their session reach nothing here", async () => {
-  const { waiting } = await ask(`${widen}`), proposalId = waiting!.proposal.id;
+  const { waiting, question: { operationId: operation } } = await ask(`${widen}`), proposalId = waiting!.proposal.id;
   await ask(MARK);
   const theirs = await createScene(other), before = [await conversation(), await made("GET", `/${id}`)];
   const { body: { session: own } } = await call<{ session: Session }>("POST", "", { operationId: crypto.randomUUID(), projectId: theirs.projectId, sceneId: theirs.id, title: "Own" }, other);
   const calls = (session: string): [string, string, unknown?][] => [
+    ["POST", `/${session}/clear`, { generation: 0 }], ["POST", `/${session}/fork`, { operationId: crypto.randomUUID(), through: 1 }], ["DELETE", `/${session}`],
+    ["GET", `/${session}/turns/${operation}`], ["POST", `/${session}/turns/${operation}/cancel`, {}],
     ["GET", `/${session}`], ["PATCH", `/${session}`, { title: "x" }], ["PATCH", `/${session}`, { state: "archived" }], ["GET", `/${session}/messages`], ["GET", `/${session}/draft`],
     ["PUT", `/${session}/draft`, { version: 0, text: "x", refs: [] }], ["POST", `/${session}/ask`, question(widen)], ["POST", `/${session}/proposal/recheck`, { proposalId }],
     ["POST", `/${session}/proposal/apply`, { proposalId, revision: scene.revision }], ["POST", `/${session}/proposal/reject`, { proposalId }],

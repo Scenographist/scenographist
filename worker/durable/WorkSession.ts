@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import {
   REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type RunningOperation, type Session, type SessionDraft,
-  type SessionEvent, type SessionMessage, type SessionProblem, type SessionProposal, type SessionRef,
+  type SessionEvent, type SessionMessage, type SessionProblem, type SessionProposal, type SessionRef, type Turn, type TurnError,
 } from "../../shared/sessions";
 
 /**
@@ -17,8 +17,10 @@ import {
  */
 export type Reply<T> = { session: Session; value: T } | { problem: SessionProblem };
 
-type State = { owner: string; asked: string; session: Omit<Session, "running">; draft: SessionDraft; proposal: SessionProposal | null; deleted: string[] };
-type Operation = { id: string; state: "running" | "succeeded" | "failed" | "cancelled"; started: number; value: string };
+type State = { owner: string; asked: string; session: Omit<Session, "running">; draft: SessionDraft; proposal: SessionProposal | null; deleted: string[]; erased: number };
+type Operation = { id: string; state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; started: number; value: string };
+/** What a turn keeps besides its operation. */
+type Ended = Pick<Turn, "endedAt" | "runs" | "error" | "usage">;
 type Saved = Omit<SessionMessage, "seq" | "createdAt">;
 
 /** What a creation was asked for. The same again is a repeat, not a second session. A fork takes its parent's title, which may change. */
@@ -33,6 +35,7 @@ export class WorkSession extends DurableObject<Env> {
     sql.exec("CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY, operation_id TEXT, proposal_id TEXT, value TEXT NOT NULL)");
     // `started` is this object's own time: what a caller calls the start is not trusted.
     sql.exec("CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, state TEXT NOT NULL, started INTEGER NOT NULL, value TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS forgotten (id TEXT PRIMARY KEY)");
   }
   private rows<T extends Record<string, SqlStorageValue>>(query: string, ...values: SqlStorageValue[]) {
@@ -60,14 +63,19 @@ export class WorkSession extends DurableObject<Env> {
   /* --------------------------------------------------------- one session */
 
   private session(): Session {
-    const running = this.rows<Operation>("SELECT * FROM operations WHERE state = 'running' ORDER BY started, rowid").map((r): RunningOperation => JSON.parse(r.value));
+    const running = this.rows<Operation>("SELECT * FROM operations WHERE state IN ('queued', 'running') ORDER BY started, rowid").map(({ state, value }): RunningOperation => {
+      const { queued: _, ...operation }: RunningOperation = JSON.parse(value);
+      return state === "queued" ? { ...operation, queued: true } : operation;
+    });
     return { ...this.read("session")!, running };
   }
   /** Runs `act` for the owner, or says why not. Nothing is written before a refusal. */
   private run<T>(owner: string, writes: boolean, act: (session: Session) => T): Reply<T> {
     if (!this.used() || this.read("owner") !== owner || !this.read("session")) return { problem: "not-found" };
-    for (const { id, value, started } of this.rows<Operation>("SELECT * FROM operations WHERE state = 'running'"))
-      if ((JSON.parse(value) as RunningOperation).kind === "reply" && Date.now() - started >= REPLY_LIMIT_MS) this.end(id, "failed");
+    // One made by an earlier version may lack a table.
+    this.prepare();
+    for (const { id, value, started } of this.rows<Operation>("SELECT * FROM operations WHERE state IN ('queued', 'running')"))
+      if ((JSON.parse(value) as RunningOperation).kind === "reply" && Date.now() - started >= REPLY_LIMIT_MS) this.end(id, "failed", { error: "too-long" });
     const session = this.session();
     if (writes && session.state === "archived") return { problem: "archived" };
     try {
@@ -101,10 +109,23 @@ export class WorkSession extends DurableObject<Env> {
     const row = this.rows<{ value: string }>(`SELECT value FROM messages WHERE ${column} = ? ORDER BY seq LIMIT 1`, id)[0];
     return row && JSON.parse(row.value);
   }
-  private start(operation: RunningOperation) {
-    this.rows("INSERT OR REPLACE INTO operations VALUES (?, 'running', ?, ?)", operation.operationId, Date.now(), JSON.stringify(operation));
+  private place(operation: RunningOperation) {
+    const { operationId } = operation;
+    this.rows("INSERT OR REPLACE INTO operations VALUES (?, ?, ?, ?)", operationId, operation.queued ? "queued" : "running", Date.now(), JSON.stringify(operation));
+    this.keep(operationId, { runs: this.ended(operationId).runs + 1, endedAt: null, error: null, usage: null });
   }
-  private end(id: string, state: Operation["state"]) { this.rows("UPDATE operations SET state = ? WHERE id = ?", state, id); }
+  private end(id: string, state: Operation["state"], { error = null, usage = null }: { error?: TurnError | null; usage?: Turn["usage"] } = {}) {
+    this.rows("UPDATE operations SET state = ? WHERE id = ?", state, id);
+    this.keep(id, { ...this.ended(id), endedAt: new Date().toISOString(), error, usage });
+  }
+  private keep(id: string, ended: Ended) { this.rows("INSERT OR REPLACE INTO turns VALUES (?, ?)", id, JSON.stringify(ended)); }
+  private ended(id: string): Ended {
+    const row = this.rows<{ value: string }>("SELECT value FROM turns WHERE id = ?", id)[0];
+    return row ? JSON.parse(row.value) : { runs: 0, endedAt: null, error: null, usage: null };
+  }
+  private turn({ id, state, started }: Operation): Turn {
+    return { operationId: id, state: state === "succeeded" ? "completed" : state, startedAt: new Date(started).toISOString(), ...this.ended(id) };
+  }
   private operation(id: string): Operation | undefined { return this.rows<Operation>("SELECT * FROM operations WHERE id = ?", id)[0]; }
   /** Whether this is the answer that was saved. It is the operation's last message; the question is its first. */
   private answered(operationId: string, { id, files }: Pick<SessionMessage, "id" | "files">) {
@@ -154,13 +175,39 @@ export class WorkSession extends DurableObject<Env> {
     return this.run(owner, true, () => {
       const state = this.operation(operation.operationId)?.state;
       if (!state) {
-        this.start(operation);
+        this.place(operation);
         return this.add(message, { operationId: operation.operationId });
       }
       const question = this.message("operation_id", operation.operationId)!;
       if (question.text !== message.text || JSON.stringify(question.refs) !== JSON.stringify(message.refs)) throw new SessionError("conflict");
-      if (state === "failed") this.start(operation);
+      if (state === "failed") this.place(operation);
       return question;
+    });
+  }
+  start(owner: string, operationId: string, attempt: string) {
+    return this.run(owner, true, () => {
+      const operation = this.operation(operationId);
+      if (operation?.state !== "queued" || (JSON.parse(operation.value) as RunningOperation).attempt !== attempt) return false;
+      this.rows("UPDATE operations SET state = 'running', started = ? WHERE id = ?", Date.now(), operationId);
+      return true;
+    });
+  }
+  turns(owner: string, operationIds: string[]) {
+    return this.run(owner, false, () => operationIds.flatMap((id) => {
+      const operation = this.operation(id);
+      return operation ? [this.turn(operation)] : [];
+    }));
+  }
+  cancel(owner: string, operationId: string) {
+    return this.run(owner, false, () => {
+      const operation = this.operation(operationId);
+      if (!operation) throw new SessionError("not-found");
+      if (operation.state === "queued" || operation.state === "running") {
+        if ((JSON.parse(operation.value) as RunningOperation).kind !== "reply") throw new SessionError("busy");
+        this.end(operationId, "cancelled");
+        this.touch();
+      }
+      return this.turn(this.operation(operationId)!);
     });
   }
   /** `closed`: its project is deleted for now. The work ends, and counts as failed when its result is dropped. */
@@ -169,8 +216,9 @@ export class WorkSession extends DurableObject<Env> {
       const operation = this.operation(operationId);
       // A repeat after a lost answer: false would make the caller remove files that are saved.
       if (operation?.state === "succeeded" && result.outcome === "succeeded") return this.answered(operationId, result.message);
-      if (operation?.state !== "running" || (JSON.parse(operation.value) as RunningOperation).attempt !== attempt) return false;
-      this.end(operationId, closed && result.outcome === "succeeded" ? "failed" : result.outcome);
+      if ((operation?.state !== "running" && operation?.state !== "queued") || (JSON.parse(operation.value) as RunningOperation).attempt !== attempt) return false;
+      if (closed && result.outcome === "succeeded") this.end(operationId, "failed", { error: "project-deleted" });
+      else this.end(operationId, result.outcome, result.outcome === "succeeded" ? { usage: result.usage } : { error: result.error ?? (result.outcome === "failed" ? "stopped" : null) });
       if (closed) return false;
       if (result.outcome !== "succeeded") return true;
       const { message, proposal, usage: more } = result, about = { operationId, files: message.files };
@@ -216,8 +264,11 @@ export class WorkSession extends DurableObject<Env> {
     });
   }
   reopen(owner: string) { return this.run(owner, false, () => this.touch({ state: "active" })); }
-  clear(owner: string) {
-    return this.run(owner, true, ({ running, generation }) => {
+  clear(owner: string, from?: number) {
+    return this.run(owner, true, (session) => {
+      const { running, generation } = session;
+      if (from !== undefined && generation === from + 1) return session;
+      if (from !== undefined && generation !== from) throw new SessionError("conflict");
       if (running.length) throw new SessionError("busy");
       return this.touch({ generation: generation + 1, clearedThrough: this.count() });
     });
@@ -225,17 +276,19 @@ export class WorkSession extends DurableObject<Env> {
 
   /** Whether anything was ever kept here, deleted or not. */
   known() { return this.used(); }
-  /** Removes everything but a mark and the names of the files still to remove. Again gives the same names. */
-  erase(owner: string): string[] {
+  /** Removes everything but a mark, how many messages there were and the names of the files still to remove. Again gives the same. */
+  erase(owner: string): { files: string[]; messages: number } {
     this.prepare();
     const before = this.read("deleted");
-    if (before) return before;
+    if (before) return { files: before, messages: this.read("erased") ?? 0 };
+    const messages = this.count();
     const files = this.rows<{ value: string }>("SELECT value FROM messages ORDER BY seq").flatMap((r) => (JSON.parse(r.value) as SessionMessage).files);
     this.ctx.storage.transactionSync(() => {
-      for (const table of ["messages", "operations", "state"]) this.rows(`DELETE FROM ${table}`);
+      for (const table of ["messages", "operations", "turns", "state"]) this.rows(`DELETE FROM ${table}`);
       this.write("owner", owner);
       this.write("deleted", files);
+      this.write("erased", messages);
     });
-    return files;
+    return { files, messages };
   }
 }

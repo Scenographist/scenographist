@@ -333,3 +333,160 @@ it("does not call a change that was asked for here one of another window", async
   await desk.sync();
   expect([desk.memory.current?.proposal?.saved, desk.state.outcome?.text]).toEqual(["p3", "The answer to your last question came: the change waits here now."]);
 });
+
+/** A proposal about Bench that waits, shown on revision 3 and then checked on a scene at 5. */
+const checkedAt5 = (change: { answer?: string; message?: string }) => ({ proposal: { ...proposal("p1"), calls: [{ tool: "resize", input: { id: "bench" } }] },
+  check: { answer: "same", revision: 5, message: null, rows, ...change } });
+const wide = { type: "resize" as const, id: "bench", size: { width: 3, height: 1, depth: 1 } };
+async function moved(change: Parameters<typeof checkedAt5>[0]) {
+  server.proposal = proposal("p1");
+  server.session.lastActiveAt = later;
+  special = (_, path) => (path.endsWith("/recheck") ? { json: { proposal: proposal("p1"), check: { answer: "same", revision: 3, message: null, rows } } } : undefined);
+  const desk = open();
+  await desk.sync();
+  type(desk, "");
+  special = (_, path) => (path.endsWith("/recheck") ? { json: checkedAt5(change) } : undefined);
+  desk.scene = { ...scene(), revision: 5 };
+  return desk;
+}
+const outcomes = () => calls.filter((c) => c.path.endsWith("/reject")).map((c) => c.body);
+
+it("checks what waits on the scene as it is now, and remembers the scene that it was made for", async () => {
+  const desk = await moved({ answer: "new" }), before = desk.memory.current?.proposal;
+  expect(before).toMatchObject({ saved: "p1", revision: 3, since: 3, verdict: "same" });
+  await Promise.all([desk.recheck(), desk.recheck()]);
+  // An edit that was not made here sets nothing aside.
+  expect(outcomes()).toEqual([]);
+  expect(calls.filter((c) => c.path.endsWith("/recheck"))).toHaveLength(2);
+  expect(desk.memory.current?.proposal).toMatchObject({ saved: "p1", revision: 5, since: 3, verdict: "new", then: before!.then, objects: before!.objects });
+});
+
+it("sets what waits aside after an edit by hand of the same object, once that is saved, and gives the words back", async () => {
+  const desk = await moved({ answer: "new" });
+  desk.edited([wide, { type: "set locked", id: "bench", locked: true }], 4);
+  await desk.recheck();
+  expect(outcomes()).toEqual([{ proposalId: "p1", outcome: "set-aside" }]);
+  expect([desk.memory.current?.proposal, text(desk)]).toEqual([null, "widen the bench"]);
+  expect(desk.state.outcome?.text).toBe("Bench was changed by hand. The proposal was made for how it was before, so it was set aside. Your words are in the field, to ask again.");
+
+  // Another object, a lock, or an edit from before the proposal, whatever was saved since: it still waits.
+  for (const [op, revision] of [[{ ...wide, id: "b2" }, 5], [{ type: "set locked", id: "bench", locked: true }, 5], [wide, 3]] as const) {
+    calls = [];
+    const other = sessionDesk(new QueryClient(), "u1", scene(), "s1");
+    server.proposal = proposal("p1");
+    special = () => undefined;
+    await other.sync();
+    special = (_, path) => (path.endsWith("/recheck") ? { json: checkedAt5({}) } : undefined);
+    other.edited([op], revision);
+    await other.recheck();
+    expect([outcomes(), other.memory.current?.proposal?.saved]).toEqual([[], "p1"]);
+  }
+});
+
+it("keeps what waits when it could not be set aside or checked, and says so", async () => {
+  const desk = await moved({ answer: "new" }), check = special;
+  desk.edited([wide], 5);
+  type(desk, "something else");
+  special = (method, path, body) => (path.endsWith("/reject") ? { status: 500, json: { error: "x" } } : check(method, path, body));
+  await desk.recheck();
+  expect([desk.memory.current?.proposal?.verdict, desk.state.outcome, text(desk)]).toEqual(["new", null, "something else"]);
+  special = (_, path) => (path.endsWith("/recheck") ? { status: 409, json: { error: "The scene of this session is in Recently deleted. Restore it first." } } : undefined);
+  await desk.recheck();
+  expect([desk.memory.current?.proposal?.saved, desk.state.unchecked]).toEqual(["p1", "The scene of this session is in Recently deleted. Restore it first."]);
+  // Another account in this browser: nothing of the first one stays to be applied.
+  special = () => ({ status: 404, json: { error: "Not found" } });
+  await desk.recheck();
+  expect([desk.memory.current?.proposal, desk.state.problem, desk.state.unchecked]).toEqual([null, "missing", null]);
+});
+
+it("says that it was set aside when only the answer to that was lost", async () => {
+  const desk = await moved({ answer: "new" }), check = special;
+  desk.edited([wide], 5);
+  special = (method, path, body) => {
+    if (!path.endsWith("/reject")) return check(method, path, body);
+    server.proposal = null;
+    server.session.lastActiveAt = "2026-12-27T12:00:00.000Z";
+    return { lost: true };
+  };
+  await desk.recheck();
+  expect(desk.memory.current?.proposal?.saved).toBe("p1");
+  special = (_, path) => (path.endsWith("/recheck") ? { status: 409, json: { error: "This proposal no longer waits for a decision." } } : undefined);
+  await desk.recheck();
+  expect([desk.memory.current?.proposal, text(desk)]).toEqual([null, "widen the bench"]);
+  expect(desk.state.outcome?.text).toContain("Bench was changed by hand.");
+});
+
+/** The next request of this kind waits here until it is let go. */
+function held(ending: string, reply?: Reply) {
+  let go!: () => void;
+  const before = special, gate = new Promise<void>((resolve) => { go = resolve; });
+  special = async (method, path, body) => {
+    if (!path.endsWith(ending)) return before(method, path, body);
+    await gate;
+    return reply ?? before(method, path, body);
+  };
+  return go;
+}
+const question = { instruction: "raise the platform", mentions: [] };
+
+it("keeps what is typed or asked while a proposal is being set aside", async () => {
+  const cases = {
+    typed: (desk: SessionDesk) => type(desk, "raise the platform by half"),
+    replaced: async (desk: SessionDesk) => {
+      const asked = await desk.ask(question, "op-1");
+      desk.memory.current = { ...desk.memory.current!, proposal: asked };
+    },
+    answered: (desk: SessionDesk) => {
+      desk.memory.current = { ...desk.memory.current!, proposal: { ...desk.memory.current!.proposal!, saved: undefined, message: "Which one?", rows: [], behind: desk.memory.current!.proposal! } };
+    },
+    failed: async (desk: SessionDesk) => {
+      const check = special;
+      special = (method, path, body) => (path.endsWith("/ask") ? { status: 503, json: { error: "x" } } : check(method, path, body));
+      await desk.ask(question, "op-1").catch(() => {});
+      desk.memory.current = { ...desk.memory.current!, error: "No answer.", failed: question, asked: question };
+    },
+  };
+  const after = async (meanwhile: (desk: SessionDesk) => unknown) => {
+    const desk = await moved({ answer: "new" }), check = special;
+    special = (method, path, body) => (path.endsWith("/ask") ? { json: { answer: {}, waiting: { ...checkedAt5({}), proposal: proposal("p2", "raise the platform") } } } : check(method, path, body));
+    desk.edited([wide], 5);
+    const go = held("/reject"), checking = desk.recheck();
+    await pass(0);
+    expect(outcomes().at(-1)).toEqual({ proposalId: "p1", outcome: "set-aside" });
+    await meanwhile(desk);
+    go();
+    await checking;
+    return desk;
+  };
+  const typed = await after(cases.typed);
+  expect([text(typed), typed.memory.current?.proposal]).toEqual(["raise the platform by half", null]);
+  expect(typed.state.outcome?.text).toMatch(/set aside\. Your words are in the conversation\.$/);
+  // Its answer came first, and waits now.
+  const replaced = await after(cases.replaced);
+  expect([replaced.memory.current?.proposal?.saved, replaced.state.outcome]).toEqual(["p2", null]);
+  const answered = await after(cases.answered);
+  expect(answered.memory.current?.proposal).toMatchObject({ message: "Which one?", behind: undefined });
+  const failed = await after(cases.failed);
+  expect(failed.memory.current).toMatchObject({ proposal: null, error: "No answer.", failed: question, asked: question });
+});
+
+it("uses a check that was under way while a question failed, and says when that check had no answer", async () => {
+  for (const reply of [undefined, { lost: true }]) {
+    const desk = await moved({ answer: "new" }), check = special;
+    special = (method, path, body) => (path.endsWith("/ask") ? { status: 503, json: { error: "x" } } : check(method, path, body));
+    const go = held("/recheck", reply), checking = desk.recheck();
+    await expect(desk.ask(question, "op-1")).rejects.toThrow();
+    go();
+    await Promise.all([checking, desk.recheck()]);
+    if (reply) expect([desk.memory.current?.proposal?.revision, !!desk.state.unchecked]).toEqual([3, true]);
+    else expect([desk.memory.current?.proposal?.revision, desk.memory.current?.proposal?.verdict, desk.state.unchecked]).toEqual([5, "new", null]);
+  }
+});
+
+it("leaves the proposal alone while an Apply of it is on its way", async () => {
+  const desk = await moved({ answer: "new" }), shown = desk.memory.current?.proposal, go = held("/recheck"), checking = desk.recheck();
+  desk.memory.current = { ...desk.memory.current!, applying: true };
+  go();
+  await checking;
+  expect(desk.memory.current?.proposal).toBe(shown);
+});

@@ -140,17 +140,17 @@ test("the proposal and the typed text are kept through Advanced and Field, and a
   expect(sent).toEqual(["ask"]);
 });
 
-test("a hand edit makes the preview stale, and only Ask again asks again", async ({ page, context }) => {
+test("a hand edit of the same object sets the preview aside, and only Ask asks again", async ({ page, context }) => {
   const { bar, ask, sent, said, x } = await setup(page, context, "stale");
   await ask();
   await pickObject(page, "Bench");
   await page.getByRole("button", { name: "Move right 0.1 m" }).click();
-  await expect(said).toHaveText("The scene changed since this preview. Nothing was applied.");
-  await expect(bar.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+  await expect(said).toContainText("Bench was changed by hand. The proposal was made for how it was before, so it was set aside.");
+  await expect(bar.getByRole("button", { name: /^Apply/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show original" })).toHaveCount(0);
   await expect.poll(x).toBe(0.1);
-  expect(sent).toEqual(["ask", "ops"]);
-  await bar.getByRole("button", { name: "Ask again" }).click();
+  expect(sent).toEqual(["ask", "ops", "recheck", "reject"]);
+  await bar.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(said).toContainText("Preview. Nothing has changed yet.");
   await bar.getByRole("button", { name: /^Apply/ }).click();
   // Read again on the scene as it is now: 3 m from where the hand edit put it.

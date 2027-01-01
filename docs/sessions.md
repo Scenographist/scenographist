@@ -35,7 +35,9 @@ In code this is a **work session**: `sessions` and `X-Session-Id` already mean t
   cannot list a deleted session again.
 
 `worker/services/sessions.ts` is the only way in. Creating writes the row first, hidden, so private text always has a row
-that leads to it. Deleting marks the id, clears the conversation, then drops the row. Repeating either finishes it.
+that leads to it. Deleting marks the id and the row, clears the conversation, removes its files, and drops the row last. The
+session is gone for the person from the first of these. Repeating either finishes it, and the hourly clean-up finishes a
+deletion that nobody repeats.
 **The final deletion of a project clears its sessions first**, because the database would drop their rows by itself.
 While a scene is in Recently deleted, its sessions can still be read and forked, but no new one starts on it. When it is
 deleted for good they stay and name no scene. The old chat routes answer "not found" for a work session.
@@ -94,7 +96,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `POST /api/sessions/:id/ask` | Saves the question, reads it by the fixed rules, saves the answer |
 | `POST /api/sessions/:id/proposal/recheck` | Checks the waiting proposal on the scene as it is now ([how](takes-and-command-rail.md)) |
 | `POST /api/sessions/:id/proposal/apply` | Applies it, for the `revision` the person saw it for |
-| `POST /api/sessions/:id/proposal/reject` | Turns it down |
+| `POST /api/sessions/:id/proposal/reject` | Turns it down. With `outcome: "set-aside"` it ends as set aside: the person changed the object by hand instead |
 
 - **Session routes are available on every plan.** They organise existing work and do not start a paid job. The quote, entitlement and spending controls remain in force for any paid work elsewhere.
 - **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. When several
@@ -110,7 +112,26 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - `POST /api/commands/:id/undo` adds "Undone" to the session the change came from, unless that is archived or deleted.
 - While its scene is in Recently deleted, or when it has none, a session can be read, and Ask, Check and Apply say why not.
 - A project chat is only listed here. It is read and written by the project's routes, and any other session route answers 404.
-- Not here yet: routes for clear, fork and delete.
+
+| Route | Does |
+| --- | --- |
+| `POST /api/sessions/:id/clear` | Starts a fresh context, for the `generation` on the page. Sent again it clears nothing more; from a page further behind it is 409 |
+| `POST /api/sessions/:id/fork` | Copies the messages up to `through`. The same `operationId` gives the same copy. A list names the session a copy is from in `parent`, without a title once that one is deleted |
+| `DELETE /api/sessions/:id` | Deletes for good, also while something runs. It answers how many messages and files were removed, and what stays and why; sent again, the same |
+| `GET /api/sessions/:id/turns/:operationId` | One question and what became of it |
+| `POST /api/sessions/:id/turns/:operationId/cancel` | Stops a question that is queued or running. One that ended is answered as it is |
+
+No screen uses these five yet.
+
+## Turns
+
+A question is saved as **queued** before anything reads it. `start` lets it run, once and for one attempt, so a question that
+was cancelled first is never read and two requests never do the same work. It ends as **completed**, **failed** or
+**cancelled**. `turns` in a page of messages has the state of each question on it.
+
+- A failed turn says `too-long` (no end within two minutes, also when the request was killed), `stopped` (an error) or
+  `project-deleted`. It runs again under its own id, and `runs` counts them. A cancelled one needs a new question.
+- Nothing is charged for a question today, so a cancel has no credits to give back. A job is cancelled where jobs are.
 
 ## Screens
 
@@ -149,7 +170,23 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
   in the simple Studio, and closing it goes back; the workspace that the browser keeps stays as it was chosen.
 - What is on the page is in memory, per account. The browser stores none of it.
 
-Not here yet: what changed in the scene while a proposal waited, and by which session. The bar lists the edits, as before.
+#### When the scene changed
+
+`client/src/components/sessions/stale-proposal.tsx` shows both halves, in the bar, the Ask sheet and the full workspace.
+
+- **What changed**: the scene's own list of edits since the proposal, newest first. An edit is "from" a session only when the
+  scene's log names the command and the command names one of the person's sessions. Otherwise only the time and the edit are given.
+  A revision that only noted a take is left out.
+- **What the proposal means now**: the check runs by itself when the scene moves on, and when the session is opened. The result is still the
+  same change, a new proposal, or a reason with Ask again and Reject. Apply names the revision that was checked, and is off
+  while a check runs or the page does not show that revision yet.
+- **Decide later** folds it away on this page. The proposal stays in the session: after a reload it is checked and shown again.
+- **A change by hand to the same object** on this page (its place, size, turn, shape or material, or removing it) sets the
+  proposal aside once it is saved, and says so. The words stay in the conversation, and in the field if it was empty. An edit made
+  anywhere else, one from before the proposal, or an Undo, sets nothing aside: the two halves are shown.
+- **An Apply that loses the race** applies nothing, says so, and the proposal is checked again.
+- The old place of each changed object is outlined in white. After a reload it comes from the scene's list of edits; an
+  object that was added before that list begins has no outline. An older revision cannot be opened.
 
 ## Four different things
 

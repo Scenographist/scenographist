@@ -12,8 +12,8 @@ import { parseBody } from "./projects";
 import { WorkSessions, workSessionId } from "../services/sessions";
 import { applyInSession, askInSession, recheckInSession, rejectInSession } from "../services/sessionRequests";
 import {
-  applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, saveDraftInput, sessionCursor,
-  type MessageList, type OpenSession, type SessionList,
+  applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, rejectProposalInput, saveDraftInput, sessionCursor,
+  clearSessionInput, forkSessionInput, type MessageList, type OpenSession, type SessionList,
 } from "../../shared/session-api";
 import { SessionError } from "../../shared/sessions";
 
@@ -53,13 +53,34 @@ sessions.patch("/api/sessions/:id", async (c) => {
     : change.state === "archived" ? await store.archive(userId, id) : await store.reopen(userId, id);
   return c.json({ session });
 });
+sessions.delete("/api/sessions/:id", async (c) =>
+  c.json({ deleted: await new WorkSessions(c.env).delete(c.get("userId"), c.req.param("id"), (files) => c.env.BUCKET.delete(files)) }));
+sessions.post("/api/sessions/:id/clear", async (c) => {
+  const { generation } = await parseBody(await body(c), clearSessionInput);
+  return c.json({ session: await new WorkSessions(c.env).clear(c.get("userId"), c.req.param("id"), generation) });
+});
+sessions.post("/api/sessions/:id/fork", async (c) => {
+  const { operationId, through } = await parseBody(await body(c), forkSessionInput), userId = c.get("userId");
+  const session = await new WorkSessions(c.env).fork(userId, c.req.param("id"), { id: await workSessionId(userId, operationId), through });
+  return c.json({ session }, 201);
+});
+/** A question that is still worked on, for another device or after a lost answer. */
+sessions.get("/api/sessions/:id/turns/:operationId", async (c) => {
+  const [turn] = await new WorkSessions(c.env).turns(c.get("userId"), c.req.param("id"), [c.req.param("operationId")]);
+  if (!turn) throw notFound();
+  return c.json({ turn });
+});
+sessions.post("/api/sessions/:id/turns/:operationId/cancel", async (c) =>
+  c.json({ turn: await new WorkSessions(c.env).cancel(c.get("userId"), c.req.param("id"), c.req.param("operationId")) }));
 sessions.get("/api/sessions/:id/messages", async (c) => {
   const { limit, cursor } = await parseBody(c.req.query(), listMessagesQuery);
   const store = new WorkSessions(c.env), read = (page: { before?: number; limit: number }) => store.messages(c.get("userId"), c.req.param("id"), page);
   const [items, [newest]] = await Promise.all([read({ before: cursor, limit }), read({ limit: 1 })]);
   // Messages are numbered from 1 without gaps.
   const first = items.at(-1)?.seq ?? 1;
-  return c.json({ items: items.reverse(), next: first > 1 ? String(first) : null, total: newest?.seq ?? 0 } satisfies MessageList);
+  const asked = [...new Set(items.reverse().flatMap((m) => m.operationId ?? []))];
+  const turns = asked.length ? await store.turns(c.get("userId"), c.req.param("id"), asked) : [];
+  return c.json({ items, turns, next: first > 1 ? String(first) : null, total: newest?.seq ?? 0 } satisfies MessageList);
 });
 sessions.get("/api/sessions/:id/draft", async (c) => c.json({ draft: await new WorkSessions(c.env).draft(c.get("userId"), c.req.param("id")) }));
 sessions.put("/api/sessions/:id/draft", async (c) => {
@@ -82,8 +103,8 @@ sessions.post("/api/sessions/:id/proposal/apply", async (c) => {
   return c.json(result, result.applied.replayed ? 200 : 201);
 });
 sessions.post("/api/sessions/:id/proposal/reject", async (c) => {
-  const { proposalId } = await parseBody(await body(c), proposalInput);
-  return c.json({ session: await rejectInSession(c.env, c.get("userId"), c.req.param("id"), proposalId) });
+  const { proposalId, outcome } = await parseBody(await body(c), rejectProposalInput);
+  return c.json({ session: await rejectInSession(c.env, c.get("userId"), c.req.param("id"), proposalId, outcome) });
 });
 
 export default sessions;

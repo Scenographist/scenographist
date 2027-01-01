@@ -138,7 +138,7 @@ export function useScene(id: string | undefined) {
       ws?.close();
     };
   }, [id, client, outbox]);
-  const edit = useCallback(async (ops: SceneOp[]) => { if (id) await outbox.edit(ops); }, [id, outbox]);
+  const edit = useCallback(async (ops: SceneOp[], saved?: (revision: number) => void) => { if (id) await outbox.edit(ops, saved); }, [id, outbox]);
   const undo = useCallback(() => outbox.travel("undo"), [outbox]),
     redo = useCallback(() => outbox.travel("redo"), [outbox]);
   // The cache, not this render's data: the two update a moment apart.
