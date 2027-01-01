@@ -261,7 +261,8 @@ test('hundreds of projects and scenes open and are searched with few requests', 
   await atTop(page, 'Projects · 400');
   // One page of each list; the rail and Commands add no list of their own.
   expect(asked.sort()).toEqual(['/api/dashboard/scenes?limit=24', '/api/projects?limit=24']);
-  // The notices of the service are one of them, on every page.
+  // The notices of the service are one of them, on every page. Counted once the last one has left.
+  await page.waitForLoadState('networkidle');
   expect(calls.length, calls.join(' ')).toBeLessThanOrEqual(10);
   await projects.getByRole('searchbox').focus();
   const started = Date.now();

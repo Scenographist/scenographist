@@ -83,6 +83,27 @@ it("takes the count from the account answer, and asks for the notices only when 
   expect(lists()).toBe(1);
 });
 
+it("does not ask for the notices when the account says none is unread, until they are opened or the tab comes back", async () => {
+  const none = { notifications: [], unread: 0, cursor: -1 };
+  const lists = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/notifications").length;
+  queryClient.setQueryData(["/api/notifications"], none);
+  rows = [notice(1, { read: true })];
+  show(<Notices />);
+  await act(async () => {});
+  expect(lists()).toBe(0);
+  act(() => window.history.pushState(null, "", "/dashboard?notices=1"));
+  await screen.findByText("Ada approved Take 1");
+  expect(lists()).toBe(1);
+  cleanup();
+  window.history.replaceState(null, "", "/dashboard");
+  queryClient.setQueryData(["/api/notifications"], none);
+  rows = [notice(2)];
+  show(<Notices />);
+  act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  await screen.findByText("Ada approved Take 2");
+  expect(lists()).toBe(2);
+});
+
 it("does not call a count without its list an empty list", async () => {
   window.history.replaceState(null, "", "/dashboard?notices=1");
   queryClient.setQueryData(["/api/notifications"], { notifications: [], unread: 1, cursor: -1 });

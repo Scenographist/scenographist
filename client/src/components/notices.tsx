@@ -11,10 +11,12 @@ import type { Notice, NoticeList } from "@shared/schema";
 export const NOTICES_KEY = ["/api/notifications"];
 /**
  * The account's notices (#1093). They are kept on the server, so coming back to
- * this tab or back online reads whatever arrived while it was away.
+ * this tab or back online reads whatever arrived while it was away. When the
+ * account came with nothing unread, showing the page does not ask for the list.
  */
-export const useNotices = (enabled = true) =>
-  useQuery<NoticeList>({ queryKey: NOTICES_KEY, enabled, staleTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: true });
+export const useNotices = (asked: boolean) =>
+  useQuery<NoticeList>({ queryKey: NOTICES_KEY, staleTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: true,
+    refetchOnMount: ({ state: { data } }) => asked || !data || data.cursor >= 0 || data.unread > 0 });
 /** The unread count. It comes with the account, so opening a page does not ask for the list. */
 export const useUnread = (enabled = true) =>
   useQuery<NoticeList>({ queryKey: NOTICES_KEY, enabled, staleTime: Infinity, refetchOnWindowFocus: "always", refetchOnReconnect: "always" }).data?.unread ?? 0;
@@ -23,9 +25,11 @@ export const useUnread = (enabled = true) =>
 export function Notices() {
   const client = useQueryClient();
   const asked = new URLSearchParams(useSearch()).get("notices") === "1";
-  const list = useNotices();
+  const list = useNotices(asked), { refetch } = list;
   const heading = useRef<HTMLHeadingElement>(null);
   const loaded = list.isSuccess && list.data.cursor >= 0;
+  // Opened from More while the page was there already.
+  useEffect(() => { if (asked && !loaded) void refetch({ cancelRefetch: false }); }, [asked]);
   useEffect(() => { if (asked && loaded) heading.current?.focus(); }, [asked, loaded]);
   const refresh = () => Promise.all([NOTICES_KEY, ["/api/dashboard/needs-you"]].map((queryKey) => client.invalidateQueries({ queryKey })));
   // A notice that could not be marked stays unread and says so by staying.
