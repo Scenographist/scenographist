@@ -134,7 +134,7 @@ undecided and means no limit. It brings no credits, and the account is not shown
 
 ## Applying and undoing
 
-Apply migration 0083 **before** the Worker: without it every plan check fails. Going back to
+Apply migration 0101 **before** the Worker: without it every plan check fails. Going back to
 the earlier Worker is safe; it does not count use or apply an operator's plans meanwhile. It
 also leaves `past_due_since` alone, so if a payment is made and fails again during that time,
 the days of grace count from the first of the two failures.
