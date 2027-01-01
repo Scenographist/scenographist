@@ -202,6 +202,34 @@
       "sha256": "22b8d5d9d8651937f88ee2cb2150847436f53009eb368bd0dc84b9fd2b2577d7"
     },
     {
+      "name": "0099_review_link_full_captions.sql",
+      "sha256": "cc3a44e459b906799dd561b259bad868bd78b9c69f0e72db3999ba2df90aee3c"
+    },
+    {
+      "name": "0100_work_sessions.sql",
+      "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
+    },
+    {
+      "name": "0101_plan_periods.sql",
+      "sha256": "692837eeedf86325c19a86a94ea569158e2f9034c0d508bd90b9ae0f0b6e1cec"
+    },
+    {
+      "name": "0102_usage_events.sql",
+      "sha256": "337eeed807132f967c93a712d29921a5033feb0da7b73cbe98e2ea6648a93223"
+    },
+    {
+      "name": "0103_account_deletions.sql",
+      "sha256": "49a3cfc89c0988bcd80519b12b8133d5dcc18030c060b3beaa446efc715c9a5c"
+    },
+    {
+      "name": "0104_storage_holds.sql",
+      "sha256": "c74e44d0703ea0b90b3d001f1c9e5367cac6ac24e13b99d21d8a59335a407519"
+    },
+    {
+      "name": "0105_account_protection.sql",
+      "sha256": "4f038a8445c94bd47db779c7ef2470a8ad06d3bcd86d4fbb9f361ebd15d56cb5"
+    },
+    {
       "name": "0106_connector_connections.sql",
       "sha256": "eb666f4f4bcf11c0bfb092817dca668ef42bdc3bcf260b773b5a0717fd90e7a8"
     },
@@ -253,6 +281,12 @@
       "tag": "v4",
       "new_sqlite_classes": [
         "UserFeed"
+      ]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": [
+        "WorkSession"
       ]
     }
   ]

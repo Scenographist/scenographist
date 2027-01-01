@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { type ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { useShortcuts } from "@/lib/shortcuts";
+import { AskShown } from "./ask-voice";
 import { type GuidedView, walkedScenes } from "./guided-studio";
 import { Guided, guidedTools } from "./guided-studio.fixture";
 import type { PrecisionAt } from "./precision-panel";
@@ -311,6 +312,52 @@ it("gives a phone's bottom row to the keyboard, and takes it back with the page'
     act(() => { vi.advanceTimersByTime(600); });
     expect(row()).toBe(true);
   } finally { vi.useRealTimers(); height(tall); }
+});
+
+it("has Front beside Plan and 3D: it only looks, and the camera of 3D is neither given nor reported", () => {
+  const goTo = { position: { x: 1, y: 2, z: 3 }, target: { x: 0, y: 0, z: 0 }, key: "kept" };
+  const { views, props, rerender, selections } = renderGuided({ goTo });
+  expect(screen.getByRole("group", { name: "View" }).textContent).toBe("Plan3DFrontVisitor");
+  fireEvent.click(screen.getByRole("button", { name: "Front" }));
+  expect(views).toEqual(["front"]);
+  rerender(<Guided {...props} view="front" />);
+  expect(screen.getByRole("button", { name: "Front" }).getAttribute("aria-pressed")).toBe("true");
+  expect(viewports.at(-1)).toMatchObject({ view: "front", goTo: undefined, onCamera: undefined });
+  viewports.at(-1)!.onSelect!("Bench 1", false);
+  expect(selections).toEqual([["Bench 1"]]);
+  // A walk needs 3D, and comes back here.
+  fireEvent.click(screen.getByRole("button", { name: "Visitor" }));
+  rerender(<Guided {...props} view="perspective" />);
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(views).toEqual(["front", "perspective", "front"]);
+  expect(announced()).toBe("Stopped walking. Front is open.");
+  rerender(<Guided {...props} view="perspective" />);
+  expect(viewports.at(-1)).toMatchObject({ goTo, onCamera: props.onCamera });
+});
+
+it("has Front in a phone's Scene tools, whose header has room for two views beside the selection", () => {
+  const { views, props, rerender } = renderGuided({ mobile: true });
+  expect(screen.getByRole("group", { name: "View" }).textContent).toBe("Plan3D");
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Front view" }));
+  expect([views, screen.queryByRole("region", { name: "Scene tools" })]).toEqual([["front"], null]);
+  rerender(<Guided {...props} view="front" />);
+  expect(screen.getByRole("button", { name: "Front", pressed: true })).toBeTruthy();
+});
+
+it("says in every view that Ask is out of sight, which ends Voice: a closed sheet and a walk", () => {
+  function Shown() { return <output>{String(useContext(AskShown))}</output>; }
+  const { props, rerender } = renderGuided({ ask: <Shown /> }), shown = () => document.querySelector("output")!.textContent;
+  expect(shown()).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Visitor" }));
+  expect(shown()).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  rerender(<Guided {...props} mobile />);
+  expect(shown()).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  expect(shown()).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(shown()).toBe("false");
 });
 
 it("walks inside Guided from Visitor: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {

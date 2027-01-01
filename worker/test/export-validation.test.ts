@@ -53,6 +53,13 @@ it("only a registered runner can send a result, and only for a package its owner
   await ask(id);
   await requestAs(f.user, `/api/scenes/${f.scene.id}`, { method: "DELETE" });
   expect([(await runner(id)).status, (await send(id, good)).status]).toEqual([404, 404]);
+  // An account on its way out gives nothing away, also with the request still open.
+  await requestAs(f.user, `/api/deleted/scenes/${f.scene.id}/restore`, json("POST", {}));
+  const other = await f.pack();
+  expect((await ask(other)).status).toBe(202);
+  expect((await runner(other)).status).toBe(200);
+  await env.DB.prepare("INSERT INTO account_deletions (user_id, requested_at, delete_after) VALUES (?, '2026-01-01', '2999-01-01')").bind(f.user.id).run();
+  expect((await runner(other)).status).toBe(404);
 });
 
 it("works out passed or failed itself, and keeps what was expected and seen", async () => {

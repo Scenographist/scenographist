@@ -89,6 +89,8 @@ it("gives one answer for every link that does not work", async () => {
   await set("UPDATE package_share_grants SET expires_at = ?", later); await works();
   await requestAs(f.user, `/api/scenes/${f.scene.id}`, { method: "DELETE" }); await refused("scene deleted");
   await requestAs(f.user, `/api/deleted/scenes/${f.scene.id}/restore`, json("POST", {})); await works();
+  await set("INSERT INTO account_deletions (user_id, requested_at, delete_after) VALUES (?, ?, ?)", f.user.id, past, later); await refused("account leaving");
+  await set("DELETE FROM account_deletions"); await works();
   await set("UPDATE export_packages SET expired_at = ?, expires_at = ?", past, past); await refused("package expired");
   await set("UPDATE export_packages SET expired_at = NULL, expires_at = NULL"); await works();
   // A file replaced by one of the same length no longer matches the receipt.

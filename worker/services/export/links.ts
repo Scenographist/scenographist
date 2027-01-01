@@ -11,7 +11,7 @@
  */
 import type { Env } from "../../env";
 import { generateToken, hashToken } from "../../auth/session";
-import { liveScene } from "../../db/deleted";
+import { liveScene, stayingAccount } from "../../db/deleted";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { id as newId } from "../../lib/ids";
 import { hashPassword } from "../../lib/password";
@@ -87,7 +87,7 @@ export async function openLink(env: Env, token: string): Promise<LinkRow> {
   if (!sharingOn(env) || !token || token.length > 200) throw noLink();
   const row = await env.DB.prepare(
     `SELECT g.* FROM package_share_grants g JOIN export_packages p ON p.id = g.package_id
-     WHERE g.token_hash = ? AND g.revoked_at IS NULL AND g.expires_at > ? AND ${liveScene("p.scene_id")}`,
+     WHERE g.token_hash = ? AND g.revoked_at IS NULL AND g.expires_at > ? AND ${liveScene("p.scene_id")} AND ${stayingAccount("g.user_id")}`,
   ).bind(await hashToken(token), new Date().toISOString()).first<LinkRow>();
   if (!row) throw noLink();
   return row;
@@ -104,7 +104,7 @@ export async function sharedPackage(env: Env, link: LinkRow): Promise<SharedPack
 
 /** Count and record one download. Refuses when the link ended since it was read. */
 export async function recordDownload(env: Env, link: LinkRow, path: string | null) {
-  const now = new Date().toISOString(), open = "id = ? AND revoked_at IS NULL AND expires_at > ?";
+  const now = new Date().toISOString(), open = `id = ? AND revoked_at IS NULL AND expires_at > ? AND ${stayingAccount("package_share_grants.user_id")}`;
   const [, counted] = await env.DB.batch([
     env.DB.prepare(`INSERT INTO package_downloads (id, grant_id, package_id, path, at) SELECT ?, id, package_id, ?, ? FROM package_share_grants WHERE ${open}`)
       .bind(newId("pdl"), path, now, link.id, now),

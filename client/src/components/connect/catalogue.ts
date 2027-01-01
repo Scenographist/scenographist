@@ -100,7 +100,7 @@ export const CONNECTORS: Connector[] = [
     data: "Venue photos and plan images, laid out as a scene draft",
     categories: ["images"],
     availability: "available",
-    href: "/studio",
+    href: "/dashboard",
   },
   {
     id: "google-drive",
@@ -172,7 +172,7 @@ export const CONNECTORS: Connector[] = [
     data: "Previs, stage, engine (UE5, Unity 6, Godot 4) and BIM packages",
     categories: ["cad"],
     availability: "available",
-    href: "/studio",
+    href: "/dashboard",
   },
   {
     id: "frozen-takes",
@@ -183,7 +183,7 @@ export const CONNECTORS: Connector[] = [
     data: "A frozen take, stored as a package and downloaded as a file",
     categories: ["images", "cad"],
     availability: "available",
-    href: "/studio",
+    href: "/dashboard",
     note: "In Studio, open Takes and choose Publish. Publishing does not send the package to anyone.",
   },
   {

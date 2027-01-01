@@ -3,6 +3,7 @@
  * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
  * mint another token and cannot approve its own paid proposal.
  */
+import { spentByToken } from "../services/mcp/proposals";
 import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { recordRevoked } from "../services/withdrawals";
 import { Hono } from "hono";
@@ -44,6 +45,9 @@ const createTokenSchema = z
     scopes: z.array(z.enum(EXTRA_SCOPE_IDS)).max(EXTRA_SCOPE_IDS.length).optional(),
     /** Lets the token itself confirm calls that spend credits (apply_proposal). */
     allowSpending: z.boolean().optional(),
+    /** The most credits the token may spend by itself, in all and in one UTC day (#1264). Omit for no limit of its own. */
+    spendLimitTotal: z.number().int().min(0).max(1_000_000).optional(),
+    spendLimitDay: z.number().int().min(0).max(1_000_000).optional(),
     expiresInDays: z.number().int().min(1).max(TOKEN_MAX_DAYS).optional(),
   })
   .strict();
@@ -74,6 +78,8 @@ interface TokenRow {
   access: "read" | "write";
   scopes: string;
   allow_spending: number;
+  spend_limit_total: number | null;
+  spend_limit_day: number | null;
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -90,6 +96,8 @@ const toToken = (r: TokenRow) => ({
   access: r.access,
   scopes: storedScopes(r.scopes, r.access),
   allowSpending: r.allow_spending === 1,
+  spendLimitTotal: r.spend_limit_total,
+  spendLimitDay: r.spend_limit_day,
   createdAt: r.created_at,
   lastUsedAt: r.last_used_at,
   revokedAt: r.revoked_at,
@@ -123,6 +131,7 @@ tokens.post("/api/tokens", async (c) => {
   }
   // Spending is a write; a read token cannot confirm paid calls.
   if (body.access === "read" && body.allowSpending) throw badRequest("A read-only token cannot spend credits");
+  if (!body.allowSpending && (body.spendLimitTotal !== undefined || body.spendLimitDay !== undefined)) throw badRequest("A spending limit needs a token that may spend");
   const access = body.access ?? "write";
   const scopes = extraScopes(body.scopes ?? [], access);
   if (body.scopes?.some((s) => !scopes.includes(s))) throw badRequest("A read-only token cannot start new work");
@@ -140,6 +149,8 @@ tokens.post("/api/tokens", async (c) => {
     access,
     scopes: scopes.join(" "),
     allow_spending: body.allowSpending ? 1 : 0,
+    spend_limit_total: body.spendLimitTotal ?? null,
+    spend_limit_day: body.spendLimitDay ?? null,
     created_at: createdAt,
     expires_at: new Date(Date.parse(createdAt) + (body.expiresInDays ?? TOKEN_MAX_DAYS) * DAY_MS).toISOString(),
     last_used_at: null,
@@ -147,7 +158,7 @@ tokens.post("/api/tokens", async (c) => {
   };
   // Ending all of a person's access must not leave a token made at that moment.
   const inserted = await c.env.DB.prepare(
-    `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?) AND ${free.sql}`,
+    `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending, spend_limit_total, spend_limit_day, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?) AND ${free.sql}`,
   )
     .bind(
       row.id,
@@ -161,6 +172,8 @@ tokens.post("/api/tokens", async (c) => {
       row.access,
       row.scopes,
       row.allow_spending,
+      row.spend_limit_total,
+      row.spend_limit_day,
       row.created_at,
       row.expires_at,
       await currentSessionId(c),
@@ -183,7 +196,8 @@ tokens.post("/api/tokens", async (c) => {
 tokens.get("/api/tokens", async (c) => {
   c.header("Cache-Control", "private, no-store");
   const { results } = await c.env.DB.prepare(
-    `SELECT t.id, t.label, t.client_kind, t.application, t.scene_id, t.project_id, t.access, t.scopes, t.allow_spending,
+    `SELECT t.id, t.label, t.client_kind, t.application, t.scene_id, t.project_id, t.access, t.scopes, t.allow_spending, t.spend_limit_total, t.spend_limit_day,
+            ${spentByToken()} AS spent,
             t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,
             ${CONNECTION_ENDS} AS expires_at,
             (SELECT MAX(l.last_seen_at) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id) AS last_exchange_at,
@@ -191,9 +205,9 @@ tokens.get("/api/tokens", async (c) => {
        FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
   )
     .bind(c.get("userId"))
-    .all<TokenRow & { last_exchange_at: string | null; conflict_scenes: number }>();
+    .all<TokenRow & { spent: number; last_exchange_at: string | null; conflict_scenes: number }>();
   return c.json(
-    results.map((r) => ({ ...toToken(r), lastExchangeAt: r.last_exchange_at, conflictScenes: r.conflict_scenes })),
+    results.map((r) => ({ ...toToken(r), spentByToken: r.spent, lastExchangeAt: r.last_exchange_at, conflictScenes: r.conflict_scenes })),
   );
 });
 

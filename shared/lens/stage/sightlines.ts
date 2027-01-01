@@ -109,6 +109,9 @@ export function allSeats(objects: SceneObject[]) {
   return objects.flatMap((o) => (o.kind === "seating_block" ? deriveSeats(o) : o.kind === "standing_area" ? deriveStanding(o) : []));
 }
 export const seatName = (s: Pick<Seat, "row" | "number" | "standing">) => `row ${s.row}, ${s.standing ? "person" : "seat"} ${s.number}`;
+/** What a seat's view is aimed at: the middle of the acting area. */
+export const stageCentre = ({ actingArea: a, targetHeight }: StageSettings): Vec3 =>
+  ({ x: a.reduce((s, p) => s + p.x, 0) / a.length, y: targetHeight, z: a.reduce((s, p) => s + p.z, 0) / a.length });
 /** Grid of target points inside the acting area at the target height. */
 export function sampleActingArea(area: Vec2[], spacing = 1, height = 1): Vec3[] {
   const xs = area.map((p) => p.x),

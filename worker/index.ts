@@ -41,6 +41,9 @@ import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import accountRoutes from "./routes/account";
+import accountDeletionRoutes from "./routes/account-deletion";
+import { sweepAccountDeletions } from "./services/account-deletion";
+import pricingRoutes from "./routes/pricing";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
 import { requestSize } from "./middleware/bodyLimit";
@@ -51,6 +54,8 @@ import { indexPending } from "./services/export/receipt-index";
 import { sweepExpiredPackages } from "./services/export/lifetime";
 import { sendAlerts } from "./services/admin/alerts";
 import { sweepCredits } from "./services/credit-ledger";
+import { sweepStripeComparison } from "./services/stripe-comparison";
+import { pruneSignInFailures } from "./services/sign-in-guard";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepUnusedAssets } from "./services/unused-assets";
@@ -59,11 +64,12 @@ import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
+import sessionRoutes from "./routes/sessions";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import soundRoutes from "./routes/sounds";
 import briefDraftRoutes from "./routes/briefDrafts";
-import sessionRoutes from "./routes/account-sessions";
+import accountSessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
@@ -85,7 +91,7 @@ import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
 import { currentNotices } from "./services/admin/notices";
 import { watched } from "./services/schedule";
-import { pauseGate, pausedBy, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
+import { pauseGate, pausedBy, personOf, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
 import { getSession } from "./auth/session";
 import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
@@ -220,7 +226,7 @@ export function createApp(
     const personal = switches.some((s) => s.scope !== "all");
     c.header("Cache-Control", personal ? "private, no-store" : "public, max-age=30");
     const user = personal ? (await getSession(c))?.user : undefined;
-    return c.json(publicInventory(withPauses(inventory, switches, user && { id: user.id, plan: user.subscriptionTier })));
+    return c.json(publicInventory(withPauses(inventory, switches, user && await personOf(c.env, switches, user.id))));
   });
 
   // #1323: what an operator tells customers about an incident; anyone may read it.
@@ -242,13 +248,16 @@ export function createApp(
   app.route("/", notificationRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", accountRoutes);
+  app.route("/", accountDeletionRoutes);
+  app.route("/", pricingRoutes);
   app.route("/", authRoutes);
-  app.route("/", sessionRoutes);
+  app.route("/", accountSessionRoutes);
   app.route("/", adminRoutes);
   app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
   app.route("/", projectEstimateRoutes);
   app.route("/", messageRoutes);
+  app.route("/", sessionRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
   app.route("/", soundRoutes);
@@ -316,6 +325,7 @@ export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
 export { UserFeed } from "./durable/UserFeed";
+export { WorkSession } from "./durable/WorkSession";
 
 export default {
   fetch: app.fetch,
@@ -329,6 +339,8 @@ export default {
       const { failed } = await sweepDeleted(env,controller.scheduledTime);
       if (failed) throw new Error(`${failed} could not be deleted for good`);
     }).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
+    ctx.waitUntil(watched(env,"sweepAccountDeletions",() => sweepAccountDeletions(env,controller.scheduledTime)).catch(cronFailure("Account deletion sweep failed","sweepAccountDeletions",run)));
+    ctx.waitUntil(watched(env,"pruneSignInFailures",() => pruneSignInFailures(env,controller.scheduledTime)).then(()=>undefined,cronFailure("Sign-in failure retention failed","pruneSignInFailures",run)));
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
@@ -343,6 +355,9 @@ export default {
     })().catch(cronFailure("Package expiry sweep failed","sweepExpiredPackages",run)));
     // Receipts from before they were indexed, and any whose rows failed (#1097).
     ctx.waitUntil(indexPending(env).catch(cronFailure("Receipt index sweep failed","indexPending",run)));
+    // Once a day: payments Stripe lists against the ledger (#1199). Not watched: with Stripe down for
+    // hours, /api/ready would call this service broken. A failure is logged.
+    ctx.waitUntil(sweepStripeComparison(env,controller.scheduledTime).then(()=>undefined,cronFailure("Stripe comparison failed","sweepStripeComparison",run)));
     // Private copies of uploads that nothing needs any more (#363).
     ctx.waitUntil(watched(env,"sweepQuarantine",async () => {
       if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);

@@ -52,7 +52,7 @@ describe("dashboard routes", () => {
     expect(rows[0].footprint.width).toBeCloseTo(12.34, 9);
     expect((await ops(a.user, a.scene, [{ type: "add", object: input("box") }])).status).toBe(200);
     rows = await summary(a.user);
-    expect(rows[0]).toMatchObject({ stage: "blockout", objectCount: 1 });
+    expect(rows[0]).toMatchObject({ stage: "blockout", objectCount: 1, revision: a.scene.revision + 1 });
     expect((await ops(a.user, a.scene, [
       { type: "add", object: input("lx", { kind: "lighting_position", group: "lights", params: { type: "bar", label: "LX1", length: 4, height: 6 }, size: { width: 4, depth: 0.1, height: 0.1 }, position: { x: 0, y: 6, z: 0 } }) },
       { type: "add", object: input("f", { kind: "fixture", group: "lights", params: { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "", positionId: "lx", offset: 1, focus: { x: 0, y: 0, z: 0 }, beamAngle: 20 } }) },

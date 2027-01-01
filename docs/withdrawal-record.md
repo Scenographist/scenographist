@@ -19,6 +19,7 @@ two times. No names, text or file bytes. A file's id is the SHA-256 of its bytes
 | `scene` | One is deleted for good on its own. |
 | `file`, `chat`, `task`, `export-package` | One is deleted on its own. |
 | `file-check` | The safety check of a project file is withdrawn. The file stays listed for its owner, and no longer opens. |
+| `account` | A whole account is deleted for good ([how](account-deletion.md)). It covers every project of the account. |
 | `review-link`, `package-link`, `api-token`, `admin-grant` | Access is revoked, including a connected app's grant ended for any reason. |
 
 A project or scene in Recently deleted (#353) has no entry yet: it gets one when the

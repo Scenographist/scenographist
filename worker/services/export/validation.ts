@@ -10,7 +10,7 @@
 import type { Env } from "../../env";
 import { canonicalJson, sha256Hex } from "../../../shared/export/take-publication";
 import { checksPass, packageSha256, type ValidationCheck, type ValidationReport } from "../../../shared/export/package-validation";
-import { liveScene } from "../../db/deleted";
+import { liveScene, stayingAccount } from "../../db/deleted";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { currentDigests, type Digests } from "./digests";
 import { packageExpiry } from "./lifetime";
@@ -102,7 +102,7 @@ export async function openRequest(env: Env, packageId: string) {
 /** A package as the runner may see it: only while its owner's request is open. */
 export async function packageForRunner(env: Env, packageId: string) {
   const pkg = (await openRequest(env, packageId))
-    && await env.DB.prepare(`SELECT * FROM export_packages WHERE id = ? AND status = 'succeeded' AND cancelled_at IS NULL AND ${liveScene("export_packages.scene_id")}`).bind(packageId).first<PackageRow>();
+    && await env.DB.prepare(`SELECT * FROM export_packages WHERE id = ? AND status = 'succeeded' AND cancelled_at IS NULL AND ${liveScene("export_packages.scene_id")} AND ${stayingAccount("export_packages.user_id")}`).bind(packageId).first<PackageRow>();
   if (!pkg || (await packageExpiry(env, pkg)).expired) throw notFound("Package not found");
   const files = await packageFiles(env, pkg.id);
   if (files.length > MAX_FILES || files.reduce((n, f) => n + (f.size_bytes ?? 0), 0) > MAX_RECEIPT_BYTES)
