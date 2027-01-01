@@ -111,7 +111,7 @@ export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: 
           if (file) void run(async () => { const s = await addProjectStem(projectId, file); return s.state === "draft" ? `${s.name} is uploaded.` : `${s.name} was already here.`; });
         }} /></label>
       <p role="status" aria-live="polite">{busy ? "Working…" : note}</p>
-      {sounds.error && <p role="alert">{sounds.error} <button type="button" onClick={() => void sounds.refresh()}>Try again</button></p>}
+      {sounds.error && <p role="alert">{sounds.error} <button type="button" onClick={() => { heading.current?.focus(); void sounds.refresh(); }}>Try again</button></p>}
       <ul className="space-y-2">
         {shown.map((s) => {
           const key = `${s.assetId}-${s.version}`;
