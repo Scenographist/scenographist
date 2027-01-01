@@ -172,11 +172,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `build_pieces` | `migrations/0010_build_sheet.sql` | 4 | `id`, `scene_id`, `object_id`, `template`, `source_kind`, `fidelity`, `job_id`, `status`, `created_at`, `updated_at` |
 | `cad_operations` | `migrations/0030_cad_operations.sql` | 0 | `scene_id`, `operation_id`, `object_id`, `scene_revision`, `request_digest`, `receipt` |
 | `chat_messages` | `migrations/0001_initial_schema.sql` | 4 | `id`, `chat_id`, `project_id`, `role`, `created_at` |
-| `evidence_approvals` | `migrations/0067_project_evidence.sql` | 2 | `seq`, `source_id`, `version`, `purpose`, `audience`, `venue`, `outcome`, `expires_at`, `created_at` |
-| `evidence_items` | `migrations/0067_project_evidence.sql` | 3 | `id`, `project_id`, `source_id`, `version`, `decision`, `status`, `rationale`, `revision`, `corrects`, `search`, `operation_id`, `created_at`, `updated_at` |
-| `evidence_pins` | `migrations/0067_project_evidence.sql` | 0 | `chat_id`, `source_id`, `version` |
-| `evidence_sources` | `migrations/0067_project_evidence.sql` | 2 | `id`, `project_id`, `version`, `created_at`, `updated_at` |
-| `evidence_versions` | `migrations/0067_project_evidence.sql` | 0 | `source_id`, `version`, `file_id`, `created_at` |
+| `evidence_approvals` | `migrations/0113_project_evidence.sql` | 2 | `seq`, `source_id`, `version`, `purpose`, `audience`, `venue`, `outcome`, `expires_at`, `created_at` |
+| `evidence_items` | `migrations/0113_project_evidence.sql` | 3 | `id`, `project_id`, `source_id`, `version`, `decision`, `status`, `rationale`, `revision`, `corrects`, `search`, `operation_id`, `created_at`, `updated_at` |
+| `evidence_pins` | `migrations/0113_project_evidence.sql` | 0 | `chat_id`, `source_id`, `version` |
+| `evidence_sources` | `migrations/0113_project_evidence.sql` | 2 | `id`, `project_id`, `version`, `created_at`, `updated_at` |
+| `evidence_versions` | `migrations/0113_project_evidence.sql` | 0 | `source_id`, `version`, `file_id`, `created_at` |
 | `export_dispatches` | `migrations/0025_export_dispatch.sql` | 2 | `package_id`, `request_id`, `state`, `total`, `sent`, `attempts`, `created_at`, `updated_at` |
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source` |
