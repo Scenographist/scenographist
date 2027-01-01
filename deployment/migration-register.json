@@ -9,7 +9,9 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
+      "breaksPrevious": [
+        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
+      ]
     },
     {
       "number": 45,
@@ -52,8 +54,8 @@
       "workerRollback": "Safe. The older Worker does not read them and leaves the new columns empty."
     },
     {
-      "number": 86,
-      "name": "0086_connector_scopes.sql",
+      "number": 112,
+      "name": "0112_connector_scopes.sql",
       "pr": 1491,
       "summary": "Connections: extra permissions and the application behind them, plus acknowledgements of published takes.",
       "workerFirst": "Creating, refreshing and using any connection fails until the migration is applied.",

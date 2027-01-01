@@ -174,7 +174,7 @@
       "sha256": "21157a03cc2cf5aaa418d518c3e1213c2983164e0f358ea6d4ca8337523e567e"
     },
     {
-      "name": "0086_connector_scopes.sql",
+      "name": "0112_connector_scopes.sql",
       "sha256": "fc14a8ef5fd5dd2725a94cc254d485d8dd2d569e8889fbdb3d268df692ec653a"
     }
   ],

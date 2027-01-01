@@ -195,7 +195,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
 | `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
-| `publication_acknowledgements` | `migrations/0086_connector_scopes.sql` | 1 | `id`, `take_id`, `token_id`, `publication_id`, `digest`, `receipt`, `created_at` |
+| `publication_acknowledgements` | `migrations/0112_connector_scopes.sql` | 1 | `id`, `take_id`, `token_id`, `publication_id`, `digest`, `receipt`, `created_at` |
 | `request_errors` | `migrations/0013_admin.sql` | 0 | `correlation_id`, `at`, `route`, `status`, `duration_ms`, `job_id`, `export_id` |
 | `request_rollups` | `migrations/0013_admin.sql` | 0 | `minute`, `route`, `status_class`, `count`, `total_ms`, `max_ms` |
 | `review_comments` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |

@@ -17,7 +17,7 @@ const MAX_ROWS = 50;
 
 /**
  * api_tokens.client_kind allows four values only (migration 0009), so the
- * newer kinds are kept in `application` (0086) on a row of kind "other".
+ * newer kinds are kept in `application` (0112) on a row of kind "other".
  */
 const STORED_KINDS = new Set<string>(["blender", "unreal", "unity", "other"]);
 export const storedKind = (kind: ConnectionKind) =>
