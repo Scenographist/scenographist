@@ -12,7 +12,7 @@
  * The reservation is also the replay record: the same operation id never
  * runs twice, and reusing it for a different request is refused.
  */
-import { accountCeiling, requireEntitlement } from "./entitlements";
+import { accountCeiling, requireEntitlement, takeGeneration } from "./entitlements";
 import { z } from "zod";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Context } from "hono";
@@ -21,7 +21,7 @@ import type { AppEnv, Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { now } from "../lib/ids";
 import { evaluateCapabilities } from "./capabilities";
-import { approvedCeiling } from "./pricing";
+import { PRICE_LIST_VERSION, approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
 import { assertGeneration } from "./switches";
 import { cannotPay, isCannotPay, reserveWorkspaceCredits, settleWorkspaceCredits } from "./workspace-credits";
@@ -103,7 +103,7 @@ export async function runConfirmedImage<T>(
   if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");
   const ceiling = approvedCeiling();
   if (!ceiling) throw capabilityRefused("This has no approved spend limit. Nothing was sent or charged.", capability, "ceiling_missing");
-  await requireEntitlement(env, userId, "generation.kinds", "image");
+  const account = await requireEntitlement(env, userId, "generation.kinds", "image");
   const price = { capability, credits };
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
   if (confirm.credits !== credits)
@@ -115,6 +115,7 @@ export async function runConfirmedImage<T>(
     id: capability,
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
     capMicrocredits: credits * MICRO,
+    rateVersion: PRICE_LIST_VERSION,
   }, {
     accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,
@@ -149,6 +150,10 @@ export async function runConfirmedImage<T>(
       console.error("Image credit settlement deferred; the reservation is still held");
     }
   };
+  // Counted only for a request that will run, so sending the same press again costs nothing.
+  // Nothing was sent yet: a refusal here, or a database that fails, gives the credits back.
+  const used = await takeGeneration(env, account).catch((error: unknown) => error);
+  if (used !== null) { await settle(0); throw used; }
   const record = (files: string[]) => recordImage(env, userId, operation, image, credits, startedAt,
     { asked: !!c.get("imageCall"), known: c.get("imageCall") !== "unknown", outputs: files });
   let result: T;

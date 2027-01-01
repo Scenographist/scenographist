@@ -24,7 +24,7 @@ import { ApiError, capabilityRefused } from "../lib/errors";
 import { liveJob } from "../db/deleted";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { creditAccount } from "./credit-ledger";
-import { approvedCeiling, findPrice, priceFor, studioJobs } from "./pricing";
+import { PRICE_LIST_VERSION, approvedCeiling, findPrice, priceFor, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   cannotPay,
@@ -122,6 +122,7 @@ export async function reserveJobCredits(env: Env, userId: string, jobId: string,
     id: capability(job),
     version: `${credits}:${job.quality}${job.reference ? ":reference" : ""}`,
     capMicrocredits: credits * MICRO,
+    rateVersion: PRICE_LIST_VERSION,
   }, await spendLimit(env, userId));
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
   if (isCannotPay(status)) throw refused(402, status, credits);

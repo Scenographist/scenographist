@@ -408,6 +408,20 @@ describe("a proposal of a connected app", () => {
     expect([await jobs(), await reserved(), await waiting()]).toEqual([OBJECTS, PRICE * 3, []]);
   });
 
+  it("counts what did not start towards the limit of a token only when the token confirms that too", async () => {
+    const made = (await (await post("/api/tokens", { label: "App", clientKind: "other", allowSpending: true, spendLimitTotal: PRICE * 4 - 1 })).json()) as { id: string; token: string };
+    const spent = async () => ((await (await requestAs(user, "/api/tokens")).json()) as any[]).find((t) => t.id === made.id).spentByToken;
+    const id = await propose(made.token);
+    await refusing("second", async () => { await tool(made.token, "apply_proposal", { proposalId: id }); });
+    const [rest] = await waiting();
+    expect([await spent(), rest.credits]).toEqual([PRICE, PRICE * 2]);
+    expect((await tool(made.token, "apply_proposal", { proposalId: rest.id })).isError).toBeFalsy();
+    expect([await spent(), await jobs()]).toEqual([PRICE * 3, OBJECTS]);
+    const more = await propose(made.token, [regenerate("deck")]);
+    expect((await tool(made.token, "apply_proposal", { proposalId: more })).structuredContent.details.violations.reason).toBe("token_spend_limit");
+    expect([await spent(), (await jobs()).length]).toEqual([PRICE * 3, 3]);
+  });
+
   it("stays waiting while the earlier result of one of its objects is unknown", async () => {
     const id = await propose(await token());
     await post(`/api/scenes/${sceneId}/dress`, { objectId: "second", quality: "draft", prices: [SHOWN] });

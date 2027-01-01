@@ -58,6 +58,11 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0079 | #1505, dead letters and operator alerts | Dead letters stay in their queue and are tried again; the queue section of the console fails; each hour an alert says that the database could not be read, if a destination is set | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
 | 0099 | #1549, stop notes on review links | No review link can be made; existing links open | Safe; older Worker keeps hiding stop notes |
 | 0100 | #1555, work sessions | Project chats and final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
+| 0101 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
+| 0102 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
+| 0103 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
+| 0104 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
+| 0105 | #1521, account protection | **Password sign-in, the token list and assistant proposals fail** | Token spending limits and the waits after wrong passwords stop working |
 | 0106 | #1502, connections to outside tools | Connections and Speckle imports fail; the rest works | Safe; connections and receipts are kept but not shown |
 | 0107 | #1502, changes returned by a linked program | Returned changes are refused and the Live link panel fails | Safe; changes already returned are kept but not shown |
 | 0108 | #1482, review replies and notices | The owner's review and take list and the notices fail; review links and jobs still work | Safe; the owner's comments on takes are kept but not shown |

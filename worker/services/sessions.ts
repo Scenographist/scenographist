@@ -7,7 +7,7 @@
  * "Work session", because `sessions` and X-Session-Id already mean the sign-in.
  */
 import type { Env } from "../env";
-import type { Carried, Reply, WorkSession } from "../durable/WorkSession";
+import type { Carried, Kept, Reply, WorkSession } from "../durable/WorkSession";
 import { liveProject, liveScene } from "../db/deleted";
 import { now } from "../lib/ids";
 import { sha256Hex } from "../../shared/export/take-publication";
@@ -23,6 +23,8 @@ interface Row {
 }
 interface ListedRow extends Row { project_title: string; scene_title: string | null; scene_deleted: number; parent_id: string | null; parent_title: string | null }
 type RemoveFiles = (files: string[]) => Promise<void>;
+/** Messages read at once for an archive. */
+export const EXPORT_PAGE = 100;
 const COLUMNS = "c.id, c.project_id, c.scene_id, c.title, c.origin, c.state, c.waiting, c.created_at, c.updated_at";
 /** Rows that belong to this person, in a project that is still theirs and not deleted. 'starting' is not a session yet, and 'deleting' is none any more. */
 const MINE = `FROM project_chats c JOIN projects p ON p.id = c.project_id AND p.user_id = c.user_id
@@ -234,6 +236,29 @@ export class WorkSessions implements SessionStore {
     const { results } = await this.env.DB.prepare("SELECT id, user_id FROM project_chats WHERE state = 'deleting' ORDER BY RANDOM() LIMIT 25").all<{ id: string; user_id: string }>();
     for (const { id, user_id } of results)
       await this.clearAway(user_id, id, removeFiles).catch(() => console.error("The deletion of a work session did not finish"));
+  }
+
+  /**
+   * Every session of an account with all that is private in it, for the archive of
+   * the account (#1118). Also those of a project in Recently deleted, like its
+   * other records. One that is deleted during the download is left out.
+   */
+  async *everything(owner: string) {
+    const { results } = await this.env.DB.prepare("SELECT id FROM project_chats WHERE user_id = ?1 AND origin <> 'chat' AND state NOT IN ('starting', 'deleting') AND id NOT IN (SELECT value FROM json_each(?2)) ORDER BY id")
+      .bind(owner, JSON.stringify(await this.account(owner).forgotten())).all<{ id: string }>();
+    for (const { id } of results) {
+      const object = this.object(owner, id), kept = await object.kept(owner) as Reply<Kept>;
+      if ("problem" in kept) continue;
+      yield { ...kept.value, messages: async function* () {
+        // Numbered from 1 without gaps.
+        for (let from = 1; ; from += EXPORT_PAGE) {
+          const page = await object.messages(owner, { before: from + EXPORT_PAGE, limit: EXPORT_PAGE }) as Reply<SessionMessage[]>;
+          const found = "problem" in page ? [] : page.value.filter((m) => m.seq >= from).reverse();
+          yield* found;
+          if (found.length < EXPORT_PAGE) return;
+        }
+      } };
+    }
   }
 
   /**

@@ -35,15 +35,17 @@ const notReady = (): never => {
   throw new ApiError(503, "Deleting is not available yet. Nothing was changed.");
 };
 
-type Where = { project: string } | { scene: string };
+type Where = { project: string } | { scene: string } | { account: string };
+const whereId = (where: Where) => "project" in where ? where.project : "scene" in where ? where.scene : where.account;
 const STOPPED = "Stopped when its scene or project was deleted";
 /**
  * Stop what is still being made, so nothing more is written or charged and a
  * restored scene shows it as cancelled instead of waiting for ever. A render
  * missed here stops by itself: its scene can no longer be read.
  */
-async function stopWork(env: Env, userId: string, where: Where) {
-  const [id, scenes] = "project" in where ? [where.project, "SELECT id FROM scenes WHERE project_id = ?1"] : [where.scene, "SELECT ?1"];
+export async function stopWork(env: Env, userId: string, where: Where) {
+  const id = whereId(where), scenes = "project" in where ? "SELECT id FROM scenes WHERE project_id = ?1"
+    : "scene" in where ? "SELECT ?1" : "SELECT id FROM scenes WHERE user_id = ?1";
   const time = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(
@@ -64,9 +66,8 @@ async function stopWork(env: Env, userId: string, where: Where) {
  * restore. The run after hiding catches what started in between.
  */
 async function stopRenders(env: Env, userId: string, where: Where) {
-  const [id, jobs] = "project" in where
-    ? [where.project, "(project_id = ?1 OR scene_id IN (SELECT id FROM scenes WHERE project_id = ?1))"]
-    : [where.scene, "scene_id = ?1"];
+  const id = whereId(where), jobs = "project" in where ? "(project_id = ?1 OR scene_id IN (SELECT id FROM scenes WHERE project_id = ?1))"
+    : "scene" in where ? "scene_id = ?1" : "user_id = ?1";
   const { results } = await env.DB.prepare(
     `SELECT id FROM generation_jobs WHERE user_id = ?2 AND ${jobs} AND status IN ('queued','running') LIMIT 200`,
   ).bind(id, userId).all<{ id: string }>();
@@ -75,7 +76,7 @@ async function stopRenders(env: Env, userId: string, where: Where) {
 }
 
 /** Close what is still open on the scenes. Their rows are already hidden, so a miss leaks nothing. */
-async function disconnect(env: Env, sceneIds: string[]) {
+export async function disconnect(env: Env, sceneIds: string[]) {
   const closed = await Promise.allSettled(sceneIds.map((id) =>
     env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(id)).fetch(new Request("https://scene/hidden", { method: "POST" }))));
   if (closed.some((r) => r.status === "rejected")) console.error("Some sockets of a deleted scene stayed open");
@@ -169,6 +170,18 @@ final.route("/", projectRoutes);
 final.route("/", sceneRoutes);
 final.onError(onError);
 
+/** The deletion that cannot be undone, of one project or scene. True once it is gone. */
+export async function deleteForGood(env: Env, kind: "projects" | "scenes", id: string, userId: string): Promise<boolean> {
+  const res = await final.fetch(
+    new Request(`https://sweep/api/${kind}/${id}`, { method: "DELETE", headers: { "X-User-Id": userId } }),
+    { ...env, DB: includingDeleted(env.DB) },
+  );
+  // 404: another run finished it first, or its project took it along.
+  if (res.ok || res.status === 404 || !(await env.DB.prepare(`SELECT 1 FROM ${kind} WHERE id = ?`).bind(id).first())) return true;
+  console.error(`Final deletion of one of the ${kind} failed: ${res.status}`);
+  return false;
+}
+
 /** Items one sweep deletes. The rest wait an hour. */
 const SWEEP_LIMIT = 25;
 
@@ -201,19 +214,11 @@ export async function sweepDeleted(env: Env, now: number): Promise<{ deleted: nu
     `SELECT * FROM (SELECT 'projects' AS kind, id, user_id FROM projects WHERE deleted_at <= ?1
      UNION ALL SELECT 'scenes', id, user_id FROM scenes WHERE deleted_at <= ?1 AND deleted_with_project = 0)
      ORDER BY RANDOM() LIMIT ${SWEEP_LIMIT}`,
-  ).bind(cutoff(now)).all<{ kind: string; id: string; user_id: string }>()).results, () => []);
+  ).bind(cutoff(now)).all<{ kind: "projects" | "scenes"; id: string; user_id: string }>()).results, () => []);
   const outcome = { deleted: 0, failed: 0 };
   for (const item of due) {
-    const res = await final.fetch(
-      new Request(`https://sweep/api/${item.kind}/${item.id}`, { method: "DELETE", headers: { "X-User-Id": item.user_id } }),
-      { ...env, DB: includingDeleted(env.DB) },
-    );
-    // 404: another run finished it first, or its project took it along.
-    if (res.ok || res.status === 404 || !(await env.DB.prepare(`SELECT 1 FROM ${item.kind} WHERE id = ?`).bind(item.id).first())) outcome.deleted += 1;
-    else {
-      outcome.failed += 1;
-      console.error(`Final deletion of one of the ${item.kind} failed: ${res.status}`);
-    }
+    if (await deleteForGood(env, item.kind, item.id, item.user_id)) outcome.deleted += 1;
+    else outcome.failed += 1;
   }
   return outcome;
 }
