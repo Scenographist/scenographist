@@ -102,6 +102,14 @@
       "summary": "Adds dead_letters: queue messages that failed every delivery, by id. Adds alert_state: what operators were last told about each section of the operations console.",
       "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails. Each hour an alert says that the database could not be read, if a destination is set.",
       "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
+    },
+    {
+      "number": 80,
+      "name": "0080_sound_stem_versions.sql",
+      "pr": 1563,
+      "summary": "Adds sound_stem_versions: uploaded sounds of a project, their rights and their release.",
+      "workerFirst": "The Sounds list, uploads and playback fail. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read the table; the sound files stay listed in Files."
     }
   ]
 }

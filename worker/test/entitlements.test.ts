@@ -7,6 +7,7 @@
  * written, queued or sent. Every other route that changes something is listed
  * in FREE, so a new one cannot be added without deciding.
  */
+import { encodeWav16 } from "../../shared/sound/wav";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -180,6 +181,7 @@ const GATED: Case[] = [
   ["POST /api/scenes/:id/review-links", "review-link.count", () => post("/api/scenes/SCENE/review-links", { access: "comment" })()],
   ["POST /api/assets", "storage.bytes", () => requestAs(user, "/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
   ["POST /api/projects/:id/files", "storage.bytes", () => requestAs(user, `/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "a.png" }, body: Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0)) })],
+  ["POST /api/projects/:id/sounds", "storage.bytes", () => requestAs(user, `/api/projects/${project}/sounds`, { method: "POST", headers: { "Content-Type": "audio/wav", "X-Filename": "a.wav" }, body: encodeWav16([new Float32Array(480).fill(0.1)], 48_000) })],
 ];
 /** Gated too, and tested on their own below or in the test file named. */
 const GATED_ELSEWHERE: Record<string, string> = {
@@ -189,6 +191,7 @@ const GATED_ELSEWHERE: Record<string, string> = {
   "POST /api/scenes/:sceneId/jobs/retry-failed": "jobs.open, below",
   "PUT /api/worlds/scans/upload": "storage.bytes, limits.test.ts",
   "POST /api/projects/:id/estimates": "storage.bytes, limits.test.ts",
+  "POST /api/projects/:id/sounds/:assetId": "storage.bytes, sound-stems.test.ts",
   "POST /api/scenes/:id/commands/apply": "jobs.open, when a command generates: insertJob, below",
   "POST /api/live-links/proposals/:id/approve": "jobs.open, when a proposal generates: insertJob, below",
   "POST /api/stripe/webhook": "credits.monthly, stripe-credits.test.ts",
@@ -260,6 +263,9 @@ const FREE = new Set([
   "POST /api/projects/:id/versions",
   "POST /api/projects/:id/scenes",
   "DELETE /api/projects/:id/files/:fileId",
+  // Saying who may hear a sound that is already stored, and ending that.
+  "POST /api/projects/:id/sounds/:assetId/:version/release",
+  "POST /api/projects/:id/sounds/:assetId/:version/withdraw",
   "PUT /api/projects/:id/brief-draft",
   "DELETE /api/projects/:id/brief-draft",
   "POST /api/projects/:id/brief-draft/assertions",

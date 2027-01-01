@@ -288,3 +288,15 @@ it("sorts by newest first and names each file's type in the list", async () => {
   // Names that fit are text; there is nothing to press on them.
   expect(within(rows()[0]).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Actions for Site.png"]);
 });
+
+it("names a sound as a sound, not as a model", async () => {
+  stored = [{
+    id: "a".repeat(64), projectId: "p1", name: "wind.wav", contentType: "audio/wav", size: 1004,
+    createdAt: "2026-12-27T00:00:00.000Z", url: `/api/projects/p1/files/${"a".repeat(64)}`,
+  }];
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(<QueryClientProvider client={client}><FilesPage /></QueryClientProvider>);
+  const card = await screen.findByTestId(`file-card-${"a".repeat(64)}`);
+  expect(card.textContent).toContain("Sound");
+  expect(card.textContent).not.toContain("CAD");
+});

@@ -58,8 +58,8 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0079 | #1505, dead letters and operator alerts | Dead letters stay in their queue and are tried again; the queue section of the console fails; each hour an alert says that the database could not be read, if a destination is set | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
-were handed out before 0072 merged. None of them was used, and they stay empty. 0077 to
-0087 are held by open pull requests, which add their own entries. `npm run migrations:plan`
+were handed out before 0072 merged, 0077 and 0078 before 0079. None of them was used, and
+they stay empty. 0080 to 0098 are held by open pull requests, which add their own entries. `npm run migrations:plan`
 prints the next free number.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its

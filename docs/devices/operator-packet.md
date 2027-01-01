@@ -367,7 +367,7 @@ Use the default verbosity. Swipe to each control, and write down **what you hear
 
 | ID | Page (manifest route) | Control | DOM today (name, role, state) |
 | --- | --- | --- | --- |
-| `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | Filters sheet, "File type" radio group, 320–390 px | All / Images / Docs / 3D & CAD, radio button, checked when active, one of 4 |
+| `files-filter-all` · `-images` · `-docs` · `-cad` | `files` | Filters sheet, "File type" radio group, 320–390 px | All / Images / Docs / 3D & CAD, radio button, checked when active, one of 5 (with Sounds, which has no row yet) |
 | `apps-category-all` · `-images` · `-videos` · `-cad` | `apps` | Filters sheet, "App categories" radio group | All / Images / Videos / 3D & CAD, radio button, checked when active, one of 4 |
 | `settings-section-plan` · `-connections` · `-preferences` · `-data` · `-version` (new rows, not approved yet) | `settings` | "Settings sections" navigation (phones) | Plan and tokens / Connections / Preferences / Files and data / App version, button |
 | `field-chooser` | `fieldDirect` | Field actions › Select | Choose an object, dialog |

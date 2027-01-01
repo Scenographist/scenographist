@@ -48,6 +48,7 @@ import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
+import soundRoutes from "./routes/sounds";
 import briefDraftRoutes from "./routes/briefDrafts";
 import sessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
@@ -234,6 +235,7 @@ export function createApp(
   app.route("/", messageRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
+  app.route("/", soundRoutes);
   app.route("/", briefDraftRoutes);
   app.route("/", billingRoutes);
   app.route("/", generationRoutes);
