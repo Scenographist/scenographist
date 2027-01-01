@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { openBrief } from './brief-destination';
+import { homeHeading } from './home';
 import { fixtureOwner } from './fixture-auth';
 import { blankButton, briefField, expectProject, form, openForm, projectPicker, sheet, sizeField, startBlank, trySample } from './new-scene';
 
@@ -47,7 +48,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   await expect(page.getByRole('region', { name: 'Brief', exact: true }).getByText('Reference 1')).toBeVisible();
   await composer(page).fill('A bare hall with two doors and a stair.');
 
-  await page.getByRole('heading', { name: 'Scenes', exact: true }).click();
+  await homeHeading(page).click();
   await page.keyboard.press('n');
   await expect(form(page)).toBeVisible();
   await still(page);

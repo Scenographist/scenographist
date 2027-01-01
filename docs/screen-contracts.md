@@ -23,13 +23,13 @@ and context; 38 is billing and accounts; 42 is private project knowledge; "Front
 
 | Action | Now | Missing | Answer needed | Access | Loading and errors | Issue | Session |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| List scenes | `GET /api/dashboard/scenes`, everything at once | Pages, search and filters: in PR 1464 | `DashboardScenePage` | session | Keep the rows while the next page loads | #1089 | 39, then Frontend |
-| List projects | `GET /api/projects`, everything at once | Same, in PR 1464 | `Page<ProjectListItem>` | session | Same | #1089 | 39, then Frontend |
-| Find a scene in the palette | `GET /api/dashboard/scenes` | A titles-only route: in PR 1464 | `{ id, title }[]` | session | Say so when offline | #1089 | 39, then Frontend |
+| List scenes | `GET /api/dashboard/scenes` with `limit`, `cursor`, `q`, `discipline`, `stage` and `format` on the Studio home; without `limit`, everything at once, for New scene, sessions and the project page | Scenes of one project | `DashboardScenePage` | session | Keep the rows while the next page loads | #1089 | Frontend |
+| List projects | `GET /api/projects` with `limit`, `cursor`, `q`, `category` and `status` on the Studio home; without `limit`, everything at once, for New scene, Files, Tasks and the full brief | Nothing | `Page<ProjectListItem>` | session | Same | #1089 | Frontend |
+| Find a scene in the palette, and name the last one in the rail | `GET /api/dashboard/scene-titles` | Nothing | `{ id, title }[]` | session | Say so when offline | #1089 | None |
 | See what needs you | `GET /api/dashboard/needs-you` | Nothing | `NeedsYou` | session | One failed part must not hide the rest | None | None |
 | Resume where I was | Kept in this browser | A small store per account | Keyed values with a version | session | Fall back to the newest scene | #1107 | 39 |
-| See if a project is active | `status` in `GET /api/projects` | Status from work done: in PR 1464 | `draft`, `active` or `completed` | session | None | #1087 | 39 |
-| Mark a project completed | `PATCH /api/projects/:id` accepts `status` | A button | `Project` | owner | Show the old status until saved | #1087 | Frontend |
+| See if a project is active | `status` in `GET /api/projects` | Nothing: a draft with a scene or a message in it reads active | `draft`, `active` or `completed` | session | None | #1087 | 39 |
+| Mark a project completed | `PATCH /api/projects/:id` accepts `status`; in a project's menu on the home and on its page | Nothing | `Project` | owner | Show the old status until saved | #1087 | None |
 | Delete and restore | `DELETE /api/projects/:id`, `DELETE /api/scenes/:id`, `GET /api/deleted` | Nothing | 204; `DeletedItem[]` | owner | Restoring takes 30 days at most | #353 | None |
 
 ## Project page

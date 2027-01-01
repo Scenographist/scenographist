@@ -93,6 +93,35 @@ the second sheet returns focus to the control that opened the first.
 - **Ended link.** A revoked or expired link says that comments and answers already
   given are kept. A link that was not found does not.
 
+## Playing the visit
+
+When the link's take has a score with at least one cue that plays, **Play the visit as
+captions** sits under the journey stops (open on a wide screen, folded on a phone or in a low window). It is
+the player from [playback.md](playback.md#playing-a-visit-in-guided-543-137), on the
+frozen snapshot the link already sent: it makes no request and saves nothing. The page
+says that the light and sound do not change on it.
+
+- **What is shown:** each cue's label, its stop, what was written for that stop
+  (`intent` and `viewpoint`), and the names of the objects it changes. A view-only link
+  shows the same. Cues that do not play are listed with the reason. A cue without a name
+  shows only its place among the cues that play, and "One cue" in that list.
+- **Older links show less.** Pages before this one showed clients no stop notes, and cue
+  names only in the cue comment form. `review_links.full_captions` (migration 0099) is 1 on
+  links made since, and 0 on every link from before or from an earlier Worker. For a 0 the
+  server leaves out the route's `beats`, which hold the notes, and the cue names that page
+  did not show: all of them on a view link, those after the end of the score on a comment
+  link. The visit still plays and follows its stops. Only a new link shows the notes; an
+  old one is never changed.
+- **The Share sheet** says "Clients will see the notes written for the stops in this take"
+  when the chosen take's visit shows some. While it reads the take, or if it cannot, it says
+  that clients will see any it has.
+- **The view follows.** Reaching a cue that belongs to a stop selects that stop.
+  Choosing a stop or viewpoint, by click or key, pauses the visit; Play goes on from the
+  same place and returns to its stop.
+- **It pauses** when it is folded or under the phone's comments. While two takes are
+  compared it is put away, paused. It keeps its place each time.
+- **Keys:** `[` and `]` go to the previous and next cue. No other review key uses them.
+
 ## Passwords
 
 The password is checked once, by `unlock`, with bcrypt (cost 10, roughly
@@ -122,6 +151,7 @@ take, the owner's own views and exports are not changed.
 | Native parts | geometry, placing and colours. No names. |
 | Experience plan | venue, rooms (name and outline), routes, stops and what was written for each stop. No room notes, points of interest, equipment, sequence or assumed speed. |
 | Playback score | frame rate, length, and cues with their names and times. No tracks, levels, loop or what a cue changes. |
+| Sound | where each sound plays, its name, loudness and distance, and which file version it uses. Not the file's name or its rights; the audio only while that version is released. |
 | Any other setting | nothing |
 
 A new setting or field is therefore not sent until it is added there, with its

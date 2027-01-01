@@ -6,7 +6,7 @@
 import type { Env } from "../env";
 
 /** A job added here later needs a row in scheduled_runs from its own migration, or it is late until its first run. */
-export const SCHEDULED_TASKS = ["sweepDeleted", "pruneTelemetry", "recoverExports", "sweepJobCredits", "sweepCredits", "sweepQuarantine", "sweepRevocations", "sweepAccountDeletions", "pruneSignInFailures"] as const;
+export const SCHEDULED_TASKS = ["sweepDeleted", "pruneTelemetry", "recoverExports", "sweepJobCredits", "sweepCredits", "sweepQuarantine", "sweepRevocations", "sendAlerts", "sweepAccountDeletions", "pruneSignInFailures"] as const;
 export type ScheduledTask = (typeof SCHEDULED_TASKS)[number];
 /** Two hourly runs missed, and some minutes for a slow one. */
 export const SCHEDULE_LATE_MS = (2 * 60 + 10) * 60 * 1000;

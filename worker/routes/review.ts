@@ -1,5 +1,7 @@
 import { linkHours, reviewPolicy } from "../../shared/review-policy";
 import { recordRevoked } from "../services/withdrawals";
+import { stemResponse } from "./sounds";
+import { reviewStemKey, reviewStems, stemVersion } from "../services/sound-stems";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -21,6 +23,8 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET  /api/review/:token                  take snapshot (counts a visit)
  *   GET  /api/review/:token/comments         threads, with "out of date" pins
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
+ *   GET  /api/review/:token/sounds           the take's sounds that are released now
+ *   GET  /api/review/:token/sounds/:assetId/:version/audio  a released sound of the take
  *   POST /api/review/:token/comments         pin or reply      (comment links;
  *                                            Idempotency-Key replays, #138)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
@@ -36,7 +40,8 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { reviewScene } from "../../shared/review-scene";
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
-import { scoreOf } from "../../shared/playback/score";
+import { cueTick } from "../../shared/playback/authoring";
+import { PLAYBACK_SETTINGS_KEY, scoreOf } from "../../shared/playback/score";
 import { isTick } from "../../shared/playback/ticks";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -54,6 +59,7 @@ import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
 import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { EXPERIENCE_KEY, experienceOf } from "../../shared/lens/experience/saved";
 import { sha256Hex } from "../../shared/export/take-publication";
 
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
@@ -393,6 +399,34 @@ function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
     typeof value === "string" && /^users\/[^/]+\//.test(value) ? byKey.get(value) ?? null : value)) as Scene;
 }
 
+/**
+ * An older link was sent when the page showed no stop notes, and cue names only
+ * in the cue comment form. Its copy of the take leaves out what that page hid.
+ */
+function withoutStopNotes(scene: Scene, access: ReviewLinkRow["access"]): Scene {
+  const settings = { ...scene.settings };
+  let plan = null;
+  try { plan = experienceOf(scene); } catch { /* The page cannot read such a plan either. */ }
+  const beats = plan?.routes.flatMap((route) => route.beats ?? []) ?? [];
+  if (plan) settings[EXPERIENCE_KEY] = { ...plan, routes: plan.routes.map(({ beats: _notes, ...route }) => route) };
+  else delete settings[EXPERIENCE_KEY];
+  const stored = scoreOf(scene);
+  if (stored.status === "ok") {
+    const { score } = stored;
+    settings[PLAYBACK_SETTINGS_KEY] = {
+      ...score,
+      cues: score.cues.map(({ label, ...cue }) => {
+        // The visit still follows a cue that only its note tied to a stop.
+        const stopId = cue.stopId ?? beats.find((beat) => beat.cueId === cue.id)?.stopId;
+        // The form lists the cues up to the end of the score.
+        const named = access === "comment" && cueTick(cue) <= score.durationTicks;
+        return { ...cue, ...(stopId ? { stopId } : {}), ...(named && label !== undefined ? { label } : {}) };
+      }),
+    };
+  } else delete settings[PLAYBACK_SETTINGS_KEY];
+  return { ...scene, settings };
+}
+
 function sceneStub(env: Env, sceneId: string) {
   return env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(sceneId));
 }
@@ -484,8 +518,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   // As for an API token: a person whose access ended while this ran makes no new link.
   const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
-       token_hash, access, expires_at, password_hash, created_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
+       token_hash, access, expires_at, password_hash, created_at, full_captions)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE ${free.sql}
        AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
      ON CONFLICT(token_hash) DO NOTHING`,
   )
@@ -663,7 +697,7 @@ const assetReads = rateLimit("RL_REVIEW_ASSETS");
 /** Every anonymous review route spends exactly one review limiter. */
 review.use("/api/review/:token/*", async (c, next) => {
   const rest = c.req.path.split("/").slice(4);
-  if (rest[0] === "assets") return assetReads(c, next);
+  if (rest[0] === "assets" || rest[0] === "sounds") return assetReads(c, next);
   if (c.req.method === "POST" && (rest[0] === "unlock" || rest[0] === "comments")) return strict(c, next);
   return reads(c, next);
 });
@@ -704,6 +738,7 @@ review.get("/api/review/:token", async (c) => {
     .bind(openedAt, link.id)
     .run();
   const media = await reviewMedia(c.env, link.user_id, take);
+  const snapshot = reviewSnapshot(take.scene, media.byKey);
   c.header("Cache-Control", "private, no-store");
   return c.json({
     link: {
@@ -714,7 +749,7 @@ review.get("/api/review/:token", async (c) => {
       sceneName: scene.title,
       expiresAt: link.expires_at,
     },
-    scene: reviewSnapshot(take.scene, media.byKey),
+    scene: link.full_captions ? snapshot : withoutStopNotes(snapshot, link.access),
     viewpoints: [
       ...(await viewpoints(c.env.DB, link.scene_id, take.id)),
       ...cameraStops(take.scene),
@@ -786,6 +821,25 @@ review.get("/api/review/:token/assets/*", async (c) => {
   headers.set("etag", object.httpEtag);
   headers.set("Cache-Control", REVIEW_ASSET_CACHE);
   return new Response(object.body, { headers });
+});
+
+/** #1113, #1114: the sounds the frozen take uses, while they are released. */
+async function linkSound(c: Context<AppEnv>) {
+  const { link } = await loadLink(c);
+  const take = await linkTake(c.env, link);
+  const scene = await c.env.DB.prepare("SELECT project_id FROM scenes WHERE id = ? AND user_id = ?")
+    .bind(link.scene_id, link.user_id).first<{ project_id: string }>();
+  if (!scene) throw notFound("Sound not found");
+  return { userId: link.user_id, projectId: scene.project_id, take: take.scene };
+}
+review.get("/api/review/:token/sounds", async (c) => {
+  const { userId, projectId, take } = await linkSound(c);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await reviewStems(c.env, userId, projectId, take));
+});
+review.get("/api/review/:token/sounds/:assetId/:version/audio", async (c) => {
+  const { userId, projectId, take } = await linkSound(c);
+  return stemResponse(c, await reviewStemKey(c.env, userId, projectId, take, c.req.param("assetId"), stemVersion(c.req.param("version"))));
 });
 
 /**

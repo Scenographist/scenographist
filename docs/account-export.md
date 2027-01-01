@@ -14,7 +14,7 @@ Only the signed-in owner can open them. The two downloads share the generation r
 job and no table, and the archive shows what is stored at that moment. An earlier plan had a stored
 archive, made once a day, that expired.
 
-**In it:** the profile, projects, chats, scenes with their history, takes, tasks, breakdowns, jobs, build
+**In it:** the profile, projects, chats, work sessions with every message, scenes with their history, takes, tasks, breakdowns, jobs, build
 sheets, review links and comments, estimates, token and session dates, credits and usage, and every file
 under the account's folders. Things in Recently deleted are in it too, with `deleted_at`.
 

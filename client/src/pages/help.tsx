@@ -26,7 +26,7 @@ const ENTRIES: (HelpEntry & { href?: string; open?: () => void; line: string })[
 
 /** The way back to the scene this account had open last. */
 function BackToScene() {
-  const last = useLastWorkspace(), id = last ? sceneIdOf(last.href) : undefined;
+  const { last } = useLastWorkspace(), id = last ? sceneIdOf(last.href) : undefined;
   // Only the name Studio has already read; Help asks the server for nothing.
   const scene = useQuery<Scene>({ queryKey: ["/api/scenes", id], enabled: false });
   return id ? <Button asChild variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal">

@@ -2,7 +2,7 @@
  * Deleting an account (#1116, #1117), with synthetic accounts and a stand-in for
  * Stripe. The waiting period used here is made up; the owner has not chosen one.
  */
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountPolicy } from "../../shared/account-policy";
 import { generateToken, hashToken } from "../auth/session";
@@ -10,6 +10,7 @@ import { checkoutRoot, estimateRoot, userRoot } from "../lib/storage-keys";
 import { quarantinePrefix } from "../services/project-quarantine";
 import { recordCredit } from "../services/credit-ledger";
 import { deletionStatus, sweepAccountDeletions } from "../services/account-deletion";
+import { WorkSessions } from "../services/sessions";
 import { startJob, type GenerationMessage } from "../queue";
 import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, sendStripeEvent, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
@@ -294,6 +295,11 @@ describe("deleting for good", () => {
     const kept = [`${userRoot(other.id)}exports/a.zip`, checkoutRoot(other.id)];
     for (const key of [...mine, ...kept]) await env.BUCKET.put(key, "x");
     await env.DB.prepare("INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, state, created_at, updated_at) VALUES (?, ?, 's', 'r', 'd', 1, 'v', 'v', 'pending', 0, 0)").bind(projectId, user.id).run();
+    // The text of a work session is in its own object, not in the database.
+    const sessions = new WorkSessions(env), id = "private-talk";
+    await sessions.create(user.id, { id, projectId, sceneId: null, title: "Private" });
+    await sessions.note(user.id, id, { id: "m1", role: "user", text: "Only for me", refs: [] });
+    const talk = env.WORK_SESSION.get(env.WORK_SESSION.idFromName(`${user.id}/${id}`));
     await ask();
     expect(await sweep(13)).toEqual({ deleted: 0, unfinished: 0, failed: 0 });
     expect(await env.BUCKET.head(mine[0])).not.toBeNull();
@@ -305,6 +311,8 @@ describe("deleting for good", () => {
       const left = await env.DB.prepare(`SELECT count(*) AS n FROM ${name} WHERE ${column} = ?`).bind(user.id).first<number>("n");
       if (!KEPT.includes(name)) expect([name, left]).toEqual([name, 0]);
     }
+    expect(await talk.get(user.id)).toEqual({ problem: "not-found" });
+    expect(await runInDurableObject(talk, (_, state) => JSON.stringify(state.storage.sql.exec("SELECT * FROM messages").toArray()))).toBe("[]");
     expect(await env.DB.prepare("SELECT microcredits FROM credit_ledger WHERE user_id = ?").bind(user.id).first("microcredits")).toBe(5);
     expect(await row()).toMatchObject({ stage: "deleted", finished_at: expect.any(String) });
     expect((await requestAs(other, `/api/scenes/${theirs.id}`)).status).toBe(200);

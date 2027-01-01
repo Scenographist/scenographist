@@ -11,6 +11,7 @@ import { estimateRoot, userRoot } from "../lib/storage-keys";
 import { zipStream, type UnmeasuredEntry, type ZipEntry } from "../lib/zip";
 import { PROJECT_FILE_SOURCE } from "./file-scan";
 import { projectFilePrefix } from "./projectFiles";
+import { WorkSessions } from "./sessions";
 import { accountFiles } from "./storage-limit";
 
 interface Table {
@@ -26,7 +27,7 @@ const LARGE = 10;
 /** Tables in the archive. `omit` names secrets, what belongs to someone else, and what an operator typed. */
 export const EXPORTED: Record<string, Table> = {
   users: { where: "id = ?1", omit: ["password_hash"] },
-  projects: {}, project_chats: {}, chat_messages: {}, project_versions: {}, tasks: {}, sprints: {},
+  projects: {}, project_files: {}, sound_stem_versions: {}, project_chats: {}, chat_messages: {}, project_versions: {}, tasks: {}, sprints: {},
   scenes: { page: LARGE }, takes: { page: LARGE }, scene_operations: { where: OF_MY_SCENES, page: LARGE }, scene_commands: {},
   breakdowns: { page: LARGE }, generation_jobs: { page: 50 },
   generation_plans: { page: LARGE }, generation_plan_steps: {},
@@ -49,6 +50,24 @@ export const NOT_EXPORTED: Record<string, string> = {
   scene_creations: "guards against a repeated request; the scene is included",
   storage_holds: "lives as long as one upload",
 };
+
+/** Conversations are not in the database: each work session keeps its own (#1368). */
+async function* conversations(env: Env, userId: string): AsyncGenerator<Uint8Array> {
+  const text = new TextEncoder();
+  let first = true;
+  yield text.encode("[");
+  for await (const { messages, ...kept } of new WorkSessions(env).everything(userId)) {
+    yield text.encode(`${first ? "\n" : ",\n"}${JSON.stringify(kept).slice(0, -1)},"messages":[`);
+    first = false;
+    let separator = "";
+    for await (const message of messages()) {
+      yield text.encode(`${separator}\n${JSON.stringify(message)}`);
+      separator = ",";
+    }
+    yield text.encode("]}");
+  }
+  yield text.encode("\n]\n");
+}
 
 /** One table as a JSON list, read a page at a time. */
 async function* rows(db: D1Database, name: string, userId: string): AsyncGenerator<Uint8Array> {
@@ -83,6 +102,7 @@ function stream(source: AsyncGenerator<Uint8Array>): ReadableStream<Uint8Array> 
 const README = (at: string) => `Your Scenographist account, ${at}
 
 data/     One JSON list for each kind of record. Text columns that hold JSON are kept as they are stored.
+work_sessions.json holds your work sessions with every message in them.
 files-*.zip, downloaded next to this one, hold your files:
   files/      uploads, images, models, worlds, layouts and packages
   estimates/  saved estimates
@@ -96,6 +116,7 @@ export function exportRecords(env: Env, userId: string, at = new Date()): Readab
   const entries: UnmeasuredEntry[] = [
     { name: "README.txt", open: async () => new TextEncoder().encode(README(at.toISOString())) },
     ...Object.keys(EXPORTED).map((name) => ({ name: `data/${name}.json`, open: async () => stream(rows(env.DB, name, userId)) })),
+    { name: "data/work_sessions.json", open: async () => stream(conversations(env, userId)) },
   ];
   return zipStream(entries, at);
 }

@@ -3,8 +3,9 @@ import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { LoadFailed } from "@/components/no-access";
 import { ConnectDirectory } from "@/components/connect/directory";
+import { ProjectSessions } from "@/components/sessions/project-sessions";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useRoute, Link } from "wouter";
+import { useRoute, useSearch, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Settings,
@@ -109,6 +110,8 @@ import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reas
 import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
+import { ProjectFilesPanel, projectFilesKey } from "@/components/project/project-files-panel";
+import { PROJECT_FILE_PICKER_ACCEPT, uploadProjectFile } from "@/lib/project-file-upload";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
 
 declare global {
@@ -144,7 +147,10 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useSpeechNote } from "@/components/speech-note";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
+
+const MAX_ATTACHMENTS = 10;
 
 /** The price the person agreed to, and one id for that action (docs/capabilities.md). */
 interface SendConfirmation { credits: number; operationId: string }
@@ -175,6 +181,8 @@ export default function ProjectDetail() {
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
+  // All sessions opens one chat by its address.
+  const linkedChat = new URLSearchParams(useSearch()).get("chat");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [pendingMessage, setPendingMessage] = useState<OutgoingMessage | null>(null);
@@ -231,9 +239,8 @@ export default function ProjectDetail() {
   // Project subcategory
   const [projectSubcategory, setProjectSubcategory] = useState<string>("");
   
-  // Uploaded files for Resources
-  const [uploadedFiles, setUploadedFiles] = useState<FileAttachment[]>([]);
-  
+  const [attaching, setAttaching] = useState(0);
+
   // Voice recording
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -244,10 +251,15 @@ export default function ProjectDetail() {
     enabled: !!projectId,
   });
 
-  const { data: projectChats = [], isLoading: chatsLoading } = useQuery<ProjectChat[]>({
+  const { data: projectChats = [], isLoading: chatsLoading, isError: chatsFailed, isFetching: chatsFetching, isFetchedAfterMount: chatsRead, refetch: readChats } = useQuery<ProjectChat[]>({
     queryKey: ["/api/projects", projectId, "chats"],
     enabled: !!projectId,
+    // The linked chat can be newer than an earlier list.
+    refetchOnMount: linkedChat ? "always" : true,
   });
+  /** The chat in the address is not in the list. No other one opens for it, or a message would go to the wrong chat. */
+  const chatMissing = !!linkedChat && !selectedChatId && !projectChats.some((chat) => chat.id === linkedChat);
+  const findingChat = chatMissing && (!chatsRead || chatsFetching);
 
   const { data: messages = [], isLoading: messagesLoading } = useQuery<ChatMessageType[]>({
     queryKey: ["/api/chats", selectedChatId, "messages"],
@@ -314,14 +326,6 @@ export default function ProjectDetail() {
     },
   });
 
-  // Load uploaded files from localStorage on mount
-  useEffect(() => {
-    if (projectId) {
-      const stored = localStorage.getItem(`project_${projectId}_uploaded_files`) || "[]";
-      setUploadedFiles(JSON.parse(stored));
-    }
-  }, [projectId]);
-
   // Only when the saved styles change: reading the project again keeps the ones being picked.
   const savedIntent = project?.designIntent;
   useEffect(() => setSelectedStyles(savedIntent?.styles || []), [projectId, savedIntent]);
@@ -335,11 +339,10 @@ export default function ProjectDetail() {
   }, [!project, asked]);
 
   useEffect(() => {
-    if (projectChats.length > 0 && !selectedChatId) {
-      // The one its link names, unless it is gone.
-      setSelectedChatId((projectChats.find((chat) => chat.id === asked.get("chat")) ?? projectChats[0]).id);
+    if (projectChats.length > 0 && !selectedChatId && !chatMissing) {
+      setSelectedChatId((projectChats.find((chat) => chat.id === linkedChat) ?? projectChats[0]).id);
     }
-  }, [projectChats, selectedChatId]);
+  }, [projectChats, selectedChatId, linkedChat, chatMissing]);
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
@@ -439,55 +442,29 @@ export default function ProjectDetail() {
     }
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files) return;
-    
-    const maxSize = 50 * 1024 * 1024;
-    const maxFiles = 10;
-    
-    for (let i = 0; i < Math.min(files.length, maxFiles - pendingAttachments.length); i++) {
-      const file = files[i];
-      
-      if (file.size > maxSize) {
-        toast({
-          title: "File too large",
-          description: `${file.name} exceeds the 50MB limit.`,
-          variant: "destructive",
-        });
-        continue;
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!projectId || !chosen.length) return;
+    const room = MAX_ATTACHMENTS - pendingAttachments.length;
+    if (chosen.length > room) toast({ title: `Up to ${MAX_ATTACHMENTS} attachments in one message`, variant: "destructive" });
+    // Uploaded as project files first: a message carries their addresses, never their bytes.
+    for (const file of chosen.slice(0, room)) {
+      setAttaching((n) => n + 1);
+      try {
+        const { file: saved } = await uploadProjectFile(projectId, file, { origin: "chat-attachment" });
+        setPendingAttachments((prev) => prev.some((a) => a.id === saved.id) ? prev : [...prev, {
+          id: saved.id, name: saved.name, size: saved.size, url: saved.url,
+          type: saved.contentType.startsWith("image/") ? "image" : saved.contentType === "application/pdf" ? "pdf"
+            : saved.contentType.startsWith("model/") || /\.(dxf|dwg|obj|step|stp|stl|glb)$/i.test(saved.name) ? "cad" : "other",
+        }]);
+      } catch (error) {
+        toast({ title: `${file.name} was not attached`, description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+      } finally {
+        setAttaching((n) => n - 1);
       }
-      
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const base64 = e.target?.result as string;
-        const fileType = file.type.startsWith("image/") ? "image" as const : 
-                        file.name.endsWith(".dxf") || file.name.endsWith(".dwg") || file.name.endsWith(".stl") ? "cad" as const : 
-                        file.type === "application/pdf" ? "pdf" as const : "other" as const;
-        
-        const newAttachment: FileAttachment = {
-          id: `file-${Date.now()}-${i}`,
-          name: file.name,
-          type: fileType,
-          size: file.size,
-          url: base64,
-        };
-        
-        setPendingAttachments(prev => [...prev, newAttachment]);
-        
-        // Also add to uploaded files for Resources section
-        setUploadedFiles(prev => {
-          const updated = [...prev, newAttachment];
-          localStorage.setItem(`project_${projectId}_uploaded_files`, JSON.stringify(updated));
-          return updated;
-        });
-      };
-      reader.readAsDataURL(file);
     }
-    
-    if (event.target) {
-      event.target.value = "";
-    }
+    void queryClient.invalidateQueries({ queryKey: projectFilesKey(projectId) });
   };
   
   const openLightbox = (item: { url: string; name: string; type: string }) => {
@@ -633,7 +610,7 @@ export default function ProjectDetail() {
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
-  const canSend = gate.ok && !!message.trim() && !sending;
+  const canSend = gate.ok && !!message.trim() && !sending && !findingChat && attaching === 0;
   // The button and Enter share this guard; nothing is sent before the confirmation.
   const handleSubmit = () => {
     if (canSend) setConfirmPrice(gate.credits);
@@ -794,7 +771,7 @@ export default function ProjectDetail() {
         thing="project"
         error={projectError}
         onRetry={() => void readProject()}
-        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+        others={<Link href={PROJECTS_HREF} className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
       />
     );
   }
@@ -856,6 +833,7 @@ export default function ProjectDetail() {
           
           <ScrollArea className="flex-1">
             {resourcesTab === "conversations" ? (
+              <>
               <div className="p-2 space-y-1">
                 {chatsLoading ? (
                   <div className="space-y-2 p-2">
@@ -884,6 +862,8 @@ export default function ProjectDetail() {
                   ))
                 )}
               </div>
+              {projectId && <ProjectSessions projectId={projectId} />}
+              </>
             ) : (
               <div className="p-4 space-y-4">
                 <div className="space-y-2">
@@ -941,80 +921,7 @@ export default function ProjectDetail() {
                 
                 <Separator />
                 
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Human Outputs</h4>
-                  {(() => {
-                    const stored = localStorage.getItem(`project_${projectId}_human_outputs`) || sessionStorage.getItem(`project_${projectId}_human_outputs`) || "[]";
-                    const humanOutputs = JSON.parse(stored) as Array<{ id: string; name: string; type: string; url: string }>;
-                    if (humanOutputs.length === 0) {
-                      return <p className="text-sm text-muted-foreground">No sketches yet</p>;
-                    }
-                    return (
-                      <div className="space-y-1">
-                        {humanOutputs.map((output) => (
-                          <div 
-                            key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
-                            data-testid={`human-output-${output.id}`}
-                            onClick={() => output.url && openLightbox({ url: output.url, name: output.name, type: output.type })}
-                          >
-                            <PenTool className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="flex-1 text-sm truncate min-w-0">{output.name}</span>
-                            {output.url && (
-                              <Button 
-                                size="icon" 
-                                variant="ghost"
-                                className="h-6 w-6 shrink-0"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDownload(output.url, output.name);
-                                }}
-                              >
-                                <Download className="h-3 w-3" />
-                              </Button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </div>
-                
-                <Separator />
-                
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Uploaded Files</h4>
-                  {uploadedFiles.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No files uploaded</p>
-                  ) : (
-                    <div className="space-y-1">
-                      {uploadedFiles.map((file) => (
-                        <div 
-                          key={file.id}
-                          className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
-                          data-testid={`uploaded-file-${file.id}`}
-                          onClick={() => file.url && openLightbox({ url: file.url, name: file.name, type: file.type })}
-                        >
-                          <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
-                          <span className="flex-1 text-sm truncate min-w-0">{file.name}</span>
-                          {file.url && (
-                            <Button 
-                              size="icon" 
-                              variant="ghost"
-                              className="h-6 w-6 shrink-0"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDownload(file.url, file.name);
-                              }}
-                            >
-                              <Download className="h-3 w-3" />
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <ProjectFilesPanel projectId={project.id} onOpen={openLightbox} />
                 
                 <Separator />
                 
@@ -1042,6 +949,20 @@ export default function ProjectDetail() {
       <div className="flex-1 flex flex-col overflow-hidden">
         <Link href={`/projects/${project.id}`} className="inline-flex min-h-11 shrink-0 items-center self-start px-4 text-sm underline underline-offset-4">Back to project</Link>
         <div className="flex-1 flex flex-col overflow-hidden">
+          {chatMissing && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm" data-testid="linked-chat">
+              <p role="status" className="min-w-0 flex-1 basis-64">
+                {findingChat ? "Opening your project chat…"
+                  : `${chatsFailed ? "This project’s chats could not be read, so the one you asked for is not open." : "The chat you asked for is not in this project any more. It was deleted."} What you send now starts a new chat.`}
+              </p>
+              {!findingChat && chatsFailed && (
+                <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => { void readChats(); textareaRef.current?.focus(); }}>Try again</Button>
+              )}
+              {!findingChat && projectChats.length > 0 && (
+                <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => { setSelectedChatId(projectChats[0].id); textareaRef.current?.focus(); }}>Open the newest chat</Button>
+              )}
+            </div>
+          )}
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
               <div className="space-y-6 max-w-3xl mx-auto">
@@ -1122,11 +1043,12 @@ export default function ProjectDetail() {
               ref={fileInputRef}
               className="hidden"
               multiple
-              accept="image/*,.pdf,.dxf,.dwg,.stl,.obj,.step"
+              accept={PROJECT_FILE_PICKER_ACCEPT}
               onChange={handleFileUpload}
               data-testid="input-file-upload"
             />
             <div className="max-w-3xl mx-auto">
+              {attaching > 0 && <p role="status" className="mb-2 px-4 text-xs text-muted-foreground">Uploading {attaching === 1 ? "a file" : `${attaching} files`}…</p>}
               {pendingAttachments.length > 0 && (
                 <div className="mb-2 flex flex-wrap gap-2 px-4">
                   {pendingAttachments.map((attachment) => (

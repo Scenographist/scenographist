@@ -22,6 +22,7 @@ import { PurchaseResult } from "@/components/billing/purchase-result";
 import { TokenBalance } from "@/components/billing/token-balance";
 import { AddCredits } from "@/components/billing/top-up-dialog";
 import { useShortcut } from "@/lib/shortcuts";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
 type SectionId = "plan" | "connections" | "preferences" | "data" | "version";
@@ -245,7 +246,7 @@ export default function SettingsPage() {
               Each scene keeps its own review links. Open the scene and choose Share to see or revoke them.
             </Destination>
 
-            <Destination title="Conversations" href="/projects" action="Open Projects" testId="link-manage-conversations">
+            <Destination title="Conversations" href={PROJECTS_HREF} action="Open Projects" testId="link-manage-conversations">
               From a project, choose Open conversations. Delete conversation is there, under Project options. It is deleted at once and cannot be restored.
             </Destination>
 

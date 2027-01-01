@@ -399,7 +399,7 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   await createSession(c, user.id, "google", profile.sub);
   recordAuthEvent(c, "signin.success.google");
-  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/dashboard");
 });
 
 /* ---------------------------------------------------------------------------
@@ -525,7 +525,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   await createSession(c, user.id, "twitter", twitterId);
   recordAuthEvent(c, "signin.success.twitter");
-  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/dashboard");
 });
 
 export default auth;

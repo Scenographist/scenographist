@@ -8,6 +8,7 @@ import { now } from "../lib/ids";
 import { sha256Hex } from "../../shared/export/take-publication";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
+import { checkedAttachments } from "../services/chat-attachments";
 import { generateChatResponse } from "../services/generation";
 import { alreadySubmitted, confirmationSchema, imageJobId, imageKeys, runConfirmedImage } from "../services/generation-authorization";
 import { removeOutputs } from "../services/chat-outputs";
@@ -212,7 +213,9 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   const body = await parseBody(await c.req.json().catch(() => null), messageSchema);
 
   // Refused before the message is saved, so the composer still holds the text.
-  const { confirm, seen, ...request } = body;
+  const { confirm, seen, ...input } = body;
+  const attachments = await checkedAttachments(c.env, userId, project.id, input.attachments);
+  const request: MessageRequest = { content: input.content, ...(attachments ? { attachments } : input.attachments ? { attachments: [] } : {}) };
   const id = `${await operationPrefix(userId)}${confirm?.operationId}`;
   const earlier = seen === undefined || !confirm ? null : await unseenExchange(c, chat, request, seen);
   const { userMessage, assistantMessage, applied, replayed } = earlier ?? await runConfirmedImage(

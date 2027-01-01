@@ -26,7 +26,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [834, 1112], [390, 844]
     expect((await context.request.post(`/api/projects/${id}/chats`, { data: { title: 'Ring truss' } })).status()).toBe(201);
 
     await page.goto('/projects');
-    await page.getByTestId(`card-project-${id}`).click();
+    await page.getByTestId(`home-project-${id}`).click();
     await expect(page.getByRole('heading', { name: 'Gallery study', level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Scenes · 2' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Files · 5' })).toBeVisible();
@@ -96,7 +96,7 @@ test('Instructions keeps what was written elsewhere, and a reload does not open 
   await expect(page.getByRole('heading', { name: 'Orig', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: 'Projects', exact: true }).last().click();
   expect((await context.request.patch(`/api/projects/${id}`, { data: { title: 'Newer title' } })).status()).toBe(200);
-  await page.getByTestId(`card-project-${id}`).click();
+  await page.getByTestId(`home-project-${id}`).click();
   await expect(page.getByRole('heading', { name: 'Newer title', level: 1 })).toBeVisible();
 
   // Written while the project page is open, so only the dialog's own read can see it.

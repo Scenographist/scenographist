@@ -6,6 +6,7 @@ import axe from "axe-core";
 import { queryClient } from "@/lib/queryClient";
 import { safeText } from "@/components/admin/api";
 import App from "@/App";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -102,7 +103,7 @@ function serve(admin: Handler, user: object | null = me(true)) {
         adminInits.push(init);
         return admin(url, adminCalls.length, init);
       }
-      return Response.json([]);
+      return answerPaged(String(input), () => Response.json([]));
     }),
   );
 }
@@ -155,7 +156,7 @@ describe("navigation", () => {
   ])("hides the Operations link and command when isSuperAdmin %s", async (_name, flag) => {
     serve(() => overview(), me(flag));
     open("/dashboard");
-    // Jobs moved from the rail into More (#149); Operations is in the workspace chooser.
+    // The rail and the workspace chooser offer Operations only to its operators.
     fireEvent.click(await screen.findByTestId("button-more"));
     await screen.findByTestId("link-render-queue");
     expect(screen.queryByTestId("link-operations")).toBeNull();
@@ -284,7 +285,7 @@ describe("overview", () => {
       data: {
         generatedAt: ago(),
         retries: { continuationsLast24h: 2, failedLast24h: 5 },
-        deadLetters: { observable: false, reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard." },
+        deadLetters: { observable: true, last24h: 6, reason: "6 message(s) failed every delivery in the last 24 hours." },
         missing: [
           { source: "generation_jobs", rowsChecked: 200, rowsWithMissingObjects: 1, sample: ["job-lost"], truncated: false },
           { source: "export_files", rowsChecked: 3, rowsWithMissingObjects: 0, sample: [], truncated: false },
@@ -303,7 +304,7 @@ describe("overview", () => {
     const figures = figuresText(panel);
     expect(figures).toContain("Generation outputs missing1 of 200 checked");
     expect(figures).toContain("Objects with no row0 of 5,000 listed, partial");
-    expect(figures).toContain("Dead lettersnot observable here");
+    expect(figures).toContain("Dead letters, 24 h6");
     expect(text(within(panel).getByTestId("recovery-reason"))).toContain("partial check");
     expect(text(within(panel).getByTestId("recovery-sample"))).toContain("job-lost");
   });
@@ -441,6 +442,12 @@ describe("overview", () => {
     const el = await card("capabilities");
     expect(text(within(el).getByTestId("section-status"))).toBe("unavailable");
     expect(text(within(el).getByTestId("section-reason"))).toContain("not reported by the server");
+  });
+
+  it.each([["on", "Alerting is on"], ["off", "Alerting is off"], ["invalid", "Alerting is not working"]])("says when alerting is %s", async (alerting, words) => {
+    serve(() => Response.json({ contractVersion: 3, generatedAt: ago(), alerting, sections: sections() }));
+    open("/admin");
+    expect(text(await screen.findByTestId("admin-alerting"))).toContain(words);
   });
 
   it("labels each window by what it covers", async () => {
@@ -1349,7 +1356,7 @@ describe("edge states (11 Dec)", () => {
     fireEvent.keyDown(lookup, { key: "s" });
     expect(window.location.pathname).toBe("/admin");
     fireEvent.keyDown(document.body, { key: "s" });
-    await waitFor(() => expect(window.location.pathname).toBe("/studio"));
+    await waitFor(() => expect(window.location.pathname).toBe("/dashboard"));
   });
 
   it("access refused on a later view: focus lands on the denied message, not the page body", async () => {

@@ -82,10 +82,8 @@ for (const discipline of ['stage','film','architecture','interior','game'] as co
     await page.evaluate(id=>history.pushState(null,'',`/studio/${id}`),neighbour.id);
     await expect(page.getByRole('heading',{name:'Metric neighbour',exact:true})).toBeVisible();
     await expect(units).toHaveValue('metric');
-    await page.evaluate(()=>history.pushState(null,'','/studio'));
-    const card=page.getByRole('link').filter({has:page.getByRole('heading',{name:scene.title,exact:true})});
-    await expect(card).toContainText(`78' 8 7/8"`);
-    await card.click();
+    await page.evaluate(()=>history.pushState(null,'','/dashboard?show=scenes'));
+    await page.getByTestId(`scene-card-${scene.id}`).getByRole('link',{name:scene.title,exact:true}).click();
     await expect(units).toHaveValue('imperial');
     expect((await read()).objects).toEqual(scene.objects);
   }

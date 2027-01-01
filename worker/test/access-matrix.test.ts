@@ -18,6 +18,7 @@ import { handleQueueBatch, type QueueBody } from "../queue";
 import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
+import { encodeWav16 } from "../../shared/sound/wav";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
 import { providerGlb } from "./fixtures/provider-assets";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -95,6 +96,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/review/:token/decision": "link-token",
   "GET /api/review/:token/live": "link-token",
   "GET /api/review/:token/assets/*": "link-token",
+  "GET /api/review/:token/sounds": "link-token",
+  "GET /api/review/:token/sounds/:assetId/:version/audio": "link-token",
   "GET /api/mcp": "bearer",
   "POST /api/mcp": "bearer",
   "DELETE /api/mcp": "bearer",
@@ -172,6 +175,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/dashboard/scenes": "session",
   "GET /api/dashboard/scene-titles": "session",
   "GET /api/dashboard/needs-you": "session",
+  "GET /api/sessions": "session",
+  "POST /api/sessions": "session",
   "GET /api/usage/scenes": "session",
   "POST /api/generate": "session",
   "POST /api/animate": "session",
@@ -180,6 +185,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/jobs/tree": "session",
 
   "GET /api/assets/*": "owner",
+  "DELETE /api/assets/*": "owner",
   "GET /api/projects/:id": "owner",
   "PATCH /api/projects/:id": "owner",
   "DELETE /api/projects/:id": "owner",
@@ -193,6 +199,15 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/files": "owner",
   "GET /api/projects/:id/files/:fileId": "owner",
   "DELETE /api/projects/:id/files/:fileId": "owner",
+  "GET /api/projects/:id/files/:fileId/uses": "owner",
+  "PUT /api/projects/:id/files/:fileId/thumbnail": "owner",
+  "GET /api/projects/:id/resources": "owner",
+  "GET /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds/:assetId": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/release": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/withdraw": "owner",
+  "GET /api/projects/:id/sounds/:assetId/:version/audio": "owner",
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
@@ -207,6 +222,24 @@ const ACCESS: Record<string, Access> = {
   "DELETE /api/chats/:chatId": "owner",
   "GET /api/chats/:chatId/messages": "owner",
   "POST /api/chats/:chatId/messages": "owner",
+  "GET /api/sessions/:id": "owner",
+  "PATCH /api/sessions/:id": "owner",
+  "DELETE /api/sessions/:id": "owner",
+  "POST /api/sessions/:id/clear": "owner",
+  "POST /api/sessions/:id/fork": "owner",
+  "GET /api/sessions/:id/ledger": "owner",
+  "GET /api/sessions/:id/pins": "owner",
+  "POST /api/sessions/:id/pins": "owner",
+  "DELETE /api/sessions/:id/pins/:pinId": "owner",
+  "GET /api/sessions/:id/turns/:operationId": "owner",
+  "POST /api/sessions/:id/turns/:operationId/cancel": "owner",
+  "GET /api/sessions/:id/messages": "owner",
+  "GET /api/sessions/:id/draft": "owner",
+  "PUT /api/sessions/:id/draft": "owner",
+  "POST /api/sessions/:id/ask": "owner",
+  "POST /api/sessions/:id/proposal/recheck": "owner",
+  "POST /api/sessions/:id/proposal/apply": "owner",
+  "POST /api/sessions/:id/proposal/reject": "owner",
   "GET /api/tasks/:id": "owner",
   "PATCH /api/tasks/:id": "owner",
   "DELETE /api/tasks/:id": "owner",
@@ -372,6 +405,7 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
 const GLB = providerGlb();
+const WAV = encodeWav16([Float32Array.of(0, 0.5, 0, -0.5)], 48000);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
 const PURCHASE = "cs_test_matrixOwner";
@@ -477,6 +511,9 @@ async function ownerFixture(user: TestUser) {
   const token = await ok<{ id: string; token: string }>(
     await send("/api/tokens", json("POST", { label: MARK, clientKind: "blender", sceneId: scene.id }), user), "token");
   const file = await ok(await upload(user, project, PNG), "file");
+  const sound = await ok<{ assetId: string }>(await send(`/api/projects/${project}/sounds`, {
+    method: "POST", headers: { "Content-Type": "audio/wav", "X-Filename": `${MARK}.wav` }, body: WAV,
+  }, user), "sound");
   const asset = await ok<{ key: string }>(
     await send("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: PNG }, user), "asset");
   await ok(await send(`/api/projects/${project}/brief-draft`, json("PUT", {
@@ -527,6 +564,15 @@ async function ownerFixture(user: TestUser) {
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
+  const session = (await ok<{ session: { id: string } }>(await send("/api/sessions", json("POST", {
+    operationId: crypto.randomUUID(), projectId: project, sceneId: scene.id, title: MARK,
+  }), user), "work session")).session.id;
+  const ask = async (text: string) => ok<{ question: { operationId: string }; waiting: { proposal: { id: string } } | null }>(
+    await send(`/api/sessions/${session}/ask`, json("POST", { operationId: crypto.randomUUID(), text }), user), "work session question");
+  await ask(MARK);
+  const asked = await ask("make the wall 10 cm wider");
+  await ok(await send(`/api/sessions/${session}/draft`, json("PUT", { version: 0, text: MARK, refs: [] }), user), "work session draft");
+  await ok(await send(`/api/sessions/${session}/pins`, json("POST", { id: asked.question.operationId, text: MARK }), user), "work session pin");
   const creation = crypto.randomUUID();
   await ok(await send("/api/scenes/create", json("POST", {
     requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
@@ -535,10 +581,10 @@ async function ownerFixture(user: TestUser) {
     requestId: crypto.randomUUID(), text: "Create the lighting and a 20 second video", sceneId: scene.id,
   }), user), "plan")).plan.id;
   return {
-    creation, plan,
+    creation, plan, session, proposal: asked.waiting!.proposal.id, turn: asked.question.operationId,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
-    file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
+    file: file.id, sound: sound.assetId, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
     command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
@@ -549,6 +595,7 @@ function ownerPath(route: string, f: Ids): string {
   const { path } = split(route);
   const special: Record<string, string> = {
     "GET /api/assets/*": `/api/assets/${f.asset}`,
+    "DELETE /api/assets/*": `/api/assets/${f.asset}`,
     "GET /api/exports/:id/files/*": `/api/exports/${f.pkg}/files/engine/manifest.json`,
     "GET /api/takes/:id/publication/files/*": f.publicationFile,
     "POST /api/breakdowns/:id/retry": `/api/breakdowns/${f.failedBreakdown}/retry`,
@@ -568,13 +615,14 @@ function ownerPath(route: string, f: Ids): string {
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
     ["/api/billing/credits/purchases/", PURCHASE],
-    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat], ["/api/plans/", f.plan],
+    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat], ["/api/plans/", f.plan], ["/api/sessions/", f.session],
   ];
   const id = first.find(([prefix]) => path.startsWith(prefix))?.[1];
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
     .replace(/:(id|sceneId|chatId|sessionId)\b/, id)
-    .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":operationId", f.turn).replace(":pinId", f.turn)
+    .replace(":sequence", "1").replace(":fileId", f.file).replace(":assetId", f.sound).replace(":version", "1").replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":estimateId", f.estimate).replace(":format", "csv").replace(":step", "video");
 }
@@ -586,6 +634,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
+    "POST /api/projects/:id/sounds/:assetId/:version/release": { basis: "own", holder: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
     "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
@@ -598,6 +647,15 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     },
     "PATCH /api/chats/:chatId": { title: "changed" },
     "PATCH /api/scenes/:id": { title: "changed" },
+    "PATCH /api/sessions/:id": { title: "changed" },
+    "POST /api/sessions/:id/clear": { generation: 0 },
+    "POST /api/sessions/:id/fork": { operationId: crypto.randomUUID(), through: 1 },
+    "POST /api/sessions/:id/pins": { id: crypto.randomUUID(), text: "changed" },
+    "PUT /api/sessions/:id/draft": { version: 1, text: "changed", refs: [] },
+    "POST /api/sessions/:id/ask": { operationId: crypto.randomUUID(), text: "changed" },
+    "POST /api/sessions/:id/proposal/recheck": { proposalId: f.proposal },
+    "POST /api/sessions/:id/proposal/apply": { proposalId: f.proposal, revision },
+    "POST /api/sessions/:id/proposal/reject": { proposalId: f.proposal },
     "POST /api/chats/:chatId/messages": { content: "changed" },
     "PATCH /api/tasks/:id": { title: "changed" },
     "PUT /api/tasks/:id/active-sprint": { sprintId: f.sprint },
@@ -656,8 +714,10 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
 function ownerRequest(route: string, f: Ids, revision?: number): [string, RequestInit] {
   const { method } = split(route);
   const path = ownerPath(route, f);
-  if (route === "POST /api/projects/:id/files")
+  if (route === "POST /api/projects/:id/files" || route === "PUT /api/projects/:id/files/:fileId/thumbnail")
     return [path, { method, headers: { "Content-Type": "image/png" }, body: PNG }];
+  if (/^POST \/api\/projects\/:id\/sounds(\/:assetId)?$/.test(route))
+    return [path, { method, headers: { "Content-Type": "audio/wav" }, body: WAV }];
   if (path.endsWith("/live")) return [path, { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } }];
   if (method === "GET" || method === "HEAD" || method === "DELETE") return [path, { method, headers: { Origin: TEST_ORIGIN } }];
   return [path, json(method, ownerBody(route, f, revision))];
@@ -771,7 +831,7 @@ describe("another signed-in user", () => {
     const wrong: string[] = [];
     for (const route of routesOf("owner")) {
       const res = await send(...ownerRequest(route, a), bob);
-      const expected = route === "GET /api/assets/*" ? 403 : 404;
+      const expected = route.endsWith(" /api/assets/*") ? 403 : 404;
       const status = res.status;
       refusals.set(route, await answer(res.clone()));
       const shown = await leaks(res);
@@ -861,6 +921,8 @@ describe("another user's ids inside an own request", () => {
       ["POST", "/api/breakdowns/manual", { projectId: a.project, brief: "x", discipline: "stage", rows: [row] }],
       ["POST", "/api/breakdowns/deterministic", { projectId: a.project, brief: "x", discipline: "stage" }],
       ["POST", "/api/scenes/create", { requestId: crypto.randomUUID(), project: { kind: "existing", id: a.project }, title: "x", discipline: "stage" }],
+      ["POST", "/api/sessions", { operationId: crypto.randomUUID(), projectId: a.project, sceneId: null, title: "x" }],
+      ["POST", "/api/sessions", { operationId: crypto.randomUUID(), projectId: mine.project, sceneId: a.scene, title: "x" }],
       ["POST", `${own}/exports/plan`, { kind: "engine", options: { target: "ue5", takeId: a.take } }],
       ["POST", `${own}/exports`, { kind: "engine", options: { target: "ue5", takeId: a.take } }],
       ["POST", `${own}/review-links`, { access: "view", takeId: a.take }],
@@ -1038,8 +1100,8 @@ const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", 
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
   const apart = (route: string) => /\/api\/(billing|tasks|sprints|tokens|assets|deleted)\//.test(route) ||
-    // The fixture's receipt is for another scene of the same project.
-    (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
+    // The fixture's receipt is for another scene of the same project, and a work session outlives its scene.
+    (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations|sessions)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
     const reads = routesOf("owner").filter((r) => r.startsWith("GET ") && !apart(r) && !r.endsWith("/live"));
     const statuses = async () => Promise.all(reads.map(async (r) => `${r}: ${(await send(...ownerRequest(r, a), alice)).status}`));
@@ -1057,9 +1119,11 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
       if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
     }
     // What belongs to the account still answers, without naming what is deleted. A token names its
-    // scene still, so that it can be recognised and revoked.
+    // scene still, so that it can be recognised and revoked. A work session stays, and names its scene
+    // until that is deleted for good.
     // An export holds everything that is still stored, and marks what is deleted.
-    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !r.startsWith("GET /api/account/export") && !["GET /api/deleted", "GET /api/tokens"].includes(r))) {
+    const naming = ["GET /api/deleted", "GET /api/tokens", ...(kind === "scene" ? ["GET /api/sessions"] : [])];
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !r.startsWith("GET /api/account/export") && !naming.includes(r))) {
       const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
       const text = await res.text();
       const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));
@@ -1088,8 +1152,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
     expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
-    // Every owner route, one after another, twice over: 2 to 6 seconds on a CI machine.
-  }, 15_000);
+    // It asks every route several times, so it grows with them. A busy CI machine took 5.2 s.
+  }, 20_000);
 });
 
 describe("the owner, with the same requests", () => {
@@ -1108,7 +1172,7 @@ describe("the owner, with the same requests", () => {
   // that it is a different answer from the second user's. Last: it changes and then deletes the fixture.
   it("is never given the second user's refusal", async () => {
     expect(refusals.size).toBe(routesOf("owner").length);
-    const last = ["DELETE /api/scenes/:id", "DELETE /api/projects/:id"];
+    const last = ["DELETE /api/sessions/:id", "DELETE /api/scenes/:id", "DELETE /api/projects/:id"];
     const rank = (r: string) => (/^(GET|HEAD) /.test(r) ? 0 : last.includes(r) ? 4 + last.indexOf(r) : r.startsWith("DELETE ") ? 3 : r === "PUT /api/scenes/:id" ? 2 : 1);
     const wrong: string[] = [];
     for (const route of routesOf("owner").sort((x, y) => rank(x) - rank(y))) {

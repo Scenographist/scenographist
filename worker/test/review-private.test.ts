@@ -6,6 +6,7 @@ import { kindRegistry, settingRegistry, type Scene, type SceneObject } from "../
 import { EXPERIENCE_KEY, savedExperienceSchema } from "../../shared/lens/experience/saved";
 import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema } from "../../shared/native/composition";
 import { PLAYBACK_SETTINGS_KEY, scoreSchema } from "../../shared/playback/score";
+import { SOUND_KEY, soundLayoutSchema } from "../../shared/sound/layout";
 import { REVIEW_PARAMS } from "../../shared/review-scene";
 import { savedPreset } from "../../tests/fixtures/experience/saved-preset";
 import { createScene } from "./scene-fixtures";
@@ -49,6 +50,14 @@ function fullTake(): Scene {
     instances: [{ id: "one", definitionId: "panel", parentId: null, position: [0, 0, 0], rotation: [0, 0, 0], locked: true,
       materialOverrides: { "native:panel:body": "oak" }, partEdits: { "native:panel:body": { name: `${PRIVATE} part`, locked: true } } }],
   };
+  const stem = { assetId: "wind", version: 1, sha256: "a".repeat(64) }, distance = { refDistanceM: 1, maxDistanceM: 50, rolloff: 1 };
+  const at = { anchorObjectId: "wall", position: { x: 1, y: 0, z: 0 }, distance, gainDb: -6, muted: false };
+  const sound = { version: 1, units: "m", upAxis: "Y", handedness: "right", emitters: [
+    { kind: "ambient", id: "bed", name: "Shown bed", stem, gainDb: 0, muted: true },
+    { kind: "point", id: "horn", name: "Shown horn", stem, ...at },
+    { kind: "scatter", id: "birds", name: "Shown birds", stems: [stem], ...at, region: { x: 2, y: 1, z: 2 }, interval: { min: 1, max: 4 }, gainVaryDb: 3, pitchVary: 2, seed: 7 },
+  ] };
+  soundLayoutSchema.parse(sound);
   savedExperienceSchema.parse(plan); scoreSchema.parse(score); nativeCompositionSchema.parse(native);
   return {
     ...scene, title: `${PRIVATE} working title`,
@@ -57,7 +66,7 @@ function fullTake(): Scene {
       ...Object.fromEntries(Array.from(settingRegistry.keys(), (key) => [key, { note: `${PRIVATE} ${key}` }])),
       blockout: { structureLocked: true, centreLine: 1, settingLine: 2, northAngle: 30 },
       "parts-materials": { locked: true, materials: [{ id: "oak", name: `${PRIVATE} supplier`, color: "#aa7744", roughness: 0.5, metalness: 0 }] },
-      [EXPERIENCE_KEY]: plan, [PLAYBACK_SETTINGS_KEY]: score, [NATIVE_COMPOSITION_KEY]: native,
+      [EXPERIENCE_KEY]: plan, [PLAYBACK_SETTINGS_KEY]: score, [NATIVE_COMPOSITION_KEY]: native, [SOUND_KEY]: sound,
     },
     objects: [
       object("wall", "wall", {}, { material: "oak", asset: `users/${owner.id}/wall.glb` }),
@@ -127,7 +136,7 @@ it("sends only the fields listed here: adding one is a decision about what a cli
     lamp: { type: "profile", focus: { x: 0, y: 0, z: 0 }, colour: "#ffffff", beamAngle: 20, lumens: 9000, gobo: "bars" },
     power: { type: "dimmer" }, run: { type: "data", fromId: "power", toId: "lamp", level: 0, bend: false }, crowd: { density: 2, eyeHeight: 1.6 }, speaker: { type: "fill", horizontalAngle: 90, verticalAngle: 60 }, hatch: { type: "door" }, later: { riser: 0.2, going: 0.3 },
   });
-  expect(Object.keys(settings).sort()).toEqual(["blockout", EXPERIENCE_KEY, NATIVE_COMPOSITION_KEY, "parts-materials", PLAYBACK_SETTINGS_KEY].sort());
+  expect(Object.keys(settings).sort()).toEqual(["blockout", EXPERIENCE_KEY, NATIVE_COMPOSITION_KEY, "parts-materials", PLAYBACK_SETTINGS_KEY, SOUND_KEY].sort());
   expect(settings.blockout).toEqual({ structureLocked: false, centreLine: 1, settingLine: 2, northAngle: 30 });
   expect(objects.map((o) => o.material).slice(0, 2)).toEqual(["material-1", "material-2"]);
   expect(settings["parts-materials"]).toMatchObject({ materials: [{ id: "material-1", name: "material-1", color: "#aa7744" }, { id: "material-2", name: "material-2" }] });
@@ -141,6 +150,14 @@ it("sends only the fields listed here: adding one is a decision about what a cli
     ...under("routes[].", `assumedSpeedMps beats[].cueId beats[].durationTicks beats[].intent beats[].reveal beats[].skipToStopId beats[].stepFreeAlternative
       beats[].stopId beats[].viewpoint id name points[].x points[].z segmentIds[] stopIds[] targetWidthM waypointIds[] zoneIds[]`),
     "units", "venue[].x", "venue[].z", "version", ...under("zones[].", "id kind name notes outline[].x outline[].z")]);
+  // Each kind of source with all that playing it takes, and nothing about its file but which one it is.
+  const placed = "anchorObjectId distance.maxDistanceM distance.refDistanceM distance.rolloff gainDb id kind muted name position.x position.y position.z";
+  const file = "assetId sha256 version";
+  expect((settings[SOUND_KEY] as { emitters: object[] }).emitters.map(unique)).toEqual([
+    ["gainDb", "id", "kind", "muted", "name", ...under("stem.", file)],
+    [...under("", placed), ...under("stem.", file)],
+    [...under("", placed), ...under("", "gainVaryDb interval.max interval.min pitchVary region.x region.y region.z seed"), ...under("stems[].", file)].sort(),
+  ]);
   // Cues to comment on; the levels and what they drive are empty.
   expect(settings[PLAYBACK_SETTINGS_KEY]).toEqual({
     version: 1, frameRate: { num: 25, den: 1 }, durationTicks: 48000, loop: null, tracks: [],
@@ -151,11 +168,11 @@ it("sends only the fields listed here: adding one is a decision about what a cli
   });
 });
 
-it("leaves out a journey, cues or native parts this version cannot read", async () => {
+it("leaves out a journey, cues, native parts or sound this version cannot read", async () => {
   const { path, takeId } = await openLink("view");
   const unread = { version: 99, note: PRIVATE };
   await env.DB.prepare("UPDATE takes SET snapshot = ? WHERE id = ?")
-    .bind(JSON.stringify({ ...scene, settings: { [EXPERIENCE_KEY]: unread, [PLAYBACK_SETTINGS_KEY]: unread, [NATIVE_COMPOSITION_KEY]: unread } }), takeId).run();
+    .bind(JSON.stringify({ ...scene, settings: { [EXPERIENCE_KEY]: unread, [PLAYBACK_SETTINGS_KEY]: unread, [NATIVE_COMPOSITION_KEY]: unread, [SOUND_KEY]: unread } }), takeId).run();
   const { scene: shown } = await (await request(path)).json() as { scene: Scene };
   expect(Object.keys(shown.settings)).toEqual(["blockout"]);
 });

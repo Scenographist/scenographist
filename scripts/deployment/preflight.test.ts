@@ -51,7 +51,7 @@ function fixture() {
   mkdirSync(join(root, "worker"));
   writeFileSync(
     join(root, "worker/index.ts"),
-    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w"; export {UserFeed} from "./u";',
+    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w"; export {UserFeed} from "./u"; export {WorkSession} from "./k";',
   );
   const env = config.env.preview;
   // Authored policy fixtures, never live terms/pricing changes. Owner readiness
@@ -168,6 +168,21 @@ for (const [name, mutate, expected] of [
       (f.env.queues.consumers[0].dead_letter_queue =
         f.env.queues.producers[0].queue),
     "QUEUE_DLQ",
+  ],
+  [
+    "nothing reads the DLQ",
+    (f: any) => f.env.queues.consumers.pop(),
+    "QUEUE_DLQ_READER",
+  ],
+  [
+    "a DLQ reader that gives up at once",
+    (f: any) => (f.env.queues.consumers[1].max_retries = 0),
+    "QUEUE_DLQ_READER",
+  ],
+  [
+    "a DLQ the Worker cannot recognise",
+    (f: any) => (f.env.queues.consumers[0].dead_letter_queue = f.env.queues.consumers[1].queue = "lost-messages"),
+    "QUEUE_DLQ_NAME",
   ],
   [
     "wrong queue retries",

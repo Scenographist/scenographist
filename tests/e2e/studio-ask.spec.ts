@@ -1,11 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
+import { recordAnswers } from "./recorded-session";
 import { objectRow, openObjects, pickObject, sizePanel, toolsButton } from "./simple-studio";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from "../fixtures/experience/second-revision";
 
-/** Ask in the simple Studio. Proposals are recorded, except where a test says that the server reads. Applying, undo and storing are real. */
+/** Ask in the simple Studio, in a session (#1368). The local server reads, applies and stores; only rows that its rules never give are recorded. */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 
 const bench: SceneObjectInput = {
@@ -31,7 +32,7 @@ async function setup(page: Page, context: BrowserContext, name: string) {
   const write = async (ops: unknown[]) => expect((await api.post(`${path}/ops`, { data: { baseRevision: (await read()).revision, ops } })).status()).toBe(200);
   await write([{ type: "add", object: bench }]);
   const sent: string[] = [];
-  page.on("request", (request) => { if (request.method() === "POST" && /\/commands\/|\/ops$/.test(request.url())) sent.push(request.url().split("/").pop()!); });
+  page.on("request", (request) => { if (request.method() === "POST" && /\/commands\/|\/ops$|\/ask$|\/proposal\//.test(request.url())) sent.push(request.url().split("/").pop()!); });
   const plan: { rows: object[] } = { rows: [move] };
   await page.route("**/commands/propose", async (route) => {
     // The rows as they were when it was asked: a test sets the next ones right after.
@@ -43,12 +44,12 @@ async function setup(page: Page, context: BrowserContext, name: string) {
   const command = bar.getByRole("combobox", { name: "Command" });
   await expect(command).toBeVisible();
   const ask = async () => {
-    await command.fill("move the bench to 3 m");
+    await command.fill("move the bench 3 m stage left");
     await command.press("Enter");
     await expect(bar.getByTestId("ask-status")).toHaveText("Preview. Nothing has changed yet. Bench: x 0.0 m → 3.0 m");
   };
   const undo = page.getByRole("button", { name: "Undo scene edit" });
-  return { bar, command, ask, undo, sent, write, plan, said: bar.getByTestId("ask-status"), x: async () => (await read()).objects[0].position.x };
+  return { bar, command, ask, undo, sent, write, said: bar.getByTestId("ask-status"), x: async () => (await read()).objects[0].position.x };
 }
 
 test("a preview is drawn, compared with the original and rejected without a change", async ({ page, context }, info) => {
@@ -74,7 +75,7 @@ test("a preview is drawn, compared with the original and rejected without a chan
   await expect(said).toBeFocused();
   await expect(page.getByRole("button", { name: "Show original" })).toHaveCount(0);
   await expect(undo).toBeDisabled();
-  expect(sent).toEqual(["propose"]);
+  expect(sent).toEqual(["ask", "reject"]);
   expect(await x()).toBe(0);
 });
 
@@ -82,7 +83,7 @@ test("Apply saves a take, and the header's Undo puts the bench back", async ({ p
   const { bar, ask, undo, sent, said, x } = await setup(page, context, "apply");
   await ask();
   await bar.getByRole("button", { name: /^Apply/ }).click();
-  await expect(said).toHaveText("Applied. Saved as a take: “move the bench to 3 m”.");
+  await expect(said).toHaveText("Applied. Saved as a take: “Bench, x 0 m to 3 m”.");
   await expect(said).toBeFocused();
   await info.attach("ask-applied-1440", { body: await page.screenshot(), contentType: "image/png" });
   expect(await x()).toBe(3);
@@ -100,7 +101,7 @@ test("Apply saves a take, and the header's Undo puts the bench back", async ({ p
   await expect.poll(x).toBe(0);
   await expect(undo).toBeDisabled();
   await expect(page.getByRole("button", { name: "Redo scene edit" })).toHaveAttribute("title", /cannot be redone/);
-  expect(sent).toEqual(["propose", "apply", "ops", "ops", "undo"]);
+  expect(sent).toEqual(["ask", "apply", "ops", "ops", "undo"]);
 });
 
 test("somebody else's later edit keeps Undo away from the request", async ({ page, context }) => {
@@ -136,23 +137,24 @@ test("the proposal and the typed text are kept through Advanced and Field, and a
   await expect(page.getByRole("button", { name: "Show original" })).toHaveCount(0);
   await page.getByRole("button", { name: "Stop walking" }).click();
   await expect(command).toHaveValue("then turn it");
-  expect(sent).toEqual(["propose"]);
+  expect(sent).toEqual(["ask"]);
 });
 
-test("a hand edit makes the preview stale, and only Ask again asks again", async ({ page, context }) => {
+test("a hand edit of the same object sets the preview aside, and only Ask asks again", async ({ page, context }) => {
   const { bar, ask, sent, said, x } = await setup(page, context, "stale");
   await ask();
   await pickObject(page, "Bench");
   await page.getByRole("button", { name: "Move right 0.1 m" }).click();
-  await expect(said).toHaveText("The scene changed since this preview. Nothing was applied.");
-  await expect(bar.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+  await expect(said).toContainText("Bench was changed by hand. The proposal was made for how it was before, so it was set aside.");
+  await expect(bar.getByRole("button", { name: /^Apply/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show original" })).toHaveCount(0);
   await expect.poll(x).toBe(0.1);
-  expect(sent).toEqual(["propose", "ops"]);
-  await bar.getByRole("button", { name: "Ask again" }).click();
+  expect(sent).toEqual(["ask", "ops", "recheck", "reject"]);
+  await bar.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(said).toContainText("Preview. Nothing has changed yet.");
   await bar.getByRole("button", { name: /^Apply/ }).click();
-  await expect.poll(x).toBe(3);
+  // Read again on the scene as it is now: 3 m from where the hand edit put it.
+  await expect.poll(x).toBeCloseTo(3.1);
 });
 
 test("at 1024 px the bar is one row beside a usable scene, with no sideways scroll", async ({ page, context }, info) => {
@@ -166,9 +168,8 @@ test("at 1024 px the bar is one row beside a usable scene, with no sideways scro
 });
 
 test("after a lost answer the selection stays, and Apply again finds out that it was applied", async ({ page, context }) => {
-  const { bar, command, undo, plan, said, x } = await setup(page, context, "lost");
-  plan.rows = [move, turn];
-  await page.route("**/commands/apply", async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+  const { bar, command, undo, said, x } = await setup(page, context, "lost");
+  (await recordAnswers(page, context, () => [move, turn])).loseNextApply();
   await command.fill("move and turn the bench");
   await command.press("Enter");
   const apply = bar.getByRole("button", { name: /^Apply selected · 2/ });
@@ -188,7 +189,7 @@ for (const [key, name] of [["Shift+G", "Advanced"], ["Shift+B", "Field"]]) test(
   const { bar, ask, undo, said, x } = await setup(page, context, `late-${name}`);
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/commands/apply", async (route) => { const response = await route.fetch(); await held; await route.fulfill({ response }); });
+  await page.route("**/proposal/apply", async (route) => { const response = await route.fetch(); await held; await route.fulfill({ response }); });
   await ask();
   await bar.getByRole("button", { name: /^Apply/ }).click();
   await expect(said).toHaveText("Applying…");
@@ -208,13 +209,13 @@ for (const [key, name] of [["Shift+G", "Advanced"], ["Shift+B", "Field"]]) test(
 test("an Undo says that paid work goes on, and a refused one says why beside an open preview", async ({ page, context }) => {
   const { bar, ask, command, undo, said } = await setup(page, context, "undo-said");
   // The commit is real. Only the price is recorded: no provider runs here.
-  const paid = async (route: Route) => { const response = await route.fetch(), body = await response.json(); await route.fulfill({ response, json: { ...body, command: { ...body.command, creditsCharged: 30 } } }); };
-  await page.route("**/commands/apply", paid);
+  const paid = async (route: Route) => { const response = await route.fetch(), body = await response.json(); await route.fulfill({ response, json: body.applied ? { ...body, applied: { ...body.applied, command: { ...body.applied.command, creditsCharged: 30 } } } : { ...body, command: { ...body.command, creditsCharged: 30 } } }); };
+  await page.route("**/proposal/apply", paid);
   await ask();
   await bar.getByRole("button", { name: /^Apply/ }).click();
   await expect(undo).toHaveAttribute("title", /The paid work it started goes on, and Undo does not give back its 30 credits\.$/);
   await page.route("**/api/commands/*/undo", (route) => route.fulfill({ status: 409, json: { error: "SYNTHETIC-REASON" } }), { times: 1 });
-  await command.fill("move the bench to 3 m");
+  await command.fill("move the bench 2 m stage left");
   await command.press("Enter");
   await expect(said).toContainText("Preview.");
   await undo.click();
@@ -226,7 +227,8 @@ test("an Undo says that paid work goes on, and a refused one says why beside an 
 });
 
 test("a choice keeps the focus in the bar, and why a row is blocked can be read in both themes", async ({ page, context }) => {
-  const { bar, command, plan, said } = await setup(page, context, "blocked");
+  const { bar, command, said } = await setup(page, context, "blocked"), plan: { rows: object[] } = { rows: [] };
+  await recordAnswers(page, context, () => plan.rows);
   plan.rows = [{ kind: "choice", phrase: "it", candidates: [{ id: "bench", name: "Bench" }] }];
   await command.fill("resize it");
   await command.press("Enter");
@@ -246,7 +248,6 @@ test("a choice keeps the focus in the bar, and why a row is blocked can be read 
 
 for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 390, height: 844 }]) test(`the server reads a request with two unclear names at ${size.width} px: questions, answers, preview, Apply and Undo`, async ({ page, context }, info) => {
   const { bar, command, undo, sent, said, write } = await setup(page, context, `real-${size.width}`);
-  await page.unroute("**/commands/propose");
   const at = (id: string, name: string, x: number, z: number, width: number) => ({ type: "add", object: { ...bench, id, name, position: { x, y: 1.5, z }, size: { width, height: 3, depth: 0.4 } } });
   await write([at("c1", "Column", -2, 2, 0.4), at("c2", "Column", 2, 2, 0.4), at("w1", "Wall", -3, -2, 3), at("w2", "Wall", 3, -2, 3)]);
   // A phone keeps Ask in a sheet, so the size comes after the wide page of setup.
@@ -273,7 +274,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   await examples.first().click();
   await expect(command).toHaveValue(example);
   await expect(command).toBeFocused();
-  expect(sent).toEqual(["propose"]);
+  expect(sent).toEqual(["ask"]);
 
   await command.fill(asked);
   await command.press("Enter");
@@ -304,12 +305,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   if (phone) await page.getByRole("button", { name: "Close", exact: true }).first().click();
   await undo.click();
   await expect.poll(async () => (await column()).z).toBe(2);
-  expect(sent).toEqual(["propose", "propose", "propose", "propose", "propose", "apply", "undo"]);
+  expect(sent).toEqual(["ask", "ask", "ask", "ask", "ask", "apply", "undo"]);
 });
 
 test("\"it\" is what is selected, and the server's question keeps the text", async ({ page, context }) => {
   const { command, said } = await setup(page, context, "real-it");
-  await page.unroute("**/commands/propose");
   await pickObject(page, "Bench");
   await command.fill("widen it by 20");
   await command.press("Enter");
@@ -322,7 +322,6 @@ test("\"it\" is what is selected, and the server's question keeps the text", asy
 
 for (const variant of ["bar", "overlay"]) test(`what tells objects with a long name apart can be read on a phone: ${variant}`, async ({ page, context }, info) => {
   const { write } = await setup(page, context, `long-${variant}`), command = page.getByRole("combobox", { name: "Command" });
-  await page.unroute("**/commands/propose");
   const name = "Door of reclaimed theatre flats, north gallery entrance, repainted for the second act and hung on the old frame";
   await write([-2, 2].map((x, i) => ({ type: "add", object: { ...bench, id: `d${i}`, name, position: { x, y: 1.5, z: 2 * x }, size: { width: 1, height: 3, depth: 0.4 } } })));
   if (variant === "overlay") await page.locator("body").press("Shift+G");
@@ -349,7 +348,8 @@ const reachable = (target: Locator) => target.evaluate((el) => { const r = el.ge
 
 for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1180, height: 820 }]) test(`text at 200% at ${size.width} px: the bar, the scene's controls and the object list are all in reach of a pointer`, async ({ page, context }, info) => {
   await page.setViewportSize(size);
-  const { bar, command, plan, said } = await setup(page, context, `large-${size.width}`);
+  const { bar, command, said } = await setup(page, context, `large-${size.width}`);
+  await recordAnswers(page, context, () => [move, turn, blocked, { ...turn, index: 3 }]);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   await expect(page.locator("html")).toHaveAttribute("data-large-text");
   const clear = async (state: string) => {
@@ -361,7 +361,6 @@ for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, 
   // Typed first: a disabled Ask takes no pointer.
   await command.fill("move and turn the bench");
   await clear("idle");
-  plan.rows = [move, turn, blocked, { ...turn, index: 3 }];
   await bar.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(said).toHaveText("Preview. Nothing has changed yet.");
   await clear("rows");
@@ -387,14 +386,11 @@ test("Show original is in reach while a step of the guided path is open", async 
   const write = async (ops: unknown[]) => expect((await api.post(`${path}/ops`, { data: { baseRevision: (await read()).revision, ops } })).status()).toBe(200);
   await write(seedExhibition());
   expect((await api.post(`${path}/takes`, { data: { name: "A" } })).status()).toBe(201);
-  const opening = (await read()).objects.find((o) => o.id === "opening")!, position = { ...opening.position, y: opening.position.y + 0.2 };
-  await write([{ type: "resize", id: "opening", size: { ...opening.size, width: 2.2 } }]);
-  await page.route("**/commands/propose", async (route) => route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: [{ ...move, objectId: "opening", objectName: opening.name,
-    call: { tool: "move", input: { id: "opening", position } }, op: { type: "move", id: "opening", position } }] } }));
+    await write([{ type: "resize", id: "opening", size: { ...(await read()).objects.find((o) => o.id === "opening")!.size, width: 2.2 } }]);
   await page.goto(`/studio/${made.id}`);
   await page.getByRole("navigation", { name: "Guided path" }).getByRole("button", { name: /Compare/ }).click();
   await expect(page.getByTestId("guided-path")).toBeVisible();
-  await page.getByRole("combobox", { name: "Command" }).fill("raise the opening");
+  await page.getByRole("combobox", { name: "Command" }).fill("raise the display aperture by 20 cm");
   await page.getByRole("combobox", { name: "Command" }).press("Enter");
   await page.getByRole("button", { name: "Show original" }).click();
   await expect(page.getByRole("button", { name: "Show the change" })).toBeVisible();

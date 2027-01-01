@@ -9,6 +9,7 @@
  * the Studio page passes them in, so a switch keeps all of them.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type MutableRefObject, type RefObject } from "react";
+import { ASSUMED_SIZES_KEY, openParts } from "@shared/assumed-sizes";
 import { blockoutSettings, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -21,7 +22,13 @@ import { useShortcut } from "@/lib/shortcuts";
 import { focusFirstOf, nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { cn } from "@/lib/utils";
 import { useLargeText } from "@/hooks/use-large-text";
+import { AskShown } from "./ask-voice";
+import { AddBar } from "./add-bar";
+import { addShape, type ShapeName } from "./add-shape";
+import { assumedOutlines, outlinedBoxes } from "./assumed-outlines";
+import { AssumedSizesRow, AssumedSizesStrip, checkedPart, FIRST_PART } from "./assumed-sizes";
 import { drawToOp } from "./blockout";
+import { canDuplicate, duplicateOp } from "./duplicate";
 import { savedDetail, useToday } from "./saved-time";
 import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { SceneHistoryControls } from "./scene-history-controls";
@@ -44,9 +51,11 @@ import { StudioHeader } from "./studio-header";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { envelopeExceptions, exceptionList } from "@shared/lens/stage/envelope";
 import { GuidedName } from "./guided-name";
+import { ConversationPanel } from "@/components/sessions/conversation";
 import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object-list";
 
-export type GuidedView = "perspective" | "plan";
+export type GuidedView = "perspective" | "plan" | "front";
+export const VIEW_NAMES: Record<GuidedView, string> = { plan: "Plan", perspective: "3D", front: "Front" };
 
 interface History { refused?: unknown; conflict?: unknown; pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null; undoNote?: string; redoNote?: string }
 
@@ -92,6 +101,11 @@ export interface PartView {
   onExplode: (value: number) => void;
 }
 
+/** The session's conversation, kept by the page as Precision is. */
+export interface Talk { name: string | null; open: boolean; onOpen: (open: boolean) => void; content: ReactNode;
+  /** The person closed it, and opened nothing in its place. */
+  onClose: () => void }
+
 const directions = [
   { id: "back", label: "Move back", key: "ArrowUp", glyph: "↑" },
   { id: "left", label: "Move left", key: "ArrowLeft", glyph: "←" },
@@ -104,6 +118,8 @@ const NOTHING: string[] = [];
 const pathStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 /** Scenes walked since the page was opened: the handoff is their next action, also after a visit to Advanced or Field. */
 export const walkedScenes = new Set<string>();
+/** Scenes whose line about assumed sizes was put away with "Not now", until the page is loaded again. */
+export const quietScenes = new Set<string>();
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean }) {
   useToday();
@@ -158,7 +174,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  project, precision, onPrecision, panels, parts, onMenu, moved,
+  project, precision, onPrecision, talk, panels, parts, onMenu, moved,
   tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
 }: {
   scene: Scene;
@@ -167,7 +183,8 @@ export function GuidedStudio({
   mobile: boolean;
   onSelect: (id: string, extend: boolean) => void;
   setSelected: (ids: string[]) => void;
-  onEdit: (ops: SceneOp[]) => void;
+  /** saved: told once the server has it. */
+  onEdit: (ops: SceneOp[], saved?: () => void) => void;
   disabled: boolean;
   assetUrl: (key: string) => string;
   history: History;
@@ -187,6 +204,8 @@ export function GuidedStudio({
   /** What is open in Precision; null while it is closed. On a phone a request for a row opens it in Scene tools. */
   precision: PrecisionAt | null;
   onPrecision: (at: PrecisionAt | null) => void;
+  /** Beside the scene in Precision's place, one of them at a time, and in a phone's Ask sheet. */
+  talk?: Talk;
   panels: PrecisionContent;
   parts?: PartView;
   /** Brings the rail back; only while the app folded it for Precision. */
@@ -219,8 +238,8 @@ export function GuidedStudio({
   ask?: ReactNode;
   /** While Ask is a sheet: opens it and goes to its field. */
   askRef?: MutableRefObject<(() => void) | null>;
-  /** A proposal is open, or an answer with nothing to apply. */
-  askWaiting?: boolean | "answer";
+  /** A proposal is open, or an answer with nothing to apply, or the scene changed under one. */
+  askWaiting?: boolean | "answer" | "changed";
   /** Why the last request failed, until the next one. */
   askFailed?: string | null;
   /** The open proposal's outlines. */
@@ -244,7 +263,7 @@ export function GuidedStudio({
   // Read by the shortcuts of controls that are away during a walk.
   const walkingNow = useRef(false);
   walkingNow.current = walking;
-  const walkFromPlan = useRef(false);
+  const walkFrom = useRef<GuidedView>("perspective");
   // The guided path (#543): its open step, and what was gone through for this content.
   const routed = useMemo(() => hasRoute(scene), [scene.settings]);
   const content = useMemo(() => (routed ? contentKey(scene) : ""), [routed, scene.objects, scene.bounds, scene.settings]);
@@ -282,17 +301,22 @@ export function GuidedStudio({
   // Counts the sizes put back with a press: the fields start again from what is saved.
   const [backs, setBacks] = useState(0);
   const [renaming, setRenaming] = useState(false);
+  // Where the check of assumed sizes is; null while it is closed.
+  const [checkAt, setCheckAt] = useState<number | null>(null), [checkFrom, setCheckFrom] = useState<{ button: HTMLElement } | null>(null);
   const adjustButton = useRef<HTMLButtonElement>(null),
     toolsButton = useRef<HTMLButtonElement | null>(null),
     nextButton = useRef<HTMLButtonElement>(null),
     askButton = useRef<HTMLButtonElement>(null),
     askSheet = useRef<HTMLDivElement>(null),
+    talkButton = useRef<HTMLButtonElement>(null),
+    talkPanel = useRef<HTMLElement>(null),
     stopButton = useRef<HTMLButtonElement>(null),
     toolsPanel = useRef<HTMLDivElement>(null),
     sizeFields = useRef<HTMLFieldSetElement>(null),
     aside = useRef<HTMLElement>(null),
     region = useRef<HTMLElement>(null),
     moreButton = useRef<HTMLButtonElement>(null),
+    aloneToggle = useRef<HTMLButtonElement>(null),
     nameField = useRef<HTMLInputElement>(null),
     placeButton = useRef<HTMLButtonElement>(null),
     placingLine = useRef<HTMLParagraphElement>(null),
@@ -314,7 +338,7 @@ export function GuidedStudio({
   // On a phone a new selection opens its size and move sheet; Close keeps the selection.
   // A row chosen by arrow keys leaves the panel closed until Enter (#137).
   const quietId = useRef<string | null>(null);
-  // The first add on a phone, or a return to one: its panel stays closed, also when Undo then Redo
+  // An add on a phone, or a return to one: its panel stays closed, also when Undo then Redo
   // brings the object back, until something else is selected (#5).
   const firstAdd = useRef<string | null>(mobile && object ? object.id : null);
   useEffect(() => {
@@ -376,6 +400,7 @@ export function GuidedStudio({
   const rowMoves = turned.current !== mobile && !!moving.current?.row;
   const rowAt = mobile ? (rowMoves && precision?.at) || toolsAt : rowMoves ? toolsAt : precision?.at ?? "top";
   const panelShown = mobile && panelOpen && !!object && !askOpen, precise = !mobile && (!!precision || rowMoves) && !walking;
+  const talking = !!talk?.open && !walking && !precise, talkBeside = talking && !mobile;
   // The fields of the bar, Precision and a phone's sheet are not the same ones. A tablet turned over 1024 px, or 3D lost,
   // changes the place in the middle of a word: what is typed goes on there, with the focus. Closed, it is dropped.
   const inField = useRef<SizeAxis | null>(null), keptName = useRef<string | null>(null);
@@ -386,6 +411,8 @@ export function GuidedStudio({
       if (mobile) { setToolsAt(rowAt); setToolsOpen(row); setAskOpen(!row); }
       else if (row) { quietly.current = true; onPrecision({ at: toolsAt }); }
     }
+    // A tablet turned to a phone: the conversation goes on in the Ask sheet.
+    if (turned.current !== mobile && mobile && talk?.open && !moving.current?.row) setAskOpen(true);
     turned.current = mobile;
     if (now && mobile) setPanelOpen(true);
     else if (now && renaming && !precision) { quietly.current = true; onPrecision({ at: "top" }); }
@@ -405,7 +432,7 @@ export function GuidedStudio({
   };
   // A phone's sheets lie over the object list, under the scene or beside it, so the scene stays whole (#137, #543).
   const [dock, setDock] = useState<HTMLElement | null>(null), [said, setSaid] = useState<HTMLElement | null>(null);
-  const [askSlot, setAskSlot] = useState<HTMLElement | null>(null), [toolsBody, setToolsBody] = useState<HTMLElement | null>(null), [precisionBody, setPrecisionBody] = useState<HTMLElement | null>(null);
+  const [askSlot, setAskSlot] = useState<HTMLElement | null>(null), [toolsBody, setToolsBody] = useState<HTMLElement | null>(null), [sizesSlot, setSizesSlot] = useState<HTMLElement | null>(null), [precisionBody, setPrecisionBody] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (nothingFocused()) moving.current?.field.focus({ preventScroll: true });
   }, [mobile, askOpen, toolsOpen, precise, askSlot, toolsBody, precisionBody]);
@@ -441,26 +468,39 @@ export function GuidedStudio({
     if (toolsOpen) toolsPanel.current?.querySelector<HTMLElement>(`[data-precision-row="${at}"]`)?.focus();
   };
   // Its field, or what waits for an answer: there the phone's keyboard would only be in the way.
-  const focusAsk = () => { onceFocusReturned(() => askSheet.current?.querySelector<HTMLElement>(askWaiting || askFailed ? "h2" : "input")?.focus()); };
+  const focusAsk = () => { onceFocusReturned(() => askSheet.current?.querySelector<HTMLElement>(askWaiting || askFailed || talk?.open ? "h2" : "input")?.focus()); };
   const openAsk = () => {
     setPanelOpen(false); setToolsOpen(false); setPathStep(null); setPlacing(false);
     setAskOpen(true);
     if (askOpen) focusAsk();
   };
+  // Opened from its button, or by the page: beside the scene, or in a phone's Ask sheet. Both take the focus to its title.
+  useEffect(() => {
+    if (!talk?.open) return;
+    if (mobile) return openAsk();
+    setPathStep(null);
+    return onceFocusReturned(() => talkPanel.current?.querySelector<HTMLElement>("h2")?.focus());
+  }, [talk?.open]);
+  useEffect(() => { if (askOpen) return () => talk?.onOpen(false); }, [askOpen]);
+  const closeTalk = () => {
+    talk?.onClose();
+    requestAnimationFrame(() => { if (nothingFocused()) focusFirstOf([talkButton.current]); });
+  };
   // A sheet that is only hidden can still hold the focus for a moment.
   const left = (sheet: RefObject<HTMLElement>) => nothingFocused() || !!sheet.current?.contains(document.activeElement);
   const closeAsk = () => {
+    if (talk?.open) talk.onClose();
     setAskOpen(false);
     requestAnimationFrame(() => left(askSheet) && focusFirstOf([askButton.current, toolsButton.current]));
   };
   useEffect(() => { if (askOpen && !moving.current) focusAsk(); }, [askOpen]);
   useEffect(() => {
     if (!askRef) return;
-    askRef.current = mobile && ask && !walking ? openAsk : null;
+    askRef.current = mobile && ask && !walking ? () => { talk?.onOpen(false); openAsk(); } : null;
     return () => { askRef.current = null; };
   });
   // The answer can come while the sheet is closed.
-  useEffect(() => { if (askWaiting && mobile && !askOpen) announce(`${askWaiting === "answer" ? "An answer" : "A proposal"} waits under Ask. Nothing has changed yet.`); }, [askWaiting]);
+  useEffect(() => { if (askWaiting && mobile && !askOpen) announce(askWaiting === "changed" ? "The scene changed. What your proposal means now is under Ask." : `${askWaiting === "answer" ? "An answer" : "A proposal"} waits under Ask. Nothing has changed yet.`); }, [askWaiting]);
   useEffect(() => { if (askFailed && mobile && !askOpen) announce(`Ask failed. ${askFailed} Your text is kept under Ask.`); }, [askFailed]);
   // What is typed in stays in view above the keyboard, with what else the page still shows, and above the buttons that
   // come with the first digit.
@@ -558,7 +598,7 @@ export function GuidedStudio({
     if (!step) return closePath();
     // One sheet at a time on a phone, and Precision or the path on a wide screen.
     if (mobile) { setPanelOpen(false); setAskOpen(false); }
-    else onPrecision(null);
+    else { onPrecision(null); talk?.onOpen(false); }
     setToolsOpen(false);
     setPathStep(step);
   };
@@ -577,10 +617,12 @@ export function GuidedStudio({
       // Esc in a field that was typed in only puts the saved size back.
       } else if (!typed) closePrecision();
     }
+    else if (talkBeside) closeTalk();
     else if (toolsOpen) closeTools();
     else if (askOpen) closeAsk();
     else if (panelShown) closePanel();
     else if (pathShown) closePath();
+    else if (checkAt !== null && sizesShown) setCheckAt(null);
     else return false;
     return true;
   };
@@ -588,7 +630,7 @@ export function GuidedStudio({
   liveStepBack.current = stepBack;
   // Enter applies a length by leaving the field, so focus can rest on the
   // page; Esc from there still steps back and returns focus to the row (#137).
-  const layered = placing || precise || toolsOpen || askOpen || panelShown || pathShown;
+  const layered = placing || precise || talkBeside || toolsOpen || askOpen || panelShown || pathShown || checkAt !== null;
   useEffect(() => {
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -624,7 +666,7 @@ export function GuidedStudio({
     setToolsOpen(false);
     setAskOpen(false);
     setPlacing(false);
-    walkFromPlan.current = view === "plan";
+    walkFrom.current = view;
     if (view !== "perspective") onViewChange("perspective");
     setWalking(true);
   };
@@ -634,22 +676,89 @@ export function GuidedStudio({
   };
   const stopWalking = () => {
     setWalking(false);
-    if (walkFromPlan.current) onViewChange("plan");
-    announce(`Stopped walking. ${walkFromPlan.current ? "Plan" : "The view"} is as you left it.`);
+    if (walkFrom.current !== "perspective") onViewChange(walkFrom.current);
+    announce(`Stopped walking. ${walkFrom.current === "front" ? "Front is open." : `${walkFrom.current === "plan" ? "Plan" : "The view"} is as you left it.`}`);
     // On a phone the next action is in Scene tools.
     requestAnimationFrame(() => nothingFocused() && focusFirstOf([nextButton.current, toolsButton.current]));
   };
-  // Losing the 3D view, or going from it to Plan, ends the walk; arriving from Plan does not.
+  // Losing the 3D view, or going from it to Plan or Front, ends the walk; arriving from there does not.
   const viewBefore = useRef(view);
   useEffect(() => {
-    if (lost || (view === "plan" && viewBefore.current !== "plan")) {
-      if (walkingNow.current) announce(lost ? "Stopped walking: the 3D view was lost." : "Stopped walking. Plan is open.");
+    if (lost || (view !== "perspective" && viewBefore.current === "perspective")) {
+      if (walkingNow.current) announce(lost ? "Stopped walking: the 3D view was lost." : `Stopped walking. ${VIEW_NAMES[view]} is open.`);
       setWalking(false);
     }
     viewBefore.current = view;
   }, [lost, view]);
   useEffect(() => { setWalking(false); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
   useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
+  // A copy is selected once it is in the scene. If it is refused, or undone while selected, the original is again.
+  const copied = useRef<{ id: string; of: string; there: boolean } | null>(null);
+  const duplicable = useMemo(() => !!object && canDuplicate(scene, object), [scene, object]);
+  const duplicate = () => {
+    if (!object || !duplicable || held) return;
+    const op = duplicateOp(scene, object);
+    copied.current = { id: op.object.id, of: object.id, there: false };
+    onEdit([op]);
+    sayWhenSaved(op.object.id, () => true, () => announce(`${op.object.name} added beside ${object.name}, and selected.`));
+  };
+  useEffect(() => {
+    const copy = copied.current, there = !!copy && scene.objects.some((o) => o.id === copy.id);
+    if (!copy || there === copy.there) return;
+    if (there) {
+      copy.there = true;
+      setSelected([copy.id]);
+      // The copy may have no Duplicate itself, as an opening that took the wall's last place.
+      return void handOn(() => aloneToggle.current, () => moreButton.current, () => toolsButton.current);
+    }
+    copied.current = null;
+    if (!(selected.length === 1 && selected[0] === copy.id)) return;
+    if (!panelOpen) quietId.current = copy.of;
+    setSelected([copy.of]);
+  }, [scene.objects]);
+  // Only what is selected is drawn, on this screen alone: hide and show in the object list are saved edits.
+  const [alone, setAlone] = useState(false);
+  const aloneIds = useMemo(() => objects.filter((o) => o.visible && selected.includes(o.id)).map((o) => o.id), [objects, selected]);
+  const onlyShown = alone && !walking && !parts?.isolated && aloneIds.length > 0;
+  useEffect(() => { if (!aloneIds.length) setAlone(false); }, [aloneIds.length]);
+  useEffect(() => { setAlone(false); }, [scene.id]);
+  const aloneName = aloneIds.length === 1 ? objects.find((o) => o.id === aloneIds[0])!.name : `${aloneIds.length} objects`;
+  const showAlone = (on: boolean) => {
+    setAlone(on);
+    announce(on ? `Only ${aloneName} shown. The scene itself is as it was.` : "The whole scene is drawn again.");
+  };
+  // The sizes nobody gave: the part being checked, and their outlines, which give way to a proposal's.
+  const assumed = useMemo(() => openParts(scene), [scene.objects, scene.settings, scene.bounds]);
+  const [quiet, setQuiet] = useState(() => quietScenes.has(scene.id));
+  useEffect(() => { setCheckAt(null); setQuiet(quietScenes.has(scene.id)); }, [scene.id]);
+  const sizesShown = !walking && !askWaiting && (mobile ? toolsOpen : !selected.length && (checkAt !== null || !quiet));
+  const checking = sizesShown ? checkedPart(assumed, checkAt) : undefined;
+  // Dashes alone say nothing: they are drawn where the words are, too.
+  const dashed = sizesShown || (precise && rowAt === "sizes");
+  // A new function draws the whole scene again, so it stays the same one until a line has to move.
+  const boxes = useMemo(() => JSON.stringify(outlinedBoxes(scene, !dashed ? [] : checking ? [checking] : assumed, parts?.isolated ? [] : onlyShown ? aloneIds : undefined)), [scene.objects, scene.bounds, assumed, dashed, checking, parts?.isolated, onlyShown, aloneIds]);
+  const assumedExtras = useMemo(() => assumedOutlines(JSON.parse(boxes)), [boxes]);
+  // A new object is selected. On a phone the size sheet covers most of the scene, so the
+  // object stays in view, selected; Adjust opens the sheet (#5).
+  const insert = (op: Extract<SceneOp, { type: "add" }>) => {
+    onEdit([op]);
+    if (mobile) firstAdd.current = op.object.id;
+    setSelected([op.object.id]);
+  };
+  // Plain shapes: open by itself where there is nothing yet, and it stays while more are added.
+  const [addOpen, setAddOpen] = useState(!objects.length), [added, setAdded] = useState<{ id?: string; revision: number; text: string } | null>(null);
+  useEffect(() => { setAddOpen(!objects.length); setAdded(null); }, [scene.id]);
+  const add = (shape: ShapeName) => {
+    // A lock would refuse the undo as well.
+    const { op, text } = structureLocked ? { op: undefined, text: "The structure is locked. Nothing was added. Unlock it in the full workspace, in Blockout." } : addShape(scene, shape);
+    setAdded({ id: op?.object.id, revision: scene.revision, text });
+    if (!op) return announce(text);
+    insert(op);
+    sayWhenSaved(op.object.id, () => true, () => announce(text));
+  };
+  // About the object while it is selected, and about a refusal until something changes.
+  const addNote = added && (added.id ? object?.id === added.id : scene.revision === added.revision) ? <p data-testid="add-note" className={mobile ? "border-b py-2" : "max-w-full self-center rounded-md border bg-background/95 px-3 py-1.5 text-xs"}>{added.text}</p> : null;
+  const addBar = <AddBar sheet={mobile} open={addOpen} onOpen={setAddOpen} held={held} onAdd={add} />;
   const next = guidedNextAction(scene, { walked, canWalk });
   const nextRun = useRef(() => {});
   nextRun.current = () => {
@@ -657,13 +766,7 @@ export function GuidedStudio({
     if (next.id === "place") {
       if (disabled) return;
       const op = drawToOp(scene, { kind: "platform", x0: -1, z0: -0.5, x1: 1, z1: 0.5 });
-      onEdit([op]);
-      if (op.type === "add") {
-        // On a phone the size sheet covers most of the scene, so the first
-        // object stays in view, selected; Adjust opens the sheet (#5).
-        if (mobile) firstAdd.current = op.object.id;
-        setSelected([op.object.id]);
-      }
+      if (op.type === "add") insert(op);
       return;
     }
     if (next.id === "walk") return walk();
@@ -687,6 +790,12 @@ export function GuidedStudio({
     else if (!precision) { quietly.current = true; onPrecision({ at: "top" }); }
     setRenaming(true);
   }, [object, mobile, precision, onPrecision]);
+  const liveDuplicate = useRef(duplicate), liveAlone = useRef(() => {});
+  liveDuplicate.current = duplicate;
+  liveAlone.current = () => showAlone(!alone);
+  useShortcut({ id: "studio-guided-duplicate", label: "Studio: duplicate the selected object", key: "", run: useCallback(() => liveDuplicate.current(), []), enabled: useCallback(() => duplicable && !walkingNow.current, [duplicable]) });
+  const canBeAlone = aloneIds.length > 0 && !parts?.isolated;
+  useShortcut({ id: "studio-guided-alone", label: `Studio: ${alone ? "show the whole scene again" : "show only the selection"}`, key: "", run: useCallback(() => liveAlone.current(), []), enabled: useCallback(() => canBeAlone && !walkingNow.current, [canBeAlone]) });
   const canPlace = useCallback(() => !!object && !fixed && !disabled && !walkingNow.current, [object, fixed, disabled]);
   const placeable = useCallback(() => !!object && !fixed && !held && !walkingNow.current, [object, fixed, held]);
   useShortcut({ id: "studio-guided-view", label: "Studio: switch Plan / 3D", key: "shift+x", run: switchView });
@@ -708,6 +817,7 @@ export function GuidedStudio({
     requestAnimationFrame(() => nothingFocused() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
   }} />;
   const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone, measured });
+  const names = useMemo(() => onlyShown ? written.names?.filter((name) => !name.objectId || aloneIds.includes(name.objectId)) : written.names, [onlyShown, written.names, aloneIds]);
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
   const partView = parts?.isolated && (
@@ -716,12 +826,25 @@ export function GuidedStudio({
       <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { parts.onIsolate(null); handOn(() => moreButton.current, () => toolsButton.current); }}>Exit part view</Button>
     </div>
   );
+  const aloneNote = onlyShown && (
+    <div role="group" aria-label="Only the selection is drawn" className="flex max-w-full items-center gap-3 self-center rounded-md border border-primary bg-background/90 px-3 py-1 text-xs">
+      <p className="min-w-0 truncate">Only {aloneName} shown</p>
+      <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { showAlone(false); handOn(() => moreButton.current, () => toolsButton.current); }}>Show all</Button>
+    </div>
+  );
+  const aloneButton = canBeAlone && <Button ref={aloneToggle} size="sm" type="button" variant={alone ? "secondary" : "ghost"} className="min-h-11" aria-pressed={alone} onClick={() => showAlone(!alone)}>Show only {selected.length > 1 ? "these" : "this"}</Button>;
+  // In Precision and at the top of a phone's Scene tools: its size sheet has no height to spare.
+  const objectActions = <>
+    {duplicable && <Button size="sm" type="button" variant="ghost" className="min-h-11 px-2" aria-disabled={held || undefined} onClick={duplicate}>Duplicate</Button>}
+    {aloneButton}
+  </>;
   const viewSwitch = (
     <div role="group" aria-label="View" className="inline-flex shrink-0 rounded-md border bg-background/90">
-      {(["plan", "perspective"] as const).map((value) => (
+      {/* A phone's header has room for two beside the state of the scene. Front is in Scene tools there, and here while it is open. */}
+      {(mobile && view !== "front" ? ["plan", "perspective"] as const : ["plan", "perspective", "front"] as const).map((value) => (
         <Button key={value} size="sm" type="button" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value}
-          aria-keyshortcuts="Shift+X" className="min-h-11 min-w-11" onClick={() => onViewChange(value)}>
-          {value === "plan" ? "Plan" : "3D"}
+          aria-keyshortcuts={value === "front" ? undefined : "Shift+X"} className={cn("min-h-11 min-w-11", mobile && "px-2")} onClick={() => onViewChange(value)}>
+          {VIEW_NAMES[value]}
         </Button>
       ))}
       {!mobile && <Button size="sm" type="button" variant="ghost" className="min-h-11" disabled={!canWalk} title={canWalk ? "Look at the scene from inside at eye height. It changes nothing; Esc stops." : undefined}
@@ -840,9 +963,10 @@ export function GuidedStudio({
         <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", enlarged && "shrink-0 gap-y-1 py-1.5", large && "flex-wrap", ((scrolls && walking) || (sideways && keyboard.up)) && "hidden")}>
           <div className={cn("min-w-0 flex-1", large && "basis-full")}>
             <h1 className={cn("font-serif text-lg leading-6", enlarged ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
-            <span className="sr-only">{details}</span>
+            <span className="sr-only">{details}{talk?.name && ` · session ${talk.name}`}</span>
             <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
-              <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
+              {/* Three views leave the selection no room beside the time. */}
+              <GuidedSaveState inline savedAt={view === "front" ? undefined : savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && !keyboard.up && "hidden")}>
                 {!enlarged && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>
@@ -868,7 +992,7 @@ export function GuidedStudio({
           precisionRef={(element) => {
             toolsButton.current = element;
             (guidedRef as MutableRefObject<HTMLButtonElement | null>).current = element;
-          }} onShare={tools.onShare} onMenu={onMenu} />
+          }} talk={talk && { name: talk.name, open: talkBeside, panelId: `${ids}-talk`, toggle: () => talkBeside ? closeTalk() : talk.onOpen(true), button: talkButton }} onShare={tools.onShare} onMenu={onMenu} />
       )}
       {!mobile && firstSteps}
       {!mobile && notice}
@@ -882,8 +1006,8 @@ export function GuidedStudio({
       {/* Not over the plan at large text: it would hide where to tap. */}
       {large && placing && object && <p ref={placingLine} role="status" className="shrink-0 border-b px-3 py-1.5 text-xs">Placing {object.name} · tap the plan where it goes</p>}
       {/* #156: a phone on its side has width to spare, not height: the list or an open sheet is beside the scene. */}
-      <div className={mobile ? "contents" : cn("flex min-h-0 flex-1", precise && "[@container_(max-width:819px)]:flex-col [@container_(max-width:819px)]:overflow-y-auto")}>
-      <div className={mobile ? "contents" : cn("flex min-w-0 flex-1 flex-col", precise && "[@container_(max-width:819px)]:min-h-[max(60%,22rem)] [@container_(max-width:819px)]:flex-none", beside && !walking && "large-text:overflow-y-auto large-text:scroll-pb-[330px]")}>
+      <div className={mobile ? "contents" : cn("flex min-h-0 flex-1", (precise || talkBeside) && "[@container_(max-width:819px)]:flex-col [@container_(max-width:819px)]:overflow-y-auto")}>
+      <div className={mobile ? "contents" : cn("flex min-w-0 flex-1 flex-col", (precise || talkBeside) && "[@container_(max-width:819px)]:min-h-[max(60%,22rem)] [@container_(max-width:819px)]:flex-none", beside && !walking && "large-text:overflow-y-auto large-text:scroll-pb-[330px]")}>
       <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", beside && !walking && "large-text:min-h-[290px]", docked && sideways ? "flex-row" : "flex-col", mobile && !docked && !large && "[@media(max-height:499px)]:flex-row")}>
       <div ref={sceneBox} className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]", large && (lost || placing) && "min-h-[45%]",
         // It keeps its size, so 3D goes on: only out of sight, touch and speech.
@@ -899,6 +1023,7 @@ export function GuidedStudio({
             // On a phone, picking what is selected already, as after a reload, opens its sheet too.
             onSelect={walking ? undefined : (id, extend) => { if (mobile && !extend && !askOpen && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
             isolatedId={walking ? undefined : parts?.isolated}
+            focusIds={onlyShown ? aloneIds : undefined}
             hoveredId={parts?.hovered}
             explode={parts?.explode}
             // On a phone part view opens from Scene tools, not from two quick taps on the scene.
@@ -910,8 +1035,8 @@ export function GuidedStudio({
             disabled={disabled}
             assetUrl={assetUrl}
             transformLocked={blockoutSettings(scene).structureLocked}
-            // Plan is a fixed north-up orthographic view: a perspective pose
-            // would tilt it (Field does the same).
+            // Plan and Front are fixed orthographic views: a perspective pose
+            // would tilt them (Field does the same for its Plan).
             goTo={view === "perspective" ? goTo : undefined}
             onCamera={view === "perspective" ? onCamera : undefined}
             onPlanPoint={placing && object ? (point) => {
@@ -922,8 +1047,8 @@ export function GuidedStudio({
             contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
-            names={parts?.isolated ? undefined : written.names}
-            extras={walking ? undefined : extras}
+            names={parts?.isolated ? undefined : names}
+            extras={walking ? undefined : extras ?? assumedExtras}
             // On a wide screen the title row has it.
             caption={mobile ? written.caption : undefined}
             planZoom="controls"
@@ -936,7 +1061,7 @@ export function GuidedStudio({
         {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} onEdit={onEdit} disabled={disabled} /></InSlot>}
         {!mobile && !walking && (
           <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-2 [&>*]:pointer-events-auto">
-            <div role="toolbar" aria-label="Scene controls">{viewSwitch}</div>
+            <div role="toolbar" aria-label="Scene controls" className={cn("flex flex-wrap items-start gap-2 self-stretch !pointer-events-none [&>*]:pointer-events-auto", !pathShown && "justify-between")}>{viewSwitch}{addBar}</div>
             {refusedBanner && <div className="self-stretch [&>[role=alert]]:static">{refusedBanner}</div>}
             {/* The path's panel lies over the right of the scene. */}
             <div data-testid="guided-selection-bar" className={cn("max-w-full text-xs", pathShown ? "max-w-[calc(100%-20.5rem)]" : "self-center")}>
@@ -947,11 +1072,13 @@ export function GuidedStudio({
                 <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} finished={finished} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
                   fields={sizable && <SizeFields ref={sizeFields} inline noteId={`${ids}-size`} object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
                     onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />}
-                  placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} onMore={() => openMore(sizable ? "top" : "fields")} />
+                  placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} more={objectActions} onMore={() => openMore(sizable ? "top" : "fields")} />
               )}
-              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} onMore={() => openMore("fields")} />}
+              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} more={aloneButton} onMore={() => openMore("fields")} />}
             </div>
+            {addNote}
             {partView}
+            {aloneNote}
             {placing && object && (
               <p role="status" className="self-center rounded-md border bg-background/95 px-3 py-1.5 text-xs">Placing {object.name} · click the plan where it goes · Esc cancels</p>
             )}
@@ -960,6 +1087,7 @@ export function GuidedStudio({
         {mobile && !walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!large && <div ref={setPathNav} className="contents" />}
           {partView}
+          {aloneNote}
         </div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
         {mobile && !panelOpen && !askOpen && !viewportNotice && !(large && walking) && notice && <InSlot slot={folded ? noticeSlot : null}>{notice}</InSlot>}
@@ -981,6 +1109,9 @@ export function GuidedStudio({
                 <p id={`${ids}-next`} className="min-w-0 flex-[1_1_10rem] text-muted-foreground">{next.reason}</p>
               </div>
             )}
+            {toolsOpen && addBar}
+            {toolsOpen && addNote}
+            <div ref={setSizesSlot} />
             <div ref={setToolsBody} />
           </div></InSlot>
         )}
@@ -988,10 +1119,16 @@ export function GuidedStudio({
           <InSlot slot={dock}><div ref={askSheet} id={`${ids}-ask`} hidden={!askOpen || walking} data-swipe-sheet className="relative bg-card pt-4 text-xs">
             <div className="-mt-4 flex touch-none select-none items-center justify-between px-3 pt-4" {...swipeAsk}>
               <GrabHandle />
-              <h2 tabIndex={-1} className="font-serif text-lg outline-none">Ask for a change</h2>
+              <div className="min-w-0 flex-1">
+                <h2 tabIndex={-1} className="truncate font-serif text-lg outline-none">{talking ? "Conversation" : "Ask for a change"}</h2>
+                {talk?.name && <p className="truncate text-[11px] text-muted-foreground">{talk.name}</p>}
+              </div>
+              {/* A press on it moves the focus to the title or the field: the words on the button change. */}
+              {talk && <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={() => { if (talking) { talk.onOpen(false); requestAnimationFrame(() => askSheet.current?.querySelector("input")?.focus()); } else talk.onOpen(true); }}>{talking ? "Back to Ask" : "Conversation"}</Button>}
               <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={closeAsk}>Close</Button>
             </div>
-            <div ref={setAskSlot} />
+            {talking && <div className="px-3 pb-3 pt-2">{talk?.content}</div>}
+            <div ref={setAskSlot} hidden={talking} />
           </div></InSlot>
         )}
         {panelShown && object && !walking && (
@@ -1046,20 +1183,25 @@ export function GuidedStudio({
       </div>
       {large && <div ref={setWalkSlot} className="shrink-0" />}
       {/* Always there: gone in the same turn, it would take what is typed in a sheet with it. */}
-      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", panelShown && typed && "scroll-pb-[3.6rem]", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[70%]" : "max-h-[45dvh]"))} />
+      <div ref={setDock} data-testid="guided-sheet" data-conversation-scroll className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", panelShown && typed && "scroll-pb-[3.6rem]", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[70%]" : "max-h-[45dvh]"))} />
       {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot ?? visitorSlot} visitCovered={walking || panelShown || askOpen || (toolsOpen && !visitorSlot) || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
+      <InSlot slot={mobile ? sizesSlot : null}>
+        <AssumedSizesStrip scene={scene} open={assumed} shown={sizesShown} sheet={mobile} held={held} at={checkAt} from={checkFrom} onAt={(at) => { if (at === FIRST_PART) setCheckFrom(null); setCheckAt(at); }} onEdit={onEdit} announce={announce}
+          onHide={mobile ? undefined : () => { quietScenes.add(scene.id); setQuiet(true); }} after={() => mobile ? toolsPanel.current?.querySelector<HTMLElement>("button") ?? null : toolsButton.current} />
+      </InSlot>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
-      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}>{ask}</InSlot></div>}
+      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{ask}</AskShown.Provider></InSlot></div>}
       </div>
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
+      {talkBeside && <ConversationPanel ref={talkPanel} id={`${ids}-talk`} name={talk!.name} onClose={closeTalk}>{talk!.content}</ConversationPanel>}
       </div>
       {/* One set of rows, drawn into Precision or into a phone's Scene tools, so that a draft in them survives a turn. */}
       {rowsDrawn.current && (!mobile || toolsOpen || rowMoves || panels.keepFields || rowsKept.current) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen || rowMoves : precise} placed={!!rowsSlot} at={rowAt}
         onAt={(at) => { if (mobile) return setToolsAt(at); quietly.current = true; onPrecision({ at }); }}
-        selection={precise && (object ? (
+        selection={!precise ? mobile && (duplicable || canBeAlone) && <div role="group" aria-label={object ? nameOf(object) : `${selected.length} selected`} className="-mx-2 flex flex-wrap gap-1">{objectActions}</div> : object ? (
           <section ref={region} aria-label={`${object.name} size and position`} className="space-y-3">
             <div>
               {renameRow}
@@ -1086,13 +1228,18 @@ export function GuidedStudio({
                 {!sizeNote && appliedLine}
               </div>
               {moveGroup}
+              <div className="-mx-2 flex flex-wrap gap-1 empty:hidden">{objectActions}</div>
             </>) : <p>Its own fields are under All fields.</p>}
             <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="h-[18px] w-[18px] accent-primary" checked={object.locked} aria-disabled={held || undefined} onChange={setLocked} />Lock size and position</label>
           </section>
-        ) : <p>{selected.length > 1 ? `${selected.length} selected. All fields changes them together.` : "Nothing selected. Pick an object in the scene, or in Objects and layers."}</p>)}
+        ) : <><p>{selected.length > 1 ? `${selected.length} selected. All fields changes them together.` : "Nothing selected. Pick an object in the scene, or in Objects and layers."}</p>{aloneButton}</>}
         problem={problem && { text: problem.text, show: selected.length === 1 && selected[0] === problem.id ? undefined : () => { setSelected([problem.id]); handOn(() => aside.current?.querySelector("h2")); if (mobile) setToolsOpen(false); } }}
         rows={[
           { id: "site", name: "From the site", note: panels.siteCount ? `${panels.siteCount}` : "none yet", content: (open) => open && (panels.siteCount ? fieldDrafts?.() : <p className="text-muted-foreground">Nothing measured or noted in Field mode yet.</p>) },
+          ...(scene.settings[ASSUMED_SIZES_KEY] ? [{ id: "sizes" as const, name: "Parts and sizes", note: assumed.length ? `${assumed.length} assumed` : "none assumed", content: (open: boolean) => open && (
+            <AssumedSizesRow scene={scene} open={assumed} held={held} onEdit={onEdit} announce={announce}
+              onSelect={(id) => { setToolsOpen(false); openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
+              onCheck={mobile || askWaiting ? undefined : (button) => { setSelected([]); setCheckFrom({ button }); setCheckAt(FIRST_PART); }} />) }] : []),
           { id: "objects", name: mobile ? "Groups, hide and lock" : "Objects and layers", note: `${objects.filter((o) => o.visible).length} of ${objects.length} shown`, content: (open) => <>
             {/* Always there, so a visit that plays in it keeps its place. A phone has the list under its scene. */}
             {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false} hidden={!open} noted={noted}
@@ -1116,9 +1263,11 @@ export function GuidedStudio({
         ]}
         units={panels.units}
         links={[
-          ...(mobile ? [{ name: "Measure", note: "in Field mode", run: tools.onMeasure },
+          ...(mobile ? [{ name: "Front view", run: () => { setSceneShown(true); onViewChange("front"); closeTools(); } },
+            { name: "Measure", note: "in Field mode", run: tools.onMeasure },
             { name: "Note", note: tools.onNote ? "in Field mode" : "pick one object first", disabled: !tools.onNote, run: () => tools.onNote?.() },
-            { name: "Share", note: "⌘⇧S", run: tools.onShare }] : []),
+            { name: "Share", note: "⌘⇧S", run: tools.onShare },
+            ...(talk ? [{ name: "Conversation", note: "in Ask", run: () => talk.onOpen(true) }] : [])] : []),
           { name: "Takes and history", note: "T", run: tools.onTakes }, { name: "Export", note: "⌘⇧E", run: tools.onExport }, { name: "Build sheet", run: tools.onBuildSheet },
           { name: "Field mode", note: "⇧B", run: tools.onField }, { name: "New scene", note: "N", run: tools.onNewScene },
         ]}
