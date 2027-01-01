@@ -129,6 +129,7 @@ it("keeps every other tool of the project one step away", async () => {
   expect(href("Add files")).toBe("/files?project=p1");
   expect(href("Tasks")).toBe("/tasks?project=p1");
   expect(href("Estimates")).toBe("/projects/p1/estimates");
+  expect(href("Who received what")).toBe("/projects/p1/deliveries");
   // One in the top bar and one in the page: a screen shows only one of them.
   expect(screen.getAllByRole("button", { name: "Share" })).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Project options" })).toBeTruthy();
