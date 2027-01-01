@@ -32,10 +32,19 @@ does. Triggers in the same transaction update the rest:
 - **Comparison:** `GET /api/admin/credits/reconciliation`, and once a day in the hourly
   timer, compares the ledger with the totals, the reservations and the jobs. It
   reports, and never corrects. An open dispute marked as won by hand is not found here:
-  only Stripe knows the bank's answer. It does not read Stripe yet (#1199).
+  only Stripe knows the bank's answer. `GET /api/admin/credits/stripe-comparison`
+  does the same for Stripe, over the last 1 to 29 days, and once a day over the last two. It finds a payment whose
+  webhook never arrived, a refund the bank sent back or a dispute that opened or ended without our knowing, a
+  ledger row Stripe does not know, another amount, and `paid-without-credits`: money that arrived and gave
+  no credits, for example for a pack that is not in the list, or before credits were turned on. It is off until
+  credits are granted for money. It reads Stripe's event list, so a restricted key needs read access to events.
+- **Expected lines:** a finished result that could not be put in the scene keeps its credits for up to
+  7 days of tries. Until then the comparison lists it as `finished-job-not-settled` (after 2 hours) and
+  `reserved-for-over-a-day`. `GET /api/admin/credits/held` shows it as `notPlaced`, with `returnsAt`.
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
-`GET /api/billing/credits/history`. Settings and More read them through one hook,
+`GET /api/billing/credits/history`, and one month at a time with
+`GET /api/billing/credits/statement?month=2026-12` (`&format=csv` for a file). A month with more than 20,000 movements is refused, not cut off. A refund that the bank rejected before any credits were taken is not shown. Settings and More read the first two through one hook,
 `client/src/hooks/use-credit-account.ts`; the answers are typed in `shared/credit-account.ts`. An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
@@ -166,6 +175,44 @@ Each job in Queue carries `charge`, from its reservation: `none`, `reserved`, `s
 example for a job from before reservations; it is not shown as free. An image gets its row when
 it has ended. It cannot be retried there. The row holds none of what the person wrote. Deleting its chat removes the
 file and keeps the row.
+
+## Paying for measured use
+
+Work on Scenographist's own machines is priced by what it used. **No such price is approved, so none
+can be quoted.** `GET /api/pricing` serves the list the Worker charges from; `metered` is null until then.
+
+- **Prices** are in `shared/pricing/tariff.ts`. A price is never edited: a change is a new version. Every
+  reservation keeps its version and is settled at it.
+- **Readings** are in `usage_events`, once per attempt and unit. A node sends them inside its signed result.
+  A changed number breaks the signature, and a reading longer than the attempt is refused. A signed-in
+  person cannot send any. Nodes do not send readings yet.
+- **The charge** is the readings of the accepted attempt, up to the reserved amount. The tariff says who
+  pays for failed attempts. All work counts towards the spending limit of everyone together. For the person
+  it counts only up to the reserved amount. **Owner decision:** whether failed work the operator pays for should
+  count on the person's own limit at all.
+- **The limits of a quote.** A metered quote states the most one attempt may use of each unit, and the reserved
+  amount covers that. A reading above it is not charged: the credits stay held for an admin. A quote for a price
+  version that does not exist, for two models, or without a limit for a unit is refused.
+- **Published prices** have a digest in `worker/test/usage.test.ts`. A price changed without a new version fails CI.
+- **A missing reading** keeps the credits reserved. It is never read as zero. An admin sees it under held credits.
+- **A lease that runs out for good** also stays held, because no node said how it ended.
+
+### Plans with several steps
+
+`worker/services/plan-credits.ts` reserves, settles and releases each step under `plan:<plan>:<step>:<attempt>`.
+It reserves all the steps it is given, or none, and a refusal uses up no step. `releasePlanStep` is for a step
+that never ran, `failPlanStep` for one that ran without a result: its cost counts towards the limits. Each call may be repeated. A step whose provider outcome is
+unknown must be left reserved.
+
+### Before the first metered job
+
+Three things are not built, because nothing can reserve metered credits yet:
+
+- An admin can settle a held reservation only at its full price or at zero, and only when its quote id starts
+  with `generation.`. A measured job needs an amount in between.
+- If the Worker stops after storing the last reading and before settling, nothing tries again. The credits stay
+  held until the node repeats its result or an admin settles them.
+- Nodes do not send readings.
 
 ## Held credits
 

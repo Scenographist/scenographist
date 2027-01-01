@@ -75,10 +75,14 @@ export async function createSession(
  * Resolve the current session to a user and how it was authenticated, or
  * null. Expired rows are deleted on encounter, so the table self-cleans along
  * the read path.
+ *
+ * An account that is being deleted (#1116) has no session here unless the caller
+ * asks with `leaving` and limits what it may do.
  */
 export async function getSession(
   c: Context<AppEnv>,
-): Promise<{ user: SessionUser; auth: SessionAuth } | null> {
+  options: { leaving?: boolean } = {},
+): Promise<{ user: SessionUser; auth: SessionAuth; deleteAfter: string | null; deleting: boolean } | null> {
   const token = getCookie(c, SESSION_COOKIE);
   if (!token) return null;
 
@@ -86,6 +90,8 @@ export async function getSession(
 
   const row = await c.env.DB.prepare(
     `SELECT u.*, s.expires_at AS session_expires_at,
+            (SELECT d.delete_after FROM account_deletions d WHERE d.user_id = u.id) AS delete_after,
+            EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = u.id AND d.stage <> 'waiting') AS deleting,
             s.auth_method AS session_auth_method, s.auth_subject AS session_auth_subject,
             ${PRIVILEGED_COLUMN}
        FROM sessions s
@@ -96,6 +102,8 @@ export async function getSession(
     .first<
       UserRow & {
         session_expires_at: number;
+        delete_after: string | null;
+        deleting: number;
         session_auth_method: string | null;
         session_auth_subject: string | null;
         privileged: number;
@@ -109,10 +117,21 @@ export async function getSession(
     return null;
   }
 
+  if (row.delete_after && !options.leaving) return null;
+
   return {
+    deleteAfter: row.delete_after,
+    deleting: !!row.deleting,
     user: redactPrivileged(toSessionUser(row), row.privileged),
     auth: { method: row.session_auth_method, subject: row.session_auth_subject },
   };
+}
+
+/** When the session this request came with began, in unix seconds. */
+export async function sessionStartedAt(c: Context<AppEnv>): Promise<number> {
+  const id = await currentSessionId(c);
+  const expires = id && await c.env.DB.prepare("SELECT expires_at FROM sessions WHERE id = ?").bind(id).first<number>("expires_at");
+  return expires ? expires - SESSION_TTL_SECONDS : 0;
 }
 
 /** The stored id of the session this request came with, or null. */

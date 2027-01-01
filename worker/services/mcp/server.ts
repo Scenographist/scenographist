@@ -601,6 +601,7 @@ async function callTool(
       rows: rows as number[] | undefined,
       prices: proposalPrices(proposal, rows as number[] | undefined),
       admit: caller.admit,
+      tokenId: caller.token.id,
     }));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }

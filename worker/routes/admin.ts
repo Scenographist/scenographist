@@ -9,7 +9,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { currentSessionId } from "../auth/session";
-import { badRequest, notFound } from "../lib/errors";
+import { ApiError, badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { alerting } from "../services/admin/alerts";
@@ -21,8 +21,11 @@ import { PLAN_IDS } from "../../shared/plans";
 import { SWITCHES, SWITCH_REASON_MAX } from "../../shared/service-switch";
 import { endNotice, listNotices, postNotice } from "../services/admin/notices";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
+import { accountPlanView, giveOverride, removeOverride } from "../services/admin/plans";
+import { listDeletions } from "../services/account-deletion";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { reconcileCredits } from "../services/credit-ledger";
+import { COMPARE_DAYS, comparable, compareWithStripe } from "../services/stripe-comparison";
 import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
 import { conditionalAuditStatement, writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
@@ -71,6 +74,15 @@ const adjustSchema = z
     userId: z.string().min(1).max(100),
     credits: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 1_000_000, "Give a whole number of credits other than zero"),
     operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/, "An operation id is required"),
+    reason,
+  })
+  .strict();
+const overrideSchema = z
+  .object({
+    plan: z.string().max(50).optional(),
+    entitlement: z.string().max(100).optional(),
+    value: z.union([z.number(), z.literal("unlimited"), z.array(z.string().max(50)).max(50)]).optional(),
+    days: z.number().int().min(1).max(3650),
     reason,
   })
   .strict();
@@ -141,6 +153,9 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   return c.json({ grant });
 });
 
+/** Accounts waiting to be deleted, and those whose deletion is stuck (#1116). */
+admin.get("/api/admin/account-deletions", async (c) => c.json(await listDeletions(c.env)));
+
 /** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
 admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env, cursorOf(c.req.query("cursor")))));
 
@@ -159,6 +174,31 @@ admin.post("/api/admin/credits/adjust", async (c) => {
 
 /** Differences between the ledger, the balances, the reservations and the jobs (#1199). Changes nothing. */
 admin.get("/api/admin/credits/reconciliation", async (c) => c.json(await reconcileCredits(c.env.DB)));
+
+/** The same for payments, refunds and disputes in Stripe: `?days=1` to 29. Reads only. */
+admin.get("/api/admin/credits/stripe-comparison", async (c) => {
+  const days = Number(c.req.query("days") ?? 2);
+  if (!Number.isInteger(days) || days < 1 || days > COMPARE_DAYS) throw badRequest(`Give a number of days from 1 to ${COMPARE_DAYS}`);
+  if (!comparable(c.env.STRIPE_SECRET_KEY))
+    throw new ApiError(503, "There is nothing to compare: credits are not granted for payments here, or Stripe is not set up.", { reason: "not_configured" });
+  return c.json(await compareWithStripe(c.env.DB, c.env.STRIPE_SECRET_KEY, days));
+});
+
+/** One account's plan, limits and use, and what an operator gave it (#1280). */
+admin.get("/api/admin/users/:userId/plan", async (c) => c.json(await accountPlanView(c.env, c.req.param("userId"))));
+
+/** Give a plan or one value for a limited time. Refused until the owner approves a rule (#1314). */
+admin.post("/api/admin/users/:userId/plan-overrides", async (c) => {
+  const parsed = overrideSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ override: await giveOverride(c.env, await actorOf(c), { userId: c.req.param("userId"), ...parsed.data }) }, 201);
+});
+
+admin.post("/api/admin/users/:userId/plan-overrides/:overrideId/remove", async (c) => {
+  const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ removed: await removeOverride(c.env, await actorOf(c), { userId: c.req.param("userId"), overrideId: c.req.param("overrideId"), reason: parsed.data.reason }) });
+});
 
 /** Offboarding (#580): ends sign-ins and connected apps, not the account. */
 admin.post("/api/admin/users/:userId/end-access", async (c) => {

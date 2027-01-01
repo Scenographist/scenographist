@@ -14,6 +14,7 @@ import type { PublicNotice } from "../../shared/service-notice";
 import { conditionalAuditStatement } from "./admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, type Actor } from "./admin/grants";
 import type { CapabilityDetail, CapabilityInventory } from "./capabilities";
+import { accountPlan } from "./entitlements";
 
 type Database = Pick<Env, "DB">;
 export interface Person { id: string; plan?: string }
@@ -55,6 +56,11 @@ export function assertRunning(switches: ServiceSwitch[], id: SwitchId, person?: 
   if (row) throw refusal(row, id);
 }
 
+/** The plan is the one that applies now: paid, kept for the grace days, or given by an operator (#1279, #1280). Read only when a switch names a plan. */
+export async function personOf(env: Database, switches: ServiceSwitch[], userId: string): Promise<Person> {
+  return { id: userId, plan: switches.some((s) => s.scope.startsWith("plan:")) ? (await accountPlan(env.DB, userId)).plan : undefined };
+}
+
 /**
  * For one generator. insertJob asks last, before a job is stored. A route that calls a
  * model, or changes something before insertJob, asks first.
@@ -62,8 +68,8 @@ export function assertRunning(switches: ServiceSwitch[], id: SwitchId, person?: 
 export async function assertGeneration(env: Database, userId: string, ...providers: string[]): Promise<void> {
   const switches = await readSwitches(env);
   if (!switches.length) return;
-  const user = await env.DB.prepare("SELECT subscription_tier AS plan FROM users WHERE id = ?").bind(userId).first<{ plan: string }>();
-  for (const provider of new Set(providers)) assertRunning(switches, `generation.${provider}`, { id: userId, plan: user?.plan });
+  const person = await personOf(env, switches, userId);
+  for (const provider of new Set(providers)) assertRunning(switches, `generation.${provider}`, person);
 }
 
 /** New accounts through Google or X are made by a GET, which the gate below lets through. */
@@ -103,7 +109,7 @@ export async function pauseGate(c: Context<AppEnv>, next: Next) {
   if (switches.length) {
     if (!MACHINES.test(path) && !KEPT.some((p) => p.test(path))) assertRunning(switches, "changes");
     const user = c.get("user");
-    const person = user && { id: user.id, plan: user.subscriptionTier };
+    const person = user && await personOf(c.env, switches, user.id);
     if (path === "/api/auth/register") assertRunning(switches, "sign_ups");
     if (PAYS.includes(path)) assertRunning(switches, "checkout", person);
     const generates = GENERATES.find(([p]) => p.test(path));
