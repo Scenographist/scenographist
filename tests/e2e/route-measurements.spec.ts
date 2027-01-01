@@ -8,6 +8,7 @@
  *
  * Optional: ROUTE_SAMPLES (default 3), ROUTE_PROFILE (constrained-4g | unthrottled).
  * ROUTE_FIELD=1 measures the venue in a 390 × 844 touch layout instead.
+ * ROUTE_OBJECTS=1000 adds the same hall filled to that many objects.
  */
 import { expect, test, type Browser, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { expertWorkspace } from './expert-workspace';
@@ -19,12 +20,13 @@ import { join } from 'node:path';
 import { createServer, connect, type AddressInfo, type Socket } from 'node:net';
 import { fixtureOwner } from './fixture-auth';
 import { rendererInfo } from './renderer-info';
-import { largeGridGlb, NETWORK_PROFILES, sha256, venueObjects, VENUE_BOUNDS, type NetworkProfile } from './measurement-fixtures';
+import { hallObjects, largeGridGlb, NETWORK_PROFILES, sha256, venueObjects, VENUE_BOUNDS, type NetworkProfile } from './measurement-fixtures';
 
 const GROUP = 'route-measurements';
 const FIELD = process.env.ROUTE_FIELD === '1';
 const viewport = FIELD ? { width: 390, height: 844 } : { width: 1440, height: 900 };
 const SAMPLES = Math.max(1, Number(process.env.ROUTE_SAMPLES ?? 3));
+const LARGE = Number(process.env.ROUTE_OBJECTS ?? 0);
 const PROFILE = (process.env.ROUTE_PROFILE ?? 'constrained-4g') as NetworkProfile;
 
 type Transfer = Record<string, { requests: number; bytes: number; fromCache: number; estimated: number }>;
@@ -239,7 +241,8 @@ async function loadOnce(page: Page, spec: RouteSpec, net: Awaited<ReturnType<typ
         return { assetFetch: fetch, assetResponseEndMs: assetEnd, contentVisibleMs: Math.round(visible), windowMs: Math.round(visible - assetEnd), longTasks: inside.length, longTaskMs: Math.round(inside.reduce((n, t) => n + t.duration, 0)), longestTaskMs: Math.round(Math.max(0, ...inside.map((t) => t.duration))) };
       })()
     : null;
-  return { ...timing, served: responses, decode, wireBytesAtFirstEditable: wireAtEditable, wireBytesSettled: wire.read(), assetRequests, firstEditableMs, contentVisibleMs: typeof visible === 'number' ? visible : null, bytesAtFirstEditable: spec.editableName ? total(atEditable) : null, bytesSettled: total(settled), transfer: settled, ...heap };
+  const loadTasks = { count: longTasks.length, totalMs: Math.round(longTasks.reduce((n, t) => n + t.duration, 0)), longestMs: Math.round(Math.max(0, ...longTasks.map((t) => t.duration))) };
+  return { ...timing, longTasks: loadTasks, served: responses, decode, wireBytesAtFirstEditable: wireAtEditable, wireBytesSettled: wire.read(), assetRequests, firstEditableMs, contentVisibleMs: typeof visible === 'number' ? visible : null, bytesAtFirstEditable: spec.editableName ? total(atEditable) : null, bytesSettled: total(settled), transfer: settled, ...heap };
 }
 
 /** Orbit by dragging across the viewport; frame deltas come from requestAnimationFrame. */
@@ -302,6 +305,18 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
   const objects = venueObjects();
   const added = await api.post(`/api/scenes/${venue.id}/ops`, { data: { baseRevision: venue.revision, ops: objects.map((object) => ({ type: 'add', object })) } });
   expect(added.status(), await added.text()).toBe(200);
+  let hall: { id: string } | null = null;
+  if (LARGE) {
+    const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Large hall', bounds: VENUE_BOUNDS } })).json();
+    const ops = hallObjects(LARGE).map((object) => ({ type: 'add', object }));
+    let baseRevision = scene.revision;
+    for (let i = 0; i < ops.length; i += 200) {
+      const saved = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision, ops: ops.slice(i, i + 200) } });
+      expect(saved.status(), await saved.text()).toBe(200);
+      baseRevision = (await (await api.get(`/api/scenes/${scene.id}`)).json()).revision;
+    }
+    hall = scene;
+  }
   const asset = largeGridGlb();
   const user = await (await api.get('/api/auth/user')).json();
   const key = `users/${user.id}/models/measurement-grid.glb`;
@@ -331,6 +346,8 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       settle: async (page) => { await dress(page); await expect(page.getByLabel('Scene viewport').getByText(/9\d\d,\d+ tris/)).toBeVisible({ timeout: 300_000 }); return page.evaluate(() => performance.now()); },
     },
   ];
+
+  if (hall) routes.splice(FIELD ? 1 : 3, 0, { route: `/studio/${hall.id}${FIELD ? '?field=1' : ''}`, label: `${FIELD ? 'Field' : 'Studio'} · large hall (${LARGE} objects)`, editableName: 'Stage', settle: FIELD ? undefined : dress });
 
   const wire = await wireCounter(new URL(baseURL!));
   const rows = [];
@@ -381,6 +398,7 @@ test('records cold/warm route transfer, first editable frame, orbit, heap and re
       warm: 'A second navigation in the same profile immediately after the cold load (disk cache warm).',
       wire: 'wireBytesSettled / wireBytesAtFirstEditable: every byte the server sent through a loopback TCP proxy during the load (HTTP and WebSocket, headers included); AtFirstEditable is read just after the first editable frame is detected. This is the authoritative transfer figure.',
       transfer: 'Per-category split from Resource Timing transferSize per entry (headers plus encoded body; 0 from cache, ~300 B for a 304), grouped by resource; a non-cache entry reporting transferSize 0 counts its encodedBodySize and is flagged estimated. bytesAtFirstEditable counts entries whose responseEnd precedes the first editable frame; bytesSettled adds the route settle step and 3 s. WebSocket frames are not counted.',
+      longTasks: 'Long Tasks API over the whole load, until 3 s after it settled: main-thread tasks over 50 ms.',
       contentVisibleMs: 'Large-asset route only: performance.now() once the viewport stats report the GLB triangles (polled by Playwright, so an upper bound).',
       firstEditableMs: FIELD
         ? 'First observed animation frame after Select, the named object selection and enabled Dimensions. Includes Playwright interaction latency.'

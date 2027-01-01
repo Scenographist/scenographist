@@ -31,6 +31,20 @@ commit, uncommitted changes and a failing verdict. Floating-point values may dif
 1e-12 between machines. A match shows that the receipt describes this source, not who
 made it: signing belongs to #584 and #586.
 
+## Work it out from the receipt alone
+
+Each case's `inputs` hold everything its expected value depends on. `recompute.py` reads only
+those inputs and works the expected value out again in Python, without the product or the
+JavaScript reference. A missing input is a failure that names the case:
+
+```bash
+python3 -I scripts/intelligence/domain/oracles/recompute.py RECEIPT.json
+```
+
+It also prints how many cases are true by definition, such as an error that must be zero.
+Those have nothing to work out. The check covers arithmetic only; `--verify` is what ties the
+actual values to a commit.
+
 ## What is checked
 
 | Area | Product code | Oracle | Tolerance |
@@ -87,11 +101,20 @@ is not enforced while walking, and this is a preview walk, not a physics engine.
 
 ## Not run
 
-`gpu-renderer` (`GPU_RENDERERS` is empty), `shader-validation` (no shader
-source in the repository), `physics-integrator` (the product has none; the
-integrator oracles check the library and wait for a binding),
-and `physical-device`. These are fixture results on the CPU reference, not
-acceptance.
+- `gpu-renderer`: `GPU_RENDERERS` is empty.
+- `shader-validation`: this receipt compiles and runs no shader. The repository has two
+  kinds of shader source:
+  - The WGSL in `scripts/backend-spike/src/`. On 25 December 2026 all twelve kernels were
+    compared with `native/render/kernels/reference.ts` on a software device and passed. That
+    run was made by hand, not in CI, and is not GPU evidence ([backend-spike.md](../backend-spike.md)).
+  - The GLSL that `client/src/components/lens/fixture-light.ts` edits for the floor under
+    stage lights. A client test checks that both edits still find their place. Its light
+    values are not compared with this reference.
+- `physics-integrator`: the product has none. The integrator oracles check the library and
+  wait for a binding.
+- `physical-device`: no hardware is used.
+
+These are fixture results on the CPU reference, not acceptance.
 
 ## Shared contracts
 

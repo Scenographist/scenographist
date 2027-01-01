@@ -111,6 +111,43 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
   });
 }
 
+for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
+  test(`the scene as it is now is saved once and exported, although the reply was lost, at ${viewport.name} (#140, #543)`, async ({ page, context }, info) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const { live, take } = await sceneWithTake(context, `export-now-${viewport.name}`);
+    const listed = async () => (await (await context.request.get(`/api/scenes/${live.id}/takes`)).json()).takes as { id: string; number: number }[];
+    // The server saves the take, then the reply is dropped and the page cannot read the takes either.
+    let drop = true, cut = false;
+    await page.route(`**/api/scenes/${live.id}/takes`, async route => {
+      if (cut) return route.abort();
+      if (route.request().method() !== 'POST' || !drop) return route.continue();
+      await route.fetch();
+      drop = false;
+      cut = true;
+      await route.abort();
+    });
+    await page.goto(`/studio/${live.id}`);
+    const dialog = await openExport(page), next = take.number + 1;
+    await expect(dialog.getByTestId('export-blockout')).toContainText('1 object is still blockout');
+    await expect(dialog.getByRole('button', { name: 'Export', exact: true })).toBeEnabled();
+    const save = dialog.getByRole('button', { name: `Save as Take ${next} and export it`, exact: true });
+    await expect(save).toBeEnabled();
+    await save.scrollIntoViewIfNeeded();
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(viewport.name === 'phone' ? 44 : 36);
+    expect(await dialog.evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
+    await info.attach(`export-now-${viewport.name}`, { body: await page.screenshot({ path: process.env.SHOT ? `${process.env.SHOT}-now-${viewport.name}.png` : undefined }), contentType: 'image/png' });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('Nothing was exported.');
+    expect(await listed()).toHaveLength(next);
+    cut = false;
+    await dialog.getByTestId('export-as-take').click();
+    await expect(dialog.getByTestId('export-frozen-source')).toContainText(`Source: Take ${next}, frozen at revision`);
+    await expect(dialog.getByTestId('delivery-produced')).toHaveAttribute('data-state', 'produced', { timeout: 40_000 });
+    expect(await listed()).toHaveLength(next);
+  });
+}
+
 test('the sheet’s own controls are 44 px targets on a phone (#140, #148)', async ({ page, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -177,6 +214,21 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await dialog.getByRole('button', { name: `Open package ${made.id}`, exact: true }).click();
     await expect(section.getByTestId('receipt-recipient')).toHaveText('Synthetic rigging house');
     await expect(section.getByRole('list', { name: 'Recorded checks' })).toContainText('geometry passed');
+    // Other rights for the same recipient and purpose: the check made before no longer holds.
+    await expect(section.getByTestId('receipt-rights')).toHaveText('Not stated');
+    await section.getByText('Issue another receipt', { exact: true }).click();
+    const issue = section.getByRole('form', { name: 'Issue a receipt' });
+    for (const [label, value] of [['Recipient', 'Synthetic rigging house'], ['Purpose', 'Load check'], ['Rights to the media used, for every file (optional)', 'Synthetic licence, one venue'], ['Rights end on (optional)', '2099-06-30']])
+      await issue.getByLabel(label, { exact: true }).fill(value);
+    await issue.getByRole('button', { name: 'Issue receipt', exact: true }).press('Enter');
+    await expect(section.getByTestId('receipt-rights')).toHaveText('Synthetic licence, one venue · until 2099-06-30 · as stated, not checked');
+    await section.scrollIntoViewIfNeeded();
+    await info.attach(`export-rights-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await section.getByRole('combobox', { name: 'Show' }).selectOption('1');
+    await expect(section.getByRole('list', { name: 'Recorded checks' })).toContainText('No longer holds: receipt 2 states other rights for');
+    await expect(dialog.getByTestId('delivery-validated')).toHaveAttribute('data-state', 'not-yet');
+    await section.getByRole('list', { name: 'Recorded checks' }).scrollIntoViewIfNeeded();
+    await info.attach(`export-lapsed-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
     expect(await dialog.evaluate(root => root.scrollWidth <= root.clientWidth)).toBe(true);
   });
 }

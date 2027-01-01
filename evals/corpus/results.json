@@ -3,7 +3,7 @@
   "fixtureOnly": true,
   "summaries": [
     {
-      "runner": "authored-rules/1",
+      "runner": "authored-rules/2",
       "evidence": [
         "authored-rules"
       ],
@@ -11,9 +11,7 @@
       "scored": 3,
       "missing": 0,
       "coverage": 1,
-      "hardFailures": {
-        "min-clearance": 1
-      },
+      "hardFailures": {},
       "editSurvival": 1,
       "meanCueResidualSeconds": 0,
       "costUsd": 0,
@@ -62,13 +60,6 @@
     }
   ],
   "failureExamples": [
-    {
-      "runner": "authored-rules/1",
-      "briefId": "heldout-venue-black-box",
-      "domain": "venue",
-      "kind": "min-clearance",
-      "message": "rule-0 and rule-1 are 0.00 m apart; 1 m needed"
-    },
     {
       "runner": "recorded:unpinned@none",
       "briefId": "heldout-venue-black-box",

@@ -7,19 +7,23 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
+import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
+import { withoutDrawing } from "../shared/drawing/document";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob } from "./services/jobs";
+import { quoteJob, SCENE_GONE } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
+import { assertReserved, settleJobCredits } from "./services/job-credits";
 import { ApiError } from "./lib/errors";
 import { ownsKey } from "./lib/storage-keys";
+import { filesNamed, requireUsableFiles } from "./services/file-scan";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recordExportRepair } from "./services/export/dispatch";
 import { recentTripoSource } from "./services/tripo";
@@ -167,6 +171,8 @@ export async function handleGenerationBatch(
         // attempt, so it never counts toward MAX_START_ATTEMPTS.
         await env.GENERATION_QUEUE.send(message.body, { delaySeconds: CAP_DELAY_SECONDS });
       }
+      // Settles only a job that ended here; a started one ends in its Durable Object.
+      if (outcome === "skipped") await settleJobCredits(env, message.body.userId, message.body.jobId);
       message.ack();
     } catch (error) {
       console.error(`Failed to start job ${message.body.jobId}:`, error);
@@ -182,6 +188,8 @@ export async function handleGenerationBatch(
         )
           .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId)
           .run();
+        await settleJobCredits(env, message.body.userId, message.body.jobId);
+        await publishJob(env, message.body.userId, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -238,7 +246,9 @@ async function referenceImage(env: Env, userId: string, key: string) {
   if (!object) throw new ApiError(400, "Reference image not found");
   if (object.size > MAX_REFERENCE_BYTES)
     throw new ApiError(400, "Reference image is larger than 10 MB");
-  const bytes = new Uint8Array(await object.arrayBuffer());
+  // A drawing's PNG also holds its strokes, erased ones too. The provider gets only the picture.
+  const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+  if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -258,12 +268,6 @@ async function recordUnbilledCancellation(
   )
     .bind(disposition, job.jobId, job.userId)
     .run();
-}
-
-/** Every stored file a message or a stored request asks the provider to read. */
-function filesNamed(job: Partial<Record<"referenceKey" | "modelKey", unknown>> & { request?: unknown }): string[] {
-  const { assetKey } = (job.request ?? {}) as { assetKey?: unknown };
-  return [job.referenceKey, job.modelKey, assetKey].filter((key): key is string => typeof key === "string" && key !== "");
 }
 
 export async function startJob(
@@ -287,14 +291,20 @@ export async function startJob(
   // The same for what it reads and where the result goes (#1372): only the
   // stored job's own scene, object and the owner's files, before any write.
   const named = job as { sceneId?: string | null; objectId?: string | null };
+  const stored = JSON.parse(row.request_json ?? "{}");
+  // The scene was deleted for good while the job waited. Dropping the message
+  // would leave the job queued, and the recovery alarm resending it.
+  if (named.sceneId && !row.scene_id && named.sceneId === stored.sceneId) throw new ApiError(409, SCENE_GONE);
   if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
-  const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
+  const foreign = filesNamed(job).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
-    const stored = filesNamed(JSON.parse(row.request_json ?? "{}"));
-    if (foreign.every((key) => stored.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
+    const own = filesNamed(stored);
+    if (foreign.every((key) => own.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
     return "skipped";
   }
+  // Checked again here: a check can be withdrawn while the job waits.
+  await requireUsableFiles(env, job.userId, filesNamed(job));
 
   if (executionRefused(env, provider)) {
     // Decided before the cap and the retry budget, so a redelivered or
@@ -307,6 +317,7 @@ export async function startJob(
     )
       .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
       .run();
+    await publishJob(env, job.userId, job.jobId);
     return "skipped";
   }
 
@@ -328,6 +339,8 @@ export async function startJob(
       409,
       "The recorded quote changed; request a new estimate",
     );
+  const quality = "quality" in job ? (job.quality ?? null) : null;
+  await assertReserved(env, job.userId, job.jobId, { kind, provider, quality });
   await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 
@@ -405,6 +418,8 @@ export async function startJob(
       input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
     if ("modelKey" in job && job.modelKey)
       input.file = await modelFile(env, job.userId, job.modelKey);
+    // Again after the read: a check withdrawn meanwhile still stops it.
+    await requireUsableFiles(env, job.userId, filesNamed(job));
     await assertJobSource(env, { ...job, kind });
   } catch (error) {
     // Input preparation made no provider call, so retry is safe.
@@ -414,6 +429,7 @@ export async function startJob(
       .bind(job.jobId, job.userId)
       .run();
     await recordUnbilledCancellation(env, job, "before-dispatch");
+    await publishJob(env, job.userId, job.jobId);
     throw error;
   }
   const stillActive = await env.DB.prepare(
@@ -463,6 +479,7 @@ export async function startJob(
           job.userId,
         )
         .run();
+      await publishJob(env, job.userId, job.jobId);
       throw failure;
     }
     await env.DB.prepare(
@@ -473,6 +490,7 @@ export async function startJob(
     // The provider explicitly refused the submission: a job cancelled
     // meanwhile never started.
     await recordUnbilledCancellation(env, job, "provider-refused");
+    await publishJob(env, job.userId, job.jobId);
     throw error;
   }
 
@@ -515,6 +533,8 @@ export async function startJob(
     }),
   });
   if (coordinated.status === 409) return "skipped";
+  // After the poller has the job, so that telling the pages cannot hold it up.
+  await publishJob(env, job.userId, job.jobId);
   if (!coordinated.ok)
     throw new ApiError(503, "Could not coordinate the submitted job");
   return "started";

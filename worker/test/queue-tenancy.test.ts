@@ -9,8 +9,9 @@ import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./h
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { handleQueueBatch, type GenerationMessage, type GenerationRequest, type QueueBody } from "../queue";
 import { overrideProvider } from "../services/providers";
-import { insertJob } from "../services/jobs";
+import { insertJob, SCENE_GONE } from "../services/jobs";
 import { priceTable } from "../services/pricing";
+import { revokeProjectFile } from "../services/file-scan";
 import { userRoot } from "../lib/storage-keys";
 
 const SETTINGS = { TRIPO_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic", SAM3D_API_KEY: "synthetic", SAM3D_ENDPOINT: "https://api.runpod.ai/v2/synthetic", PUBLIC_ORIGIN: "https://app.example.test" };
@@ -128,6 +129,122 @@ it("ends a job whose own stored request names another user's file, without a cal
   expect(calls).toEqual([]);
   expect(await env.DB.prepare("SELECT status, error, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first())
     .toEqual({ status: "failed", error: "Every file must belong to the job owner", provider_job_id: null });
+});
+
+const DIGEST = "a".repeat(64);
+/** Bob's request of this kind, naming a project file that has passed its check. */
+const withFile = async (kind: string) => {
+  const project = (await env.DB.prepare("SELECT project_id FROM scenes WHERE id = ?").bind(scenes.bob).first<string>("project_id"))!;
+  const key = `${userRoot(bob.id)}projects/${project}/files/${DIGEST}`;
+  await env.BUCKET.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
+  await env.DB.prepare(`INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, media_type, state, attempts, created_at, updated_at)
+    VALUES (?, ?, 'project-file:synthetic:image/png', ?, ?, 3, 'v', 'synthetic', 'image/png', 'released', 1, 1, 1)`).bind(project, bob.id, DIGEST, DIGEST).run();
+  const request = requests()[kind], from = kind === "segmentation" ? model(bob) : image(bob);
+  return { project, key, request: JSON.parse(JSON.stringify(request).replaceAll(from, key)) as Record<string, unknown> };
+};
+const post = (path: string, body: unknown = {}) => requestAs(bob, `/api/scenes/${scenes.bob}/${path}`, json("POST", body));
+
+describe.each(["object", "world", "segmentation", "image_layout"])("a file whose safety check is withdrawn (%s)", (kind) => {
+
+  it("is not sent when that happens while the job waits", async () => {
+    const { project, request } = await withFile(kind);
+    const { id, message } = await queueJob(request);
+    expect(await revokeProjectFile(env, bob.id, project, DIGEST)).toBe(1);
+    expect(await deliver(message)).toEqual(["ack"]);
+    expect(calls).toEqual([]);
+    expect(await env.DB.prepare("SELECT status, error, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first())
+      .toEqual({ status: "failed", error: expect.stringContaining("safety check of this file was withdrawn"), provider_job_id: null });
+  });
+
+  it("starts no job afterwards", async () => {
+    const { project, request } = await withFile(kind);
+    await revokeProjectFile(env, bob.id, project, DIGEST);
+    await expect(queueJob(request)).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
+    expect([sent, await env.DB.prepare("SELECT count(*) AS n FROM generation_jobs").first("n")]).toEqual([[], 0]);
+  });
+});
+
+it.each(["object", "world"])("does not send a file whose check is withdrawn while it is read (%s)", async (kind) => {
+  const { project, key, request } = await withFile(kind);
+  const { id, message } = await queueJob(request);
+  const get = env.BUCKET.get.bind(env.BUCKET) as (name: string) => Promise<R2ObjectBody | null>;
+  let read = 0;
+  vi.spyOn(env.BUCKET, "get").mockImplementation((async (name: string) => {
+    const object = await get(name);
+    if (name === key) { read++; await revokeProjectFile(env, bob.id, project, DIGEST); }
+    return object;
+  }) as never);
+  await deliver(message);
+  expect([read, calls]).toEqual([1, []]);
+  expect(await env.DB.prepare("SELECT status, error, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first())
+    .toEqual({ status: "failed", error: expect.stringContaining("was withdrawn"), provider_job_id: null });
+});
+
+it("retries the other failed jobs when one names a withdrawn file", async () => {
+  const { project, request } = await withFile("object");
+  const bad = await queueJob(request), good = await queueJob({ ...requests().segmentation });
+  await env.DB.batch([[bad.id, "2026-01-01T00:00:00.000Z"], [good.id, "2026-01-02T00:00:00.000Z"]].map(([id, at]) =>
+    env.DB.prepare("UPDATE generation_jobs SET status = 'failed', created_at = ?, dedupe_key = NULL WHERE id = ?").bind(at, id)));
+  await revokeProjectFile(env, bob.id, project, DIGEST);
+  const res = await post("jobs/retry-failed");
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ retried: [good.id], skipped: [{ id: bad.id, reason: expect.stringContaining("was withdrawn") }] });
+});
+
+it("adds no world for a withdrawn file, and says which object of a run it stops", async () => {
+  const { project, key } = await withFile("world");
+  await revokeProjectFile(env, bob.id, project, DIGEST);
+  const before = await stored();
+  expect((await post("worlds", { source: "image", quality: "draft", referenceKey: key })).status).toBe(422);
+  const all = await post("dress-all", { objects: [{ objectId: "statue", quality: "draft", provider: "tripo" }, { objectId: "deck", quality: "draft", provider: "tripo", referenceKey: key }] });
+  expect(all.status).toBe(422);
+  expect(await all.json()).toMatchObject({ error: expect.stringMatching(/file for ".+" was withdrawn/), details: { reason: "file_rejected", objectId: "deck" } });
+  expect([calls, sent, await stored()]).toEqual([[], [], before]);
+});
+
+
+describe.each(["object", "world", "segmentation", "image_layout"])("a %s job whose scene was deleted for good", (kind) => {
+  const jobs = async () => (await env.DB.prepare("SELECT * FROM generation_jobs ORDER BY rowid").all()).results;
+
+  it("ends when its message arrives, with a reason and no provider call", async () => {
+    const { id, message } = await queueJob(requests()[kind]);
+    await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(scenes.bob).run();
+    const queued = sent.length;
+    expect(await deliver(message)).toEqual(["ack"]);
+    expect(calls).toEqual([]);
+    expect(sent).toHaveLength(queued);
+    expect(await env.DB.prepare("SELECT status, error, provider_job_id, started_at FROM generation_jobs WHERE id = ?").bind(id).first())
+      .toEqual({ status: "failed", error: SCENE_GONE, provider_job_id: null, started_at: null });
+  });
+
+  it("is not ended by a message that names another scene", async () => {
+    const { message } = await queueJob(requests()[kind]);
+    await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(scenes.bob).run();
+    const before = await jobs();
+    for (const sceneId of [scenes.alice, scenes.bobOther])
+      expect(await deliver({ ...message, sceneId } as unknown as QueueBody, 3)).toEqual(["ack"]);
+    expect(calls).toEqual([]);
+    expect(await jobs()).toEqual(before);
+  });
+
+  it("cannot be retried, and refusing changes nothing", async () => {
+    const { id } = await queueJob(requests()[kind]);
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'failed', error = 'Provider error' WHERE id = ?").bind(id).run();
+    await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(scenes.bob).run();
+    const before = await jobs(), queued = sent.length;
+    const res = await requestAs(bob, `/api/jobs/${id}/retry`, json("POST", {}));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: SCENE_GONE });
+    expect(await jobs()).toEqual(before);
+    expect(sent).toHaveLength(queued);
+  });
+
+  it("control: is retried while its scene exists", async () => {
+    const { id } = await queueJob(requests()[kind]);
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'failed', error = 'Provider error' WHERE id = ?").bind(id).run();
+    expect((await requestAs(bob, `/api/jobs/${id}/retry`, json("POST", {}))).status).toBe(202);
+    expect(await jobs()).toHaveLength(2);
+  });
 });
 
 it("drops a package message that names another package's file", async () => {

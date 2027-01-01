@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import type { ProjectFile } from "@shared/files";
-import FilesPage, { formatBytes, uploadContentType } from "./files";
+import FilesPage, { uploadContentType } from "./files";
+import { formatBytes } from "@/lib/format-bytes";
 
 // Synthetic server: one project, files kept in memory and keyed by content, as the Worker does.
 let stored: ProjectFile[];

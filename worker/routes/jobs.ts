@@ -211,8 +211,8 @@ export function createJobRoutes(services: JobServices = {}) {
     )
       .bind(userId, sceneId)
       .all<{ id: string }>();
-    // A job #9 refuses (no stored request, already retried, still running)
-    // is reported and skipped, so one old job does not stop the rest.
+    // A job #9 refuses (no stored request, already retried, still running, a
+    // file that may no longer be used) is reported and skipped, so one old job does not stop the rest.
     const retried: string[] = [],
       created: string[] = [],
       skipped: { id: string; reason: string }[] = [];
@@ -221,7 +221,7 @@ export function createJobRoutes(services: JobServices = {}) {
         created.push((await services.retry(c.env, userId, row.id)).id);
         retried.push(row.id);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) skipped.push({ id: row.id, reason: e.message });
+        if (e instanceof ApiError && (e.status === 409 || e.status === 422)) skipped.push({ id: row.id, reason: e.message });
         else throw e;
       }
     }
