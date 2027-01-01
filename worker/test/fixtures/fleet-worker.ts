@@ -57,7 +57,7 @@ export default {
         for (const statement of args.statements as string[]) await env.DB.prepare(statement).run();
         return Response.json({});
       case 'grant':
-        await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(args.code), Date.now() + 60_000).run();
+        await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, ?)").bind(await hashToken(args.code), Date.now() + 60_000, args.deviceClass ?? 'cpu').run();
         return Response.json({});
       case 'admit': {
         const files = Object.fromEntries(Object.entries(args.files as Record<string, string>).map(([name, b64]) => [name, Uint8Array.from(atob(b64), c => c.charCodeAt(0))]));

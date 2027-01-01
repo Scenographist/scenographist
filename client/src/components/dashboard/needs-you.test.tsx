@@ -206,3 +206,12 @@ it("the owner's Review section refetches each time it opens, not the first open'
   await waitFor(() => expect(screen.getByTestId("review-decision").textContent).toContain("Approved · Bo"));
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
+
+it("counts proposals waiting for approval and links to their scene (#1094)", () => {
+  const one = { count: 1, scenes: [{ sceneId: "s1", title: "Hall", count: 1 }] };
+  render(<NeedsYouStrip error={null} data={{ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] }, proposals: one, items: [
+    { id: "proposal:p1", kind: "proposal", text: "A change from blender needs approval · 20 credits", sceneId: "s1", sceneTitle: "Hall", at: "2026-12-02T09:00:00Z", target: "studio", href: "/studio/s1" },
+  ] }} />);
+  expect(within(screen.getByTestId("needs-proposals")).getByRole("link", { name: "1" }).getAttribute("href")).toBe("/studio/s1");
+  expect(screen.getByTestId("needs-item").textContent).toContain("Proposal · Hall");
+});

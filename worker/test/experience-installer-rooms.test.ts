@@ -382,5 +382,6 @@ describe("three rooms: route, graphics and Power/AV schedules together (#140, #4
     const refused = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [experienceOp(capacityAsRating)] }));
     expect(refused.status).toBe(422);
     expect(await refused.text()).toContain("Known power needs an explicit source");
-  });
+    // Two takes and four packages: 1 to 2 seconds, and 5.9 on a slow CI machine.
+  }, 15_000);
 });

@@ -16,9 +16,10 @@ import { deleteUnusedAsset, isUploadedAsset } from "../services/unused-assets";
 import { MAX_THUMBNAIL_BYTES, type FileOrigin } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
 import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
-import { requireStorageRoom } from "../services/storage-limit";
+import { withStorageRoom } from "../services/storage-limit";
 import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
 import { ownsKey, userRoot } from "../lib/storage-keys";
+import { mediaResponse, readMedia } from "../lib/media-response";
 
 const assets = new Hono<AppEnv>();
 
@@ -38,9 +39,10 @@ assets.post("/api/assets", async (c) => {
 
   const body = await readProjectFileBody(c.req.raw);
   requireUploadType(body, contentType);
-  await requireStorageRoom(c.env, c.get("userId"), body.byteLength);
-  await requireCleanUpload(c.env, body, contentType);
-  const asset = await storeAsset(c, body, contentType, extension);
+  const asset = await withStorageRoom(c.env, c.get("userId"), body.byteLength, async () => {
+    await requireCleanUpload(c.env, body, contentType);
+    return storeAsset(c, body, contentType, extension);
+  });
   return c.json({ key: asset.key, url: asset.url, size: body.byteLength }, 201);
 });
 
@@ -64,20 +66,19 @@ assets.put("/api/worlds/scans/upload", async (c) => {
   if (!body) throw badRequest("Empty upload");
   const userId = c.get("userId");
   refuseUnscannedUpload(c.env);
-  await requireStorageRoom(c.env, userId, length);
   const key = `${userRoot(userId)}worlds/scans/${id("scan")}.${extension}`;
   // A FixedLengthStream gives R2 the known length it needs and fails the put
   // if the body is longer or shorter than declared.
   const sized = new FixedLengthStream(length);
   // Both sides settle before answering: a transfer cut short rejects the pipe
   // and the put, and neither rejection is left unhandled (#131).
-  const [stored, piped] = await Promise.allSettled([
+  const [stored, piped] = await withStorageRoom(c.env, userId, length, () => Promise.allSettled([
     c.env.BUCKET.put(key, sized.readable, {
       httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, max-age=31536000, immutable" },
       customMetadata: { userId, createdAt: now(), filename: filename.slice(0, 200) },
     }),
     body.pipeTo(sized.writable),
-  ]);
+  ]));
   if (stored.status === "rejected" || piped.status === "rejected") {
     // R2 never commits a put whose stream failed; delete in case it did.
     await c.env.BUCKET.delete(key);
@@ -141,43 +142,6 @@ const SCENE_ASSET_CACHE = "private, no-cache";
 function etagMatches(header: string, etag: string) {
   const bare = (t: string) => t.trim().replace(/^W\//, "");
   return header.split(",").some((t) => t.trim() === "*" || bare(t) === bare(etag));
-}
-
-async function readMedia(bucket: R2Bucket, key: string, request: Request, missing = "Asset not found") {
-  // Resolve a single range against stored size; R2 may otherwise return a
-  // zero-length 206 for an offset beyond EOF. Invalid/multipart ranges are
-  // ignored (full response), as permitted by HTTP Range semantics.
-  const ranged = request.headers.get("Range");
-  let requested: { offset: number; length: number } | undefined;
-  if (ranged) {
-    const head = await bucket.head(key);
-    if (!head) throw notFound(missing);
-    const ifRange = request.headers.get("If-Range");
-    const match = /^bytes=(\d*)-(\d*)$/.exec(ranged);
-    if (match && (!ifRange || ifRange === head.httpEtag)) {
-      const suffix = match[1] === "", first = Number(match[1]), last = Number(match[2]);
-      const offset = suffix ? Math.max(0, head.size - last) : first;
-      const end = suffix || match[2] === "" ? head.size - 1 : Math.min(last, head.size - 1);
-      if ((!match[1] && !match[2]) || !Number.isSafeInteger(first) || !Number.isSafeInteger(last) || offset >= head.size || end < offset || (suffix && last === 0))
-        return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${head.size}`, "Accept-Ranges": "bytes", "Cache-Control": "private, no-store" } });
-      requested = { offset, length: end - offset + 1 };
-    }
-  }
-  const object = await bucket.get(key, requested ? { range: requested } : undefined);
-  if (!object) throw notFound(missing);
-
-  return { object, range: requested };
-}
-
-function mediaResponse(object: R2ObjectBody, headers: Headers, range?: { offset: number; length: number }) {
-  headers.set("Accept-Ranges", "bytes");
-  if (range) {
-    headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
-    headers.set("Content-Length", String(range.length));
-    return new Response(object.body, { status: 206, headers });
-  }
-  headers.set("Content-Length", String(object.size));
-  return new Response(object.body, { headers });
 }
 
 /**
@@ -320,10 +284,11 @@ assets.put("/api/projects/:id/files/:fileId/thumbnail", async (c) => {
   const body = await readProjectFileBody(c.req.raw);
   if (body.byteLength > MAX_THUMBNAIL_BYTES) throw new ApiError(413, "The small picture is too large");
   requireUploadType(body, contentType);
-  await requireStorageRoom(c.env, userId, body.byteLength);
-  await requireCleanUpload(c.env, body, contentType);
   const key = projectThumbnailKey(userId, projectId, fileId);
-  await c.env.BUCKET.put(key, body, { httpMetadata: { contentType, cacheControl: "private, no-store" }, customMetadata: { userId, projectId } });
+  await withStorageRoom(c.env, userId, body.byteLength, async () => {
+    await requireCleanUpload(c.env, body, contentType);
+    await c.env.BUCKET.put(key, body, { httpMetadata: { contentType, cacheControl: "private, no-store" }, customMetadata: { userId, projectId } });
+  });
   // The file may have been deleted while its picture was on the way.
   if (!(await c.env.BUCKET.head(filePrefix(userId, projectId) + fileId))) {
     await c.env.BUCKET.delete(key);

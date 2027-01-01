@@ -13,9 +13,18 @@ export type AuditAction =
   | "admin.grant"
   | "admin.revoke"
   | "admin.settle-credits"
+  | "admin.adjust-credits"
+  | "admin.give-plan"
+  | "admin.remove-plan"
   | "admin.end-access"
   | "admin.denied"
+  | "account.ask-deletion"
+  | "account.cancel-deletion"
+  | "account.deleted"
   | "world.copy"
+  | "notice.post"
+  | "notice.end"
+  | "switch.set"
   | `fleet.${FleetAction}`;
 
 export interface AuditInput {

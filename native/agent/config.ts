@@ -56,6 +56,8 @@ export interface AgentConfig {
   recipeCgroup?: string;
 }
 
+/** A job or attempt. It names a folder, so it can never be a path. */
+export const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const POSITIVE = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
 

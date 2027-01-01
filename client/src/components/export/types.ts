@@ -35,8 +35,16 @@ export interface PackageSource {
   units: "metric" | "imperial";
   take: { id: string; number: number | null; name: string | null; revision: number; available: boolean; /** False when the package itself did not record its take. */ recorded?: boolean } | null;
 }
+/** When a package expires (#1098); worker/services/export/lifetime.ts. */
+export interface PackageExpiry { at: string | null; expired: boolean; held: boolean }
+/** What a separate checker's results add up to (#1099); worker/services/export/validation.ts. */
+export interface ValidationSummary { state: "validated" | "failed" | "partial" | "not-yet"; required: number; passed: number; tools: string[] }
 export interface PackageStatus {
   id: string;
+  /** Absent from an older Worker. */
+  validation?: ValidationSummary;
+  /** Absent from an older Worker. */
+  expiry?: PackageExpiry;
   /** Absent from an older Worker. */
   source?: PackageSource | null;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -115,6 +123,8 @@ export interface PackageReadiness {
   ready: boolean;
   blockers: string[];
   createdAt: string;
+  expiry?: PackageExpiry;
+  validation?: ValidationSummary | null;
   source: {
     sceneId: string;
     sceneTitle: string;

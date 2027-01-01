@@ -17,6 +17,8 @@ Uploads have their own limits. Any other request to the API is refused above 2 M
 
 `application/octet-stream` accepts any bytes.
 
+`POST /api/projects/:id/sounds` takes WAV only, with the same 25 MB limit. It also reads the format and refuses a compressed, cut short or empty file, or one with more than two channels ([Sounds of a project](spatial-sound.md#sounds-of-a-project-1113)).
+
 ## Scanning before a file is available
 
 Built and **switched off**. No scanner is approved, and nothing here chooses one.
@@ -28,7 +30,7 @@ Built and **switched off**. No scanner is approved, and nothing here chooses one
 | `FILE_SCANNER_ID` | the exact name the scanner must answer with, including its version |
 | `QUARANTINE_RETENTION_DAYS` | whole days to keep refused and unchecked copies. Unset or mistyped keeps them until their project is deleted |
 
-With scanning on, `POST /api/projects/:id/files` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
+With scanning on, `POST /api/projects/:id/files`, `POST /api/projects/:id/sounds` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
 
 - **Rejected:** 422, and the file is never listed or served. Sending it again does not scan it again.
 - **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.
@@ -60,7 +62,9 @@ The scanner receives `POST /v1/scan` and answers `{ "contentValid": true, "clean
 
 ## Storage limit per account (#580)
 
-`ACCOUNT_STORAGE_LIMIT_BYTES` sets the most bytes one account may store. It is unset, so there is no limit until the owner chooses one. With it set, the three upload routes, saved project estimates and the Drive import answer 413 when a file does not fit. A value that is not a positive whole number refuses all uploads. Generated files count towards the total but are never refused. Uploads running at the same moment do not see each other, so an account can go over by the files in flight. Each upload lists the whole account first, so uploads get slower for an account with many thousands of files.
+`ACCOUNT_STORAGE_LIMIT_BYTES` sets the most bytes one account may store. It is unset, so there is no limit until the owner chooses one. With it set, the three upload routes, saved project estimates and the Drive import answer 413 when a file does not fit. A value that is not a positive whole number refuses all uploads. Generated files count towards the total but are never refused. Uploads at the same moment count each other, so together they cannot pass the limit. Each upload lists the whole account first, so uploads get slower for an account with many thousands of files.
+
+`GET /api/account/storage` answers with the same count and limit: `usedBytes`, `limitBytes` (null when there is none), `uploadingBytes` (room taken by uploads that are not done, or were cut off less than an hour ago), `byCategory` (`uploads`, `images`, `generated`, `exports`, `estimates`, `other`) and `asOf`. Chat images share one folder, so `images` holds uploaded and generated ones. Files are counted in storage each time. There is no saved total that could drift.
 
 ## What this does not do
 

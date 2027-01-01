@@ -19,9 +19,12 @@
  * default and ISO strings written by the Worker), so time windows compare
  * unixepoch(column) rather than the text.
  */
+import { deadLettersSince } from "../dead-letters";
+import { PLAN_IDS, type PlanId } from "../../../shared/plans";
 import type { Env } from "../../env";
 import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { adminCapabilitySection } from "../capabilities";
+import { scheduleReport, type TaskReport } from "../schedule";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
 import { liveScene } from "../../db/deleted";
@@ -350,7 +353,11 @@ const stale = (w: Workload) =>
   w.oldestQueuedSeconds !== null && w.oldestQueuedSeconds > STALE_QUEUE_SECONDS;
 
 async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads: Workload[] }>> {
-  const loaded = await Promise.all([generationWorkload(env, nowMs), exportWorkload(env, nowMs)]);
+  const [lost, ...loaded] = await Promise.all([
+    deadLettersSince(env, new Date(nowMs - 24 * 60 * 60 * 1000).toISOString()),
+    generationWorkload(env, nowMs),
+    exportWorkload(env, nowMs),
+  ]);
   const workloads = loaded.map((l) => l.workload);
   const lagging = workloads.filter(stale).map((w) => w.workload);
   const interrupted = workloads.filter((w) => (w.interruptedLast24h ?? 0) > 0);
@@ -358,6 +365,7 @@ async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads
     lagging.length
       ? `oldest queued ${lagging.join(" and ")} work has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
       : null,
+    lost ? `${lost} queue message(s) failed every delivery in the last 24 hours` : null,
     ...interrupted.map((w) => `${w.interruptedLast24h} ${w.workload} job(s) interrupted in the last 24 hours`),
   ].filter((r): r is string => r !== null);
   return {
@@ -446,11 +454,10 @@ async function providersSection(
   const failing = list.filter((p) => p.status === "degraded").length;
   return {
     data: { providers: list },
-    degraded: unconfigured
-      ? `${unconfigured} provider(s) not configured`
-      : failing
-        ? `${failing} provider(s) failed more jobs than they completed in the last 24 hours`
-        : null,
+    degraded: [
+      failing ? `${failing} provider(s) failed more jobs than they completed in the last 24 hours` : null,
+      unconfigured ? `${unconfigured} provider(s) not configured` : null,
+    ].filter(Boolean).join("; ") || null,
     sourceAsOf: fromEpoch(newest?.newest),
   };
 }
@@ -466,7 +473,7 @@ export interface UsageData {
   jobsLast24h: number;
   creditsLast24h: number;
   creditsLast30d: number;
-  tiers: { concept: number; studio: number; production: number };
+  tiers: Record<PlanId, number>;
 }
 
 async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>> {
@@ -476,9 +483,7 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
       `SELECT COUNT(*) AS users,
               MAX(unixepoch(created_at)) AS newest,
               SUM(unixepoch(created_at) >= ?) AS new_users,
-              SUM(subscription_tier = 'concept') AS concept,
-              SUM(subscription_tier = 'studio') AS studio,
-              SUM(subscription_tier = 'production') AS production
+              ${PLAN_IDS.map((plan) => `SUM(subscription_tier = '${plan}') AS ${plan}`).join(", ")}
          FROM users`,
     ).bind(nowSeconds - 7 * DAY_SECONDS),
     env.DB.prepare(`SELECT COUNT(*) AS scenes, MAX(unixepoch(created_at)) AS newest FROM scenes WHERE ${liveScene("scenes.id")}`),
@@ -503,11 +508,7 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
       jobsLast24h: j.jobs_day ?? 0,
       creditsLast24h: j.credits_day ?? 0,
       creditsLast30d: j.credits_month ?? 0,
-      tiers: {
-        concept: u.concept ?? 0,
-        studio: u.studio ?? 0,
-        production: u.production ?? 0,
-      },
+      tiers: Object.fromEntries(PLAN_IDS.map((plan) => [plan, u[plan] ?? 0])) as Record<PlanId, number>,
     },
     sourceAsOf: newestOf(fromEpoch(u.newest), fromEpoch(sc.newest), fromEpoch(j.newest)),
   };
@@ -586,11 +587,10 @@ async function exportsSection(env: Env, nowMs: number): Promise<Loaded<ExportsDa
         at: toIso(r.updated_at),
       })),
     },
-    degraded: totals.failedLast24h
-      ? `${totals.failedLast24h} export(s) failed in the last 24 hours`
-      : stale(totals)
-        ? `oldest queued export has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
-        : null,
+    degraded: [
+      totals.failedLast24h ? `${totals.failedLast24h} export(s) failed in the last 24 hours` : null,
+      stale(totals) ? `oldest queued export has waited over ${STALE_QUEUE_SECONDS / 60} minutes` : null,
+    ].filter(Boolean).join("; ") || null,
     sourceAsOf: newest,
   };
 }
@@ -641,11 +641,11 @@ async function authSection(env: Env, nowMs: number): Promise<Loaded<AuthData>> {
   };
   return {
     data,
-    degraded: data.rateLimitedLast24h
-      ? `${data.rateLimitedLast24h} sign-in attempt(s) were rate limited in the last 24 hours`
-      : data.failedSignInsLast24h >= 10 && data.failedSignInsLast24h > data.signInsLast24h
-        ? "failed sign-ins outnumber successful ones in the last 24 hours"
-        : null,
+    degraded: [
+      data.failedSignInsLast24h >= 10 && data.failedSignInsLast24h > data.signInsLast24h
+        ? "failed sign-ins outnumber successful ones in the last 24 hours" : null,
+      data.rateLimitedLast24h ? `${data.rateLimitedLast24h} sign-in attempt(s) were rate limited in the last 24 hours` : null,
+    ].filter(Boolean).join("; ") || null,
     sourceAsOf: fromMinute(newest.minute),
   };
 }
@@ -704,11 +704,33 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
 }
 
 /* ---------------------------------------------------------------------------
+ * Hourly jobs (#1323)
+ * ------------------------------------------------------------------------ */
+
+export function scheduleTrouble(tasks: TaskReport[]): string | null {
+  const late = tasks.filter((t) => t.late).length;
+  const failing = tasks.filter((t) => !t.late && t.lastFailedAt && t.lastFailedAt > (t.lastOkAt ?? "")).length;
+  return [
+    late ? `${late} hourly job(s) have not worked for over two hours` : null,
+    failing ? `${failing} hourly job(s) failed on the last run` : null,
+  ].filter(Boolean).join("; ") || null;
+}
+
+async function scheduleSection(env: Env, nowMs: number): Promise<Loaded<{ tasks: TaskReport[] }>> {
+  const tasks = await scheduleReport(env, nowMs);
+  return {
+    data: { tasks },
+    degraded: scheduleTrouble(tasks),
+    sourceAsOf: newestOf(...tasks.flatMap((t) => [t.lastOkAt, t.lastFailedAt])),
+  };
+}
+
+/* ---------------------------------------------------------------------------
  * Overview and incident drill-down
  * ------------------------------------------------------------------------ */
 
 export async function buildOverview(env: Env, nowMs = Date.now()) {
-  const [api, queue, providersStatus, usage, storage, exportsStatus, auth, connectors, capabilities] =
+  const [api, queue, providersStatus, usage, storage, exportsStatus, auth, connectors, capabilities, schedule] =
     await Promise.all([
       section("api", () => apiSection(env, nowMs)),
       section("queue", () => queueSection(env, nowMs)),
@@ -720,6 +742,7 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       section("connectors", () => connectorsSection(env, nowMs)),
       // #132 environment readiness: docs/capabilities.md.
       section("capabilities", () => adminCapabilitySection(env, nowMs)),
+      section("schedule", () => scheduleSection(env, nowMs)),
     ]);
   return {
     contractVersion: ADMIN_CONTRACT_VERSION,
@@ -734,6 +757,7 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       auth,
       connectors,
       capabilities,
+      schedule,
     },
   };
 }

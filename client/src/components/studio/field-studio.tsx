@@ -25,7 +25,7 @@ import { attachToNote, COMMENT_LIMIT, type FieldNotes } from "./field-notes";
 import { gapBetween, measuredBetween, measuredHow, measuredLength, measuredText, objectName, type Measured, type Point } from "./measure-model";
 
 export type FieldView = "perspective" | "plan";
-type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null };
+type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null; undoNote?: string; redoNote?: string };
 
 export type FieldPanel = "select" | "measure" | "note" | "more" | "inspect" | "dimensions" | null;
 const origin: Point = { x: 0, y: 0, z: 0 };
@@ -37,12 +37,14 @@ const origin: Point = { x: 0, y: 0, z: 0 };
  * view, measurement, drafts, selection, camera and dock live on the Studio
  * page, so rotating, closing a sheet or going Back keeps them.
  */
-export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSelect, onEdit, onTool, onComment, onExit, onTakes, onShare, onExport, inspector, jobs, disabled, assetUrl, history, connection, refused, savedAt, take,
+export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSelect, onEdit, onTool, onComment, onPost, onExit, onTakes, onShare, onExport, inspector, jobs, disabled, assetUrl, history, connection, refused, savedAt, take,
   view, onViewChange, measurement, onMeasurement, notes, onNote, goTo, onCamera }: {
   scene: Scene; selected: string[]; tool: ViewportTool; panel: FieldPanel;
   onPanelChange: (panel: FieldPanel) => void;
   onSelect: (id: string, extend: boolean) => void; onEdit: (ops: SceneOp[]) => void;
   onTool: (tool: ViewportTool) => void; onComment: (id: string) => void;
+  /** #1091: posts the note as the account on the latest saved take; says what happened, or throws why not. */
+  onPost: (objectId: string, text: string) => Promise<string>;
   onExit: () => void; onTakes: () => void; onShare: () => void; onExport: () => void;
   inspector: ReactNode; jobs: GenerationJob[]; disabled: boolean; assetUrl: (key: string) => string;
   history: History; connection: string; refused?: string;
@@ -57,7 +59,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const setMeasurement = onMeasurement;
   const primary = selected.length === 1 ? scene.objects.find(o => o.id === selected[0]) : undefined;
   // A failed or generating object says so here too, not only in the chooser.
-  const dress = primary && { generating: "generating", failed: "generation failed", candidates: "candidates ready" }[objectDressState(primary, jobs).kind as string];
+  const dress = primary && { generating: "generating", failed: "generation failed", unknown: "result not known", candidates: "candidates ready" }[objectDressState(primary, jobs).kind as string];
   const name = primary ? primary.kind === "part" ? partParams(primary).name : primary.name : selected.length ? `${selected.length} objects selected` : "No object selected";
   const triggers = { select: useRef<HTMLButtonElement>(null), measure: useRef<HTMLButtonElement>(null), note: useRef<HTMLButtonElement>(null), more: useRef<HTMLButtonElement>(null), inspect: useRef<HTMLButtonElement>(null) };
   const draft = primary ? notes[primary.id] ?? "" : "";
@@ -104,6 +106,21 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const open = (next: Exclude<FieldPanel, null>) => { if (next === "select") onTool("select"); if (next === "measure") onTool("measure"); onPanelChange(next); };
   const comment = () => { if (primary?.visible) { triggers.note.current?.focus(); onComment(primary.id); } };
   const shut = () => onPanelChange(null);
+  const [posting, setPosting] = useState(false);
+  const [posted, setPosted] = useState<{ objectId: string; text: string; failed: boolean } | null>(null);
+  const draftNow = useRef(notes);
+  draftNow.current = notes;
+  const postNote = async () => {
+    const objectId = primary?.id, text = draft.trim();
+    if (!objectId || !text || posting) return;
+    setPosting(true); setPosted(null);
+    try {
+      const said = await onPost(objectId, text);
+      if (draftNow.current[objectId]?.trim() === text) onNote(objectId, "");
+      setPosted({ objectId, text: said, failed: false });
+    } catch (e) { setPosted({ objectId, text: `Not confirmed. Your note is kept. ${e instanceof Error ? e.message : ""}`.trim(), failed: true }); }
+    finally { setPosting(false); }
+  };
   // The object went (undone, deleted or hidden by someone): its sheet goes too.
   const gone = (panel === "note" && !primary?.visible) || (panel === "dimensions" && !primary);
   useLayoutEffect(() => { if (gone) onPanelChange(null); }, [gone]);
@@ -225,7 +242,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
       {/* Where the sheet is short, Save draft is beside the title and the rest scrolls. */}
       <FieldSheet open={panel === "note" && !!primary?.visible} onClose={shut} onCloseAutoFocus={restore}
         onOpenAutoFocus={event => { event.preventDefault(); const field = noteField.current; if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); } }}
-        title={<>Note on {name}</>} description="Kept on this device as you type. It is posted only from a saved take's review."
+        title={<>Note on {name}</>} description="Kept on this device as you type. It is posted only when you choose to."
         action={<Button className="hidden h-11 shrink-0 [@media(max-height:640px)]:inline-flex" type="submit" form="field-draft-note-form">Save draft</Button>}>
           <form id="field-draft-note-form" className={`${sheetBody} space-y-2 pb-1 [@media(max-height:499px)]:space-y-1`} onSubmit={e => { e.preventDefault(); onPanelChange(null); }}>
             <label className="block text-xs [@media(max-height:499px)]:sr-only" htmlFor="field-draft-note">Draft note</label>
@@ -233,9 +250,11 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="field-note-state">
               {draft ? <><StatusDot status="draft" decorative />Draft · not posted · kept on this device{draft.trim().length > COMMENT_LIMIT && ` · too long to post: ${draft.trim().length.toLocaleString("en")} of ${COMMENT_LIMIT.toLocaleString("en")} characters`}</> : <>No draft yet</>}
             </p>
+            {posted && posted.objectId === primary?.id && <p role={posted.failed ? "alert" : "status"} className={`text-xs ${posted.failed ? "text-destructive" : ""}`}>{posted.text}</p>}
             <div className="flex flex-wrap gap-2">
               {measurement !== null && primary && <Button className="min-h-11" type="button" variant="outline" onClick={() => { onNote(primary.id, attachToNote(draft, `Measured ${measuredText(scene, measurement)}`)); noteField.current?.focus(); }}>Attach {measuredLength(measurement.metres)}</Button>}
               <Button className="min-h-11 [@media(max-height:640px)]:hidden" type="submit">Save draft</Button>
+              <Button className="min-h-11" type="button" variant="outline" disabled={!draft.trim() || draft.trim().length > COMMENT_LIMIT} aria-disabled={posting || undefined} onClick={() => void postNote()}>{posting ? "Posting…" : "Post for me only"}</Button>
               <Button className="min-h-11" type="button" variant="outline" aria-keyshortcuts="Shift+J" onClick={() => handoff(comment)}>Post to review <kbd className="ml-1 text-[10px]">⇧J</kbd></Button>
             </div>
           </form>

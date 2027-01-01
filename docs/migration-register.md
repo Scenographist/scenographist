@@ -43,7 +43,7 @@ Worker leaves the new schema in place. So for a while the previous Worker runs o
 break is really acceptable, list it in the entry's `breaksPrevious`, word for word, so that
 the reviewer sees it. The check does not see a change of meaning or rewritten data.
 
-## Order on 26 December 2026
+## Order on 28 December 2026
 
 | Number | Pull request | Worker deployed before it is applied | Going back to the earlier Worker |
 | --- | --- | --- | --- |
@@ -51,10 +51,41 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
-| 0048 | #943, reservation time | No credit can be reserved | Safe |
+| 0048 | #943, reservation time | No credit can be reserved, settled or returned; the hourly credit sweep, the admin recovery report and Held credits fail; Settings shows no credits for an account with a balance | Safe |
+| 0073 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
+| 0074 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
+| 0075 | #1498, pause switches | Nothing can be paused, and the console page fails | Safe, but the older Worker ignores every pause. End or replace pauses first |
+| 0079 | #1505, dead letters and operator alerts | Dead letters stay in their queue and are tried again; the queue section of the console fails; each hour an alert says that the database could not be read, if a destination is set | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
+| 0099 | #1549, stop notes on review links | No review link can be made; existing links open | Safe; older Worker keeps hiding stop notes |
+| 0100 | #1555, work sessions | Project chats and final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
+| 0101 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
+| 0102 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
+| 0103 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
+| 0104 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
+| 0105 | #1521, account protection | **Password sign-in, the token list and assistant proposals fail** | Token spending limits and the waits after wrong passwords stop working |
+| 0106 | #1502, connections to outside tools | Connections and Speckle imports fail; the rest works | Safe; connections and receipts are kept but not shown |
+| 0107 | #1502, changes returned by a linked program | Returned changes are refused and the Live link panel fails | Safe; changes already returned are kept but not shown |
+| 0108 | #1482, review replies and notices | The owner's review and take list and the notices fail; review links and jobs still work | Safe; the owner's comments on takes are kept but not shown |
+| 0109 | #1488, checks of a package by a registered program | No check of a package can be asked for or read; packages still download | Safe; checks already made are kept but not shown |
+| 0110 | #1488, how long a package is kept | Making and listing packages fails | Safe; the older Worker never removes a package whose time is over |
+| 0111 | #1488, links to a package | Package links and receipts fail | Safe; links already sent open nothing until the newer Worker is back |
+| 0112 | #1491, permissions of a connection | **Every token and connected app is refused, and none can be made** | Safe; a connection's extra permissions are not used, and its application is not shown |
+| 0113 | #1489, private project evidence | Knowledge fails; the rest works | Safe; sources and findings are kept but not shown |
 
-0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. The next free number is 0049.
+0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
+were handed out before 0072 merged, 0077 and 0078 before 0079, and 0081 to 0084 before
+0085. 0086 to 0098 were reserved and given back when 0099 was given out. None of them was
+used, and they stay empty. `npm run migrations:plan` prints the next free number.
+
+**Before 0073.** It stops, and changes nothing, when an account was charged more than its
+wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
+return no rows:
+
+```sql
+SELECT r.user_id, SUM(r.settled_microcredits) AS charged, COALESCE(w.funded_microcredits, 0) AS funded
+FROM workspace_credit_reservations r LEFT JOIN workspace_credit_wallets w ON w.user_id = r.user_id
+GROUP BY r.user_id HAVING charged > funded;
+```
 
 ## Applying and undoing
 
@@ -73,7 +104,7 @@ empty. The next free number is 0049.
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
   ([withdrawal-record.md](withdrawal-record.md)). `v4` (`UserFeed`) is one way too
-  ([live-progress.md](live-progress.md)).
+  ([live-progress.md](live-progress.md)). `v5` (`WorkSession`, [sessions.md](sessions.md)) is one way too.
 
 ## What is tested
 

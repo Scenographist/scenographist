@@ -14,6 +14,7 @@
  * stored or confirmed gone, in one operation. docs/world-copies.md.
  */
 import type { Env } from "../env";
+import { stayingAccount } from "../db/deleted";
 import { ApiError, serviceUnavailable } from "../lib/errors";
 import { copyProviderAsset, ProviderAssetError, providerAssetUrl } from "../lib/providerAsset";
 import { validateStoredSplat } from "../lib/splatAsset";
@@ -153,12 +154,15 @@ async function receiptOf(env: Env, key: string): Promise<WorldCopyReceipt | null
 
 interface WorldRow { scene: SceneRow; worldId: string; params: Record<string, unknown> }
 
-/** Every scene with a world, a page at a time, keeping only its world objects. */
+/**
+ * Every scene with a world, a page at a time, keeping only its world objects. Not of an account that is
+ * waiting to be deleted: a copy that finished late would stay behind after it (#1117).
+ */
 async function readRows(env: Env) {
   const scenes: SceneRow[] = [], jobs: WorldJobRow[] = [];
   for (let after = ""; ; ) {
     const { results } = await env.DB.prepare(
-      `SELECT id, user_id, project_id, title, graph, deleted_at FROM scenes WHERE id > ? AND graph LIKE '%"world"%' ORDER BY id LIMIT ${SCENE_PAGE}`,
+      `SELECT id, user_id, project_id, title, graph, deleted_at FROM scenes WHERE id > ? AND graph LIKE '%"world"%' AND ${stayingAccount("scenes.user_id")} ORDER BY id LIMIT ${SCENE_PAGE}`,
     ).bind(after).all<SceneRow>();
     for (const row of results) {
       let graph = row.graph;
@@ -176,7 +180,7 @@ async function readRows(env: Env) {
   for (let after = ""; ; ) {
     const { results } = await env.DB.prepare(
       `SELECT id, user_id, scene_id, object_id, kind, provider, status, output_keys, r2_key, thumbnail_key, created_at
-         FROM generation_jobs WHERE kind = 'world' AND id > ? ORDER BY id LIMIT ${JOB_PAGE}`,
+         FROM generation_jobs WHERE kind = 'world' AND id > ? AND ${stayingAccount("generation_jobs.user_id")} ORDER BY id LIMIT ${JOB_PAGE}`,
     ).bind(after).all<WorldJobRow>();
     jobs.push(...results);
     if (results.length < JOB_PAGE) break;

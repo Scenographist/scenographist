@@ -89,6 +89,22 @@ it('validates mixed/fractional input and canonical bounds without treating blank
   expect(input.getAttribute('aria-invalid')).toBe('false');
 });
 
+it('asks a phone for number keys only for a size in metres, and reads the comma they may have', () => {
+  const commit = vi.fn();
+  const ui = render(<><LengthInput aria-label="Size" value={2} positive onCommit={commit} /><LengthInput aria-label="Position" value={2} onCommit={commit} /></>);
+  const keys = () => ['Size', 'Position'].map((name) => (screen.getByLabelText(name) as HTMLInputElement).inputMode);
+  expect(keys()).toEqual(['decimal', 'text']);
+  const type = (name: string, value: string) => { fireEvent.change(screen.getByLabelText(name), { target: { value } }); fireEvent.blur(screen.getByLabelText(name)); };
+  type('Size', '2,25');
+  expect(commit.mock.calls).toEqual([[2.25]]);
+  // With a unit a comma could as well mean thousands.
+  type('Size', '1,200 mm'); type('Position', '2,25');
+  expect(commit).toHaveBeenCalledTimes(1);
+  act(() => setDisplayUnits('imperial'));
+  expect(keys()).toEqual(['text', 'text']);
+  ui.unmount();
+});
+
 const fields = (over: Partial<typeof object>, onEdit: (ops: unknown[]) => void) =>
   render(<BlockoutFields scene={scene} object={{ ...object, ...over } as typeof object} onEdit={onEdit} disabled={false} />);
 const visit = (label: string) => { const input = screen.getByLabelText(label) as HTMLInputElement; fireEvent.focus(input); fireEvent.blur(input); return input; };

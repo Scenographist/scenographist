@@ -314,3 +314,15 @@ it("names what uses a file before deleting it, and draws small pictures only", a
   await waitFor(() => expect(deletes).toEqual([url, `${url}?confirm=used`]));
   await waitFor(() => expect(screen.queryByTestId("file-in-use")).toBeNull());
 });
+
+it("names a sound as a sound, not as a model", async () => {
+  stored = [{
+    id: "a".repeat(64), projectId: "p1", name: "wind.wav", contentType: "audio/wav", size: 1004,
+    createdAt: "2026-12-27T00:00:00.000Z", url: `/api/projects/p1/files/${"a".repeat(64)}`,
+  }];
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(<QueryClientProvider client={client}><FilesPage /></QueryClientProvider>);
+  const card = await screen.findByTestId(`file-card-${"a".repeat(64)}`);
+  expect(card.textContent).toContain("Sound");
+  expect(card.textContent).not.toContain("CAD");
+});

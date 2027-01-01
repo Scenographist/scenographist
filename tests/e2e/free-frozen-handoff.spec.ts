@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import type { Scene } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { openForm, startBlank } from './new-scene';
 
 test('a free first scene keeps the same object and revision in a frozen review and downloaded handoff', async ({ page, context, browser, baseURL }) => {
   test.setTimeout(120_000);
@@ -11,9 +12,8 @@ test('a free first scene keeps the same object and revision in a frozen review a
     if (request.method() === 'POST') studioPosts.push(new URL(request.url()).pathname);
   });
 
-  await page.goto('/projects/new');
-  const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
+  await openForm(page);
+  await startBlank(page);
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();

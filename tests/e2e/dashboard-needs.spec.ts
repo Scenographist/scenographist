@@ -1,7 +1,7 @@
 import {expect,test,type BrowserContext,type APIResponse} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import {fixtureOwner} from './fixture-auth';
-import {openAllScenes,openSceneOptions} from './brief-destination';
+import {openAllScenes,openSceneOptions} from './home';
 import {localD1} from './admin-fixture';
 import {avObjects} from '../fixtures/experience/av';
 import type {Scene} from '../../shared/scene';
@@ -26,6 +26,12 @@ async function publish(owner:Owner,reviewer:BrowserContext){
  const decision=await body(await reviewer.request.post(`/api/review/${approvedLink.token}/decision`,{data:{decision:'approved',reviewerName:`${label} reviewer`,note:`${label} approval note`}}));
  return {pendingLink,approvedLink,decision,jobId:`dashboard-job-${crypto.randomUUID()}`};
 }
+async function failedJobs(pairs:[Owner,Awaited<ReturnType<typeof publish>>][]){
+ // Finished fixture rows only, in the harness's disposable LOCAL D1. No job
+ // creation, enqueue, retry, cancellation or provider call is performed.
+ const q=(value:string)=>`'${value.replace(/'/g,"''")}'`;
+ await localD1(pairs.map(([owner,seed])=>`INSERT INTO generation_jobs (id,user_id,project_id,scene_id,kind,mode,status,prompt,error) VALUES (${q(seed.jobId)},${q(owner.user.id)},${q(owner.project.id)},${q(owner.failed.id)},'object','3D','failed',${q(`${owner.label} synthetic failed asset`)},${q(`${owner.label} synthetic failure`)})`).join('; '));
+}
 function parity(data:NeedsYou,count:number){
  expect(data.items).toHaveLength(count);
  for(const [key,kind]of [['failedJobs','failed_job'],['reviews','review'],['comments','comment'],['decisions','decision']] as const){
@@ -46,11 +52,7 @@ for(const width of [1440,390])test(`two owners keep exactly their dashboard item
   await openAllScenes(page);await expect(page.getByTestId(`scene-card-${a.failed.id}`).getByTestId('review-state')).toHaveText('No review link');
   await fixtureOwner(second,`dashboard-needs-b-${width}`);const b=await prepare(second,'Owner B');
   const sa=await publish(a,reviewer),sb=await publish(b,reviewer);
-  // Finished fixture rows only, in the harness's disposable LOCAL D1. No job
-  // creation, enqueue, retry, cancellation or provider call is performed.
-  const q=(value:string)=>`'${value.replace(/'/g,"''")}'`;
-  const pairs:[Owner,typeof sa][]=[[a,sa],[b,sb]];
-  await localD1(pairs.map(([owner,seed])=>`INSERT INTO generation_jobs (id,user_id,project_id,scene_id,kind,mode,status,prompt,error) VALUES (${q(seed.jobId)},${q(owner.user.id)},${q(owner.project.id)},${q(owner.failed.id)},'object','3D','failed',${q(`${owner.label} synthetic failed asset`)},${q(`${owner.label} synthetic failure`)})`).join('; '));
+  await failedJobs([[a,sa],[b,sb]]);
   const needs=await body(await a.api.get('/api/dashboard/needs-you')) as NeedsYou;
   const theirs=await body(await b.api.get('/api/dashboard/needs-you')) as NeedsYou;
   parity(needs,3);parity(theirs,3);
@@ -78,6 +80,21 @@ for(const width of [1440,390])test(`two owners keep exactly their dashboard item
   await page.goto('/dashboard');await go(a.approved.title,'Open in Studio');await expect(page).toHaveURL(new RegExp(`/studio/${a.approved.id}$`));await expect(page.getByRole('heading',{name:a.approved.title,exact:true})).toBeVisible();
   await page.goto('/dashboard');await go(a.failed.title,'Open queue');await expect(page).toHaveURL(/\/queue\?status=failed$/);await expect(page.getByLabel('Filter by status')).toHaveValue('failed');await expect(page.getByText('Owner A synthetic failure',{exact:true})).toBeVisible();await expect(page.getByText('Owner B synthetic failure',{exact:true})).toHaveCount(0);
   await page.goto('/dashboard');await openAllScenes(page);await page.getByTestId(`scene-card-${a.failed.id}`).getByRole('link',{name:'Share a take'}).click();await expect(page).toHaveURL(new RegExp(`/studio/${a.failed.id}\\?share=1$`));await expect(page.getByRole('dialog',{name:'Share for review'})).toBeVisible();
+  parity(await body(await b.api.get('/api/dashboard/needs-you')) as NeedsYou,3);
+  await info.attach('environment',{body:JSON.stringify({browser:browser.version(),width,providerCalls:'NONE',physicalPhone:'NOT RUN'}),contentType:'application/json'});
+ }finally{await reviewer.close();await second.close();}
+});
+
+// Its own accounts: with the destinations above, one account came to more than the 100 requests it has in a minute.
+for(const width of [1440,390])test(`a pin reaches only its owner and opens in the review at ${width}px`,async({page,context,browser,baseURL},info)=>{
+ test.setTimeout(150000);await page.setViewportSize({width,height:width===390?844:900});await page.emulateMedia({reducedMotion:'reduce'});
+ await fixtureOwner(context,`dashboard-pin-a-${width}`);
+ const second=await browser.newContext({baseURL,viewport:{width,height:width===390?844:900}}),reviewer=await browser.newContext({baseURL});
+ try{
+  await fixtureOwner(second,`dashboard-pin-b-${width}`);
+  const a=await prepare(context,'Owner A'),b=await prepare(second,'Owner B');
+  const sa=await publish(a,reviewer),sb=await publish(b,reviewer);
+  await failedJobs([[a,sa],[b,sb]]);
   await body(await reviewer.request.post(`/api/review/${sa.pendingLink.token}/comments`,{data:{authorName:'Owner A reviewer',body:'Owner A spatial pin',objectId:'screen',anchor:{x:0,y:0,z:0}}}));
   const current=await body(await a.api.get(`/api/scenes/${a.pending.id}`));
   await body(await a.api.post(`/api/scenes/${a.pending.id}/ops`,{data:{baseRevision:current.revision,ops:[{type:'move',id:'screen',position:{x:1,y:2,z:0}}]}}));

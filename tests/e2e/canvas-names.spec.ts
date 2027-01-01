@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { objectRow, openObjects, simpleStudio } from './simple-studio';
 
 // Names on the Studio canvas, and rooms, route and stops in plan (#5, #156, #543). Synthetic data only.
 const shown = (page: Page) => page.getByTestId('canvas-names').first().evaluate((layer) => {
@@ -49,7 +50,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Plan', exact: true }).click();
   // In the title row on a wide screen, where the object list would lie over it.
   await expect(page.getByTestId('canvas-caption')).toHaveText(/\d rooms · 1 route · 4 stops$/);
-  if (!phone) await expect(page.getByRole('region', { name: 'Guided Studio' }).locator('header').getByTestId('canvas-caption')).toBeVisible();
+  if (!phone) await expect(simpleStudio(page).locator('header').getByTestId('canvas-caption')).toBeVisible();
   await expect.poll(async () => (await shown(page)).filter((n) => n.kind === 'stop').map((n) => n.text)).toEqual(['1', '2', '3', '4']);
   const plan = await legible(page);
   // Room 1's name is wider than Room 1: Room 2 still has its own.
@@ -57,7 +58,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await shot('names-plan');
 
   // The selection is always named, and its measurements never lie over each other.
-  await page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Display aperture', exact: true }).focus();
+  await openObjects(page);
+  await objectRow(page, 'Display aperture').focus();
   await page.keyboard.press('Space');
   for (const view of ['Plan', '3D']) {
     await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: view, exact: true }).click();
@@ -91,7 +93,8 @@ test('names follow a drag, stay with rooms in view, and give the measurements ba
   const scene = await exhibition(context);
   await page.goto(`/studio/${scene.id}?workspace=guided`);
   await page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Plan', exact: true }).click();
-  await page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Display stand', exact: true }).focus();
+  await openObjects(page);
+  await objectRow(page, 'Display stand').focus();
   await page.keyboard.press('Space');
   const name = page.locator('[data-kind="selected"]');
   await expect(name).toContainText('Display stand');

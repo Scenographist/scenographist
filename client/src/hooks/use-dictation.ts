@@ -22,6 +22,9 @@ const siteAllowsMicrophone = () => {
   try { return policy?.allowsFeature?.("microphone") !== false; } catch { return true; }
 };
 
+/** Whether pressing Voice could start it at all: without that there is nothing to say about where speech goes. */
+export const canDictate = () => !!recognitionOf() && siteAllowsMicrophone();
+
 export const DICTATION_PROBLEMS = {
   refused: "Microphone access was refused. Type the brief instead, or allow the microphone in your browser settings.",
   // The browser's own setting cannot help here, so this does not send the person there.
@@ -94,7 +97,8 @@ export function useDictation(onText: (said: string) => void, onProblem?: () => v
       if (again.current) { again.current = false; begin(); return; }
       if (!accepting.current) return;
       accepting.current = false;
-      live.current.onText(finals.current.trim());
+      // Words the browser had not settled when it ended were heard as well.
+      live.current.onText(said.current.trim());
       setRecording(false);
       setStopped(true);
     };

@@ -112,7 +112,7 @@ Both switches start off, and none of these choices are saved.
 
 ## Placing by command or agent (#1154)
 
-The command rail and the MCP server have a tool, `place equipment`, that adds any one component by name with the palette's defaults. Only `type` is required. `shared/equipment/place.ts` decides the rest, with no model:
+The command rail and the MCP server have a tool, `place_equipment`, that adds any one component by name with the palette's defaults. Only `type` is required. `shared/equipment/place.ts` decides the rest, with no model:
 
 - A light hangs on the bar or truss in `on`, else the first one, next to the last light or at `along` metres.
 - A projector goes square to the surface in `on`, at the distance where its image just fits inside. A rear surface gets it behind.

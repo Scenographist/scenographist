@@ -10,6 +10,7 @@ import {
   planAction,
   planActionMessage,
   planIntentFromSearch,
+  planPriceText,
   priceForTier,
   rememberPlanIntent,
   isBillingUnavailable,
@@ -62,6 +63,37 @@ it("matches each plan by metadata tier and its flat monthly price only", () => {
   expect(priceForTier([], "studio")).toBeNull();
 });
 
+it("finds the one price for sale whatever else carries the plan's tag, in any order", () => {
+  const sold = product("studio", [price("price_sold", { lookup_key: "studio" })], { id: "prod_new" });
+  const others = [
+    product("studio", [price("price_legacy", { lookup_key: "legacy" })], { id: "prod_legacy" }),
+    product("studio", [], { id: "prod_empty" }),
+    product("studio", [price("price_retired", { lookup_key: "studio" })], { id: "prod_retired", active: false }),
+  ];
+  const free = { subscriptionTier: "concept", stripeCustomerId: null };
+  for (let at = 0; at <= others.length; at++) {
+    const listed = [...others.slice(0, at), sold, ...others.slice(at)];
+    for (const products of [listed, [...listed].reverse()]) {
+      expect(planAction(free, "studio", products)).toEqual({ kind: "checkout", priceId: "price_sold" });
+      expect(planPriceText(products, "studio")).toBe(planPriceText([sold], "studio"));
+    }
+  }
+  expect(priceForTier(others, "studio")).toBeNull();
+});
+
+it("sells nothing when two prices claim the same plan", () => {
+  const cheap = product("studio", [price("price_a", { unit_amount: 100, lookup_key: "studio" })], { id: "prod_a" });
+  const dear = product("studio", [price("price_b", { unit_amount: 9900, lookup_key: "studio" })], { id: "prod_b" });
+  for (const products of [[cheap, dear], [dear, cheap], [product("studio", [...cheap.prices, ...dear.prices])]]) {
+    expect(planAction({ subscriptionTier: "concept" }, "studio", products)).toEqual({ kind: "unavailable" });
+    expect(planPriceText(products, "studio")).toBeNull();
+  }
+  // A price on a second Concept product is a listed price: the plan is not shown as free.
+  const empty = product("concept", [], { id: "prod_empty" });
+  expect(planPriceText([empty], "concept")).toBe("Free");
+  expect(planPriceText([empty, product("concept", [price("price_paid")])], "concept")).toBeNull();
+});
+
 it("reads the stored plan and treats anything unknown as the free tier", () => {
   expect(currentTier({ subscriptionTier: "studio" })).toBe("studio");
   expect(currentTier({ subscriptionTier: "enterprise" })).toBe("concept");
@@ -71,12 +103,15 @@ it("reads the stored plan and treats anything unknown as the free tier", () => {
 it("checks out free users, sends paid subscribers to the billing portal and never sells the current plan", () => {
   const free = { subscriptionTier: "concept", stripeCustomerId: null };
   expect(planAction(free, "studio", catalogue)).toEqual({ kind: "checkout", priceId: "price_studio" });
-  expect(planAction(free, "production", catalogue)).toEqual({ kind: "checkout", priceId: "price_production" });
+  // Priced in Stripe, and still not on sale: neither checkout nor a portal switch.
+  expect(planAction(free, "production", catalogue)).toEqual({ kind: "closed" });
   expect(planAction(free, "concept", catalogue)).toEqual({ kind: "current" });
   expect(planAction(free, "studio", [])).toEqual({ kind: "unavailable" });
   const studio = { subscriptionTier: "studio", stripeCustomerId: "cus_1" };
   // A second subscription would bill twice; plan changes go through the portal.
-  expect(planAction(studio, "production", catalogue)).toEqual({ kind: "portal" });
+  expect(planAction({ ...studio, subscriptionTier: "production" }, "studio", catalogue)).toEqual({ kind: "portal" });
+  expect(planAction(studio, "production", catalogue)).toEqual({ kind: "closed" });
+  expect(planAction({ ...studio, subscriptionTier: "production" }, "production", catalogue)).toEqual({ kind: "current" });
   expect(planAction(studio, "concept", catalogue)).toEqual({ kind: "portal" });
   expect(planAction(studio, "studio", catalogue)).toEqual({ kind: "current" });
   expect(planActionMessage({ kind: "current" }, "Studio")).toMatch(/already on the Studio plan/);
@@ -97,13 +132,13 @@ it("offers no second checkout while a finished one awaits Stripe's confirmation"
   markCheckoutPending(1_000);
   expect(isCheckoutPending(1_000 + CHECKOUT_PENDING_TTL_MS - 1)).toBe(true);
   vi.spyOn(Date, "now").mockReturnValue(1_000 + 60_000);
-  expect(planAction(free, "production", catalogue)).toEqual({ kind: "pending" });
+  expect(planAction(free, "studio", catalogue)).toEqual({ kind: "pending" });
   expect(planActionMessage({ kind: "pending" }, "Production")).toMatch(/being confirmed/);
   vi.restoreAllMocks();
   expect(isCheckoutPending(1_000 + CHECKOUT_PENDING_TTL_MS)).toBe(false);
   markCheckoutPending();
   clearCheckoutPending();
-  expect(planAction(free, "production", catalogue)).toEqual({ kind: "checkout", priceId: "price_production" });
+  expect(planAction(free, "studio", catalogue)).toEqual({ kind: "checkout", priceId: "price_studio" });
 });
 
 it("posts checkout or portal requests and leaves for the returned Stripe page", async () => {
@@ -138,12 +173,15 @@ it("fails instead of leaving when the server refuses or returns no page", async 
 it("remembers only a paid plan from the login link, once", () => {
   expect(planIntentFromSearch("?next=checkout&tier=studio")).toBe("studio");
   expect(planIntentFromSearch("?next=checkout&tier=concept")).toBeNull();
+  expect(planIntentFromSearch("?next=checkout&tier=production")).toBeNull();
   expect(planIntentFromSearch("?tier=production")).toBeNull();
   rememberPlanIntent("concept");
   expect(takePlanIntent()).toBeNull();
-  rememberPlanIntent("production");
-  expect(peekPlanIntent()).toBe("production");
-  expect(takePlanIntent()).toBe("production");
+  rememberPlanIntent("production"); // not open
+  expect(takePlanIntent()).toBeNull();
+  rememberPlanIntent("studio");
+  expect(peekPlanIntent()).toBe("studio");
+  expect(takePlanIntent()).toBe("studio");
   expect(takePlanIntent()).toBeNull();
 });
 

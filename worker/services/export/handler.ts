@@ -14,6 +14,7 @@ import "./contributors";
 import "./package-info";
 import { contributor, parseTakeSource, type PackKind } from "./registry";
 import { recomputeStage } from "../stage";
+import { packageDependencies } from "../../../shared/export/portable-handoff";
 import { exportScene } from "./options";
 import { discardObject, failUnconfirmedStorage } from "./cleanup";
 import { servingApiBuild } from "../../lib/release";
@@ -33,6 +34,7 @@ interface PackageRow {
   status: string;
   cancelled_at?: string | null;
   take_source?: string | null;
+  created_at: string;
 }
 interface FileRow {
   id: string;
@@ -116,12 +118,15 @@ export async function handleExportMessage(
       scene,
       // Every file of the package states the take as it was captured (#488).
       take: parseTakeSource(pkg.take_source),
+      day: pkg.created_at.slice(0, 10),
       kind: pkg.kind as PackKind,
       original,
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);
-    bytes = typeof output === "string" ? new TextEncoder().encode(output) : output;
+    const written = typeof output === "string" ? new TextEncoder().encode(output) : output;
+    await requireDependencies(env, pkg.id, file.path, written);
+    bytes = written;
   } catch (error) {
     // Writers are deterministic, so a failure is recorded at once, not retried.
     const message = error instanceof Error ? error.message : "The writer failed";
@@ -175,6 +180,8 @@ export async function handleExportMessage(
         // here would remove that delivery's manifest file.
         const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
           .bind(file.id).first<{ status: string; error: string | null }>();
+        // The package was deleted while this was being stored (#1098). No row is left to record a clean-up on.
+        if (!current) await env.BUCKET.delete(file.r2_key);
         // Recovery may also have given the file up while this late delivery
         // was writing it, or a duplicate delivery may have failed it: the
         // package is settled without it. Whatever the cause, a failed file
@@ -187,6 +194,20 @@ export async function handleExportMessage(
   }
   await settlePackage(env, pkg.id);
   return "done";
+}
+
+/**
+ * A file that needs another one is kept only when the package holds that one
+ * too (#560). Every file of a package has to be written before it reads as
+ * finished, so being on its list is enough.
+ */
+async function requireDependencies(env: Env, packageId: string, path: string, bytes: Uint8Array) {
+  const needed = packageDependencies(path, bytes);
+  if (!needed.length) return;
+  const { results } = await env.DB.prepare("SELECT path FROM export_files WHERE package_id = ?").bind(packageId).all<{ path: string }>();
+  const listed = new Set(results.map((row) => row.path)), absent = needed.filter((name) => !listed.has(name)).sort();
+  if (absent.length)
+    throw new Error(`it needs ${absent.slice(0, 3).join(", ")}${absent.length > 3 ? ` and ${absent.length - 3} more` : ""}, which ${absent.length > 1 ? "are" : "is"} not in this package`);
 }
 
 /** Error text on a cancelled package and on each file it left unwritten (#160). */

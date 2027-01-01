@@ -9,7 +9,7 @@ export type BriefDestination =
   /** The list resolved, but the project the user chose is not in it. */
   | { state: "reselect" }
   | { state: "chosen"; projectId: string; title: string; explicit: boolean }
-  /** Confirmed empty list: the brief starts in a new project of this name. */
+  /** Confirmed empty list, or a new project was named: the brief starts in a new project of this name. */
   | { state: "new"; name: string };
 
 export interface ProjectList {
@@ -24,8 +24,8 @@ export const suggestedProjectName = (brief: string) => brief.trim().slice(0, 50)
 
 /**
  * The Brief's destination. `chosenId` is the user's explicit pick (empty when
- * they have not picked); `newName` is their edited new-project name, or null to
- * follow the brief.
+ * they have not picked); `newName` is the new project they named, here or in
+ * New scene, or null to follow the brief.
  */
 export function briefDestination(list: ProjectList, chosenId: string, newName: string | null, brief: string): BriefDestination {
   const projects = list.data;
@@ -41,24 +41,24 @@ export function briefDestination(list: ProjectList, chosenId: string, newName: s
     // one is never swapped for another project silently.
     return chosen ? { state: "chosen", projectId: chosen.id, title: chosen.title, explicit: true } : { state: "reselect" };
   }
-  if (projects.length) return { state: "chosen", projectId: projects[0].id, title: projects[0].title, explicit: false };
+  if (projects.length && newName === null) return { state: "chosen", projectId: projects[0].id, title: projects[0].title, explicit: false };
   return { state: "new", name: newName ?? suggestedProjectName(brief) };
 }
 
-/** True when Start can send the brief somewhere definite. */
+/** True when the brief can go somewhere definite. */
 export const destinationKnown = (d: BriefDestination) => d.state === "chosen" || (d.state === "new" && !!d.name.trim());
 
-/** Why Start is unavailable because of the destination, or null when it is known. */
+/** Why the review cannot open yet because of the destination, or null when it is known. */
 export function destinationReason(d: BriefDestination): string | null {
   switch (d.state) {
     case "loading":
-      return "Start is unavailable until the project list loads and a project is chosen.";
+      return "The review opens once the project list loads and a project is chosen.";
     case "failed":
-      return "Start needs a project. Retry, then choose one.";
+      return "The review needs a project. Retry, then choose one.";
     case "reselect":
       return "The project you chose is no longer available. Choose again.";
     case "new":
-      return d.name.trim() ? null : "Name the new project before starting.";
+      return d.name.trim() ? null : "Name the new project first.";
     case "chosen":
       return null;
   }

@@ -1,4 +1,6 @@
+import { PAID_PLANS } from "../../shared/plans";
 import { Hono, type Context } from "hono";
+import { newAccountsPaused } from "../services/switches";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -8,10 +10,12 @@ import { createSession, destroySession, getSession, SESSION_COOKIE } from "../au
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
+import { beginSignIn, signInSucceeded } from "../services/sign-in-guard";
 import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
 import { linkGoogle } from "../services/google-link";
+import { waiting } from "../services/notifications";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
@@ -52,7 +56,7 @@ const forgotSchema = z
     returnTo: z
       .discriminatedUnion("next", [
         z.object({ next: z.literal("oauth") }).strict(),
-        z.object({ next: z.literal("checkout"), tier: z.enum(["studio", "production"]) }).strict(),
+        z.object({ next: z.literal("checkout"), tier: z.enum(PAID_PLANS) }).strict(),
         z.object({ next: z.literal("page"), path: z.string().refine(isAppPage, "Unknown page") }).strict(),
       ])
       .optional(),
@@ -124,6 +128,13 @@ auth.post("/api/auth/login", async (c) => {
   }
   const { email, password } = parsed.data;
 
+  const wait = await beginSignIn(c.env.DB, email);
+  if (wait) {
+    recordAuthEvent(c, "signin.failure.password");
+    c.header("Retry-After", String(wait));
+    throw new ApiError(429, "Too many wrong passwords for this account. Wait a little, then try again.", { reason: "sign_in_wait", retryAfter: wait });
+  }
+
   const row = await c.env.DB.prepare(`SELECT u.*, ${PRIVILEGED_COLUMN} FROM users u WHERE u.email = ?`)
     .bind(email.toLowerCase())
     .first<UserRow & { privileged: number }>();
@@ -155,6 +166,7 @@ auth.post("/api/auth/login", async (c) => {
 
   // A password reset that finished since the row was read must not leave this session behind.
   if (!(await createSession(c, row.id, "password", undefined, row.password_hash))) throw failed(invalid);
+  await signInSucceeded(c.env.DB, email);
   recordAuthEvent(c, "signin.success.password");
   return c.json(redactPrivileged(toSessionUser(row), row.privileged));
 });
@@ -197,7 +209,7 @@ auth.post("/api/auth/password/reset", async (c) => {
  * can treat "not logged in" as an ordinary state.
  */
 auth.get("/api/auth/user", async (c) => {
-  const session = await getSession(c);
+  const session = await getSession(c, { leaving: true });
   if (!session) return c.json({ message: "Not authenticated" }, 401);
   // True only for this session, not for the account: see services/admin/grants.ts.
   // requireSuperAdmin refuses any request carrying an Authorization header
@@ -205,7 +217,8 @@ auth.get("/api/auth/user", async (c) => {
   // it would advertise a console the same request cannot open.
   const isSuperAdmin =
     !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
-  return c.json({ ...session.user, isSuperAdmin });
+  // Set while the account waits to be deleted: every other route then refuses, and the app offers to cancel.
+  return c.json({ ...session.user, isSuperAdmin, waiting: await waiting(c.env, session.user.id), ...(session.deleteAfter ? { deleteAfter: session.deleteAfter } : {}) });
 });
 
 auth.post("/api/logout", async (c) => {
@@ -347,6 +360,7 @@ auth.get("/api/auth/google/callback", async (c) => {
   }
 
   if (!user) {
+    if (await newAccountsPaused(c.env)) return failed("sign_ups_paused");
     user = await c.env.DB.prepare(
       `INSERT INTO users (id, email, first_name, last_name, profile_image_url,
                           google_id, auth_provider, created_at, updated_at)
@@ -386,7 +400,7 @@ auth.get("/api/auth/google/callback", async (c) => {
 
   await createSession(c, user.id, "google", profile.sub);
   recordAuthEvent(c, "signin.success.google");
-  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/dashboard");
 });
 
 /* ---------------------------------------------------------------------------
@@ -484,6 +498,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
     .first<UserRow>();
 
   if (!user) {
+    if (await newAccountsPaused(c.env)) return failed("sign_ups_paused");
     // X's OAuth 2.0 user endpoint does not return an email address, so there is
     // nothing to link an existing account by. A new account is created instead
     // of guessing, which also avoids the account-takeover risk that linking on
@@ -511,7 +526,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
 
   await createSession(c, user.id, "twitter", twitterId);
   recordAuthEvent(c, "signin.success.twitter");
-  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/projects");
+  return c.redirect(getCookie(c, OAUTH_RESUME_COOKIE) ? "/api/oauth/resume" : "/dashboard");
 });
 
 export default auth;

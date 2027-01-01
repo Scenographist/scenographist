@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { keepBrief, keptBriefSent, keptBriefUsed, onKeptBriefChanged, readKeptBrief, type KeptBrief } from "./kept-brief";
+import { keepBrief, keptBriefUsed, onKeptBriefUsed, readKeptBrief, type KeptBrief } from "./kept-brief";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 const draft = (brief: string): KeptBrief => ({
@@ -28,7 +28,7 @@ it("clears only the text that was used, in that account", () => {
   keepBrief("a", { ...draft("Used"), references: [] });
   keepBrief("b", draft("Used"));
   const heard: boolean[] = [];
-  const stop = onKeptBriefChanged("a", (matches, to) => { heard.push(matches("Used")); expect(to).toBe(""); });
+  const stop = onKeptBriefUsed("a", (text) => { heard.push(text === "Used"); });
   keptBriefUsed("a", "Another text");
   keptBriefUsed("a", undefined);
   expect(readKeptBrief("a")?.brief).toBe("Used");
@@ -52,23 +52,21 @@ it("keeps a reference the scene did not receive, and drops one it did", () => {
 it("keeps the details and the saved draft with an edited text, and drops them with a used one", () => {
   const kept = { ...draft("Used"), fields: { audience: "Families" }, dimensions: { projectId: "p1", dimensions: { width: 12, depth: 8, height: 4 } }, base: { projectId: "p1", version: 4, parts: ["as saved"] } };
   keepBrief("a", kept);
-  keptBriefSent("a", "Used", "Edited");
+  keepBrief("a", { ...kept, brief: "Edited" });
   expect(readKeptBrief("a")).toEqual({ ...kept, brief: "Edited" });
   // The image stays for another try; what was said about the used text does not.
   keptBriefUsed("a", "Edited");
   expect(readKeptBrief("a")).toEqual(draft(""));
 });
 
-it("follows the text that was sent, so using that one clears it also after a reload", () => {
-  keepBrief("a", { ...draft("Typed"), references: [] });
-  keptBriefSent("a", "Another text", "Edited");
-  keptBriefSent("a", undefined, "Edited");
-  keptBriefSent("a", "Typed", " ");
-  expect(readKeptBrief("a")?.brief).toBe("Typed");
-  keptBriefSent("a", "Typed", "Edited");
-  expect(readKeptBrief("a")?.brief).toBe("Edited");
-  keptBriefUsed("a", "Edited");
-  expect(readKeptBrief("a")).toBeNull();
+it("opens a draft of an earlier version, and one whose size cannot be read without losing its words", () => {
+  const { size: _, ...older } = { ...draft("An older hall"), size: undefined };
+  localStorage.setItem("scenographist:brief:kept:a", JSON.stringify(older));
+  expect(readKeptBrief("a")).toEqual(draft("An older hall"));
+  localStorage.setItem("scenographist:brief:kept:a", JSON.stringify({ ...older, size: { width: -3 } }));
+  expect(readKeptBrief("a")?.brief).toBe("An older hall");
+  keepBrief("a", { ...draft("A hall"), size: { width: 12 } });
+  expect(readKeptBrief("a")?.size).toEqual({ width: 12 });
 });
 
 it("says when this browser refuses to keep it", () => {
