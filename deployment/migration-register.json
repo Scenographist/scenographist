@@ -9,7 +9,9 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
+      "breaksPrevious": [
+        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
+      ]
     },
     {
       "number": 45,
@@ -52,20 +54,12 @@
       "workerRollback": "Safe. The older Worker does not read them and leaves the new columns empty."
     },
     {
-      "number": 81,
-      "name": "0081_review_owner_comments.sql",
+      "number": 108,
+      "name": "0108_review_replies_and_notices.sql",
       "pr": 1482,
-      "summary": "Marks review comments the owner wrote, and adds the owner's own comments on a take.",
-      "workerFirst": "The owner's review and take list fail. Review links keep working.",
-      "workerRollback": "Safe. The owner's comments on takes are kept but not shown."
-    },
-    {
-      "number": 82,
-      "name": "0082_notifications.sql",
-      "pr": 1482,
-      "summary": "Adds notifications: one row per notice for a scene's owner.",
-      "workerFirst": "Notices are not stored and their list fails. Reviews and jobs keep working.",
-      "workerRollback": "Safe. The older Worker does not read the table."
+      "summary": "Marks review comments the owner wrote, adds the owner's own comments on a take, and adds notifications: one row per notice for a scene's owner.",
+      "workerFirst": "The owner's review and take list and the notices fail. Review links and jobs keep working.",
+      "workerRollback": "Safe. The older Worker reads neither table. The owner's comments on takes are kept but not shown."
     }
   ]
 }

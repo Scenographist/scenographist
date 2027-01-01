@@ -191,7 +191,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_plan_steps` | `migrations/0072_generation_plans.sql` | 2 | `plan_id`, `step_id`, `attempt`, `operation_id`, `fingerprint`, `state`, `updated_at` |
 | `generation_plans` | `migrations/0072_generation_plans.sql` | 2 | `id`, `project_id`, `scene_id`, `scene_revision`, `request_id`, `request_sha256`, `origin_kind`, `origin_id`, `version`, `created_at`, `updated_at` |
 | `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
-| `notifications` | `migrations/0082_notifications.sql` | 1 | `seq`, `id`, `kind`, `scene_id`, `take_id`, `subject_id`, `event_key`, `created_at`, `read_at` |
+| `notifications` | `migrations/0108_review_replies_and_notices.sql` | 1 | `seq`, `id`, `kind`, `scene_id`, `take_id`, `subject_id`, `event_key`, `created_at`, `read_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |
 | `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
@@ -206,7 +206,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `review_comments` | `migrations/0007_review.sql` | 4 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |
 | `review_decisions` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `decision`, `created_at` |
 | `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at` |
-| `review_take_comments` | `migrations/0081_review_owner_comments.sql` | 4 | `id`, `scene_id`, `take_id`, `parent_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `stop_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den`, `operation_id`, `resolved_at`, `created_at` |
+| `review_take_comments` | `migrations/0108_review_replies_and_notices.sql` | 4 | `id`, `scene_id`, `take_id`, `parent_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `stop_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den`, `operation_id`, `resolved_at`, `created_at` |
 | `review_viewpoints` | `migrations/0007_review.sql` | 2 | `id`, `scene_id`, `take_id`, `position_x`, `position_y`, `position_z`, `target_x`, `target_y`, `target_z`, `fov`, `sort_order`, `created_at` |
 | `scene_commands` | `migrations/0006_scene_commands.sql` | 2 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
 | `scene_creations` | `migrations/0027_scene_creations.sql` | 2 | `request_id`, `project_id`, `scene_id`, `take_id`, `completed`, `created_at` |
