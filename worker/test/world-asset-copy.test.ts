@@ -116,6 +116,17 @@ describe("the copy", () => {
     expect((await getScene(user, scene.id)).revision).toBe(revision);
   });
 
+  it("copies nothing for an account that is waiting to be deleted (#1117)", async () => {
+    await plant("w", { splatKey: `${CDN}/w.spz` });
+    const before = await planWorldCopies(env);
+    expect(before.counts.eligible).toBe(1);
+    await env.DB.prepare("INSERT INTO account_deletions (user_id, requested_at, delete_after) VALUES (?, 'x', '9999-01-01')").bind(user.id).run();
+    expect(await planWorldCopies(env)).toMatchObject({ worlds: [], counts: { worlds: 0, eligible: 0 }, inventory: { worlds: 0 } });
+    // The plan read before the request no longer starts anything.
+    await expect(go(before)).rejects.toMatchObject({ status: 409 });
+    expect(await files()).toEqual([]);
+  });
+
   it("continues after an interruption without fetching a stored file again", async () => {
     await plant("w1", { splatKey: `${CDN}/full.spz`, colliderKey: `${CDN}/collider.glb` });
     answers["/w1/collider.glb"] = () => new Response("busy", { status: 503 });

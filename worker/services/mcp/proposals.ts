@@ -178,6 +178,26 @@ async function alreadyApplied(env: Env, userId: string, proposal: Proposal) {
 }
 
 /**
+ * Credits the token `t` has confirmed itself, as SQL. What did not start waits as
+ * a proposal of its own, so it counts only when the token confirms that one.
+ */
+export const spentByToken = (and = "") =>
+  `(SELECT COALESCE(SUM(s.credits - COALESCE((SELECT r.credits FROM mcp_proposals r WHERE r.id = s.id || '-rest' AND r.user_id = s.user_id), 0)), 0)
+    FROM mcp_proposals s WHERE s.token_id = t.id AND s.by_token = 1${and})`;
+/**
+ * What the token has confirmed itself, plus this proposal, stays within its own
+ * limits (#1264). The price of the whole proposal counts, also when only some rows
+ * are applied. Checked in the statement that claims it, so two at once cannot pass.
+ */
+const spentSince = (since: string) =>
+  spentByToken(` AND s.id <> mcp_proposals.id${since}`);
+const WITHIN_LIMITS = `(t.spend_limit_total IS NULL OR ${spentSince("")} + mcp_proposals.credits <= t.spend_limit_total)
+  AND (t.spend_limit_day IS NULL OR ${spentSince(" AND s.decided_at >= substr(?1, 1, 10)")} + mcp_proposals.credits <= t.spend_limit_day)`;
+
+/** The token is in use and may spend. */
+const MAY_SPEND = "t.allow_spending = 1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+
+/**
  * Apply the named rows (indexes into the proposal's calls; all when omitted)
  * through the #11 apply service with source "mcp". The proposal is claimed
  * first so it applies once. It returns to pending only when a refusal came
@@ -188,7 +208,11 @@ export async function applyProposal(
   env: Env,
   userId: string,
   proposalId: string,
-  { rows, prices, admit }: { rows?: number[]; prices?: ShownPrice[]; admit?: ApplyOptions["admit"] } = {},
+  { rows, prices, admit, tokenId }: {
+    rows?: number[]; prices?: ShownPrice[]; admit?: ApplyOptions["admit"];
+    /** The token that confirms it, when that is not the person in the app. */
+    tokenId?: string;
+  } = {},
 ): Promise<AppliedProposal> {
   const proposal = await getProposal(env, userId, proposalId);
   if (proposal.status !== "pending")
@@ -199,11 +223,18 @@ export async function applyProposal(
   const chosen = [...new Set(indexes)].sort((a, b) => a - b);
   const calls = chosen.map((i) => proposal.calls[i]);
   const claim = await env.DB.prepare(
-    "UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+    `UPDATE mcp_proposals SET status = 'applied', decided_at = ?1, by_token = MAX(by_token, ?4) WHERE id = ?2 AND user_id = ?3 AND status = 'pending'
+       AND (?4 = 0 OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = ?5 AND ${MAY_SPEND} AND ${WITHIN_LIMITS}))`,
   )
-    .bind(now(), proposalId, userId)
+    .bind(now(), proposalId, userId, tokenId ? 1 : 0, tokenId ?? null)
     .run();
-  if (!claim.meta.changes) throw new ApiError(409, "Proposal was already decided");
+  if (!claim.meta.changes) {
+    if (tokenId && (await getProposal(env, userId, proposalId)).status === "pending") {
+      if (!(await tokenMaySpend(env, tokenId))) throw new ApiError(403, "This connection has ended or may no longer spend credits. Nothing was started.", { reason: "token_ended" });
+      throw new ApiError(403, "This is more than this token may spend. The user can approve it in Scenographist, or raise the limit with a new token.", { reason: "token_spend_limit", credits: proposal.credits });
+    }
+    throw new ApiError(409, "Proposal was already decided");
+  }
   const progress = { started: false };
   let result: AppliedCommand;
   try {
@@ -219,8 +250,8 @@ export async function applyProposal(
       console.error(`Proposal ${proposalId} was started, but its result was not recorded:`, error);
       throw new ApiError(503, "This approval was started, but its result could not be saved. Look at the scene and its jobs. It is not started again.", { reason: "started" });
     }
-    await env.DB.prepare("UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?")
-      .bind(proposalId)
+    await env.DB.prepare("UPDATE mcp_proposals SET status = 'pending', decided_at = NULL, by_token = 0 WHERE id = ? AND user_id = ?")
+      .bind(proposalId, userId)
       .run();
     throw error;
   }
@@ -261,8 +292,8 @@ export async function rejectProposal(env: Env, userId: string, proposalId: strin
 }
 
 export async function tokenMaySpend(env: Env, tokenId: string) {
-  const row = await env.DB.prepare("SELECT allow_spending FROM api_tokens WHERE id = ?")
+  const row = await env.DB.prepare(`SELECT ${MAY_SPEND} AS ok FROM api_tokens t WHERE t.id = ?`)
     .bind(tokenId)
-    .first<{ allow_spending: number }>();
-  return row?.allow_spending === 1;
+    .first<{ ok: number }>();
+  return row?.ok === 1;
 }

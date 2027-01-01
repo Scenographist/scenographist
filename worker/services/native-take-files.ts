@@ -11,7 +11,7 @@ import type { Env } from '../env';
 import { ApiError } from '../lib/errors';
 import { isOwnerSceneMedia } from '../lib/scene-media-access';
 import { nativeTakeProjectPrefix } from './projectFiles';
-import { requireStorageRoom } from './storage-limit';
+import { withStorageRoom } from './storage-limit';
 
 export const FROZEN_FILE_LIMITS = { files: 100, bytes: 512 * 1024 * 1024, textures: 400, glbJson: 8 * 1024 * 1024 };
 type Reason = 'missing' | 'unreadable' | 'outside-texture' | 'unmade';
@@ -125,14 +125,16 @@ export async function freezeSceneFiles(env: Env, userId: string, snapshot: Scene
     const stored = absent.has(file.sha256) ? null : await env.BUCKET.head(frozenFileKey(userId, snapshot.projectId, file.sha256));
     if (stored?.size !== file.byteLength) absent.set(file.sha256, { key, head: read.get(key)!, file });
   }
-  if (absent.size) await requireStorageRoom(env, userId, [...absent.values()].reduce((sum, item) => sum + item.file.byteLength, 0));
-  for (const { key, head, file } of absent.values()) {
-    const object = await env.BUCKET.get(key, { onlyIf: { etagMatches: head.etag } });
-    if (!object || !('body' in object)) throw new ApiError(409, 'A file changed while the take was being frozen. Try again.');
-    await env.BUCKET.put(frozenFileKey(userId, snapshot.projectId, file.sha256), object.body, {
-      sha256: file.sha256, httpMetadata: { contentType: file.mediaType },
-    });
-  }
+  const copyAll = async () => {
+    for (const { key, head, file } of absent.values()) {
+      const object = await env.BUCKET.get(key, { onlyIf: { etagMatches: head.etag } });
+      if (!object || !('body' in object)) throw new ApiError(409, 'A file changed while the take was being frozen. Try again.');
+      await env.BUCKET.put(frozenFileKey(userId, snapshot.projectId, file.sha256), object.body, {
+        sha256: file.sha256, httpMetadata: { contentType: file.mediaType },
+      });
+    }
+  };
+  if (absent.size) await withStorageRoom(env, userId, [...absent.values()].reduce((sum, item) => sum + item.file.byteLength, 0), copyAll);
   return files;
 }
 

@@ -14,7 +14,7 @@ import type { AppEnv } from "../env";
 import { bearerAuth } from "../auth/bearer";
 import { reviewLinkAuth } from "../review/auth";
 import { getSession } from "../auth/session";
-import { unauthorized, forbidden } from "../lib/errors";
+import { ApiError, unauthorized, forbidden } from "../lib/errors";
 
 /** Paths reachable without a session. Everything else under /api requires one. */
 const PUBLIC_PATHS = new Set([
@@ -31,6 +31,7 @@ const PUBLIC_PATHS = new Set([
   "/api/release",
   "/api/capabilities",
   "/api/notices",
+  "/api/pricing",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/password/forgot",
@@ -88,6 +89,9 @@ export function authenticatorFor(pathname: string) {
   );
 }
 
+/** All that an account may still do while it waits to be deleted (#1116). */
+const LEAVING_PATHS = new Set(["/api/account/deletion", "/api/account/deletion/cancel", "/api/logout"]);
+
 /** Public paths that create a session, so another site must not submit them either. */
 const SIGN_IN_PATHS = new Set(["/api/auth/login", "/api/auth/register"]);
 
@@ -116,10 +120,12 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   if (special) return special.authenticate(c, next);
   refuseOtherOrigins(c);
 
-  const session = await getSession(c);
+  const session = await getSession(c, { leaving: true });
   if (!session) {
     throw unauthorized();
   }
+  if (session.deleteAfter && !LEAVING_PATHS.has(pathname))
+    throw new ApiError(403, `This account is being deleted.${session.deleting ? "" : " Cancel the deletion to use it again."}`, { reason: "account_deleting", deleteAfter: session.deleteAfter });
 
   c.set("user", session.user);
   c.set("userId", session.user.id);

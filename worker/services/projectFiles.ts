@@ -7,7 +7,7 @@ import { heldCopyKey, projectFileRevoked, requireCleanProjectFile, revokeProject
 import { ApiError } from "../lib/errors";
 import { indexProjectFile } from "./project-file-index";
 import { deleteQuarantinedProject } from "./project-quarantine";
-import { requireStorageRoom } from "./storage-limit";
+import { withStorageRoom } from "./storage-limit";
 import { userRoot } from "../lib/storage-keys";
 
 /** R2 prefix of a project's uploaded files (#152). */
@@ -94,29 +94,39 @@ export async function putProjectFile(
     return { file, created: false };
   }
   const file = { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType };
-  if (!existing) await requireStorageRoom(env, input.userId, input.bytes.byteLength, await heldCopyKey(env, file));
-  // A file stored while scanning was off has never been checked. Adding it again
-  // checks it now, once; if it fails, the stored copy is no longer served either.
-  const copied = await requireCleanProjectFile(env, { ...file,
+  const checked = () => requireCleanProjectFile(env, { ...file,
     bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) })
     .catch(async (error: unknown) => {
       if (error instanceof ApiError && error.status === 422 && existing?.httpMetadata?.contentType === input.contentType)
         await revokeProjectFile(env, input.userId, input.projectId, digest);
       throw error;
     });
+  // A file stored while scanning was off has never been checked. Adding it again
+  // checks it now, once; if it fails, the stored copy is no longer served either.
   if (existing) {
-    await copied();
+    await (await checked())();
     const file = toProjectFile(input.projectId, existing);
     await indexProjectFile(env, input.userId, file);
     return { file, created: false };
   }
-  const stored = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
-    httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
-    customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now(),
-      origin: input.origin ?? "upload", ...(input.sourceFileId ? { sourceFileId: input.sourceFileId } : {}) },
-  }));
-  await copied();
-  const saved = toProjectFile(input.projectId, stored!);
+  // The room is held through the safety check, which first stores a private copy.
+  const stored = await withStorageRoom(env, input.userId, input.bytes.byteLength, async () => {
+    const copied = await checked();
+    const kept = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
+      httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
+      customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now(),
+        origin: input.origin ?? "upload", ...(input.sourceFileId ? { sourceFileId: input.sourceFileId } : {}) },
+    }));
+    await copied();
+    return kept;
+  }, await heldCopyKey(env, file)).catch(async (error: unknown) => {
+    // The same file sent twice at once: the other one took the room and stored it.
+    const same = error instanceof ApiError && error.status === 413 ? await env.BUCKET.head(key) : null;
+    if (same && !(await projectFileRevoked(env, input.userId, input.projectId, digest))) return { same };
+    throw error;
+  });
+  const same = "same" in stored!;
+  const saved = toProjectFile(input.projectId, same ? stored.same : stored!);
   await indexProjectFile(env, input.userId, saved);
-  return { file: saved, created: true };
+  return { file: saved, created: !same };
 }

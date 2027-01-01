@@ -47,6 +47,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/release": "public",
   "GET /api/capabilities": "public",
   "GET /api/notices": "public",
+  "GET /api/pricing": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
   "POST /api/auth/password/forgot": "public",
@@ -111,9 +112,14 @@ const ACCESS: Record<string, Access> = {
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
   "GET /api/admin/credits/held": "admin",
+  "GET /api/admin/account-deletions": "admin",
   "POST /api/admin/credits/settle": "admin",
   "POST /api/admin/credits/adjust": "admin",
+  "GET /api/admin/users/:userId/plan": "admin",
+  "POST /api/admin/users/:userId/plan-overrides": "admin",
+  "POST /api/admin/users/:userId/plan-overrides/:overrideId/remove": "admin",
   "GET /api/admin/credits/reconciliation": "admin",
+  "GET /api/admin/credits/stripe-comparison": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/world-copies": "admin",
   "POST /api/admin/world-copies": "admin",
@@ -147,8 +153,16 @@ const ACCESS: Record<string, Access> = {
   "POST /api/connections": "session",
   "GET /api/live-links/proposals": "session",
   "GET /api/account/entitlements": "session",
+  "GET /api/account/deletion": "session",
+  "GET /api/account/storage": "session",
+  "GET /api/account/export": "session",
+  "GET /api/account/export/records": "session",
+  "GET /api/account/export/files": "session",
+  "POST /api/account/deletion": "session",
+  "POST /api/account/deletion/cancel": "session",
   "GET /api/billing/credits": "session",
   "GET /api/billing/credits/history": "session",
+  "GET /api/billing/credits/statement": "session",
   "GET /api/billing/credits/top-ups": "session",
   "POST /api/billing/credits/top-up": "session",
   "GET /api/billing/credits/purchases/:sessionId": "owner",
@@ -1135,8 +1149,9 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     // What belongs to the account still answers, without naming what is deleted. A token or a
     // connection names its scene still, so that it can be recognised and revoked. A work session stays,
     // and names its scene until that is deleted for good.
+    // An export holds everything that is still stored, and marks what is deleted.
     const naming = ["GET /api/deleted", "GET /api/tokens", "GET /api/connections", ...(kind === "scene" ? ["GET /api/sessions"] : [])];
-    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !naming.includes(r))) {
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !r.startsWith("GET /api/account/export") && !naming.includes(r))) {
       const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
       const text = await res.text();
       const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));
