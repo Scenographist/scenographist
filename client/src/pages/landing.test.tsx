@@ -148,7 +148,7 @@ it("redirects signed-in visitors at /login to /dashboard", async () => {
 it("points Open studio at /studio when signed in", () => {
   serve({ "/api/stripe/products": { status: 200, body: products() } });
   withClient(<LandingPage signedIn />);
-  expect(screen.getByRole("link", { name: "Open studio" }).getAttribute("href")).toBe("/studio");
+  expect(screen.getByRole("link", { name: "Open studio" }).getAttribute("href")).toBe("/dashboard");
   expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
 });
 

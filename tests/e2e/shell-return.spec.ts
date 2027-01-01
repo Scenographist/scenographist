@@ -174,7 +174,7 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await expect(page).toHaveURL(/\/apps$/);
   await expect(page.getByTestId('link-active-workspace')).toHaveCount(0);
   await chooser(page).click();
-  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/studio');
+  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/dashboard');
 });
 
 test('the rail does not offer a scene that was deleted, here or on another device', async ({ page, context }) => {
@@ -195,7 +195,7 @@ test('the rail does not offer a scene that was deleted, here or on another devic
   await page.goto(`/studio/${other.id}`);
   await expect(page.locator('canvas')).toHaveCount(1);
   expect((await context.request.delete(`/api/projects/${project.id}`)).ok()).toBe(true);
-  const read = page.waitForResponse('**/api/dashboard/scenes');
+  const read = page.waitForResponse('**/api/dashboard/scene-titles');
   await page.goto('/files');
   await read;
   await expect(page.getByTestId('rail-files')).toBeVisible();
@@ -231,7 +231,9 @@ test('phone: the workspace name is whole, Connect keeps the scene, Projects has 
   await page.goto('/tasks');
   await find(page, 'Go to Projects');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page).toHaveURL(/\/dashboard\?show=projects$/);
+  await expect(page.getByRole('heading', { name: 'Projects · 1' })).toBeFocused();
+  await page.getByRole('link', { name: 'Harbour light', exact: true }).click();
   await expect(chooser(page)).toHaveText('Projects');
   const back = page.getByRole('link', { name: 'Back to Scenes' });
   expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -245,7 +247,7 @@ test('a scene with many objects adds eight rows at most to Commands, and scenes 
   const { scene, project } = await harbour(context, 'return-names', flats);
   const other = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Mirror pavilion' } })).json() as Scene;
   const lists: string[] = [];
-  page.on('request', (r) => { if (new URL(r.url()).pathname === '/api/dashboard/scenes') lists.push(r.url()); });
+  page.on('request', (r) => { if (new URL(r.url()).pathname.startsWith('/api/dashboard/scene')) lists.push(r.url()); });
   await page.goto(`/studio/${scene.id}`);
   await expect(page.locator('canvas')).toHaveCount(1);
   await page.getByRole('button', { name: /^Open commands/ }).click();
@@ -339,7 +341,7 @@ test('Enter in Commands runs the name that was typed or pasted, and this scene\'
   // The scene list arrives after the last key.
   let release = () => {};
   const gate = new Promise<void>((done) => { release = done; });
-  await page.route('**/api/dashboard/scenes', async (route) => { await gate; await route.continue(); });
+  await page.route('**/api/dashboard/scene-titles', async (route) => { await gate; await route.continue(); });
   await page.reload();
   await expect(page.locator('canvas')).toHaveCount(1);
   await page.locator('body').press('g');

@@ -45,8 +45,7 @@ test('a session is started, archived and brought back by keyboard at 1440x900', 
   await clean(page);
   await page.getByRole('link', { name: 'Branch from Take 2 instead' }).press('Enter');
   await expect(page.getByRole('button', { name: /Branch from here/ }).first()).toBeVisible();
-  await page.goto(`/projects/${id}/conversations`);
-  await page.getByRole('button', { name: 'Gallery study' }).press('Enter');
+  await page.goto(`/projects/${id}`);
   await expect(page.getByRole('region', { name: 'Sessions · 1' }).getByRole('link', { name: /^The reveal/ })).toHaveAttribute('href', new RegExp(`^/studio/${gallery}\\?session=`));
   await clean(page);
 

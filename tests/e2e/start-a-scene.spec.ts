@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { openBrief } from './brief-destination';
+import { homeHeading } from './home';
 import { fixtureOwner } from './fixture-auth';
 import { blankButton, brief as briefInSheet, chooseProject, expectProject, expectStart, listParts, openForm, projectPicker, sceneName, sheet as sheetOf, startBlank, trySample } from './new-scene';
 import { closeSizes, pickObject, simpleStudio, toolsButton } from './simple-studio';
@@ -34,7 +35,7 @@ for (const size of sizes) {
     const steps = page.getByRole('list', { name: 'First scene steps' }).getByRole('listitem');
     await expect(steps).toHaveText([
       /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Pick it · Width$/, /Undo it · Undo scene edit · ⌘Z$/,
-      /Saved as you go · Studio header$/, /Reopen from Scenes · Resume$/, /Hand off a revision · Studio · Export$/,
+      /Saved as you go · Studio header$/, /Reopen from Studio · Resume$/, /Hand off a revision · Studio · Export$/,
     ]);
     // 1 · Try a sample has focus, so Enter opens the sheet on it.
     await expect(page.getByTestId('button-try-sample')).toBeFocused();
@@ -225,7 +226,7 @@ test('no control of the brief takes focus behind the row that stays in view', as
     await page.setViewportSize({ width, height });
     await page.reload();
     await page.addStyleTag({ content: `html { font-size: ${text}px }` });
-    await page.getByRole('heading', { name: 'Scenes', exact: true }).scrollIntoViewIfNeeded();
+    await homeHeading(page).scrollIntoViewIfNeeded();
     const start = briefOf(page).getByTestId('button-start-breakdown');
     await expect(start).toBeEnabled();
     await expect(page.getByTestId('first-run')).toBeVisible();
@@ -425,9 +426,11 @@ test('a brief for a project deleted elsewhere asks for another, keeps the text a
     const line = briefOf(page).getByRole('combobox', { name: 'Project', exact: true });
     await line.selectOption(gone.id);
     await briefOf(page).getByTestId('input-brief').fill(BRIEF);
-    expect((await context.request.delete(`/api/projects/${gone.id}`)).ok()).toBe(true);
     await briefOf(page).getByTestId('button-start-breakdown').click();
     const sheet = sheetOf(page), choice = projectPicker(page);
+    // Deleted once the form has read its projects: only the server can say so.
+    await expect(sheet.getByRole('cell', { name: /^Removed elsewhere/ })).toBeVisible();
+    expect((await context.request.delete(`/api/projects/${gone.id}`)).ok()).toBe(true);
     await start();
     await expect(sheet.getByRole('alert')).toContainText('Choose another destination');
     await expect(choice).toHaveValue('');
@@ -439,6 +442,17 @@ test('a brief for a project deleted elsewhere asks for another, keeps the text a
     // The page behind it asks again as well.
     await expect(briefOf(page).getByTestId('brief-destination')).toHaveAttribute('data-state', 'reselect');
   }
+  // Deleted before the form opens: the form reads its projects then, and asks before anything is sent.
+  const early = await project(context, 'Removed before');
+  await page.goto('/dashboard');
+  await briefOf(page).getByRole('combobox', { name: 'Project', exact: true }).selectOption(early.id);
+  expect((await context.request.delete(`/api/projects/${early.id}`)).ok()).toBe(true);
+  await briefOf(page).getByTestId('button-start-breakdown').click();
+  await expect(sheetOf(page).getByText('Go back to the brief and choose a project first.')).toBeVisible();
+  await expect(sheetOf(page).getByRole('button', { name: 'List the parts yourself · free' })).toBeDisabled();
+  await expect(await briefInSheet(page)).toHaveValue(BRIEF);
+  await page.keyboard.press('Escape');
+  await page.reload();
   await briefOf(page).getByRole('combobox', { name: 'Project', exact: true }).selectOption(kept.id);
   await briefOf(page).getByTestId('button-start-breakdown').click();
   await startBlank(page);

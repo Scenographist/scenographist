@@ -10,10 +10,10 @@ describe("workspaces (#149)", () => {
   });
 
   it("derives the current workspace from existing routes only", () => {
-    expect(currentWorkspace("/studio")).toBe("studio");
     expect(currentWorkspace("/studio/scene-1")).toBe("studio");
     expect(currentWorkspace("/studio/scene-1", "review=1")).toBe("review");
-    expect(currentWorkspace("/studio", "review=1")).toBe("studio");
+    // Only an old address now: it leads to the Studio home and must not replace the last workspace.
+    expect(currentWorkspace("/studio")).toBeNull();
     expect(currentWorkspace("/admin/audit")).toBe("operations");
     expect(currentWorkspace("/apps")).toBe("connect");
     for (const route of ["/dashboard", "/projects", "/draw", "/queue", "/settings", "/tasks", "/files"]) expect(currentWorkspace(route)).toBeNull();
@@ -23,6 +23,7 @@ describe("workspaces (#149)", () => {
     expect(sceneIdOf("/studio/scene%201")).toBe("scene 1");
     expect(workspaceHref("studio", "s-1")).toBe("/studio/s-1");
     expect(workspaceHref("review", "s-1")).toBe("/studio/s-1?review=1");
+    expect(workspaceHref("studio")).toBe("/dashboard");
     expect(workspaceHref("review")).toBeNull();
     expect(workspaceHref("first-project")).toBe("/projects/new");
     expect(workspaceHref("connect")).toBe("/apps");

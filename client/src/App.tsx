@@ -9,7 +9,7 @@ import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation 
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
 import { NewSceneSheet, openNewScene, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
-import { Switch, Route, Redirect, Link } from "wouter";
+import { Switch, Route, Redirect, Link, useSearch } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -23,7 +23,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
-import Projects from "@/pages/projects";
 import Sessions from "@/pages/sessions";
 import NewSession from "@/pages/session-new";
 import RecentlyDeleted from "@/pages/recently-deleted";
@@ -99,6 +98,14 @@ function NewSceneRoute({ input }: { input?: NewSceneInput }) {
   return <Redirect to="/dashboard" replace />;
 }
 
+// The project list and the scene picker are parts of the Studio home now. Old
+// links go there with their query, and replace: Back must not return to them.
+function StudioHomeRoute({ show }: { show?: "projects" }) {
+  const params = new URLSearchParams(useSearch());
+  if (show) params.set("show", show);
+  return <Redirect to={`/dashboard${params.size ? `?${params}` : ""}`} replace />;
+}
+
 function Router() {
   const [location] = useLocation();
   return (
@@ -112,7 +119,7 @@ function Router() {
           <Redirect to="/dashboard" />
         </Route>
         <Route path="/dashboard" component={Dashboard} />
-        <Route path="/projects" component={Projects} />
+        <Route path="/projects"><StudioHomeRoute show="projects" /></Route>
         <Route path="/projects/new"><NewSceneRoute /></Route>
         <Route path="/recently-deleted" component={RecentlyDeleted} />
         <Route path="/queue"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening jobs…</p>}><RenderQueue /></Suspense></Route>
@@ -134,17 +141,7 @@ function Router() {
             <Studio />
           </Suspense>
         </Route>
-        <Route path="/studio">
-          <Suspense
-            fallback={
-              <div role="status" className="p-8">
-                Loading Studio…
-              </div>
-            }
-          >
-            <Studio />
-          </Suspense>
-        </Route>
+        <Route path="/studio"><StudioHomeRoute /></Route>
         <Route path="/apps" component={AppsPage} />
         <Route path="/files"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening files…</p>}><FilesPage /></Suspense></Route>
         <Route path="/settings" component={SettingsPage} />
@@ -187,7 +184,7 @@ function AuthenticatedApp() {
         id: "studio-navigation",
         label: "Open Studio",
         key: "s",
-        run: () => navigate(workspaceHref("studio", sceneId) ?? "/studio"),
+        run: () => navigate(workspaceHref("studio", sceneId)!),
       }),
     [navigate, sceneId],
   );
