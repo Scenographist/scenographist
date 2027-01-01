@@ -27,7 +27,7 @@ const scene: DashboardScene = {
 const nothing: NeedsYou = { reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } };
 const session = (over: Partial<ListedSession>): ListedSession => ({
   id: "session-1", projectId: "p1", sceneId: "s1", origin: "new", title: "The reveal", state: "active", createdAt: "2026-12-01T10:00:00.000Z",
-  lastActiveAt: "2026-12-01T10:00:00.000Z", waiting: true, projectTitle: "Gallery study", sceneTitle: "Gallery A", sceneDeleted: false, ...over,
+  lastActiveAt: "2026-12-01T10:00:00.000Z", waiting: true, projectTitle: "Gallery study", sceneTitle: "Gallery A", sceneDeleted: false, parent: null, ...over,
 });
 const down = () => Response.json({ error: "Synthetic outage" }, { status: 503 });
 
