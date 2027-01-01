@@ -12,7 +12,7 @@ import { projectFilePrefix, putProjectFile, toProjectFile, cleanFileName } from 
 import type { ProjectFile } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
 import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
-import { requireStorageRoom } from "../services/storage-limit";
+import { withStorageRoom } from "../services/storage-limit";
 import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
 import { userRoot } from "../lib/storage-keys";
 
@@ -34,9 +34,10 @@ assets.post("/api/assets", async (c) => {
 
   const body = await readProjectFileBody(c.req.raw);
   requireUploadType(body, contentType);
-  await requireStorageRoom(c.env, c.get("userId"), body.byteLength);
-  await requireCleanUpload(c.env, body, contentType);
-  const asset = await storeAsset(c, body, contentType, extension);
+  const asset = await withStorageRoom(c.env, c.get("userId"), body.byteLength, async () => {
+    await requireCleanUpload(c.env, body, contentType);
+    return storeAsset(c, body, contentType, extension);
+  });
   return c.json({ key: asset.key, url: asset.url, size: body.byteLength }, 201);
 });
 
@@ -60,20 +61,19 @@ assets.put("/api/worlds/scans/upload", async (c) => {
   if (!body) throw badRequest("Empty upload");
   const userId = c.get("userId");
   refuseUnscannedUpload(c.env);
-  await requireStorageRoom(c.env, userId, length);
   const key = `${userRoot(userId)}worlds/scans/${id("scan")}.${extension}`;
   // A FixedLengthStream gives R2 the known length it needs and fails the put
   // if the body is longer or shorter than declared.
   const sized = new FixedLengthStream(length);
   // Both sides settle before answering: a transfer cut short rejects the pipe
   // and the put, and neither rejection is left unhandled (#131).
-  const [stored, piped] = await Promise.allSettled([
+  const [stored, piped] = await withStorageRoom(c.env, userId, length, () => Promise.allSettled([
     c.env.BUCKET.put(key, sized.readable, {
       httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, max-age=31536000, immutable" },
       customMetadata: { userId, createdAt: now(), filename: filename.slice(0, 200) },
     }),
     body.pipeTo(sized.writable),
-  ]);
+  ]));
   if (stored.status === "rejected" || piped.status === "rejected") {
     // R2 never commits a put whose stream failed; delete in case it did.
     await c.env.BUCKET.delete(key);

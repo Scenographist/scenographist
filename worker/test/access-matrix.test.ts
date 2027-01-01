@@ -145,6 +145,10 @@ const ACCESS: Record<string, Access> = {
   "GET /api/live-links/proposals": "session",
   "GET /api/account/entitlements": "session",
   "GET /api/account/deletion": "session",
+  "GET /api/account/storage": "session",
+  "GET /api/account/export": "session",
+  "GET /api/account/export/records": "session",
+  "GET /api/account/export/files": "session",
   "POST /api/account/deletion": "session",
   "POST /api/account/deletion/cancel": "session",
   "GET /api/billing/credits": "session",
@@ -1052,7 +1056,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     }
     // What belongs to the account still answers, without naming what is deleted. A token names its
     // scene still, so that it can be recognised and revoked.
-    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !["GET /api/deleted", "GET /api/tokens"].includes(r))) {
+    // An export holds everything that is still stored, and marks what is deleted.
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !r.startsWith("GET /api/account/export") && !["GET /api/deleted", "GET /api/tokens"].includes(r))) {
       const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
       const text = await res.text();
       const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));
