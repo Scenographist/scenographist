@@ -184,7 +184,15 @@ for (const size of phones) test(`first run: Try a sample, the free sample's butt
     await fixtureOwner(context, 'phone-first-run');
     await page.goto('/dashboard');
     const sample = page.getByTestId('button-try-sample');
-    await expect(sample).toBeFocused();
+    // The first question comes before the sample: it is in view as the page opens, with each way to answer it.
+    const question = page.getByTestId('start-row');
+    await expect(question.getByRole('textbox', { name: 'What do you want to make?' })).toBeInViewport({ ratio: 1 });
+    for (const name of ['Attach', 'Voice', 'Draw']) await thumb(question.getByRole('button', { name, exact: true }), name);
+    await thumb(question.getByRole('button', { name: /^Review brief/ }), 'Review brief');
+    // The sample has the focus wherever its button is in view with it.
+    await expect(sample).toBeVisible();
+    if (await sample.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)) await expect(sample).toBeFocused();
+    await sample.scrollIntoViewIfNeeded();
     await thumb(sample, 'Try a sample');
     // The sample's rooms, drawn as its plan (#362).
     await expect(page.getByTestId('sample-plan').getByRole('img', { name: /plan: Arrival, Archive, Reveal,/ })).toBeVisible();

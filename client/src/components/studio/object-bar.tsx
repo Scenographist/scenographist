@@ -11,7 +11,7 @@ const BAR = "max-w-full rounded-md border border-primary px-2 py-1 text-xs", ROW
 // beside a fully opaque layer.
 const SOLID = { backgroundColor: "hsl(var(--card))", opacity: 0.999 };
 
-export function ObjectBar({ object, name, fields, note, noteId, applied, finished, placing, placeKey, fixed, held, placeButton, moreButton, onPlace, onLock, onMore }: {
+export function ObjectBar({ object, name, fields, note, noteId, applied, finished, placing, placeKey, fixed, held, placeButton, moreButton, onPlace, onLock, more, onMore }: {
   object: SceneObject;
   name: string;
   /** Its size fields; none for a part or a world, which Precision edits. */
@@ -33,9 +33,11 @@ export function ObjectBar({ object, name, fields, note, noteId, applied, finishe
   moreButton: RefObject<HTMLButtonElement>;
   onPlace: () => void;
   onLock: () => void;
+  /** Duplicate, and showing it alone, which a smaller window has in Precision: 60% of it stays clear scene. */
+  more?: ReactNode;
   onMore: () => void;
 }) {
-  // Beside a narrower scene these two are one press away, in Precision, and the bar keeps to two rows.
+  // Beside a narrower scene these are one press away, in Precision, and the bar keeps to two rows.
   const wide = "min-h-11 max-[1199px]:hidden";
   return (
     <div role="toolbar" aria-label={name} className={BAR} style={SOLID}>
@@ -50,21 +52,24 @@ export function ObjectBar({ object, name, fields, note, noteId, applied, finishe
         Place{placeKey && <kbd className="text-[10px]">P</kbd>}
       </Button>}
       <Button size="sm" type="button" variant={object.locked ? "secondary" : "ghost"} className={wide} aria-pressed={object.locked} aria-disabled={held || undefined} onClick={onLock}>Lock</Button>
+      {more && <span className="flex max-[1199px]:hidden max-[1599px]:[&>[aria-pressed]]:hidden">{more}</span>}
       <Button ref={moreButton} size="sm" type="button" variant="ghost" className="min-h-11" onClick={onMore}>More</Button>
       </div>
       {/* As wide as the bar, and no reason for it to grow. Always there: a live region added with its text is often not read. */}
       <p role="status" id={noteId} data-testid="guided-size-note" className={note ? "w-0 min-w-full pb-1 pt-1 text-center" : "sr-only"}>{note}</p>
-      {finished && <div className="w-0 min-w-full border-t pt-1">{finished}</div>}
+      {/* What it is given may have nothing to show: then no line and no room for it. */}
+      {finished && <div className="w-0 min-w-full border-t pt-1 empty:hidden">{finished}</div>}
       {!note && applied && <div className="w-0 min-w-full pb-1 pt-1 text-center">{applied}</div>}
     </div>
   );
 }
 
-export function SeveralBar({ count, moreButton, onClear, onMore }: { count: number; moreButton: RefObject<HTMLButtonElement>; onClear: () => void; onMore: () => void }) {
+export function SeveralBar({ count, moreButton, onClear, more, onMore }: { count: number; moreButton: RefObject<HTMLButtonElement>; onClear: () => void; more?: ReactNode; onMore: () => void }) {
   return (
     <div role="toolbar" aria-label="Several objects" className={cn(BAR, ROW)} style={SOLID}>
       <span className="px-1 text-primary">{count} selected</span>
       <Button size="sm" type="button" variant="ghost" className="min-h-11" onClick={onClear}>Clear</Button>
+      {more}
       <Button ref={moreButton} size="sm" type="button" variant="ghost" className="min-h-11" onClick={onMore}>Edit together</Button>
     </div>
   );

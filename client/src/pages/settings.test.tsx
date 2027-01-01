@@ -10,6 +10,7 @@ import { measuredBytes } from "@/lib/file-totals";
 import { displayNameFor } from "@/components/app-shell-nav";
 import { formatBytes } from "@/lib/format-bytes";
 import App from "@/App";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -36,7 +37,7 @@ function serve(user: object | null, handler: Handler = () => undefined) {
     if (answer) return answer;
     if (url.pathname === "/api/auth/user") return user ? Response.json(user) : Response.json({ message: "Not authenticated" }, { status: 401 });
     if (url.pathname === "/api/stripe/products") return Response.json({ data: [] });
-    return Response.json([]);
+    return answerPaged(String(input), () => Response.json([]));
   }));
 }
 const open = () => {
@@ -301,7 +302,7 @@ it("has no control without an effect: real destinations are links, the rest is s
 
   expect(screen.getByTestId("link-manage-files").getAttribute("href")).toBe("/files");
   expect(screen.getByTestId("link-manage-links").getAttribute("href")).toBe("/dashboard");
-  expect(screen.getByTestId("link-manage-conversations").getAttribute("href")).toBe("/projects");
+  expect(screen.getByTestId("link-manage-conversations").getAttribute("href")).toBe("/dashboard?show=projects");
   expect(page.textContent).toContain("Deleting your account is not available in the app yet");
   expect(page.textContent).toContain("Exporting your whole account is not available in the app yet");
   expect(within(page).queryByRole("button", { name: /Delete|Export|Clear/ })).toBeNull();

@@ -16,8 +16,10 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Terms | `/tos.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Privacy | `/privacy-policy.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Cookies | `/cookie-policy.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
-| Dashboard | `/dashboard` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
-| Projects | `/projects` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Studio home | `/dashboard` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Sessions | `/sessions` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| New session | `/sessions/new` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| All projects, in the studio home | `/projects` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene | `/projects/new` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project | `/projects/:id` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project conversations | `/projects/:id/conversations` | Signed in | `page-accessibility.spec.ts` | **none recorded** |

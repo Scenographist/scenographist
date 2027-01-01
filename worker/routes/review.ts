@@ -43,7 +43,8 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
 import { reviewScene } from "../../shared/review-scene";
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
-import { scoreOf } from "../../shared/playback/score";
+import { cueTick } from "../../shared/playback/authoring";
+import { PLAYBACK_SETTINGS_KEY, scoreOf } from "../../shared/playback/score";
 import { isTick } from "../../shared/playback/ticks";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -61,6 +62,7 @@ import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
 import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { EXPERIENCE_KEY, experienceOf } from "../../shared/lens/experience/saved";
 import { sha256Hex } from "../../shared/export/take-publication";
 
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
@@ -409,6 +411,34 @@ function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
     typeof value === "string" && /^users\/[^/]+\//.test(value) ? byKey.get(value) ?? null : value)) as Scene;
 }
 
+/**
+ * An older link was sent when the page showed no stop notes, and cue names only
+ * in the cue comment form. Its copy of the take leaves out what that page hid.
+ */
+function withoutStopNotes(scene: Scene, access: ReviewLinkRow["access"]): Scene {
+  const settings = { ...scene.settings };
+  let plan = null;
+  try { plan = experienceOf(scene); } catch { /* The page cannot read such a plan either. */ }
+  const beats = plan?.routes.flatMap((route) => route.beats ?? []) ?? [];
+  if (plan) settings[EXPERIENCE_KEY] = { ...plan, routes: plan.routes.map(({ beats: _notes, ...route }) => route) };
+  else delete settings[EXPERIENCE_KEY];
+  const stored = scoreOf(scene);
+  if (stored.status === "ok") {
+    const { score } = stored;
+    settings[PLAYBACK_SETTINGS_KEY] = {
+      ...score,
+      cues: score.cues.map(({ label, ...cue }) => {
+        // The visit still follows a cue that only its note tied to a stop.
+        const stopId = cue.stopId ?? beats.find((beat) => beat.cueId === cue.id)?.stopId;
+        // The form lists the cues up to the end of the score.
+        const named = access === "comment" && cueTick(cue) <= score.durationTicks;
+        return { ...cue, ...(stopId ? { stopId } : {}), ...(named && label !== undefined ? { label } : {}) };
+      }),
+    };
+  } else delete settings[PLAYBACK_SETTINGS_KEY];
+  return { ...scene, settings };
+}
+
 function sceneStub(env: Env, sceneId: string) {
   return env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(sceneId));
 }
@@ -492,8 +522,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   // As for an API token: a person whose access ended while this ran makes no new link.
   const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
-       token_hash, access, expires_at, password_hash, created_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
+       token_hash, access, expires_at, password_hash, created_at, full_captions)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 WHERE ${free.sql}
        AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
      ON CONFLICT(token_hash) DO NOTHING`,
   )
@@ -810,6 +840,7 @@ review.get("/api/review/:token", async (c) => {
     .bind(openedAt, link.id)
     .run();
   const media = await reviewMedia(c.env, link.user_id, take);
+  const snapshot = reviewSnapshot(take.scene, media.byKey);
   c.header("Cache-Control", "private, no-store");
   return c.json({
     link: {
@@ -820,7 +851,7 @@ review.get("/api/review/:token", async (c) => {
       sceneName: scene.title,
       expiresAt: link.expires_at,
     },
-    scene: reviewSnapshot(take.scene, media.byKey),
+    scene: link.full_captions ? snapshot : withoutStopNotes(snapshot, link.access),
     viewpoints: [
       ...(await viewpoints(c.env.DB, link.scene_id, take.id)),
       ...cameraStops(take.scene),

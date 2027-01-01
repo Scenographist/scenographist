@@ -30,6 +30,8 @@ export interface ReviewLinkRow {
   last_opened_at: string | null;
   revoked_at: string | null;
   created_at: string;
+  /** 0 for a link made before clients could see stop notes; undefined before migration 0049. */
+  full_captions?: number;
 }
 
 export function linkState(row: Pick<ReviewLinkRow, "revoked_at" | "expires_at">, now = Date.now()) {

@@ -435,7 +435,7 @@ export function inspect(options: Options): Inspection {
         )
           names.add(statement.name.text);
       }
-      for (const name of ["GenerationJob", "SceneGraph", "WithdrawalLog", "UserFeed"])
+      for (const name of ["GenerationJob", "SceneGraph", "WithdrawalLog", "UserFeed", "WorkSession"])
         if (!names.has(name))
           add(
             "DO_EXPORT",
@@ -460,6 +460,7 @@ export function inspect(options: Options): Inspection {
     ["SCENE_GRAPH", "SceneGraph"],
     ["WITHDRAWAL_LOG", "WithdrawalLog"],
     ["USER_FEED", "UserFeed"],
+    ["WORK_SESSION", "WorkSession"],
   ]) {
     if (
       !bindings.some(

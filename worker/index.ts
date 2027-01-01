@@ -52,11 +52,12 @@ import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
+import sessionRoutes from "./routes/sessions";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import soundRoutes from "./routes/sounds";
 import briefDraftRoutes from "./routes/briefDrafts";
-import sessionRoutes from "./routes/account-sessions";
+import accountSessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
@@ -236,12 +237,13 @@ export function createApp(
   app.route("/", createJobRoutes(jobServices));
   app.route("/", accountRoutes);
   app.route("/", authRoutes);
-  app.route("/", sessionRoutes);
+  app.route("/", accountSessionRoutes);
   app.route("/", adminRoutes);
   app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
   app.route("/", projectEstimateRoutes);
   app.route("/", messageRoutes);
+  app.route("/", sessionRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
   app.route("/", soundRoutes);
@@ -304,6 +306,7 @@ export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
 export { UserFeed } from "./durable/UserFeed";
+export { WorkSession } from "./durable/WorkSession";
 
 export default {
   fetch: app.fetch,

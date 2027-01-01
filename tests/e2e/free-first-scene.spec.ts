@@ -9,8 +9,8 @@ for (const entry of ['dashboard','projects','studio'] as const) test(`fresh ${en
   page.on('request',request=>{const path=new URL(request.url()).pathname;if(request.method()==='POST' && (/^\/api\/(breakdowns|generate|generations|jobs|images)(\/|$)/.test(path) || path.startsWith('/api/stripe/')))paid.push(path);});
   await page.goto(`/${entry}`);
   if (entry === 'projects') await page.getByRole('button',{name:'New scene · free'}).click();
-  else if (entry === 'studio') await page.getByRole('button',{name:'Create project and scene · 0 credits'}).click();
   else {
+    // /studio leads to the Studio home, which greets a newcomer as Scenes does.
     const firstRun=page.getByTestId('first-run');
     await expect(firstRun).toBeVisible();
     // Both entry points are intentional once the empty scene list arrives:
