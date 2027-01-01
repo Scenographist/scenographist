@@ -51,6 +51,13 @@ describe("the guided path", () => {
     expect(otherChanges(scene(2), { ...scene(2), bounds: { width: 24, height: 6, depth: 12 } })).toEqual({ ...none, size: true });
     expect(otherChanges(scene(2), scene(2, { "lens-arch": { units: "imperial" } }))).toEqual({ ...none, settings: true });
   });
+  it("is the same version after somebody accepted an assumed size", () => {
+    const marks = (accepted?: string[]) => ({ "assumed-sizes": { version: 1, parts: [{ ids: ["frame"], assumed: { width: 3 }, accepted }] } });
+    const one = take(1, scene(2)), two = take(2, scene(2.2, marks()), "t1"), now = scene(2.2, marks(["width"]));
+    expect(versionsOf(now, [two, one], two)).toEqual({ a: one, b: two });
+    expect(contentKey(now)).toBe(contentKey(two.snapshot as Scene));
+    expect(otherChanges(two.snapshot as Scene, now)).toEqual({ size: false, rooms: false, settings: false });
+  });
   it("remembers the steps for one content only, and survives what it cannot read", () => {
     const kept = new Map<string, string>(), storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
     const now = contentKey(scene(2.2));

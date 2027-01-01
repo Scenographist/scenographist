@@ -56,7 +56,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await page.reload();
   await expect(next).toContainText('Leave, and open it again');
   if (phone) await page.getByRole('banner').getByRole('button', { name: /Back/ }).or(page.getByRole('banner').getByRole('link', { name: /Back/ })).first().click();
-  else await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Scenes', exact: true }).click();
+  else await page.getByRole('navigation', { name: 'Primary' }).getByTestId('link-scenes').click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByTestId('resume')).toBeVisible();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('scenographist.first-run')), 'no second first run').toBeNull();

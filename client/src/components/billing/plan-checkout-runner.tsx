@@ -29,7 +29,7 @@ export const REFRESH_AFTER_MS = [0, 3000, 8000, 15000, 30000, 60000, 120000];
 /**
  * Signed-in only. Continues a checkout for the plan picked on the landing page
  * before sign-in, and reports the result when Stripe sends the user back to
- * /projects?checkout=success|cancelled.
+ * /dashboard?checkout=success|cancelled.
  */
 export function PlanCheckoutRunner() {
   const { user } = useAuth();

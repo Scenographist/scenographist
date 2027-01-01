@@ -267,8 +267,8 @@ billing.post("/api/stripe/checkout", rateLimit("RL_GENERATION"), async (c) => {
   const origin = new URL(c.req.url).origin;
   const url = await startBillingCheckout(c.env.BUCKET, secret, {
     priceId: body.priceId,
-    successUrl: `${origin}/projects?checkout=success`,
-    cancelUrl: `${origin}/projects?checkout=cancelled`,
+    successUrl: `${origin}/dashboard?checkout=success`,
+    cancelUrl: `${origin}/dashboard?checkout=cancelled`,
     customerId: user.stripeCustomerId ?? null,
     email: user.email ?? null,
     userId: user.id,
@@ -305,7 +305,7 @@ billing.post("/api/stripe/portal", async (c) => {
   const configuration = c.env.STRIPE_PORTAL_CONFIGURATION?.trim();
   if (configuration && !/^bpc_[A-Za-z0-9]+$/.test(configuration))
     throw capabilityRefused("The billing portal is not configured", "billing.portal", "setting_missing");
-  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/projects`, configuration);
+  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/dashboard`, configuration);
   return c.json({ url: session.url });
 });
 

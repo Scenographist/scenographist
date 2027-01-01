@@ -27,8 +27,11 @@ async function openDraw(page: Page, width: number) {
   // Authored read-only shell data. Generation must never be submitted by these tests.
   await page.route("**/api/**", route => {
     if (route.request().method() !== "GET") throw new Error("Unexpected write from Draw fixture");
-    return route.fulfill({ json: route.request().url().endsWith("/api/auth/user")
-      ? { id: "draw-fixture", email: "draw@scenographist.test", firstName: "Draw" } : [] });
+    const url = new URL(route.request().url());
+    // A list asked for by the page answers with an empty page, as the server does.
+    return route.fulfill({ json: url.pathname === "/api/auth/user"
+      ? { id: "draw-fixture", email: "draw@scenographist.test", firstName: "Draw" }
+      : url.searchParams.has("limit") ? { items: [], next: null, total: 0, formats: [] } : [] });
   });
   await page.goto("/draw");
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);

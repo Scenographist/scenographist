@@ -206,6 +206,10 @@
       "sha256": "cc3a44e459b906799dd561b259bad868bd78b9c69f0e72db3999ba2df90aee3c"
     },
     {
+      "name": "0100_work_sessions.sql",
+      "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
+    },
+    {
       "name": "0101_plan_periods.sql",
       "sha256": "692837eeedf86325c19a86a94ea569158e2f9034c0d508bd90b9ae0f0b6e1cec"
     },
@@ -245,6 +249,12 @@
       "tag": "v4",
       "new_sqlite_classes": [
         "UserFeed"
+      ]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": [
+        "WorkSession"
       ]
     }
   ]

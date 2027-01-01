@@ -57,15 +57,16 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0075 | #1498, pause switches | Nothing can be paused, and the console page fails | Safe, but the older Worker ignores every pause. End or replace pauses first |
 | 0079 | #1505, dead letters and operator alerts | Dead letters stay in their queue and are tried again; the queue section of the console fails; each hour an alert says that the database could not be read, if a destination is set | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
 | 0099 | #1549, stop notes on review links | No review link can be made; existing links open | Safe; older Worker keeps hiding stop notes |
+| 0100 | #1555, work sessions | Project chats and final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
 | 0101 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
 | 0102 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
 | 0103 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
 | 0104 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
-were handed out before 0072 merged, 0077 and 0078 before 0079, 0081 to 0084 before 0085.
-0086 to 0098 were passed over when #1549 took 0099. None of them was used, and they stay
-empty. 0100 belongs to #1555. `npm run migrations:plan` prints the next free number.
+were handed out before 0072 merged, 0077 and 0078 before 0079, and 0081 to 0084 before
+0085. 0086 to 0098 were reserved and given back when 0099 was given out. None of them was
+used, and they stay empty. `npm run migrations:plan` prints the next free number.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
@@ -94,7 +95,7 @@ GROUP BY r.user_id HAVING charged > funded;
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
   ([withdrawal-record.md](withdrawal-record.md)). `v4` (`UserFeed`) is one way too
-  ([live-progress.md](live-progress.md)).
+  ([live-progress.md](live-progress.md)). `v5` (`WorkSession`, [sessions.md](sessions.md)) is one way too.
 
 ## What is tested
 

@@ -5,6 +5,7 @@ import { beforeEach, expect, it } from "vitest";
 import { hashToken } from "../auth/session";
 import { exportFiles, EXPORTED, exportParts, NOT_EXPORTED } from "../services/account-export";
 import { quarantinePrefix } from "../services/project-quarantine";
+import { EXPORT_PAGE, WorkSessions } from "../services/sessions";
 import { reserveWorkspaceCredits } from "../services/workspace-credits";
 import { recordCredit } from "../services/credit-ledger";
 import { fundWallet, json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
@@ -42,6 +43,30 @@ it("covers every table that names an account: exported, or left out for a stated
   }
 });
 
+it("gives every work session with all its messages, and nothing of a deleted one or of anyone else", async () => {
+  const store = new WorkSessions(env), word = (i: number) => ({ id: `m${i}`, role: "user" as const, text: `Message ${i} “é”`, refs: [] });
+  const make = (who: TestUser, id: string, project: string) => store.create(who.id, { id, projectId: project, sceneId: null, title: id });
+  const count = EXPORT_PAGE + 2;
+  await make(user, "long", projectId); await make(user, "empty", projectId); await make(user, "gone", projectId);
+  for (let i = 1; i <= count; i++) await store.note(user.id, "long", word(i));
+  await store.pin(user.id, "long", { id: "pin", text: "Keep the aisle clear" });
+  await store.saveDraft(user.id, "long", { version: 0, text: "Half a thought", refs: [] });
+  await store.note(user.id, "gone", { ...word(1), text: "Removed by its owner" });
+  await store.delete(user.id, "gone", async () => {});
+  const theirs = await createScene(other, { title: "Also not mine" });
+  await make(other, "theirs", theirs.projectId); await store.note(other.id, "theirs", { ...word(1), text: "Somebody else's words" });
+  // A project in Recently deleted is in the archive with everything in it.
+  await env.DB.prepare("UPDATE projects SET deleted_at = ? WHERE id = ?").bind(new Date().toISOString(), projectId).run();
+
+  const raw = strFromU8((await unzip(await requestAs(user, (await links()).records.url)))["data/work_sessions.json"]);
+  const all = JSON.parse(raw) as { session: { id: string }; draft: { text: string }; pins: { text: string }[]; messages: { seq: number; text: string }[] }[];
+  expect(all.map((s) => s.session.id)).toEqual(["empty", "long"]);
+  expect(all[0].messages).toEqual([]);
+  expect(all[1].messages.map((m) => [m.seq, m.text])).toEqual(Array.from({ length: count }, (_, i) => [i + 1, `Message ${i + 1} “é”`]));
+  expect(all[1]).toMatchObject({ draft: { text: "Half a thought" }, pins: [{ text: "Keep the aisle clear" }] });
+  expect(raw).not.toMatch(/Removed by its owner|Somebody else/);
+});
+
 it("gives every record of the account, no secret, and nothing of anyone else", async () => {
   await requestAs(user, `/api/scenes/${sceneId}/review-links`, json("POST", { access: "view" }));
   const at = new Date().toISOString();
@@ -62,7 +87,7 @@ it("gives every record of the account, no secret, and nothing of anyone else", a
   expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   const archive = await unzip(res), all = Object.values(archive).map((b) => strFromU8(b)).join("\n");
   const read = (name: string) => JSON.parse(strFromU8(archive[`data/${name}.json`])) as Record<string, unknown>[];
-  expect(Object.keys(archive).sort()).toEqual(["README.txt", ...Object.keys(EXPORTED).map((t) => `data/${t}.json`)].sort());
+  expect(Object.keys(archive).sort()).toEqual(["README.txt", ...Object.keys(EXPORTED).map((t) => `data/${t}.json`), "data/work_sessions.json"].sort());
   expect(read("users")).toMatchObject([{ id: user.id, email: user.email }]);
   expect(read("scenes")).toMatchObject([{ id: sceneId, title: "Mine" }]);
   expect(read("tasks").map((t) => t.title)).toEqual(Array.from({ length: 450 }, (_, i) => `Task ${i} “é”\n`));
