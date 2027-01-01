@@ -138,7 +138,7 @@ export function useScene(id: string | undefined) {
       ws?.close();
     };
   }, [id, client, outbox]);
-  const edit = useCallback(async (ops: SceneOp[]) => { if (id) await outbox.edit(ops); }, [id, outbox]);
+  const edit = useCallback(async (ops: SceneOp[], saved?: (revision: number) => void) => { if (id) await outbox.edit(ops, saved); }, [id, outbox]);
   const undo = useCallback(() => outbox.travel("undo"), [outbox]),
     redo = useCallback(() => outbox.travel("redo"), [outbox]);
   // The cache, not this render's data: the two update a moment apart.
@@ -150,6 +150,8 @@ export function useScene(id: string | undefined) {
     redo,
     canUndo: !!history?.past.length,
     canRedo: !!history?.future.length,
+    /** This page made the shown revision, also when that left no step to undo, as an accepted size does. */
+    own: !!history,
     /** Saving now, or held for another account: controls wait. */
     pending: edits.saving || edits.held === "account",
     /** Why edits on screen are not saved yet; null when they are. */

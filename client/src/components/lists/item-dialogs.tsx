@@ -14,9 +14,9 @@ import { toast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
 import { sceneOutboxes, type SceneOutbox } from "@/lib/scene-outbox";
-import { forgetScene } from "@/lib/workspaces";
+import { PROJECTS_HREF, forgetScene } from "@/lib/workspaces";
 import type { Scene } from "@shared/scene";
-import { DELETED_DAYS } from "@shared/schema";
+import { DELETED_DAYS, type ProjectStatus } from "@shared/schema";
 
 export interface ListedItem {
   kind: "project" | "scene";
@@ -24,6 +24,10 @@ export interface ListedItem {
   title: string;
   /** A project's scenes, when known. */
   scenes?: number;
+  /** A project's status as the server says it. With it the menu offers to change it. */
+  status?: ProjectStatus;
+  /** A project without a scene or a message in it. */
+  empty?: boolean;
 }
 const EVENT = "scenographist:item-dialog";
 type Request = { item: ListedItem; what: "rename" | "delete" };
@@ -39,7 +43,7 @@ export const openRename = (item: ListedItem) => open({ item, what: "rename" });
 export const openDelete = (item: ListedItem) => open({ item, what: "delete" });
 
 export const DELETED_KEY = ["/api/deleted"];
-const LISTS = /^\/api\/(projects|dashboard|usage|deleted|generate\/jobs|tasks|live-links)/;
+const LISTS = /^\/api\/(projects|dashboard|usage|deleted|sessions|generate\/jobs|tasks|live-links)/;
 /** Every list that can name a scene or project is read again when it is next shown. */
 export const refreshLists = (client: QueryClient) =>
   client.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && LISTS.test(q.queryKey[0]) });
@@ -62,6 +66,40 @@ function settled(boxes: SceneOutbox[]) {
   });
 }
 
+/**
+ * What had the focus went away with its item: the heading of the project list, or else the page's,
+ * takes it, again if the page is still being drawn, and never from something a person chose.
+ */
+function settleFocus(kind: ListedItem["kind"] | undefined) {
+  let tries = 15;
+  const settle = () => {
+    if (!document.activeElement || document.activeElement === document.body) {
+      const heading = (kind === "project" && document.getElementById("home-projects")) || document.querySelector<HTMLElement>("main h1");
+      if (heading) heading.tabIndex = -1;
+      heading?.focus({ preventScroll: true });
+    }
+    if (--tries > 0) setTimeout(settle, 100);
+  };
+  settle();
+}
+
+/** What a project's menu can set. The way back is to what the server would say itself: draft with nothing in it, active with work (#1087). */
+export const nextStatus = ({ status, empty }: Pick<ListedItem, "status" | "empty">) =>
+  status !== "completed" ? { status: "completed", label: "Mark completed" } as const
+    : empty ? { status: "draft", label: "Mark draft" } as const : { status: "active", label: "Mark active" } as const;
+/** The lists show the old status until the server has the new one. */
+export async function setProjectStatus(client: QueryClient, item: ListedItem, status: ProjectStatus) {
+  try {
+    await apiRequest("PATCH", itemPath(item), { status });
+  } catch (error) {
+    return void toast({ title: "The status was not changed", description: `“${item.title}”: ${reason(error)}`, variant: "destructive" });
+  }
+  toast({ title: `Marked ${status}`, description: `“${item.title}” · its scenes stay as they are.` });
+  await refreshLists(client);
+  // A list filtered by status may no longer have its card.
+  settleFocus(item.kind);
+}
+
 export function ItemDialogs() {
   const [request, setRequest] = useState<Request | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -74,21 +112,11 @@ export function ItemDialogs() {
     return () => window.removeEventListener(EVENT, show);
   }, []);
   const close = () => setRequest(null);
-  // The control that opened it may have gone with its item; the page's heading then takes
-  // focus, again if the page is still being drawn, and never from something a person chose.
+  // The control that opened it may have gone with its item.
   const returnFocus = (event: Event) => {
     event.preventDefault();
     if (opener.current?.isConnected && opener.current !== document.body) return opener.current.focus();
-    let tries = 15;
-    const settle = () => {
-      if (!document.activeElement || document.activeElement === document.body) {
-        const heading = document.querySelector<HTMLElement>("main h1");
-        if (heading) heading.tabIndex = -1;
-        heading?.focus({ preventScroll: true });
-      }
-      if (--tries > 0) setTimeout(settle, 100);
-    };
-    settle();
+    settleFocus(request?.item.kind);
   };
   if (!request) return null;
   const props = { key: `${request.item.kind}:${request.item.id}`, item: request.item, onClose: close, returnFocus };
@@ -194,7 +222,7 @@ function Delete({ item, onClose, returnFocus, onDeleted }: Props & { onDeleted: 
     if (item.kind === "scene" && user) forgetScene(user.id, item.id);
     // Leave the page of what is gone before its data is dropped, so it never shows "not found".
     if (item.kind === "scene" && path === `/studio/${item.id}`) navigate("/dashboard");
-    if (item.kind === "project" && path.startsWith(`/projects/${item.id}`)) navigate("/projects");
+    if (item.kind === "project" && path.startsWith(`/projects/${item.id}`)) navigate(PROJECTS_HREF);
     // The control that opened this goes with its item.
     onDeleted();
     const boxes = unsaved();

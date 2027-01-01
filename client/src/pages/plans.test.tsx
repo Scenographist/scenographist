@@ -48,7 +48,7 @@ it("lists the three plans with Stripe's prices and only the lines the app keeps"
   expect(await screen.findByText("Credits are not on sale yet.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /credits/i })).toBeNull();
   expect(screen.queryByText("Everything else still works")).toBeNull();
-  expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
+  expect(within(screen.getByRole("main")).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
 });
 
 it("says prices did not load, when it last tried and what still works, and sells nothing", async () => {

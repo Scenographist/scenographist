@@ -197,4 +197,47 @@ describe("the two parts of a work session", () => {
     expect((await requestAs(user, "/api/chats/old", json("PATCH", { title: "Renamed" }))).status).toBe(200);
     for (const call of [store.get(user.id, "old"), store.remove(user.id, "old")]) await expect(call).rejects.toMatchObject({ problem: "not-found" });
   });
+
+  it("finishes a deletion that stopped at any step, without being asked again", async () => {
+    for (const step of ["object", "files", "row"] as const) {
+      const id = await make(), file = `users/${user.id}/sessions/${id}/a.png`;
+      await withFile(id, file);
+      await store.pin(user.id, id, { id: "pin", text: MARK });
+      await store.record(user.id, id, { kind: "refusal", id: "refused", at, code: "ledger-marker", operationId: null });
+      const removeFiles = (files: string[]) => (step === "files" ? Promise.reject(new Error("stopped")) : env.BUCKET.delete(files));
+      const prepare = env.DB.prepare.bind(env.DB);
+      const DB = { prepare: (query: string) => { if (step === "row" && query.startsWith("DELETE FROM project_chats")) throw new Error("stopped"); return prepare(query); } } as D1Database;
+      const WORK_SESSION = step !== "object" ? env.WORK_SESSION : { idFromName: (name: string) => env.WORK_SESSION.idFromName(name), get: (at: DurableObjectId) => {
+        const stub = env.WORK_SESSION.get(at);
+        return { known: () => stub.known(), forget: (x: string) => stub.forget(x), erase: () => Promise.reject(new Error("stopped")) };
+      } } as unknown as typeof env.WORK_SESSION;
+      await expect(new WorkSessions({ ...env, DB, WORK_SESSION }).delete(user.id, id, removeFiles), step).rejects.toThrow("stopped");
+      // It is gone for the person at once, whatever is left to do.
+      await expect(store.get(user.id, id), step).rejects.toMatchObject({ problem: "not-found" });
+      expect(await store.list(user.id, null, "active"), step).toEqual([]);
+      expect((await rows()).map((r) => r.state), step).toEqual(["deleting"]);
+      await sweepDeleted(env, Date.now());
+      expect([await rows(), await env.BUCKET.head(file)], step).toEqual([[], null]);
+      expect(await held(id), step).not.toContain(MARK);
+      expect(await held(id), step).not.toMatch(/runs|ledger-marker/); // nor its turns and ledger
+    }
+  });
+
+  it("does not bring a session back when a late write arrives during its deletion", async () => {
+    const id = await make(), prepare = env.DB.prepare.bind(env.DB);
+    await withFile(id, "late.png");
+    let stopped = false;
+    // The note is saved, and the deletion begins before the list follows it.
+    const DB = { prepare: (query: string) => {
+      const statement = prepare(query);
+      if (stopped || !query.startsWith("UPDATE project_chats SET state = ?1")) return statement;
+      stopped = true;
+      return { bind: (...values: unknown[]) => ({ run: async () => {
+        await expect(store.delete(user.id, id, () => Promise.reject(new Error("stopped")))).rejects.toThrow("stopped");
+        return statement.bind(...values).run();
+      } }) };
+    } } as unknown as D1Database;
+    await new WorkSessions({ ...env, DB }).note(user.id, id, { id: "late", role: "user", text: MARK, refs: [] });
+    expect([stopped, (await rows()).map((r) => r.state), await held(id)]).toEqual([true, ["deleting"], expect.not.stringContaining(MARK)]);
+  });
 });

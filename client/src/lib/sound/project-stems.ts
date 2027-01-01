@@ -8,11 +8,20 @@ import { STEM_MEDIA_TYPE, WAV_TYPES, projectStemSchema, reviewStemSchema, stemRe
 import type { AssetAuthority, AssetBytes } from "@shared/sound/ports";
 import type { ReleaseAdapter } from "@shared/sound/take-sound";
 
-export async function readProjectStems(projectId: string): Promise<ProjectStem[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sounds`, { credentials: "include", cache: "no-store" });
-  if (!res.ok) throw new Error(`The project's sounds could not be read (${res.status}).`);
-  return projectStemSchema.array().parse(await res.json());
+/** How long a list may take. A running preview waits for it, so no answer has to count as a failed one. */
+export const LIST_LIMIT_MS = 10_000;
+async function readList(url: string, init: RequestInit, what: string): Promise<unknown> {
+  let status: number;
+  try {
+    const res = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(LIST_LIMIT_MS) });
+    if (res.ok) return await res.json();
+    status = res.status;
+  } catch { throw new Error(`${what} could not be read.`); }
+  throw new Error(`${what} could not be read (${status}).`);
 }
+
+export const readProjectStems = async (projectId: string): Promise<ProjectStem[]> =>
+  projectStemSchema.array().parse(await readList(soundsOf(projectId), { credentials: "include" }, "The project's sounds"));
 
 export function projectStemPorts(projectId: string): { releases: ReleaseAdapter; authority: AssetAuthority; bytes: AssetBytes } {
   const find = async (assetId: string, version: number) =>
@@ -63,21 +72,16 @@ export const withdrawProjectStem = (s: ProjectStem) => changed(versionUrl(s, "wi
 /** The project a reviewer's sounds are said to be in. The real one is not told to them. */
 export const REVIEW_PROJECT = "review";
 /**
- * What a review link may play, as the sound module's ports (#1114). Loading reads
- * the list once; `current` reads it again, for every Play. The server checks every file too.
+ * What a review link may play, as the sound module's ports (#1114). `current` reads
+ * the list, for every load and every Play. The questions of one load share its answer,
+ * also when it failed. The server checks every file too.
  */
 export function reviewStemPorts(token: string, grant: string): ReturnType<typeof projectStemPorts> & { current: () => Promise<ReviewStem[]> } {
   const base = `/api/review/${encodeURIComponent(token)}/sounds`, init: RequestInit = { credentials: "omit", cache: "no-store", headers: grant ? { "X-Review-Grant": grant } : {} };
   let list: Promise<ReviewStem[]> | undefined;
   const current = () => {
-    const asked = fetch(base, init).then(async (res) => {
-      if (!res.ok) throw new Error(`The take's sound could not be read (${res.status}).`);
-      return reviewStemSchema.array().parse(await res.json());
-    });
-    list = asked;
-    // A failed answer is not kept: the next question asks the server again.
-    asked.catch(() => { if (list === asked) list = undefined; });
-    return asked;
+    list = readList(base, init, "The take's sound").then((found) => reviewStemSchema.array().parse(found));
+    return list;
   };
   const find = async (assetId: string, version: number) => {
     return (await (list ?? current())).find((s) => s.assetId === assetId && s.version === version);

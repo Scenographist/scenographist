@@ -24,7 +24,7 @@ export interface Tail {
   seen: number;
 }
 
-/** `mine`: this page made the shown revision, by a hand edit or by saving the command's take. The tail
+/** `mine`: this page made the shown revision, by a hand edit, by accepting a size or by saving the command's take. The tail
  * never passes a revision somebody else made, not even with a later edit of ours. */
 export function nextTail(tail: Tail, revision: number, mine: boolean): Tail {
   return {
@@ -50,6 +50,8 @@ export const paidNote = (credits = 0) => credits > 0 ? `The paid work it started
 interface Edits {
   canUndo: boolean;
   canRedo: boolean;
+  /** The shown revision was made here, with or without a step to undo. */
+  own?: boolean;
   pending: boolean;
   unsaved: unknown;
   undo: () => Promise<void>;
@@ -61,7 +63,7 @@ export function useUndoSource(edits: Edits, scene: { revision: number; currentTa
   else {
     if (tail.current?.command !== command.id) tail.current = { command: command.id, at: command.revision, seen: command.revision };
     const ownTake = revision === command.revision + 1 && !!command.takeId && scene.currentTakeId === command.takeId;
-    tail.current = nextTail(tail.current, revision, edits.canUndo || edits.canRedo || ownTake);
+    tail.current = nextTail(tail.current, revision, edits.canUndo || edits.canRedo || !!edits.own || ownTake);
   }
   const source = undoSource({ revision, canUndo: edits.canUndo, busy: edits.pending || !!edits.unsaved || undoing, command, tail: tail.current?.at ?? -1 });
   return {

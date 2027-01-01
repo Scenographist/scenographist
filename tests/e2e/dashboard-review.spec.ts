@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { openAllScenes } from './brief-destination';
+import { openAllScenes } from './home';
 
 // #163: the dashboard card's "Open review" and "Share a take" open Studio's
 // share sheet; review moves focus to the owner's Review section, share does not.

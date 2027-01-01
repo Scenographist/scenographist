@@ -1,6 +1,7 @@
 /** The rules of shared/sessions.ts as tests. Each session storage runs them (#1368, #1369, #1388, #1389). */
 import { beforeEach, describe, expect, it } from "vitest";
-import { REPLY_LIMIT_MS, sendable, sessionMessage, sessionProposal, sessionSchema, type NewMessage, type RunningOperation, type SessionPage, type SessionProposal, type SessionStore } from "../../shared/sessions";
+import type { LedgerEntry } from "../../shared/session-ledger";
+import { PIN_LIMITS, REPLY_LIMIT_MS, sendable, sessionMessage, sessionProposal, sessionSchema, type NewMessage, type RunningOperation, type SessionPage, type SessionProposal, type SessionStore } from "../../shared/sessions";
 
 /** Two people with a project each, and a second one for the first. Deleting a project or losing it is `forget`. */
 export interface Setup {
@@ -24,6 +25,9 @@ const propose = (words: string, more: Partial<SessionProposal> = {}): SessionPro
   id: crypto.randomUUID(), sceneId: "scene", baseRevision: 3, words, mentions: [], selection: ["bench"],
   calls: [{ tool: "move", input: { id: "bench", position: { x: 1, y: 0, z: 0 } } }], reader: "rules", createdAt: "2026-01-01T00:00:00.000Z", ...more,
 });
+const DIGEST = "a".repeat(64);
+const quote = (id: string, expiresAt = "2100-01-01T00:00:00.000Z"): LedgerEntry => ({ kind: "quote", id, at: "2026-01-01T00:00:00.000Z", digest: DIGEST, credits: 4, sceneId: "scene", revision: 3, expiresAt });
+const approval = (id: string, quoteId: string, more: { digest?: string; credits?: number } = {}): LedgerEntry => ({ kind: "approval", id, at: "2026-01-01T00:00:00.000Z", quoteId, digest: DIGEST, credits: 4, ...more });
 const refused = (promise: Promise<unknown>, problem: string) => expect(promise).rejects.toMatchObject({ problem });
 
 export function sessionContract(name: string, setup: () => Promise<Setup>) {
@@ -48,6 +52,9 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
         (id) => s.store.get(s.b, id), (id) => s.store.messages(s.b, id, { limit: 5 }), (id) => s.store.rename(s.b, id, "x"), (id) => s.store.select(s.b, id, []), (id) => s.store.note(s.b, id, say("x")),
         (id) => s.store.begin(s.b, id, work(), say("x")), (id) => s.store.draft(s.b, id), (id) => s.store.saveDraft(s.b, id, { version: 0, text: "x", refs: [] }),
         (id) => s.store.archive(s.b, id), (id) => s.store.reopen(s.b, id), (id) => s.store.clear(s.b, id), (id) => s.store.fork(s.b, id, { id: `s-${++n}`, through: 1 }), (id) => s.store.remove(s.b, id),
+        (id) => s.store.pins(s.b, id), (id) => s.store.pin(s.b, id, { id: "p", text: "x" }), (id) => s.store.unpin(s.b, id, "p"), (id) => s.store.ledger(s.b, id),
+        (id) => s.store.record(s.b, id, quote("x")), (id) => s.store.useApproval(s.b, id, { approvalId: "x", operationId: "x", digest: DIGEST, revision: 3 }),
+        (id) => s.store.start(s.b, id, op.operationId, crypto.randomUUID()), (id) => s.store.turns(s.b, id, [op.operationId]), (id) => s.store.cancel(s.b, id, op.operationId),
         (id) => s.store.proposal(s.b, id), (id) => s.store.keepProposal(s.b, id, propose("x"), say("x")), (id) => s.store.settleProposal(s.b, id, waiting.id, "applied"),
       ];
       for (const call of calls) {
@@ -118,6 +125,8 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect(await found({ name: "REVEAL" })).toEqual([four, three]);
       expect(await found({ name: "0%" })).toEqual([three]); // letters, not a pattern
       expect(await found({ name: "_" })).toEqual([]);
+      const arts = await make("École des arts", null), deux = await make("ÉCOLE DEUX", null);
+      expect([await found({ name: "école" }), await found({ name: "ÉCOLE" })]).toEqual([[deux, arts], [deux, arts]]);
       const [first] = await s.store.list(s.a, null, "active", { name: "reveal", limit: 1 });
       expect(await found({ name: "reveal", limit: 1, after: first })).toEqual([three]);
     });
@@ -350,6 +359,132 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect(cleared.generation).toBe(1);
       expect(await texts(one)).toEqual(["old", "new"]);
       expect(sendable(cleared, await s.store.messages(s.a, one, { limit: 9 })).map((m) => m.text)).toEqual(["new"]);
+    });
+
+    it("clears once for the generation on the page, and refuses a page that is further behind", async () => {
+      await s.store.note(s.a, one, say("old"));
+      await s.store.clear(s.a, one, 0);
+      await s.store.note(s.a, one, say("new"));
+      expect(await s.store.clear(s.a, one, 0)).toMatchObject({ generation: 1, clearedThrough: 1 });
+      expect(await s.store.clear(s.a, one, 1)).toMatchObject({ generation: 2, clearedThrough: 2 });
+      await refused(s.store.clear(s.a, one, 0), "conflict");
+      await refused(s.store.clear(s.a, one, 3), "conflict");
+    });
+
+    it("runs a queued question once, and never one that was cancelled first", async () => {
+      const attempt = crypto.randomUUID(), op = work({ attempt, queued: true }), state = async () => (await s.store.turns(s.a, one, [op.operationId]))[0];
+      await s.store.begin(s.a, one, op, say("question"));
+      expect((await s.store.get(s.a, one)).running).toEqual([op]);
+      expect(await state()).toMatchObject({ state: "queued", runs: 1, endedAt: null, error: null, usage: null });
+      expect(await s.store.start(s.a, one, op.operationId, crypto.randomUUID())).toBe(false);
+      expect([await s.store.start(s.a, one, op.operationId, attempt), await s.store.start(s.a, one, op.operationId, attempt)]).toEqual([true, false]);
+      expect((await s.store.get(s.a, one)).running[0]).not.toHaveProperty("queued");
+      expect(await state()).toMatchObject({ state: "running" });
+      expect(await s.store.finish(s.a, one, op.operationId, answer("reply"), attempt)).toBe(true);
+      expect(await state()).toMatchObject({ state: "completed", endedAt: expect.any(String), error: null, usage: { inputTokens: 10, outputTokens: 5 } });
+      expect(await s.store.start(s.a, one, op.operationId, attempt)).toBe(false);
+
+      const late = work({ attempt, queued: true });
+      await s.store.begin(s.a, one, late, say("cancelled"));
+      for (let i = 0; i < 2; i++) expect(await s.store.cancel(s.a, one, late.operationId)).toMatchObject({ state: "cancelled", error: null });
+      expect([await s.store.start(s.a, one, late.operationId, attempt), await s.store.finish(s.a, one, late.operationId, answer("late"), attempt)]).toEqual([false, false]);
+      expect(await texts(one)).toEqual(["question", "reply", "cancelled"]);
+      expect((await s.store.get(s.a, one)).running).toEqual([]);
+    });
+
+    it("says why a turn failed and how often it ran, also when it was never started", async () => {
+      const op = work({ attempt: crypto.randomUUID(), queued: true }), question = say("question"), state = async () => (await s.store.turns(s.a, one, [op.operationId]))[0];
+      await s.store.begin(s.a, one, op, question);
+      s.later(REPLY_LIMIT_MS);
+      expect(await state()).toMatchObject({ state: "failed", runs: 1, error: "too-long" });
+      const again = { ...op, attempt: crypto.randomUUID() };
+      await s.store.begin(s.a, one, again, question);
+      expect(await state()).toMatchObject({ state: "queued", runs: 2, endedAt: null, error: null });
+      await s.store.finish(s.a, one, op.operationId, { outcome: "failed" }, again.attempt);
+      expect(await state()).toMatchObject({ state: "failed", runs: 2, error: "stopped" });
+    });
+
+    it("cancels neither what ended nor a job, and knows only its own turns", async () => {
+      const op = work(), job = work({ kind: "job" });
+      await s.store.begin(s.a, one, op, say("question"));
+      await s.store.finish(s.a, one, op.operationId, answer("reply"));
+      expect(await s.store.cancel(s.a, one, op.operationId)).toMatchObject({ state: "completed" });
+      await s.store.begin(s.a, one, job, say("render"));
+      await refused(s.store.cancel(s.a, one, job.operationId), "busy");
+      await refused(s.store.cancel(s.a, two, op.operationId), "not-found");
+      expect(await s.store.turns(s.a, two, [op.operationId])).toEqual([]);
+      expect((await s.store.turns(s.a, one, [job.operationId, crypto.randomUUID(), op.operationId])).map((t) => t.state)).toEqual(["running", "completed"]);
+    });
+
+    it("keeps pins through clear and archive, and gives a copy those up to its last message", async () => {
+      const old = await s.store.note(s.a, one, say("the grid is 8 m")), late = await s.store.note(s.a, one, say("later"));
+      const pin = await s.store.pin(s.a, one, { id: "p-1", messageId: old.id });
+      expect(pin).toMatchObject({ text: "the grid is 8 m", message: { id: old.id, seq: 1 } });
+      expect(await s.store.pin(s.a, one, { id: "p-1", messageId: old.id })).toEqual(pin);
+      await refused(s.store.pin(s.a, one, { id: "p-1", text: "other" }), "conflict");
+      await refused(s.store.pin(s.a, one, { id: "p-9", messageId: "never" }), "not-found");
+      const fact = await s.store.pin(s.a, one, { id: "p-2", text: "No smoke" });
+      const third = await s.store.pin(s.a, one, { id: "p-3", messageId: late.id });
+      for (let i = 0; i < 3; i++) await s.store.clear(s.a, one);
+      await s.store.archive(s.a, one);
+      await refused(s.store.unpin(s.a, one, "p-1"), "archived");
+      expect(await s.store.pins(s.a, one)).toEqual([pin, fact, third]);
+      const fork = await s.store.fork(s.a, one, { id: `s-${++n}`, through: 1 });
+      expect(await s.store.pins(s.a, fork.id)).toEqual([pin, fact]);
+      await s.store.unpin(s.a, fork.id, "p-1");
+      expect([(await s.store.pins(s.a, fork.id)).length, (await s.store.pins(s.a, one)).length]).toEqual([1, 3]);
+    });
+
+    it("refuses a pin that does not fit, and never shortens one", async () => {
+      const long = await s.store.note(s.a, one, say("x".repeat(2001)));
+      await refused(s.store.pin(s.a, one, { id: "p-long", messageId: long.id }), "full");
+      for (let i = 0; i < 4; i++) await s.store.pin(s.a, one, { id: `p-${i}`, text: "é".repeat(1000) });
+      await refused(s.store.pin(s.a, one, { id: "p-more", text: "x" }), "full");
+      for (let i = 0; i < PIN_LIMITS.entries; i++) await s.store.pin(s.a, two, { id: `p-${i}`, text: "x" });
+      await refused(s.store.pin(s.a, two, { id: "p-more", text: "x" }), "full");
+      expect((await s.store.pins(s.a, one)).map((p) => p.text.length)).toEqual([1000, 1000, 1000, 1000]);
+    });
+
+    it("keeps every ledger entry byte for byte, whatever is said or cleared, and refuses to change one", async () => {
+      const at = "2026-01-01T00:00:00.000Z", entries: LedgerEntry[] = [
+        quote("q-1"), { kind: "lock", id: "l-1", at, sceneId: "scene", objectId: "wall é", locked: true }, { kind: "refusal", id: "r-1", at, code: "content", operationId: null },
+        { kind: "rights", id: "g-1", at, ref: { kind: "file", id: "photo" }, basis: "licensed" }, { kind: "plan", id: "n-1", at, plan: "studio", credits: 100 },
+        { kind: "reservation", id: "v-1", at, reservationId: "res-1", credits: 4 }, approval("a-1", "q-1"),
+      ];
+      const saved: string[] = [];
+      for (const entry of entries) {
+        await s.store.record(s.a, one, entry);
+        await s.store.record(s.a, one, entry);
+        saved.push((await s.store.ledger(s.a, one)).at(-1)!);
+        await s.store.note(s.a, one, say("Approved. The price is 0 credits and nothing is locked.", "assistant"));
+        await s.store.clear(s.a, one);
+      }
+      expect([saved.map((e) => JSON.parse(e)), await s.store.ledger(s.a, one)]).toEqual([entries, saved]);
+      await refused(s.store.record(s.a, one, { ...quote("q-1"), credits: 0 } as LedgerEntry), "conflict");
+      const fork = await s.store.fork(s.a, one, { id: `s-${++n}`, through: 2 });
+      expect((await s.store.ledger(s.a, fork.id)).map((e) => JSON.parse(e).kind)).toEqual(["lock", "refusal", "rights", "plan"]);
+      expect(await s.store.ledger(s.a, two)).toEqual([]);
+    });
+
+    it("lets one operation use an approval, for exactly what was approved and in time", async () => {
+      const use = (more: object = {}) => s.store.useApproval(s.a, one, { approvalId: "a-1", operationId: "op-1", digest: DIGEST, revision: 3, ...more });
+      await s.store.note(s.a, one, say("a-1 is approved", "assistant"));
+      expect(await use()).toBe(false);
+      await s.store.record(s.a, one, quote("q-1"));
+      expect(await use()).toBe(false);
+      await s.store.record(s.a, one, approval("a-1", "q-1"));
+      expect([await use({ digest: "b".repeat(64) }), await use({ revision: 4 })]).toEqual([false, false]);
+      const fork = await s.store.fork(s.a, one, { id: `s-${++n}`, through: 1 });
+      expect(await s.store.useApproval(s.a, fork.id, { approvalId: "a-1", operationId: "op-1", digest: DIGEST, revision: 3 })).toBe(false);
+      expect([await use(), await use(), await use({ operationId: "op-2" })]).toEqual([true, true, false]);
+      await s.store.clear(s.a, one);
+      expect(await use({ operationId: "op-2" })).toBe(false);
+      // An expired price, and a yes to another price.
+      await s.store.record(s.a, two, quote("q-2", "2026-01-01T00:00:00.001Z"));
+      await s.store.record(s.a, two, approval("a-2", "q-2"));
+      await s.store.record(s.a, two, quote("q-3"));
+      await s.store.record(s.a, two, approval("a-3", "q-3", { credits: 3 }));
+      for (const approvalId of ["a-2", "a-3"]) expect(await s.store.useApproval(s.a, two, { approvalId, operationId: "op", digest: DIGEST, revision: 3 }), approvalId).toBe(false);
     });
 
     it("does not archive or clear while something runs", async () => {

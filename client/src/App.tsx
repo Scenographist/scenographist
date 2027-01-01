@@ -2,14 +2,14 @@ import { Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { hideResetToken, readResetToken } from "@/lib/reset-token";
-import { workspaceHref } from "@/lib/workspaces";
+import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
 import { ServiceNotices } from "@/components/service-notices";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
 import { NewSceneSheet, openNewScene, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
-import { Switch, Route, Redirect, Link } from "wouter";
+import { Switch, Route, Redirect, Link, useSearch } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -23,7 +23,8 @@ import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
-import Projects from "@/pages/projects";
+import Sessions from "@/pages/sessions";
+import NewSession from "@/pages/session-new";
 import RecentlyDeleted from "@/pages/recently-deleted";
 import { ItemDialogs } from "@/components/lists/item-dialogs";
 import AppsPage from "@/pages/apps";
@@ -97,6 +98,14 @@ function NewSceneRoute({ input }: { input?: NewSceneInput }) {
   return <Redirect to="/dashboard" replace />;
 }
 
+// The project list and the scene picker are parts of the Studio home now. Old
+// links go there with their query, and replace: Back must not return to them.
+function StudioHomeRoute({ show }: { show?: "projects" }) {
+  const params = new URLSearchParams(useSearch());
+  if (show) params.set("show", show);
+  return <Redirect to={`/dashboard${params.size ? `?${params}` : ""}`} replace />;
+}
+
 function Router() {
   const [location] = useLocation();
   return (
@@ -110,10 +119,12 @@ function Router() {
           <Redirect to="/dashboard" />
         </Route>
         <Route path="/dashboard" component={Dashboard} />
-        <Route path="/projects" component={Projects} />
+        <Route path="/projects"><StudioHomeRoute show="projects" /></Route>
         <Route path="/projects/new"><NewSceneRoute /></Route>
         <Route path="/recently-deleted" component={RecentlyDeleted} />
         <Route path="/queue"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening jobs…</p>}><RenderQueue /></Suspense></Route>
+        <Route path="/sessions" component={Sessions} />
+        <Route path="/sessions/new" component={NewSession} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
@@ -130,17 +141,7 @@ function Router() {
             <Studio />
           </Suspense>
         </Route>
-        <Route path="/studio">
-          <Suspense
-            fallback={
-              <div role="status" className="p-8">
-                Loading Studio…
-              </div>
-            }
-          >
-            <Studio />
-          </Suspense>
-        </Route>
+        <Route path="/studio"><StudioHomeRoute /></Route>
         <Route path="/apps" component={AppsPage} />
         <Route path="/files"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening files…</p>}><FilesPage /></Suspense></Route>
         <Route path="/settings" component={SettingsPage} />
@@ -176,14 +177,14 @@ function AuthenticatedApp() {
   // S is the Studio row's key in the workspace chooser, so like that row it
   // keeps the open scene (#149): from Review on a scene, or from
   // Connect, it opens that scene.
-  const { sceneId } = useShellLocation();
+  const { sceneId, location } = useShellLocation();
   useEffect(
     () =>
       registerShortcut({
         id: "studio-navigation",
         label: "Open Studio",
         key: "s",
-        run: () => navigate(workspaceHref("studio", sceneId) ?? "/studio"),
+        run: () => navigate(workspaceHref("studio", sceneId)!),
       }),
     [navigate, sceneId],
   );
@@ -202,8 +203,8 @@ function AuthenticatedApp() {
     });
   }, [operator, navigate]);
   const sidebarStyle = {
-    // The rail holds only Scenes and the active workspace (#149).
-    "--sidebar-width": "min(10rem, 30vw)",
+    // On a scene the rail stays narrow: that width belongs to the scene.
+    "--sidebar-width": sceneIdOf(location) ? "min(10rem, 30vw)" : "min(15.5rem, 24vw)",
     "--sidebar-width-icon": "3rem",
   };
   const { headerActions } = useAppContext();
@@ -238,10 +239,10 @@ function AuthenticatedApp() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* The rail no longer carries New scene (#149), so from md up it
-                  stays in the top bar beside a page's own actions. Phones have
-                  room for one: there a page's actions take its place, and
-                  New scene is the first row in More on every page. */}
+              {/* From md up New scene stays in the top bar beside a page's own
+                  actions, also while the rail is closed. Phones have room for
+                  one: there a page's actions take its place, and New scene is
+                  a row in More on every page. */}
               {headerActions.leadingElement}
               {headerActions.rightElement}
               <Button

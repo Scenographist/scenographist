@@ -10,11 +10,12 @@ import { now } from "../lib/ids";
 import { ownedScene } from "./scene";
 import { recheckProposal, type ProposalRecheck } from "./proposalRecheck";
 import { appliedCommand, applyCommand, changeName, proposeByRules, sceneLog, sessionCommandId, type AppliedCommand } from "./sceneCommands";
+import { answerQuestion, QUESTIONS } from "./sceneAnswers";
 import { WorkSessions } from "./sessions";
 import { readScene } from "./takes";
 import type { AskInput } from "../../shared/session-api";
 import type { Scene } from "../../shared/scene";
-import { SessionError, type Finish, type Session, type SessionMessage, type SessionProposal, type SessionRef } from "../../shared/sessions";
+import { SessionError, type Finish, type NewMessage, type Session, type SessionMessage, type SessionProposal, type SessionRef } from "../../shared/sessions";
 
 export interface CheckedProposal { proposal: SessionProposal; check: ProposalRecheck }
 export interface SessionAnswer {
@@ -43,17 +44,22 @@ async function sceneOf(env: Env, userId: string, { sceneId }: Session): Promise<
 const recheck = (env: Env, userId: string, { sceneId, words, mentions, selection, calls, reader, baseRevision }: SessionProposal) =>
   recheckProposal(env, userId, sceneId, { instruction: words, mentions, selection, calls, reader, baseRevision });
 
-/** What the rules make of a question, as the message that answers it. */
-function read(scene: Scene, { text, mentions, selection }: AskInput, attempt: string): Finish {
+/** What the rules make of a question, as the message that answers it. A change comes first, as in the command rail. */
+async function read(env: Env, userId: string, sessionId: string, scene: Scene, input: AskInput, attempt: string): Promise<Finish> {
+  const { text, mentions, selection } = input;
   const { rows, message, reason, examples } = proposeByRules(scene, { instruction: text, mentions, selection });
   const [row] = rows;
-  const say = (answer: string, more: { refs?: SessionRef[]; question?: boolean; proposal?: SessionProposal } = {}): Finish => ({
+  const say = (answer: string, more: { refs?: SessionRef[]; question?: boolean; event?: NewMessage["event"]; proposal?: SessionProposal } = {}): Finish => ({
     outcome: "succeeded", usage: {}, ...(more.proposal ? { proposal: more.proposal } : {}),
-    message: { id: `answer-${attempt}`, role: "assistant", text: answer, refs: more.refs ?? [], files: [], ...(more.question ? { event: { kind: "question" as const } } : {}) },
+    message: { id: `answer-${attempt}`, role: "assistant", text: answer, refs: more.refs ?? [], files: [], ...(more.question ? { event: { kind: "question" as const } } : more.event ? { event: more.event } : {}) },
   });
   // The session proposal recheck is single-row; do not silently apply only the first of several edits.
   if (rows.length > 1) return say("Ask for one change at a time in a session.", { question: true });
-  if (!row) return say([message, ...examples.map((example) => `"${example}"`)].join("\n"), { question: reason !== "not-read" });
+  if (!row) {
+    const known = await answerQuestion(env, userId, sessionId, scene, input, { reason, examples });
+    const { answer, ask = [], question, read: from } = known ?? { answer: reason === "not-read" ? `${message} ${QUESTIONS}` : message!, ask: examples, question: reason !== "not-read" };
+    return say([answer, ...ask.map((example) => `"${example}"`)].join("\n"), { question, event: from && { kind: "answer", sceneId: scene.id, revision: scene.revision, ...from } });
+  }
   // The objects to choose from are the message's refs. The answer comes back in `mentions`.
   if (row.kind === "choice") {
     const names = [...new Set(row.candidates.map((c) => c.name))];
@@ -77,15 +83,14 @@ export async function askInSession(env: Env, userId: string, sessionId: string, 
   const scene = await readScene(env, userId, sceneId);
   // New each time, so a late result of an earlier request is told apart (docs/sessions.md, "Asking again").
   const attempt = crypto.randomUUID();
-  const question = await store.begin(userId, sessionId, { operationId, kind: "reply", startedAt: now(), baseRevision: scene.revision, attempt }, {
+  const question = await store.begin(userId, sessionId, { operationId, kind: "reply", startedAt: now(), baseRevision: scene.revision, attempt, queued: true }, {
     id: `question-${operationId}`, role: "user", text: input.text, refs: input.mentions.map((id) => ({ kind: "object", id, sceneId })),
   });
-  const running = async () => (await store.get(userId, sessionId)).running.find((r) => r.operationId === operationId);
-  // Another attempt here means another request already does the work; none means it is answered.
-  if ((await running())?.attempt === attempt) {
+  // Not when another request already does the work, when it is answered, or when the person cancelled it by now.
+  if (await store.start(userId, sessionId, operationId, attempt)) {
     let result: Finish;
     try {
-      result = read(scene, input, attempt);
+      result = await read(env, userId, sessionId, scene, input, attempt);
     } catch (error) {
       await store.finish(userId, sessionId, operationId, { outcome: "failed" }, attempt);
       throw error;
@@ -94,8 +99,10 @@ export async function askInSession(env: Env, userId: string, sessionId: string, 
   }
   const [last] = await store.messages(userId, sessionId, { limit: 1, operationId });
   if (last.role === "user") {
-    if (await running()) return { question, answer: null, waiting: null };
-    throw new ApiError(409, "This question was not answered. Ask it again.");
+    const [{ state }] = await store.turns(userId, sessionId, [operationId]);
+    if (state === "queued" || state === "running") return { question, answer: null, waiting: null };
+    if (state === "cancelled") throw new ApiError(409, "This question was cancelled. Ask it as a new one.", { turn: state });
+    throw new ApiError(409, "This question was not answered. Ask it again.", { turn: state });
   }
   const { event } = last;
   const proposal = event?.kind === "proposal" && event.outcome === null ? await store.proposal(userId, sessionId) : null;
@@ -165,7 +172,7 @@ export async function applyInSession(env: Env, userId: string, sessionId: string
   return { session: await settleApplied(store, userId, sessionId, proposalId, applied), applied };
 }
 
-export async function rejectInSession(env: Env, userId: string, sessionId: string, proposalId: string): Promise<Session> {
+export async function rejectInSession(env: Env, userId: string, sessionId: string, proposalId: string, outcome: "rejected" | "set-aside"): Promise<Session> {
   const store = new WorkSessions(env), { sceneId } = await store.get(userId, sessionId);
   // A proposal can be turned down after its scene was deleted; nothing is applied to that scene any more.
   if (sceneId !== null) {
@@ -177,7 +184,7 @@ export async function rejectInSession(env: Env, userId: string, sessionId: strin
       throw new ApiError(409, ALREADY_APPLIED);
     }
   }
-  return store.settleProposal(userId, sessionId, proposalId, "rejected");
+  return store.settleProposal(userId, sessionId, proposalId, outcome);
 }
 
 /** Adds "Undone" to the conversation. The undo itself is done, so nothing here can fail it. */

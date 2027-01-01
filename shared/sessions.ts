@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { toolCallSchema } from "./scene-tools";
+import type { LedgerEntry } from "./session-ledger";
 
 const id = z.string().min(1).max(100).regex(/^[\w-]+$/);
 const time = z.string().datetime();
@@ -26,11 +27,27 @@ export const runningOperation = z.object({
   baseRevision: count.optional(),
   /** This run of it: new each time it is asked, so a late result of an earlier run is told apart. Another one here means another request does the work. */
   attempt: z.string().uuid().optional(),
+  /** Saved, and not started yet. Only `start` lets it run, so one that was cancelled first never does. */
+  queued: z.literal(true).optional(),
 }).strict();
 export type RunningOperation = z.infer<typeof runningOperation>;
 
 /** Longer than any reading of a request takes. After it a "reply" counts as failed and can be asked again. */
 export const REPLY_LIMIT_MS = 120_000;
+
+/** Why a turn failed, without what was said in it. */
+export type TurnError = "too-long" | "stopped" | "project-deleted";
+/** One question and what became of it (#1388). It is asked again under the same `operationId` only after "failed". */
+export interface Turn {
+  operationId: string;
+  state: "queued" | "running" | "completed" | "failed" | "cancelled";
+  /** Of the last run, by the storage's own clock. */
+  startedAt: string; endedAt: string | null;
+  runs: number;
+  error: TurnError | null;
+  /** Null until it is completed. */
+  usage: Partial<SessionUsage> | null;
+}
 
 export const proposalOutcome = z.enum(["applied", "rejected", "set-aside"]);
 export type ProposalOutcome = z.infer<typeof proposalOutcome>;
@@ -54,8 +71,11 @@ export const sessionEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("applied"), proposalId: z.string().uuid(), commandId: id }).strict(),
   z.object({ kind: z.literal("undone"), commandId: id }).strict(),
   z.object({ kind: z.literal("scene-changed"), sceneId: id, revision: count }).strict(),
+  /** Read from the scene at this revision. `seat` is the one that sees least, by its seating object. */
+  z.object({ kind: z.literal("answer"), sceneId: id, revision: count, seat: z.object({ objectId, row: z.string().max(10), number: count }).strict().optional() }).strict(),
 ]);
 export type SessionEvent = z.infer<typeof sessionEvent>;
+export type SeatAt = NonNullable<Extract<SessionEvent, { kind: "answer" }>["seat"]>;
 
 export const sessionUsage = z.object({ turns: count, inputTokens: count, outputTokens: count, credits: z.number().nonnegative(), bytes: count }).strict();
 export type SessionUsage = z.infer<typeof sessionUsage>;
@@ -98,6 +118,12 @@ export type SessionMessage = z.infer<typeof sessionMessage>;
 /** The store itself marks the message of a proposal. */
 export type NewMessage = Pick<SessionMessage, "id" | "role" | "text" | "refs"> & { event?: Exclude<SessionEvent, { kind: "proposal" }> };
 
+/** Something the person wants kept in view (#1383): a message, copied as it was, or a fact in their own words. */
+export const sessionPin = z.object({ id, text: z.string().trim().min(1).max(2000), message: z.object({ id, seq: count.min(1) }).strict().nullable(), createdAt: time }).strict();
+export type SessionPin = z.infer<typeof sessionPin>;
+/** Until limits per plan are decided (#1411). */
+export const PIN_LIMITS = { entries: 20, bytes: 8000 };
+
 /** Text not sent yet, for another device (#1389). */
 export interface SessionDraft { version: number; text: string; refs: SessionRef[] }
 
@@ -108,12 +134,14 @@ export type SessionProblem =
   | "archived"
   /** The draft changed, the proposal was settled another way, or the id was used for something else. */
   | "conflict"
+  /** No room for another pin, or this one is too long. */
+  | "full"
   /** Something is still running. */
   | "busy";
 export class SessionError extends Error { constructor(readonly problem: SessionProblem) { super(problem); } }
 
 export interface SessionPage { after?: Pick<SessionSummary, "id" | "lastActiveAt">; limit?: number; sceneId?: string; name?: string }
-export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage>; proposal?: SessionProposal } | { outcome: "failed" | "cancelled" };
+export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage>; proposal?: SessionProposal } | { outcome: "failed" | "cancelled"; error?: TurnError };
 
 /**
  * `ownerId` always comes from the signed-in request, never from its body.
@@ -142,6 +170,12 @@ export interface SessionStore {
    * took longer than REPLY_LIMIT_MS, runs again.
    */
   begin(ownerId: string, sessionId: string, operation: RunningOperation, message: NewMessage): Promise<SessionMessage>;
+  /** Lets queued work run. True once, for the attempt that began last; false when it was cancelled, or runs or ran already. */
+  start(ownerId: string, sessionId: string, operationId: string, attempt: string): Promise<boolean>;
+  /** Those of these operations that this session knows, in the same order. */
+  turns(ownerId: string, sessionId: string, operationIds: string[]): Promise<Turn[]>;
+  /** Stops a reply that is queued or running; its result is not kept. One that ended stays as it is. A job is stopped where jobs are. */
+  cancel(ownerId: string, sessionId: string, operationId: string): Promise<Turn>;
   /**
    * `attempt` is the one it began with. False when nothing waits for this
    * result any more: the operation ended, runs again as another attempt, or the
@@ -165,13 +199,29 @@ export interface SessionStore {
    * "rejected": the scene did change, whatever arrived here in between.
    */
   settleProposal(ownerId: string, sessionId: string, proposalId: string, outcome: ProposalOutcome, message?: NewMessage): Promise<Session>;
+  /**
+   * The person's pins, oldest first. Only they add or remove one. Clear leaves them, and a copy of the session gets those
+   * up to its last message. Pinning again under the same id changes nothing.
+   */
+  pins(ownerId: string, sessionId: string): Promise<SessionPin[]>;
+  pin(ownerId: string, sessionId: string, pin: { id: string; text: string } | { id: string; messageId: string }): Promise<SessionPin>;
+  unpin(ownerId: string, sessionId: string, pinId: string): Promise<void>;
+  /** Everything in the ledger, oldest first, as the exact text it was saved as. For the server only: no request can add to it. */
+  ledger(ownerId: string, sessionId: string): Promise<string[]>;
+  /** Adding the same entry again changes nothing; another one under its id is refused. */
+  record(ownerId: string, sessionId: string, entry: LedgerEntry): Promise<void>;
+  /** Uses an approval, once. True again for the same operation, after a lost answer. False when it is unknown, used, expired or for something else. */
+  useApproval(ownerId: string, sessionId: string, use: { approvalId: string; operationId: string; digest: string; revision: number }): Promise<boolean>;
   draft(ownerId: string, sessionId: string): Promise<SessionDraft>;
   saveDraft(ownerId: string, sessionId: string, draft: SessionDraft): Promise<SessionDraft>;
   /** Hidden from the list and read-only. Nothing is removed, and it can be opened again. */
   archive(ownerId: string, sessionId: string): Promise<Session>;
   reopen(ownerId: string, sessionId: string): Promise<Session>;
-  /** A fresh context in the same session. The messages stay readable. */
-  clear(ownerId: string, sessionId: string): Promise<Session>;
+  /**
+   * A fresh context in the same session. The messages stay readable. `generation` is the one the person cleared:
+   * asking again after a lost answer clears nothing more, and a page that is further behind is refused.
+   */
+  clear(ownerId: string, sessionId: string, generation?: number): Promise<Session>;
   /** A new session with its own copy of the messages up to `through`, without running work, waiting proposal or draft. It names the same scene, also a recently deleted one. */
   fork(ownerId: string, sessionId: string, input: { id: string; through: number }): Promise<Session>;
   /**
