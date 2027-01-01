@@ -58,6 +58,8 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0079 | #1505, dead letters and operator alerts | Dead letters stay in their queue and are tried again; the queue section of the console fails; each hour an alert says that the database could not be read, if a destination is set | Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work |
 | 0099 | #1549, stop notes on review links | No review link can be made; existing links open | Safe; older Worker keeps hiding stop notes |
 | 0100 | #1555, work sessions | Project chats and final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
+| 0106 | #1502, connections to outside tools | Connections and Speckle imports fail; the rest works | Safe; connections and receipts are kept but not shown |
+| 0107 | #1502, changes returned by a linked program | Returned changes are refused and the Live link panel fails | Safe; changes already returned are kept but not shown |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged, 0077 and 0078 before 0079, and 0081 to 0084 before
