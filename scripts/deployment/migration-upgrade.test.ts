@@ -24,10 +24,6 @@ const sql = new Map(files.map(f => [f, readFileSync(`migrations/${f}`, "utf8")])
 const CLEARED: Record<string, { by: string; columns: string[] }> = {
   request_errors: { by: "0016", columns: ["job_id", "export_id"] },
 };
-/** Rows a later migration adds to a table that is there already. Exactly these, and nothing else. */
-const ADDED: Record<string, { by: string; rows: number }> = {
-  scheduled_runs: { by: "0103", rows: 1 },
-};
 /** Values that a trigger or a fixed list requires and the column does not say. */
 const NEEDS: Record<string, Row> = {
   users: { google_id: "google-1" },
@@ -46,6 +42,13 @@ function apply(db: Database, file: string) {
   db.exec("BEGIN");
   try { db.exec(sql.get(file)!); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
+/** A row that a migration adds on purpose to a table that may already hold some. */
+const ADDED: Record<string, { by: string; column: string; value: string }[]> = {
+  scheduled_runs: [
+    { by: "0079_", column: "task", value: "sendAlerts" },
+    { by: "0103_", column: "task", value: "sweepAccountDeletions" },
+  ],
+};
 const tables = (db: Database) => db.prepare(
   "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
 const rows = (db: Database, table: string) => db.prepare(`SELECT * FROM "${table}"`).all();
@@ -103,8 +106,9 @@ test("every earlier version upgrades to the same schema and keeps every row", ()
     for (const { name, rows: old } of saved) {
       const cleared = CLEARED[name] && files.slice(from).some(f => f.startsWith(CLEARED[name].by)) ? CLEARED[name].columns : [];
       const now = rows(db, name);
-      const added = ADDED[name] && files.slice(from).some(f => f.startsWith(ADDED[name].by)) ? ADDED[name].rows : 0;
-      assert.equal(now.length, old.length + added, `${at}: rows of ${name}`);
+      const added = (ADDED[name] ?? []).filter(a => files.slice(from).some(f => f.startsWith(a.by)));
+      assert.equal(now.length, old.length + added.length, `${at}: rows of ${name}`);
+      assert.deepEqual(now.slice(old.length).map((row, i) => row[added[i].column]), added.map(a => a.value), `${at}: added to ${name}`);
       old.forEach((row, i) => {
         for (const [column, value] of Object.entries(row))
           assert.deepEqual(now[i][column], cleared.includes(column) ? null : value, `${at}: ${name}.${column}`);

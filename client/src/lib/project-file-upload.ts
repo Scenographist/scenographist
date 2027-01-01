@@ -1,10 +1,14 @@
 import { MAX_PROJECT_FILE_BYTES, projectFileSchema, type ProjectFile } from '@shared/files';
+import { saveThumbnail } from './project-thumbnail';
 const TYPES_BY_EXTENSION: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
   gif: 'image/gif', pdf: 'application/pdf', stl: 'model/stl', glb: 'model/gltf-binary',
+  // Stored as plain bytes: never previewed or opened on the strength of the name.
+  dxf: 'application/octet-stream', dwg: 'application/octet-stream', obj: 'application/octet-stream',
+  step: 'application/octet-stream', stp: 'application/octet-stream',
 };
-const ACCEPTED = new Set(Object.values(TYPES_BY_EXTENSION));
-export const PROJECT_FILE_PICKER_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,application/pdf,.stl,.glb';
+const ACCEPTED = new Set(Object.values(TYPES_BY_EXTENSION).filter(type => type !== 'application/octet-stream'));
+export const PROJECT_FILE_PICKER_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,application/pdf,.stl,.glb,.dxf,.dwg,.obj,.step,.stp';
 export const PROJECT_FILE_UPLOAD_TIMEOUT_MS = 300_000;
 export function uploadContentType(file: { name: string; type: string }): string | null {
   if (ACCEPTED.has(file.type)) return file.type;
@@ -24,6 +28,10 @@ export interface ProjectFileUploadOptions {
   signal?: AbortSignal;
   onProgress?: (loaded: number) => void;
   timeoutMs?: number;
+  /** Where the file came from, shown in the project's list. */
+  origin?: 'markup' | 'sketch' | 'chat-attachment';
+  /** The project file this one was made from. */
+  sourceFileId?: string;
 }
 const uncertain = 'The server may have received this file. Retry is safe.';
 /** Same raw-body API for Files and #134 references. A rejected response is not
@@ -34,7 +42,7 @@ export function uploadProjectFile(projectId: string, file: File, options: Projec
   if (!projectId.trim())
     validation = 'Choose a project before uploading.';
   else if (!contentType)
-    validation = "This type can't be uploaded. Use PNG, JPEG, WebP, GIF, PDF, STL or GLB.";
+    validation = "This type can't be uploaded. Use PNG, JPEG, WebP, GIF, PDF, STL, GLB, DXF, DWG, OBJ or STEP.";
   else if (file.size === 0)
     validation = 'The file is empty.';
   else if (file.size > MAX_PROJECT_FILE_BYTES)
@@ -86,7 +94,7 @@ export function uploadProjectFile(projectId: string, file: File, options: Projec
           throw new Error('Mismatched receipt');
         settled = true;
         cleanup();
-        resolve({ file: fileRecord, duplicate: xhr.status === 200 });
+        void saveThumbnail(file, fileRecord).then(() => resolve({ file: fileRecord, duplicate: xhr.status === 200 }));
       }
       catch {
         fail(new ProjectFileUploadError('receipt', `Upload confirmation was invalid. ${uncertain}`, true));
@@ -105,6 +113,8 @@ export function uploadProjectFile(projectId: string, file: File, options: Projec
       xhr.timeout = timeout;
       xhr.setRequestHeader('Content-Type', contentType!);
       xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+      if (options.origin) xhr.setRequestHeader('X-Origin', options.origin);
+      if (options.sourceFileId) xhr.setRequestHeader('X-Source-File', options.sourceFileId);
       if (options.signal?.aborted) {
         abort();
         return;

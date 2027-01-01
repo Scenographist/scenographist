@@ -12,6 +12,7 @@ import { currentSessionId } from "../auth/session";
 import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
+import { alerting } from "../services/admin/alerts";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { NOTICE_AREA_MAX, NOTICE_BODY_MAX, NOTICE_SEVERITIES } from "../../shared/service-notice";
 import { readSwitches, setSwitch, switchProblem } from "../services/switches";
@@ -86,7 +87,7 @@ const overrideSchema = z
   .strict();
 const revokeSchema = z.object({ reason }).strict();
 
-admin.get("/api/admin/overview", async (c) => c.json(await buildOverview(c.env)));
+admin.get("/api/admin/overview", async (c) => c.json({ ...(await buildOverview(c.env)), alerting: alerting(c.env) }));
 
 /** #131 read-only recovery report, on demand (docs/recovery-drills.md). */
 admin.get("/api/admin/recovery", async (c) => c.json(await recoverySection(c.env)));

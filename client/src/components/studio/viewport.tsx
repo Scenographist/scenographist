@@ -1052,7 +1052,8 @@ export function Viewport({
     renderer.domElement.addEventListener("pointermove", onMove);
     const resize = () => {
       const width = container.clientWidth,
-        height = Math.max(container.clientHeight, 200);
+        // Drawn at the height it shows, or a low view loses its middle; 200 only while it has none.
+        height = container.clientHeight || 200;
       renderer.setSize(width, height);
       if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
         const ortho = camera as THREE.OrthographicCamera,

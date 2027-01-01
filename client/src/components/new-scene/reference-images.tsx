@@ -1,3 +1,4 @@
+import { discardReference } from "@/lib/project-thumbnail";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { shownAccount } from "@/lib/shown-account";
@@ -103,9 +104,10 @@ export function ReferenceImages({ references, setReferences, uploading, upload, 
             type="button"
             className="underline min-h-11 min-w-11 sm:min-h-6"
             aria-describedby={`${id}-${i}`}
-            onClick={() =>
-              setReferences((keys) => keys.filter((k) => k !== key))
-            }
+            onClick={() => {
+              setReferences((keys) => keys.filter((k) => k !== key));
+              discardReference(key);
+            }}
           >
             Remove
           </button>

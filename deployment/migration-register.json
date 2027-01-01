@@ -94,6 +94,38 @@
       "workerRollback": "Safe for the schema. The older Worker does not enforce these limits."
     },
     {
+      "number": 79,
+      "name": "0079_dead_letters_and_alert_state.sql",
+      "pr": 1505,
+      "summary": "Adds dead_letters: queue messages that failed every delivery, by id. Adds alert_state: what operators were last told about each section of the operations console.",
+      "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails. Each hour an alert says that the database could not be read, if a destination is set.",
+      "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
+    },
+    {
+      "number": 80,
+      "name": "0080_sound_stem_versions.sql",
+      "pr": 1563,
+      "summary": "Adds sound_stem_versions: uploaded sounds of a project, their rights and their release.",
+      "workerFirst": "The Sounds list, uploads and playback fail. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read the table; the sound files stay listed in Files."
+    },
+    {
+      "number": 85,
+      "name": "0085_project_files.sql",
+      "pr": 1481,
+      "summary": "Adds project_files, the paged list of each project's files, and projects.files_indexed_at.",
+      "workerFirst": "Listing, saving and deleting project files fails.",
+      "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
+    },
+    {
+      "number": 99,
+      "name": "0099_review_link_full_captions.sql",
+      "pr": 1549,
+      "summary": "Adds review_links.full_captions: whether a link was made to show stop notes and cue names.",
+      "workerFirst": "No review link can be made. Existing links open, without stop notes.",
+      "workerRollback": "Safe. Links the older Worker makes keep hiding stop notes."
+    },
+    {
       "number": 101,
       "name": "0101_plan_periods.sql",
       "pr": 1500,
