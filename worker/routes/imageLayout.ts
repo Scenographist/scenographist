@@ -18,6 +18,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { usableProjectFile } from "../services/projectFiles";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
+import { paidAction } from "./dress";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, capabilityRefused } from "../lib/errors";
@@ -177,7 +178,7 @@ export function createImageLayoutRoutes() {
     async (c) => {
       const input = await parseBody(
         await c.req.json().catch(() => null),
-        startImageLayoutSchema,
+        startImageLayoutSchema.merge(paidAction),
       );
       const userId = c.get("userId"),
         sceneId = c.req.param("id");
@@ -210,6 +211,8 @@ export function createImageLayoutRoutes() {
         userId,
         projectId: scene.project_id,
         sceneId,
+        confirm: { prices: input.prices },
+        ...(input.operationId ? { operation: `action:${input.operationId}` } : {}),
         request: {
           kind: "image_layout",
           provider: adapter.provider,

@@ -61,24 +61,20 @@ for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await fixtureOwner(context, 'phone-strips');
     await page.goto('/settings');
-    // #154 design: a labelled Section chooser names the current section and opens the list.
-    const chooser = page.getByTestId('settings-section-chooser');
-    await inside(page, chooser);
-    await expect(chooser).toContainText('Account');
-    await chooser.tap();
+    // Settings is one page; on a phone a list of its sections stays above them.
     const sections = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button');
-    await expect(sections).toHaveCount(4);
+    const names = ['Plan and tokens', 'Connections', 'Preferences', 'Files and data', 'App version'];
+    await expect(sections).toHaveText(names);
     await inside(page, sections);
-    await page.getByTestId('tab-data').tap();
-    await expect(page.getByTestId('tab-data')).toHaveAttribute('aria-current', 'page');
-    await expect(chooser).toContainText('Data Controls');
-    await inside(page, chooser);
-    await chooser.tap();
-    await inside(page, page.getByTestId('tab-data'));
-    await page.getByTestId('tab-account').focus();
-    const order = await focusOrder(page, 3);
-    expect(order[0]).toContain('Appearance');
-    expect(order[2]).toContain('Data Controls');
+    for (const name of names) {
+      await sections.filter({ hasText: name }).tap();
+      const heading = page.getByRole('region', { name, exact: true }).getByRole('heading', { name, exact: true });
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport({ ratio: 1 });
+    }
+    await sections.first().focus();
+    const order = await focusOrder(page, 4);
+    expect(order).toEqual(names.slice(1));
     const axe = await new AxeBuilder({ page }).include('nav[aria-label="Settings sections"]').withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
     expect(axe.violations.map((v) => v.id)).toEqual([]);
   });

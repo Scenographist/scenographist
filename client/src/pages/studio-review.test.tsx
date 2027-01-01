@@ -15,7 +15,8 @@ Element.prototype.scrollIntoView ??= () => {};
 class Socket {
   static last: Socket;
   onopen?: () => void; onmessage?: (event: { data: string }) => void; onclose?: () => void; onerror?: () => void;
-  constructor() { Socket.last = this; }
+  // The account's live feed opens one too: keep the scene's.
+  constructor(url: string) { if (/\/live$/.test(url)) Socket.last = this; }
   close() {}
 }
 const score = threeRoomScore(), base = threeRoomScene();
@@ -49,7 +50,7 @@ it("shows a proposal in the open Studio as soon as it is made", async () => {
   open("/studio/s1");
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith("/api/live-links/proposals"))).toBe(true));
   expect(screen.queryByTestId("mcp-proposals")).toBeNull();
-  proposals = [{ id: "p1", sceneId: "s1", clientKind: "blender", credits: 20, rows: [], createdAt: "2026-12-02T09:00:00Z" }];
+  proposals = [{ id: "p1", sceneId: "s1", clientKind: "blender", credits: 20, rows: [{ index: 0, tool: "regenerate", objectName: "Deck", summary: "regenerate Deck, 20 credits", credits: 20, free: false, provider: "meshy" }], createdAt: "2026-12-02T09:00:00Z" }];
   say({ type: "proposal" });
   expect((await screen.findByTestId("button-approve-p1")).textContent).toBe("Approve · 20 credits");
 });

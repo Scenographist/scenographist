@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useLayoutEffect, useCallback, type Pointer
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { 
   Pencil, 
@@ -120,8 +121,21 @@ function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
   }
 }
 
-/** A sketch for a new scene's brief: `onUse` gets it as a PNG on white. */
-export interface SketchUse { onUse: (file: File) => Promise<void> | void; onCancel: () => void; onDrawn?: (drawn: boolean) => void }
+/** A sketch as it can be opened again: its strokes, and what it shows in the person's words. */
+export interface Sketch { strokes: DrawAction[]; words: string }
+
+/** A sketch for a new scene's brief. */
+export interface SketchUse {
+  /** The sketch to go on with. */
+  start?: Sketch;
+  /** Gets it with its PNG on white, or without one when only the words changed. */
+  onUse: (sketch: Sketch, file: File | null) => Promise<void> | void;
+  /** Words written with nothing drawn: they can go into the brief themselves. */
+  onWords?: (words: string) => void;
+  onCancel: () => void;
+  /** Whether the board holds something its opener does not have. */
+  onDrawn?: (drawn: boolean) => void;
+}
 
 /**
  * The drawing board. From Files it marks up a photo (`/draw?project=&file=`);
@@ -132,9 +146,18 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [using, setUsing] = useState(false);
   // A ref as well: two activations in one task must not add the sketch twice.
   const usingNow = useRef(false);
+  const [start] = useState<Sketch>(sketch?.start ?? { strokes: [], words: "" });
+  const [words, setWords] = useState(start.words);
   const useSketch = async () => {
     const canvas = canvasRef.current;
     if (!canvas || !sketch || usingNow.current) return;
+    if (!actions.length) {
+      // The board closes with this, but fades out first: a second click must not add them again.
+      usingNow.current = true;
+      return sketch.onWords?.(words.trim());
+    }
+    const made = { strokes: actions, words: words.trim() };
+    if (!redrawn) return sketch.onUse(made, null);
     usingNow.current = true;
     setUsing(true);
     cancelDrawing();
@@ -144,10 +167,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
       flat.width = canvas.width; flat.height = canvas.height;
       const ctx = flat.getContext("2d")!;
       ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(canvas, 0, 0);
-      const made = await drawingFile(flat, `sketch-${Date.now()}.png`, actions, null);
+      const png = await drawingFile(flat, `sketch-${Date.now()}.png`, actions, null);
       // Discarded while the picture was being made.
       if (!canvasRef.current) return;
-      if (made) await sketch.onUse(made.file);
+      if (png) await sketch.onUse(made, png.file);
       else toast({ title: "The sketch was not added", description: "This browser could not turn the drawing into an image. Try again.", variant: "destructive" });
     } finally {
       usingNow.current = false;
@@ -164,8 +187,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState("#000000");
   const [strokeWidth, setStrokeWidth] = useState(3);
-  const [actions, setActions] = useState<DrawAction[]>([]);
-  const onDrawn = sketch?.onDrawn, drawn = actions.length > 0;
+  const [actions, setActions] = useState<DrawAction[]>(start.strokes);
+  // Undone back to where it began, a sketch is unchanged.
+  const redrawn = actions.length !== start.strokes.length || actions.some((action, i) => action !== start.strokes[i]);
+  const onDrawn = sketch?.onDrawn, drawn = redrawn || words.trim() !== start.words;
   // A board that is gone holds nothing, however it went.
   useLayoutEffect(() => { onDrawn?.(drawn); return () => onDrawn?.(false); }, [drawn, onDrawn]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
@@ -462,7 +487,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     try {
       const made = await drawingFile(canvas, reopened ? photo.name : markupFileName(photo.name), snapshot, under.current?.id ?? null);
       if (!made) throw new Error("The markup could not be rendered.");
-      const receipt = await uploadProjectFile(source.projectId, made.file);
+      // Made from the file that is open, also when that is an earlier drawing.
+      const receipt = await uploadProjectFile(source.projectId, made.file, { origin: "markup", sourceFileId: photo.id });
       setStrokesNote(made.kept ? "" : "Saved as a picture only: its strokes cannot be changed later.");
       setSaveState({ kind: "saved", file: receipt.file, actions: snapshot });
       return receipt.file;
@@ -481,24 +507,16 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     try {
       const file = await saveMarkup();
       if (!file) return;
-      const key = `project_${source.projectId}_human_outputs`;
-      let outputs: Array<{ id: string; name: string; type: string; url: string }> = [];
       try {
-        const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
-        if (Array.isArray(parsed)) outputs = parsed;
-      } catch { /* Start a fresh list. */ }
-      outputs = [...outputs.filter(o => o.id !== file.id), { id: file.id, name: file.name, type: "image", url: file.url }];
-      try {
-        localStorage.setItem(key, JSON.stringify(outputs));
         sessionStorage.setItem(`project_${source.projectId}_initial_prompt`,
           `Generate a professional scenography ${type === "vector" ? "CAD file" : "rendered image"} based on my attached markup (${file.name}).`);
         sessionStorage.setItem(`project_${source.projectId}_initial_output`, type === "vector" ? "cad" : "image");
       } catch {
         // The markup is saved; only the hand-off to the project's chat failed.
-        toast({ title: "Markup saved", description: "Open the project to generate from it.", variant: "destructive" });
+        toast({ title: "Markup saved", description: "Open the project's conversations to generate from it.", variant: "destructive" });
         return;
       }
-      window.location.href = `/projects/${encodeURIComponent(source.projectId)}`;
+      window.location.href = `/projects/${encodeURIComponent(source.projectId)}/conversations`;
     } finally {
       setIsGenerating(false);
     }
@@ -519,7 +537,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     <div ref={boardRef} className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-lg font-semibold">{reopened ? "Drawing" : source ? "Mark up photo" : "Sketch a reference"}</h1>
+          <h1 className="text-lg font-semibold">{reopened ? "Drawing" : source ? "Mark up photo" : "Draw a reference"}</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
         </div>
         {source && (
@@ -565,8 +583,9 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
           {sketch ? (
             <>
               <Button variant="outline" size="sm" className="min-h-11 rounded-full sm:min-h-8" onClick={sketch.onCancel} data-testid="button-cancel-sketch">Cancel</Button>
-              <Button size="sm" className="min-h-11 rounded-full sm:min-h-8" disabled={using || actions.length === 0} onClick={() => void useSketch()} data-testid="button-use-sketch">
-                {using ? "Adding…" : "Add to brief"}
+              {/* Not disabled while it adds: that would drop the focus, which goes back to the brief from here. */}
+              <Button size="sm" className="min-h-11 rounded-full sm:min-h-8 aria-disabled:opacity-50" aria-disabled={using || undefined} disabled={!using && !(actions.length ? drawn : sketch.onWords && words.trim())} onClick={() => void useSketch()} data-testid="button-use-sketch">
+                {using ? sketch.start ? "Saving…" : "Adding…" : !actions.length && words.trim() ? "Add these words to the brief" : sketch.start ? "Save changes" : "Add to brief"}
               </Button>
             </>
           ) : (
@@ -790,6 +809,13 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
           </Card>
         </div>
       </div>
+      {sketch && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2">
+          <label htmlFor="sketch-words" className="text-xs text-muted-foreground">What it shows, in words</label>
+          {/* Fixed while the sketch is being added: what is written then would not go with it. */}
+          <Input id="sketch-words" className="h-11 min-w-0 flex-1 basis-56 sm:h-9 touch:min-h-11" value={words} maxLength={500} readOnly={using} onChange={(e) => setWords(e.target.value)} />
+        </div>
+      )}
     </div>
   );
 }

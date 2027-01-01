@@ -188,6 +188,13 @@ describe("a file stored while scanning was off", () => {
     expect((await env.BUCKET.list({ prefix: "quarantine/" })).objects).toEqual([]);
   });
 
+  it("is in the file index after the check, if an earlier try stopped before it", async () => {
+    await before();
+    await env.DB.prepare("DELETE FROM project_files").run();
+    expect((await upload()).status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM project_files").first("n")).toBe(1);
+  });
+
   it.each([["fails the check", answer({ ...clean, clean: false }), 422, 404], ["cannot be checked", answer("down", 500), 503, 200]])(
     "that %s", async (_name, reply, status, read) => {
       const { url } = await before();

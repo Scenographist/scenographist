@@ -147,3 +147,13 @@ it("Speak pressed again before the last recording has ended starts when it has, 
   act(() => Fake.last.end());
   expect([result.current.recording, Fake.last.started]).toEqual([false, 2]);
 });
+
+it("keeps the words that were still being settled when the browser ends by itself", () => {
+  install();
+  const said = vi.fn();
+  const { result } = renderHook(() => useDictation(said));
+  act(() => result.current.toggle());
+  act(() => Fake.last.say([["two chairs", true], ["and a lamp", false]]));
+  act(() => Fake.last.end());
+  expect(said).toHaveBeenLastCalledWith("two chairs and a lamp");
+});

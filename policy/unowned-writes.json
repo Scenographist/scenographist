@@ -122,8 +122,14 @@
       "file": "worker/services/sceneCommands.ts",
       "why": "The same call made the command with its owner.",
       "statements": [
-        "UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?",
         "UPDATE scene_commands SET take_id = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/speckle-store.ts",
+      "why": "The hourly sweep removes every account's expired previews.",
+      "statements": [
+        "DELETE FROM connector_previews WHERE expires_at <= ?"
       ]
     },
     {

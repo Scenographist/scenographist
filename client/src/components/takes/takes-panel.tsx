@@ -35,6 +35,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { AfterClose } from "@/components/ui/after-close";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Input } from "@/components/ui/input";
@@ -203,18 +204,6 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
       />
     </div>
   );
-}
-
-/**
- * Runs once the panel has left the page. Radix returns focus in a timeout set
- * while it unmounts, so this waits one more: a dialog opened here then
- * remembers the control that opened the panel, not one that has gone.
- */
-function AfterClose({ run }: { run: () => void }) {
-  const latest = useRef(run);
-  latest.current = run;
-  useEffect(() => () => void setTimeout(() => setTimeout(() => latest.current())), []);
-  return null;
 }
 
 /**

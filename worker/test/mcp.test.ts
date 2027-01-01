@@ -191,9 +191,9 @@ describe("MCP protocol", () => {
       );
     }
     expect(byName.get("set material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
-    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal"])
+    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal", "return_changes", "report_changes"])
       expect(byName.has(name)).toBe(true);
-    expect(byName.size).toBe(sceneTools.length + 6);
+    expect(byName.size).toBe(sceneTools.length + 8);
   });
 
   it("answers unknown methods with a JSON-RPC error", async () => {
@@ -313,7 +313,7 @@ describe("MCP scene tools", () => {
     const state = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
     const blender = state.clients.find((c: any) => c.kind === "blender");
     expect(blender.state).toBe("out of sync");
-    expect(blender.conflicts).toEqual([{ objectId: "truss", objectName: "Ring truss" }]);
+    expect(blender.conflicts).toMatchObject([{ objectId: "truss", objectName: "Ring truss" }]);
     // An untouched object rebases cleanly through the #11 service and clears the conflict.
     const ok = await call(token, "submit_ops", {
       sceneId,

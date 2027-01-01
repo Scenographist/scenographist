@@ -180,23 +180,13 @@ test('every listed announcement matches an accessible name in today\'s DOM (not 
     if (!page.url().endsWith(manifest.routes[a.route])) await page.goto(manifest.routes[a.route]);
     const n = name(a.expected);
     // #154: file types and app categories are radios in one Filters sheet; on a
-    // phone the Settings sections open from the Section chooser.
+    // phone Settings starts with a list of its sections.
     const sheet = page.getByRole('dialog', { name: 'Filters' });
     if (a.id.startsWith('files-filter-') || a.id.startsWith('apps-category-')) {
       if (!(await sheet.isVisible())) await page.getByTestId(a.id.startsWith('files-') ? 'files-filters-open' : 'apps-filters-open').click();
       const group = a.id.startsWith('files-') ? 'File type' : 'App categories';
       await expect(sheet.getByRole('radiogroup', { name: group }).getByRole('radio', { name: n, exact: true })).toBeVisible();
     } else if (a.id.startsWith('settings-section-')) {
-      // page.goto can return before the settings dialog paints. On a phone the
-      // section list stays hidden until the chooser opens, so a visibility
-      // check taken before that paint skips the chooser and the section button
-      // never appears.
-      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
-      const chooser = page.getByTestId('settings-section-chooser');
-      if ((page.viewportSize()?.width ?? 0) < 640) {
-        await expect(chooser).toBeVisible();
-        if ((await chooser.getAttribute('aria-expanded')) !== 'true') await chooser.click();
-      }
       await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n, exact: true })).toBeVisible();
     }
     else if (a.id === 'field-chooser') {

@@ -41,7 +41,10 @@ async function fetchUser(client: QueryClient): Promise<User | null> {
 }
 
 async function logout(): Promise<void> {
-  window.location.href = "/api/logout";
+  const response = await fetch("/api/logout", { method: "POST", credentials: "include" });
+  if (!response.ok) throw new Error(`${response.status}: ${response.statusText}`);
+  // A full load, so nothing of this account stays in memory.
+  window.location.href = "/";
 }
 
 export function useAuth() {
@@ -55,12 +58,7 @@ export function useAuth() {
 
   const recheck = useCallback(() => void refetch(), [refetch]);
 
-  const logoutMutation = useMutation({
-    mutationFn: logout,
-    onSuccess: () => {
-      queryClient.setQueryData(["/api/auth/user"], null);
-    },
-  });
+  const logoutMutation = useMutation({ mutationFn: logout });
 
   return {
     user,

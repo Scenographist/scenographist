@@ -32,9 +32,9 @@ opens there too: it has the keys and shows the percentage in its caption, but no
 buttons, because that pane can be too small for them. Field draws no frame rate,
 grid note or selection size on the canvas; the scale bar stays.
 
-The last measurement and the draft notes can be read outside Field: in Guided in
-the object's size panel (and all of them in Scene tools; the object list marks
-their rows "note"), in Advanced above the inspector. **Open in Field** goes to
+The last measurement and the draft notes can be read outside Field: in Guided on
+a computer in Precision, From the site, and on a phone in the object's size sheet and
+in Scene tools, From the site (the object list marks their rows "note"), in Advanced above the inspector. **Open in Field** goes to
 the note or the measurement. They are still only in this browser.
 
 A sheet takes its own place between the scene and the thumb actions, and beside

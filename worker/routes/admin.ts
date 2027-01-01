@@ -12,9 +12,17 @@ import { currentSessionId } from "../auth/session";
 import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
+import { alerting } from "../services/admin/alerts";
 import { buildOverview, findIncident } from "../services/admin/overview";
+import { NOTICE_AREA_MAX, NOTICE_BODY_MAX, NOTICE_SEVERITIES } from "../../shared/service-notice";
+import { readSwitches, setSwitch, switchProblem } from "../services/switches";
+import { isProviderId } from "../services/providers";
+import { PLAN_IDS } from "../../shared/plans";
+import { SWITCHES, SWITCH_REASON_MAX } from "../../shared/service-switch";
+import { endNotice, listNotices, postNotice } from "../services/admin/notices";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
-import { HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
+import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
+import { reconcileCredits } from "../services/credit-ledger";
 import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
 import { conditionalAuditStatement, writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
@@ -58,9 +66,17 @@ const settleSchema = z
     evidence: reason,
   })
   .strict();
+const adjustSchema = z
+  .object({
+    userId: z.string().min(1).max(100),
+    credits: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 1_000_000, "Give a whole number of credits other than zero"),
+    operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/, "An operation id is required"),
+    reason,
+  })
+  .strict();
 const revokeSchema = z.object({ reason }).strict();
 
-admin.get("/api/admin/overview", async (c) => c.json(await buildOverview(c.env)));
+admin.get("/api/admin/overview", async (c) => c.json({ ...(await buildOverview(c.env)), alerting: alerting(c.env) }));
 
 /** #131 read-only recovery report, on demand (docs/recovery-drills.md). */
 admin.get("/api/admin/recovery", async (c) => c.json(await recoverySection(c.env)));
@@ -79,17 +95,22 @@ function timeFilter(value: string | undefined, name: string) {
   return new Date(ms).toISOString();
 }
 
+/** Where a page starts, or a 400. */
+function cursorOf(raw: string | undefined) {
+  if (!raw) return undefined;
+  const cursor = decodeCursor(raw);
+  if (!cursor) throw badRequest("Invalid cursor");
+  return cursor;
+}
+
 admin.get("/api/admin/audit", async (c) => {
-  const raw = c.req.query("cursor");
-  const cursor = raw ? decodeCursor(raw) : undefined;
-  if (raw && !cursor) throw badRequest("Invalid cursor");
   return c.json(
     await listAudit(c.env, {
       actor: c.req.query("actor") || undefined,
       action: c.req.query("action") || undefined,
       from: timeFilter(c.req.query("from"), "from"),
       to: timeFilter(c.req.query("to"), "to"),
-      cursor: cursor ?? undefined,
+      cursor: cursorOf(c.req.query("cursor")),
     }),
   );
 });
@@ -121,13 +142,23 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
 });
 
 /** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
-admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env)));
+admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env, cursorOf(c.req.query("cursor")))));
 
 admin.post("/api/admin/credits/settle", async (c) => {
   const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   return c.json({ settled: await settleHeldCredits(c.env, await actorOf(c), parsed.data) });
 });
+
+/** Add credits, or take unused ones back (#1078). Refused until the owner approves a limit. */
+admin.post("/api/admin/credits/adjust", async (c) => {
+  const parsed = adjustSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ adjusted: await adjustCredits(c.env, await actorOf(c), parsed.data) });
+});
+
+/** Differences between the ledger, the balances, the reservations and the jobs (#1199). Changes nothing. */
+admin.get("/api/admin/credits/reconciliation", async (c) => c.json(await reconcileCredits(c.env.DB)));
 
 /** Offboarding (#580): ends sign-ins and connected apps, not the account. */
 admin.post("/api/admin/users/:userId/end-access", async (c) => {
@@ -161,6 +192,66 @@ admin.post("/api/admin/world-copies", async (c) => {
     if (!begun) await writeAudit(c.env, { ...entry, outcome: "refused" });
     throw error;
   }
+});
+
+/** Notices are public, so their text is refused when it carries a private shape. */
+const noticeText = (label: string, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1, `${label} is required`)
+    .max(max, `${label} must be ${max} characters or fewer`)
+    .superRefine((text, ctx) => {
+      const shape = findPrivateShape(text);
+      if (shape) ctx.addIssue({ code: "custom", message: privateShapeMessage(shape) });
+    });
+const instant = (label: string) =>
+  z.string().datetime({ offset: true, message: `${label} must be an ISO timestamp` }).transform((t) => new Date(t).toISOString());
+const noticeSchema = z
+  .object({
+    severity: z.enum(NOTICE_SEVERITIES),
+    area: noticeText("The area", NOTICE_AREA_MAX),
+    body: noticeText("The text", NOTICE_BODY_MAX),
+    startsAt: instant("The start").optional(),
+    endsAt: instant("The end").nullish(),
+  })
+  .strict();
+
+admin.get("/api/admin/notices", async (c) => c.json({ notices: await listNotices(c.env) }));
+
+admin.post("/api/admin/notices", async (c) => {
+  const parsed = noticeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  const nowIso = new Date().toISOString();
+  const { startsAt = nowIso, endsAt = null, ...text } = parsed.data;
+  if (endsAt && (endsAt <= startsAt || endsAt <= nowIso)) throw badRequest("The end must be after the start and in the future");
+  return c.json({ notice: await postNotice(c.env, await actorOf(c), { ...text, startsAt, endsAt }) }, 201);
+});
+
+admin.post("/api/admin/notices/:id/end", async (c) =>
+  c.json({ notice: await endNotice(c.env, await actorOf(c), c.req.param("id")) }));
+
+const switchSchema = z
+  .object({
+    name: z.string().refine((n) => Object.hasOwn(SWITCHES, n) || (n.startsWith("generation.") && isProviderId(n.slice(11))), "Unknown switch"),
+    scope: z.string().refine((s) => s === "all" || PLAN_IDS.some((p) => s === `plan:${p}`) || /^account:[A-Za-z0-9_-]{1,64}$/.test(s), "Choose everyone, a plan or an account id"),
+    /** null removes the switch, so the next wider one applies. */
+    paused: z.boolean().nullable(),
+    reason: noticeText("The reason", SWITCH_REASON_MAX).nullish(),
+  })
+  .strict();
+
+admin.get("/api/admin/switches", async (c) => c.json({ switches: await readSwitches(c.env) }));
+
+admin.post("/api/admin/switches", async (c) => {
+  const parsed = switchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  const { name, scope, paused, reason = null } = parsed.data;
+  const problem = switchProblem(name, scope);
+  if (problem) throw badRequest(problem);
+  if (scope.startsWith("account:") && paused !== null &&
+    !(await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ?").bind(scope.slice(8)).first())) throw notFound("No account has this id");
+  return c.json({ switches: await setSwitch(c.env, await actorOf(c), { name, scope, paused, reason }) });
 });
 
 export default admin;

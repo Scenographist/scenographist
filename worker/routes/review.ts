@@ -1,5 +1,7 @@
 import { recordRevoked } from "../services/withdrawals";
 import { notify } from "../services/notifications";
+import { stemResponse } from "./sounds";
+import { reviewStemKey, reviewStems, stemVersion } from "../services/sound-stems";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -24,6 +26,8 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET  /api/review/:token                  take snapshot (counts a visit)
  *   GET  /api/review/:token/comments         threads, with "out of date" pins
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
+ *   GET  /api/review/:token/sounds           the take's sounds that are released now
+ *   GET  /api/review/:token/sounds/:assetId/:version/audio  a released sound of the take
  *   POST /api/review/:token/comments         pin or reply      (comment links;
  *                                            Idempotency-Key replays, #138)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
@@ -51,10 +55,11 @@ import type { CameraParams } from "../../shared/lens/film/schema";
 import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
+import { accountPlan, noRoom, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
-import { signGrant } from "../review/grant";
+import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
 import { sha256Hex } from "../../shared/export/take-publication";
 
@@ -456,6 +461,18 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
   const body = await parseBody(c, createLinkSchema);
+  // An optional Idempotency-Key names one request, as for comments below: a
+  // repeat of it answers with the link that was made instead of a second one.
+  const header = c.req.header("Idempotency-Key");
+  if (header !== undefined && !operationKey.safeParse(header).success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  const token = header === undefined ? generateToken() : await linkToken(c.env.SESSION_SECRET, [userId, row.id, header, body]);
+  const tokenHash = await hashToken(token);
+  const made = () => c.env.DB.prepare("SELECT * FROM review_links WHERE token_hash = ?").bind(tokenHash).first<ReviewLinkRow>();
+  const before = header === undefined ? null : await made();
+  if (before) {
+    if (linkState(before) !== "active") throw new ApiError(409, "This link was already made and has ended. Create a new one.");
+    return c.json({ link: toLinkSummary(before), token, path: `/review/${token}` });
+  }
   let take = body.takeId
     ? await takeOf(c.env, userId, body.takeId)
     : await latestTake(c.env, userId, row.id);
@@ -466,7 +483,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
-  const token = generateToken();
+  // The write itself decides whether there is room, so a repeat never meets a limit that its own first try filled.
+  const account = await accountPlan(c.env.DB, userId), free = room(account, "review-link.count");
   const linkId = newId("rvw");
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
@@ -475,7 +493,9 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
+     ON CONFLICT(token_hash) DO NOTHING`,
   )
     .bind(
       linkId,
@@ -484,21 +504,21 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       chosen.id,
       chosen.name,
       chosen.scene_revision,
-      await hashToken(token),
+      tokenHash,
       body.access,
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
+      ...free.args,
       await currentSessionId(c),
       userId,
     )
     .run();
-  if (!inserted.meta.changes) throw unauthorized();
-  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
-    .bind(linkId)
-    .first<ReviewLinkRow>();
+  // No new row: the same request made the link a moment ago, the plan has no room, or this person's access ended.
+  const link = inserted.meta.changes || header !== undefined ? await made() : null;
+  if (!link) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
   // The token is shown once; only its hash is stored.
-  return c.json({ link: toLinkSummary(link!), token, path: `/review/${token}` }, 201);
+  return c.json({ link: toLinkSummary(link), token, path: `/review/${token}` }, 201);
 });
 
 review.get("/api/scenes/:id/review-links", async (c) => {
@@ -749,7 +769,7 @@ const assetReads = rateLimit("RL_REVIEW_ASSETS");
 /** Every anonymous review route spends exactly one review limiter. */
 review.use("/api/review/:token/*", async (c, next) => {
   const rest = c.req.path.split("/").slice(4);
-  if (rest[0] === "assets") return assetReads(c, next);
+  if (rest[0] === "assets" || rest[0] === "sounds") return assetReads(c, next);
   if (c.req.method === "POST" && (rest[0] === "unlock" || rest[0] === "comments")) return strict(c, next);
   return reads(c, next);
 });
@@ -872,6 +892,25 @@ review.get("/api/review/:token/assets/*", async (c) => {
   headers.set("etag", object.httpEtag);
   headers.set("Cache-Control", REVIEW_ASSET_CACHE);
   return new Response(object.body, { headers });
+});
+
+/** #1113, #1114: the sounds the frozen take uses, while they are released. */
+async function linkSound(c: Context<AppEnv>) {
+  const { link } = await loadLink(c);
+  const take = await linkTake(c.env, link);
+  const scene = await c.env.DB.prepare("SELECT project_id FROM scenes WHERE id = ? AND user_id = ?")
+    .bind(link.scene_id, link.user_id).first<{ project_id: string }>();
+  if (!scene) throw notFound("Sound not found");
+  return { userId: link.user_id, projectId: scene.project_id, take: take.scene };
+}
+review.get("/api/review/:token/sounds", async (c) => {
+  const { userId, projectId, take } = await linkSound(c);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await reviewStems(c.env, userId, projectId, take));
+});
+review.get("/api/review/:token/sounds/:assetId/:version/audio", async (c) => {
+  const { userId, projectId, take } = await linkSound(c);
+  return stemResponse(c, await reviewStemKey(c.env, userId, projectId, take, c.req.param("assetId"), stemVersion(c.req.param("version"))));
 });
 
 /**

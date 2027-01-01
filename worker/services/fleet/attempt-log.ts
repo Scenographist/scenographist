@@ -12,7 +12,7 @@ import { credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
 import { fleetRoot } from "../../lib/storage-keys";
 
-interface Row { id: string; number: number; job_id: string; tenant_id: string; request_id: string; node_id: string }
+export interface Row { id: string; number: number; job_id: string; tenant_id: string; request_id: string; node_id: string }
 const COLUMNS = "a.id,a.number,a.job_id,a.node_id,j.tenant_id,j.request_id";
 /** Beside the attempt's outputs, so its IDs alone find it. */
 export const attemptLogKey = (env: Env, row: Pick<Row, "id" | "job_id" | "tenant_id">) =>
@@ -41,14 +41,14 @@ export const ATTEMPT_LOG_DAYS: number | null = null;
 const DAY_MS = 86_400_000;
 /** Where a pass over ended attempts goes on. An attempt can end in the past, so each new pass starts without one. */
 export interface AttemptPlace { endedMs: number; id: string }
-interface EndedRow extends Row { finished_ms: number }
+export interface EndedRow extends Row { finished_ms: number }
 
-/** Ended attempts in a time range, oldest first, one page at a time. */
-async function endedAttempts(env: Env, after: AttemptPlace | null, limit: number, range: { from?: number; before?: number }) {
+/** Ended attempts in a time range, oldest first, one page at a time. `rejected` leaves out those whose result was accepted. */
+export async function endedAttempts(env: Env, after: AttemptPlace | null, limit: number, range: { from?: number; before?: number; rejected?: boolean }) {
   const from = after ?? { endedMs: range.from ?? 0, id: "" };
   const { results } = await env.DB.prepare(
     `SELECT ${COLUMNS},a.finished_ms FROM fleet_fixture_attempts a JOIN fleet_fixture_jobs j ON j.id=a.job_id
-      WHERE j.environment=? AND a.finished_ms IS NOT NULL AND (a.finished_ms,a.id) > (?,?) AND a.finished_ms < ?
+      WHERE j.environment=? AND a.finished_ms IS NOT NULL AND (a.finished_ms,a.id) > (?,?) AND a.finished_ms < ?${range.rejected ? " AND a.outcome<>'succeeded'" : ""}
       ORDER BY a.finished_ms,a.id LIMIT ?`,
   ).bind(env.ENVIRONMENT, from.endedMs, from.id, range.before ?? Number.MAX_SAFE_INTEGER, limit).all<EndedRow>();
   const last = results.at(-1);

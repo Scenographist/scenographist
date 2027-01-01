@@ -174,12 +174,44 @@
       "sha256": "21157a03cc2cf5aaa418d518c3e1213c2983164e0f358ea6d4ca8337523e567e"
     },
     {
-      "name": "0081_review_owner_comments.sql",
-      "sha256": "ef6a52808c7a276e3027e42ce3e4e6dad65ea821ce76c2bd07e37a37961c1148"
+      "name": "0073_credit_ledger.sql",
+      "sha256": "b448db0f2844a537d1f155cba42e7f19056a250ee14dec9fde14130ae03a9c81"
     },
     {
-      "name": "0082_notifications.sql",
-      "sha256": "5244560e15a4ee010c89418ec22c19cd84853e8bf006748fcd1b8f4220737014"
+      "name": "0074_service_operations.sql",
+      "sha256": "8be223c51ab4d8702798d4b2e96423e3abc12eb12f4e9d345a0b195c8706d2b3"
+    },
+    {
+      "name": "0075_service_switches.sql",
+      "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
+    },
+    {
+      "name": "0076_fleet_node_bounds.sql",
+      "sha256": "3aa2e550e2169a417a577ce8e2e88723123a8bccb19e502e15815c1bdc7400a2"
+    },
+    {
+      "name": "0079_dead_letters_and_alert_state.sql",
+      "sha256": "36d375254e02893a337a67f3911bec1a811e728e4c9b3b40443287934d7194bd"
+    },
+    {
+      "name": "0080_sound_stem_versions.sql",
+      "sha256": "f894a7ea00e7d7432a160e61aa44275e2fc3ab86be1a520383500489e950677e"
+    },
+    {
+      "name": "0085_project_files.sql",
+      "sha256": "22b8d5d9d8651937f88ee2cb2150847436f53009eb368bd0dc84b9fd2b2577d7"
+    },
+    {
+      "name": "0106_connector_connections.sql",
+      "sha256": "eb666f4f4bcf11c0bfb092817dca668ef42bdc3bcf260b773b5a0717fd90e7a8"
+    },
+    {
+      "name": "0107_live_link_inbox.sql",
+      "sha256": "0cd7d56bf0a0e18fad0a867805b83ffdfe5f9f58aeaf2c5ddb9af7d0718134a7"
+    },
+    {
+      "name": "0108_review_replies_and_notices.sql",
+      "sha256": "4a23143922f644b9a2ccc53afa7df7dd416603f823ec04fd7b5fdd5add262351"
     }
   ],
   "durableObjects": [

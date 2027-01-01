@@ -172,7 +172,9 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
   const reason = (await hasColumns(db, "generation_jobs", "status_reason"))
     ? "substr(COALESCE(j.status_reason, j.error), 1, 140)"
     : "substr(j.error, 1, 140)";
-  const notCancelled = " AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')";
+  // A picture that failed was answered in its chat, and nothing here can retry or clear it.
+  const picture = (await hasColumns(db, "generation_jobs", "kind")) ? " AND j.kind IS NOT 'image'" : "";
+  const notCancelled = ` AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')${picture}`;
   const { results } = await db
     .prepare(
       capped(

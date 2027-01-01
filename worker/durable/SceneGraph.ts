@@ -28,12 +28,14 @@ import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
-import { workspaceHelp } from "../../shared/workspace-repairs";
+import { workspaceHelp, type TriedValue } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
 import { repairProvenance } from "../services/scene";
 import { deriveStage, handoffSucceeded } from "../services/stage";
+import { assertRunning, readSwitches } from "../services/switches";
+import { SOURCE_ELEMENT_KIND, SPECKLE_SCENE_SOURCE, SPECKLE_SETTING_KEY } from "../../shared/speckle-mapping";
 import { noteSceneEdited } from "../services/withdrawals";
 import { liveScene } from "../db/deleted";
 
@@ -58,6 +60,18 @@ interface Identity {
 export const MAX_REVIEWERS_PER_LINK = 12;
 /** Write sources that may set a world's providerGroundOffset (#162). */
 const PROVIDER_GROUND_SOURCES = new Set(["worlds", "takes"]);
+/**
+ * Only the Speckle import adds imported elements, says where one came from, or
+ * records which version a scene holds (#1124). They can still be unlocked,
+ * moved or deleted like anything else; the next import puts them back.
+ */
+function assertImportsKept(before: Scene, after: Scene) {
+  const origin = new Map(before.objects.filter((o) => o.kind === SOURCE_ELEMENT_KIND).map((o) => [o.id, canonicalJson(o.params)]));
+  if (after.objects.some((o) => o.kind === SOURCE_ELEMENT_KIND ? origin.get(o.id) !== canonicalJson(o.params) : origin.has(o.id)))
+    throw new ApiError(422, "Only an import can add an imported element or change where it came from. To bring one back, import its version again.");
+  if (canonicalJson(after.settings[SPECKLE_SETTING_KEY] ?? null) !== canonicalJson(before.settings[SPECKLE_SETTING_KEY] ?? null))
+    throw new ApiError(422, "Only an import can change which model version this scene holds.");
+}
 const presenceSchema = z
   .object({
     type: z.literal("presence"),
@@ -361,12 +375,12 @@ export class SceneGraph implements DurableObject {
         ? { ...input.action, quantity: { ...input.action.quantity, evidence: "designer-supplied" as const } } : input.action;
       const plan = workspacePlan(scene, action);
       if (plan.state !== "ready") {
-        const help = workspaceHelp(scene, action);
+        const tried: TriedValue[] = [], help = workspaceHelp(scene, action, tried);
         if (help?.state === "alternatives") {
           const made = await Promise.all(help.alternatives.map(a => offerDigest(a.action)));
           await this.state.storage.put(WORKSPACE_OFFERS, [...offers.filter(d => !made.includes(d)), ...made].slice(-32));
         }
-        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help });
+        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help, tried });
       }
       const id = crypto.randomUUID();
       const expires = Date.now() + APPROVAL_TTL;
@@ -539,6 +553,8 @@ export class SceneGraph implements DurableObject {
     // Repair older labels on the next committed revision, untouched objects included.
     for (const id of repairProvenance(next.objects)) provenance[id] = "visual only";
     if (metadata) Object.assign(next,metadata);
+    // A take restore brings back what this scene itself held.
+    if (source !== SPECKLE_SCENE_SOURCE && !(source === "takes" && metadata)) assertImportsKept(scene, next);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
       if (!isOwnerSceneMedia(identity.userId, key, scene.projectId))
@@ -649,6 +665,8 @@ export class SceneGraph implements DurableObject {
           new TextEncoder().encode(message).length > MAX_SCENE_BYTES * 2
         )
           throw new ApiError(413, "Operation batch too large");
+        // A socket opened before a pause does not pass the request gate again (#1329).
+        assertRunning(await readSwitches(this.env), "changes");
         const response = await this.commit(
           identity,
           await this.load(identity),

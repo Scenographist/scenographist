@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { chooseProject, startBlank } from './new-scene';
 
 // #158 site-visit hand-offs, owner decisions of 10 December:
 // D8 in-memory retry with each upload tied to its project; D9 markup saved as a
@@ -115,7 +116,7 @@ async function project(request: APIRequestContext, title: string): Promise<strin
 async function files(request: APIRequestContext, projectId: string) {
   const response = await request.get(`/api/projects/${projectId}/files`);
   expect(response.status()).toBe(200);
-  return await response.json() as { id: string; name: string; url: string; contentType: string }[];
+  return await response.json() as { id: string; name: string; url: string; contentType: string; createdAt: string; origin?: string }[];
 }
 
 async function chooseFilesProject(page: Page, title: string) {
@@ -241,9 +242,10 @@ test('D9 and Generate: markup opens over the photo, saves a PNG to the same proj
   // Generate uses the saved markup in Venue X; the model request itself is not run here.
   await page.route('**/api/projects/*/chats**', route => route.abort());
   await page.getByTestId('button-generate-image').click();
-  await expect(page).toHaveURL(new RegExp(`/projects/${x}$`));
-  const outputs = await page.evaluate(id => localStorage.getItem(`project_${id}_human_outputs`), x);
-  expect(JSON.parse(outputs!)).toEqual([expect.objectContaining({ id: markup.id, url: markup.url })]);
+  await expect(page).toHaveURL(new RegExp(`/projects/${x}/conversations$`));
+  // The markup is listed by the server, so another device shows it too (#1084).
+  expect(markup).toMatchObject({ origin: 'markup', sourceFileId: photo.id });
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /_(human_outputs|uploaded_files)$/.test(key)))).toEqual([]);
   expect((await (await context.request.get('/api/projects')).json() as unknown[]).length).toBe(projectsBefore);
   expect(posts.filter(p => p === 'POST /api/projects')).toEqual([]);
   expect(posts.filter(p => p === `POST /api/projects/${x}/files`)).toHaveLength(1);
@@ -762,12 +764,10 @@ test('D9 save and Generate: source project, failures, retry, double activation a
   await expect(state).toHaveText('Not saved');
   const beforeGenerate = markupPosts();
   await page.getByTestId('button-generate-vector').click();
-  await expect(page).toHaveURL(new RegExp(`/projects/${x}$`));
+  await expect(page).toHaveURL(new RegExp(`/projects/${x}/conversations$`));
   expect(markupPosts() - beforeGenerate).toBe(1);
   const all = await files(context.request, x);
-  const outputs = JSON.parse((await page.evaluate(id => localStorage.getItem(`project_${id}_human_outputs`), x))!) as { id: string; url: string }[];
-  const latest = outputs[outputs.length - 1];
-  expect(all.map(f => f.id)).toContain(latest.id);
+  const latest = all.filter(f => f.origin === 'markup').sort((m, n) => n.createdAt.localeCompare(m.createdAt))[0];
   const latestPixels = await decodeSaved(page, latest.url, [], [[650, 500], [350, 300]]);
   expect(latestPixels.dark).toEqual([true, true]);
   await expect.poll(() => chats.length).toBeGreaterThan(0);
@@ -907,11 +907,8 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112],
     // Create a free scene in the same explicitly chosen project. The photograph
     // and flattened markup stay project files, not fabricated scene provenance.
     await page.getByTestId('button-new-scene-header').click();
-    const newScene = page.getByRole('dialog', { name: 'New scene', exact: true });
-    // #353: the destination is shown with Change; the picker opens from it.
-    await newScene.getByRole('button', { name: 'Change', exact: true }).click();
-    await newScene.getByRole('combobox', { name: 'Project', exact: true }).selectOption(x);
-    await newScene.getByRole('button', { name: /^Create scene/ }).click();
+    await chooseProject(page, x);
+    await startBlank(page);
     await expect(page).toHaveURL(/\/studio\//);
     const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
     await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();
@@ -965,6 +962,8 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112],
       expect(projectId).toBe(x);
       expect(workingTitle).not.toBe('');
       expect(settings).toHaveProperty('takes');
+      // Which sizes were assumed is for the owner only: the link never carries it.
+      expect(settings).toHaveProperty('assumed-sizes');
       expect(sent).toMatchObject({ link: { takeId }, scene: { ...shown, projectId: '', title: '' } });
       expect(Object.keys(sent.scene.settings)).toEqual(['blockout']);
       expect(JSON.stringify(sent.scene)).not.toContain(x);

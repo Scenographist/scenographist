@@ -74,7 +74,8 @@ export type EmitterSound =
   | { state: "pending_release"; message: string; action: string }
   | {
       state: "unavailable";
-      stemState: Exclude<StemState["state"], "ready">;
+      /** `read_failed`: the release or the file could not be asked for, so trying again may help. */
+      stemState: Exclude<StemState["state"], "ready"> | "read_failed";
       message: string;
       action: string;
     };
@@ -98,6 +99,7 @@ export type TakeSound =
 const ACTION = {
   pending:
     "Release this stem version in the project's assets, then reopen the take.",
+  retry: "Check the connection and try again.",
   missing: "Choose a released stem for this source and freeze a new take.",
 } as const;
 
@@ -144,7 +146,13 @@ export async function loadTakeSound(input: {
       const key = `${stem.assetId}@${stem.version}#${stem.sha256}`;
       let sound = cache.get(key);
       if (!sound) {
-        sound = await resolveOne(input, e, stem);
+        // One failed request must not silence the other sources.
+        sound = await resolveOne(input, e, stem).catch((): EmitterSound => ({
+          state: "unavailable",
+          stemState: "read_failed",
+          message: `${e.name}: its sound could not be loaded.`,
+          action: ACTION.retry,
+        }));
         cache.set(key, sound);
       }
       all.push(sound);
