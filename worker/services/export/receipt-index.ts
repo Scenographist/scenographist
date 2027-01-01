@@ -47,7 +47,7 @@ export async function recorded<T>(env: Env, pkg: PackageRow, write: () => Promis
   return result;
 }
 
-/** Index packages that are not: those from before 0085, new ones, and any whose rows failed. True when none is left. */
+/** Index packages that are not: those from before 0111, new ones, and any whose rows failed. True when none is left. */
 export async function indexPending(env: Env, projectId?: string): Promise<boolean> {
   const limit = projectId ? ON_LIST : HOURLY;
   const { results } = await env.DB.prepare(

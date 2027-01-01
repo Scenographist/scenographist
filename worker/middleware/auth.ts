@@ -32,6 +32,7 @@ const PUBLIC_PATHS = new Set([
   // Digests of a receipt whose digest the caller already has (#1097).
   "/api/receipt-verification",
   "/api/capabilities",
+  "/api/notices",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/password/forgot",
@@ -133,24 +134,3 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   c.set("sessionAuth", session.auth);
   await next();
 });
-
-/**
- * Tier gate. The Express build accepted whatever tier the client claimed, so
- * Production was free for the asking; this reads the tier persisted by the
- * Stripe webhook instead.
- */
-const TIER_RANK: Record<string, number> = { concept: 0, studio: 1, production: 2 };
-
-export function requireTier(minimum: "concept" | "studio" | "production") {
-  return createMiddleware<AppEnv>(async (c, next) => {
-    const user = c.get("user");
-    if (!user) throw unauthorized();
-
-    if ((TIER_RANK[user.subscriptionTier] ?? 0) < TIER_RANK[minimum]) {
-      throw forbidden(
-        `This feature requires the ${minimum} plan. Your current plan is ${user.subscriptionTier}.`,
-      );
-    }
-    await next();
-  });
-}

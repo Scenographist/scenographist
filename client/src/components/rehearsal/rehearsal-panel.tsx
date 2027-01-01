@@ -26,12 +26,16 @@ export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 type FiredCue = Extract<PlaybackEvent, { type: "cue" }>;
 
-export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange }: {
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange, active = true, skipped }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
   review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
   visitCue?: JourneyCue;
   /** A stop chosen earlier, kept by the host across reopening; ignored if the scene no longer has it. */
   initialStopId?: string | null; onStopChange?: (stopId: string) => void;
+  /** False while the host keeps it out of sight: nothing goes on playing there. */
+  active?: boolean;
+  /** Ids of the cues the host leaves out here and keeps in the score, so that a new cue takes none of them. */
+  skipped?: string[];
 }) {
   const history = useRef(new EditHistory(initial));
   const [score, setScore] = useState(initial);
@@ -103,6 +107,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   });
 
   useEffect(() => {
+    if (active || !playback.current.playing) return;
+    playback.current.apply({ kind: "pause" });
+    sync();
+  }, [active]);
+
+  useEffect(() => {
     if (!openAt) return;
     const opened = reopenPin(openAt, takeId ? { id: takeId, score } : null);
     if (!opened.ok) { setMessage({ text: opened.error, kind: "alert" }); return; }
@@ -149,7 +159,7 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     const light = lightFor();
     if (!light) { setMessage({ text: "No light to fade. Add a lighting position in the Stage lens, then add the cue.", kind: "alert" }); addRef.current?.focus(); return; }
     const at = snapTick(playback.current.tick, score.frameRate, snapping);
-    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48 }), "add light fade", addRef.current);
+    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48, taken: skipped }), "add light fade", addRef.current);
   };
   const toggle = () => {
     if (document.visibilityState === "hidden") return;
@@ -234,7 +244,14 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
           <LoopEditor key={JSON.stringify([score.loop, rate])} score={score} commit={commit} />
           <FrameRateForm key={`${rate.num}/${rate.den}`} score={score} commit={commit} />
           {review && <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!takeId || undefined} aria-describedby={takeId ? undefined : "rehearsal-pin-reason"}
-            onClick={() => { if (takeId) void review.pin({ takeId, cueId: shown, tick: playback.current.tick }).then(() => setMessage({ text: `Comment pinned at ${formatTimecode(playback.current.tick, rate)}`, kind: "status" })); }}>Pin review comment here</button>}
+            onClick={() => {
+              if (!takeId) return;
+              const at = playback.current.tick;
+              void review.pin({ takeId, cueId: shown, tick: at }).then(
+                () => setMessage({ text: `Comment pinned at ${formatTimecode(at, rate)}`, kind: "status" }),
+                (e: unknown) => setMessage({ text: e instanceof Error ? e.message : "Comment not confirmed.", kind: "alert" }),
+              );
+            }}>Pin review comment here</button>}
           {review && !takeId && <p id="rehearsal-pin-reason">Save a take first: review comments pin to a frozen take.</p>}
           <table aria-label="Cue sheet" className="w-full text-xs">
             <thead><tr><th>ID</th><th>Label</th><th>Trigger</th><th>Time</th><th>Ticks</th><th>Changes</th></tr></thead>
@@ -329,7 +346,7 @@ function ObjectCueForm({ scene, score, stop, at, commit }: { scene: Scene; score
   );
   return (
     <fieldset className="space-y-2 border p-2"><legend>Change an object</legend>
-      <p className="text-xs text-muted-foreground">When a visitor walks into {stop.zoneName}, from the playhead on. Play it by walking the scene in Guided.</p>
+      <p className="text-xs text-muted-foreground">When a visitor walks into {stop.zoneName}, from the playhead on. Play it by walking the scene in the simple Studio.</p>
       <div className="flex flex-wrap gap-2">
         <label>Object<select className="ml-1 h-11 max-w-full rounded border bg-background px-2" value={objectId} onChange={(e) => setObjectId(e.target.value)}>{objects.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
         <label>What it does<select className="ml-1 h-11 rounded border bg-background px-2" value={does} onChange={(e) => setDoes(e.target.value as typeof does)}>

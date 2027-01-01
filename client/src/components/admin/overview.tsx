@@ -28,6 +28,7 @@ import {
   type Overview,
   type ProvidersData,
   type QueueData,
+  type ScheduleData,
   type SectionEnvelope,
   type SectionKey,
   type SectionStatus,
@@ -67,6 +68,7 @@ const TITLES: Record<SectionKey, string> = {
   auth: "Sign-in",
   connectors: "Connectors",
   capabilities: "Environment readiness",
+  schedule: "Hourly jobs",
 };
 const STATUSES: readonly string[] = ["ok", "degraded", "unavailable"];
 
@@ -485,6 +487,42 @@ function CapabilitiesSection({ data, now }: { data: CapabilitiesData; now: numbe
   );
 }
 
+/** What each hourly job is for, in an operator's words. */
+const JOB_LABEL: Record<string, string> = {
+  sweepDeleted: "Delete what is past its 30 days",
+  pruneTelemetry: "Remove old request records",
+  recoverExports: "Restart stuck exports",
+  sweepQuarantine: "Remove held uploads nobody needs",
+  sweepRevocations: "Confirm withdrawn access",
+  sendAlerts: "Send alerts to operators",
+};
+
+const ALERTING: Record<string, string> = {
+  on: "Alerting is on: a change in any section is sent within the hour.",
+  off: "Alerting is off: nobody is told when a section changes. It needs a destination (ALERT_WEBHOOK_URL).",
+  invalid: "Alerting is not working: the destination that was set is not an https address.",
+};
+
+function ScheduleSection({ data, now }: { data: ScheduleData; now: number }) {
+  const rows = list(data.tasks);
+  return (
+    <DataTable
+      label="Last runs of the hourly jobs"
+      columns={["Job", "State", "Last worked", "Last failed"]}
+      empty="No hourly jobs reported."
+      rows={
+        rows &&
+        rows.map((t) => [
+          JOB_LABEL[t.task] ?? safeText(t.task),
+          <span key="state" data-testid="schedule-state">{t.late === true ? "late" : t.late === false ? "on time" : notReported}</span>,
+          t.lastOkAt ? <TimeAgo key="ok" iso={t.lastOkAt} now={now} /> : <span key="ok" className="text-muted-foreground">not yet</span>,
+          t.lastFailedAt ? <TimeAgo key="failed" iso={t.lastFailedAt} now={now} /> : <span key="failed" className="text-muted-foreground">never</span>,
+        ])
+      }
+    />
+  );
+}
+
 /** Open an incident from a correlation id an operator already holds (an error body, a support thread). */
 function IncidentLookup() {
   const [, navigate] = useLocation();
@@ -616,6 +654,9 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
           The server reports overview contract version {version}; this console reads version {SUPPORTED_CONTRACT_VERSION}. Fields it does not know are not shown.
         </p>
       )}
+      {data && ALERTING[data.alerting ?? ""] && (
+        <p className="text-xs text-muted-foreground" data-testid="admin-alerting">{ALERTING[data.alerting ?? ""]}</p>
+      )}
       {data && (
         <>
           <IncidentLookup />
@@ -629,6 +670,7 @@ export function OverviewView({ onDenied }: { onDenied: () => void }) {
             {card("auth", (d) => <AuthSection data={d} />)}
             {card("connectors", (d) => <ConnectorsSection data={d} />)}
             {card("capabilities", (d) => <CapabilitiesSection data={d} now={now} />)}
+            {card("schedule", (d) => <ScheduleSection data={d} now={now} />)}
           </div>
           <RecoveryCheck onDenied={onDenied} />
         </>

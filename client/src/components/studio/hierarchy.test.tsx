@@ -295,6 +295,12 @@ it("separates object and state words in the DOM as well as visually", () => {
   }
 });
 
+it("does not call an object failed whose outcome nobody knows", () => {
+  render(<Outliner scene={dressScene} selected={[]} onSelect={vi.fn()} onEdit={vi.fn()} disabled={false} mode="Dress"
+    jobs={[job("j1", "table", { status: "failed", error: "Timed out", reconciliationRequired: true })]} />);
+  expect(screen.getByRole("button", { name: "Table · result not known" })).toBeTruthy();
+});
+
 it("keeps one separator, a matching name and the focused row through names and status changes", () => {
   // Punctuation, a blank fallback, a name containing a status word and a
   // right-to-left name with a numeric suffix.

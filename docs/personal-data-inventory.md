@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (142)
+## Columns that can hold personal data (174)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -45,6 +45,16 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `chat_messages` | `content` | free text typed by a person | retention to be decided |
 | `chat_messages` | `attachments` | reference to a stored or uploaded file | retention to be decided |
 | `chat_messages` | `outputs` | structured data that can contain text a person typed | retention to be decided |
+| `connector_connections` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `connector_connections` | `label` | free text typed by a person | retention to be decided |
+| `connector_previews` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `connector_receipts` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_disputes` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_ledger` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_ledger` | `actor_user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_ledger` | `reason` | free text typed by a person | retention to be decided |
+| `credit_lots` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `credit_postings` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `export_dispatches` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `export_dispatches` | `last_error` | error or detail text that can repeat what a person typed | retention to be decided |
 | `export_files` | `path` | reference to a stored or uploaded file | retention to be decided |
@@ -58,8 +68,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `export_repairs` | `reason` | free text typed by a person | retention to be decided |
 | `export_repairs` | `detail` | error or detail text that can repeat what a person typed | retention to be decided |
 | `export_validations` | `path` | reference to a stored or uploaded file | retention to be decided |
+| `fleet_enrollment_grants` | `device_class` | browser or device details | retention to be decided |
+| `fleet_fixture_attempts` | `uploads` | reference to a stored or uploaded file | retention to be decided |
 | `fleet_fixture_jobs` | `device_class` | browser or device details | retention to be decided |
 | `fleet_nodes` | `display_name` | a person's name | retention to be decided |
+| `fleet_nodes` | `device_class` | browser or device details | retention to be decided |
 | `fleet_sweep_events` | `reason` | free text typed by a person | retention to be decided |
 | `generation_jobs` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `generation_jobs` | `prompt` | free text typed by a person | retention to be decided |
@@ -75,9 +88,12 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_plan_steps` | `outputs_json` | structured data that can contain text a person typed | retention to be decided |
 | `generation_plans` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `generation_plans` | `plan_json` | structured data that can contain text a person typed | retention to be decided |
+| `live_link_inbox` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `live_link_receivers` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `mcp_proposals` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `mcp_proposals` | `calls` | structured data that can contain text a person typed | retention to be decided |
 | `mcp_proposals` | `rows` | structured data that can contain text a person typed | retention to be decided |
+| `notifications` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `oauth_audit` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `oauth_audit` | `reason` | free text typed by a person | retention to be decided |
 | `oauth_clients` | `client_name` | free text typed by a person | retention to be decided |
@@ -96,6 +112,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `password_resets` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_chats` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_chats` | `title` | free text typed by a person | retention to be decided |
+| `project_files` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `project_files` | `name` | free text typed by a person | retention to be decided |
 | `project_media_versions` | `verifier` | sign-in secret or token (or its hash) | retention to be decided |
 | `project_versions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_versions` | `description` | free text typed by a person | retention to be decided |
@@ -108,6 +126,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `review_comments` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `review_comments` | `author_name` | a person's name | retention to be decided |
 | `review_comments` | `body` | free text typed by a person | retention to be decided |
+| `review_comments` | `author_user_id` | links the row to an account or names a person | retention to be decided |
 | `review_decisions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `review_decisions` | `note` | free text typed by a person | retention to be decided |
 | `review_decisions` | `reviewer_name` | a person's name | retention to be decided |
@@ -115,6 +134,10 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `review_links` | `take_name` | free text typed by a person | retention to be decided |
 | `review_links` | `token_hash` | sign-in secret or token (or its hash) | retention to be decided |
 | `review_links` | `password_hash` | sign-in secret or token (or its hash) | retention to be decided |
+| `review_take_comments` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `review_take_comments` | `author_user_id` | links the row to an account or names a person | retention to be decided |
+| `review_take_comments` | `author_name` | a person's name | retention to be decided |
+| `review_take_comments` | `body` | free text typed by a person | retention to be decided |
 | `review_viewpoints` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `review_viewpoints` | `name` | free text typed by a person | retention to be decided |
 | `scene_commands` | `user_id` | links the row to an account or names a person | retention to be decided |
@@ -126,9 +149,18 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenes` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `scenes` | `title` | free text typed by a person | retention to be decided |
 | `scenes` | `graph` | structured data that can contain text a person typed | retention to be decided |
+| `service_notices` | `body` | free text typed by a person | retention to be decided |
+| `service_notices` | `created_by` | links the row to an account or names a person | retention to be decided |
+| `service_notices` | `ended_by` | links the row to an account or names a person | retention to be decided |
+| `service_switches` | `name` | free text typed by a person | retention to be decided |
+| `service_switches` | `reason` | free text typed by a person | retention to be decided |
+| `service_switches` | `changed_by` | links the row to an account or names a person | retention to be decided |
 | `sessions` | `id` | sign-in secret or token (or its hash) | retention to be decided |
 | `sessions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sessions` | `auth_subject` | account identifier at an outside service | retention to be decided |
+| `sound_stem_versions` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `sound_stem_versions` | `name` | free text typed by a person | retention to be decided |
+| `sound_stem_versions` | `rights` | structured data that can contain text a person typed | retention to be decided |
 | `sprints` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sprints` | `name` | free text typed by a person | retention to be decided |
 | `sprints` | `goal` | free text typed by a person | retention to be decided |
@@ -158,12 +190,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (66)
+## Every table (84)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
+| `alert_state` | `migrations/0079_dead_letters_and_alert_state.sql` | 0 | `section`, `kind`, `told_at` |
 | `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |
 | `auth_events` | `migrations/0013_admin.sql` | 0 | `minute`, `kind`, `count` |
 | `breakdowns` | `migrations/0003_breakdowns.sql` | 7 | `id`, `project_id`, `scene_id`, `discipline`, `fixed_dimensions`, `header`, `status`, `model_id`, `duration_ms`, `quoted_credits`, `created_at`, `updated_at`, `request_id`, `plan_id`, `plan_operation_id` |
@@ -172,17 +205,25 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `build_pieces` | `migrations/0010_build_sheet.sql` | 4 | `id`, `scene_id`, `object_id`, `template`, `source_kind`, `fidelity`, `job_id`, `status`, `created_at`, `updated_at` |
 | `cad_operations` | `migrations/0030_cad_operations.sql` | 0 | `scene_id`, `operation_id`, `object_id`, `scene_revision`, `request_digest`, `receipt` |
 | `chat_messages` | `migrations/0001_initial_schema.sql` | 4 | `id`, `chat_id`, `project_id`, `role`, `created_at` |
+| `connector_connections` | `migrations/0106_connector_connections.sql` | 2 | `id`, `connector`, `host`, `project_id`, `scene_id`, `token_ciphertext`, `created_at`, `expires_at`, `revoked_at` |
+| `connector_previews` | `migrations/0106_connector_connections.sql` | 1 | `id`, `connection_id`, `scene_id`, `plan`, `expires_at` |
+| `connector_receipts` | `migrations/0106_connector_connections.sql` | 1 | `exchange_id`, `connection_id`, `scene_id`, `status`, `receipt`, `at` |
+| `credit_disputes` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `payment_ref`, `status`, `opened_at`, `closed_at` |
+| `credit_ledger` | `migrations/0073_credit_ledger.sql` | 3 | `seq`, `kind`, `microcredits`, `source_id`, `lot_id`, `job_id`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
+| `credit_lots` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `origin`, `granted_microcredits`, `remaining_microcredits`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
+| `credit_postings` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `ledger_seq`, `lot_id`, `microcredits` |
+| `dead_letters` | `migrations/0079_dead_letters_and_alert_state.sql` | 0 | `message_id`, `kind`, `target_id`, `recorded_at` |
 | `export_dispatches` | `migrations/0025_export_dispatch.sql` | 2 | `package_id`, `request_id`, `state`, `total`, `sent`, `attempts`, `created_at`, `updated_at` |
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status`, `sha256`, `sha256_version` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source`, `expires_at`, `expired_at`, `cleared_at`, `receipts_indexed_at` |
 | `export_repairs` | `migrations/0026_export_take_source_cleanup.sql` | 2 | `id`, `package_id`, `target`, `attempts`, `progress`, `waiting_since`, `created_at`, `updated_at`, `resolved_at` |
 | `export_validation_requests` | `migrations/0109_export_validations.sql` | 0 | `package_id`, `requested_at`, `expires_at` |
 | `export_validations` | `migrations/0109_export_validations.sql` | 1 | `id`, `package_id`, `file_sha256`, `package_sha256`, `tool`, `tool_version`, `result`, `checks`, `report_key`, `ran_at`, `recorded_at` |
-| `fleet_enrollment_grants` | `migrations/0031_fleet_registry.sql` | 0 | `digest`, `environment`, `pool_id`, `expires_ms` |
-| `fleet_fixture_attempts` | `migrations/0032_fleet_fixture_leases.sql` | 0 | `id`, `job_id`, `number`, `node_id`, `slot_id`, `started_ms`, `finished_ms`, `outcome`, `failure`, `progress_sequence`, `progress_phase`, `receipt` |
-| `fleet_fixture_jobs` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `environment`, `tenant_id`, `pool_id`, `request_id`, `manifest_digest`, `recipe_digest`, `runtime_digest`, `minimum_vram`, `slots_required`, `queued_ms`, `max_attempts`, `attempt_number`, `attempt_id`, `status`, `node_id`, `slot_id`, `deadline_ms`, `leased_ms`, `finished_ms`, `result_digest`, `attempt_limit_ms`, `not_before_ms`, `attempt_base` |
+| `fleet_enrollment_grants` | `migrations/0031_fleet_registry.sql` | 1 | `digest`, `environment`, `pool_id`, `expires_ms` |
+| `fleet_fixture_attempts` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `job_id`, `number`, `node_id`, `slot_id`, `started_ms`, `finished_ms`, `outcome`, `failure`, `progress_sequence`, `progress_phase`, `receipt` |
+| `fleet_fixture_jobs` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `environment`, `tenant_id`, `pool_id`, `request_id`, `manifest_digest`, `recipe_digest`, `runtime_digest`, `minimum_vram`, `slots_required`, `queued_ms`, `max_attempts`, `attempt_number`, `attempt_id`, `status`, `node_id`, `slot_id`, `deadline_ms`, `leased_ms`, `finished_ms`, `result_digest`, `attempt_limit_ms`, `not_before_ms`, `attempt_base`, `has_assignment` |
 | `fleet_fixture_quotas` | `migrations/0032_fleet_fixture_leases.sql` | 0 | `environment`, `tenant_id`, `pending_cap`, `compute_cap_ms` |
-| `fleet_nodes` | `migrations/0031_fleet_registry.sql` | 1 | `id`, `environment`, `pool_id`, `enrollment_digest`, `credential_digest`, `credential_version`, `credential_expires_ms`, `desired_state`, `heartbeat_sequence`, `last_seen_ms`, `agent_build`, `slots`, `tenant_id`, `health_reset_ms`, `receipt_key`, `release_digest`, `replacement_due_ms` |
+| `fleet_nodes` | `migrations/0031_fleet_registry.sql` | 2 | `id`, `environment`, `pool_id`, `enrollment_digest`, `credential_digest`, `credential_version`, `credential_expires_ms`, `desired_state`, `heartbeat_sequence`, `last_seen_ms`, `agent_build`, `slots`, `tenant_id`, `health_reset_ms`, `receipt_key`, `release_digest`, `replacement_due_ms` |
 | `fleet_pools` | `migrations/0031_fleet_registry.sql` | 0 | `environment`, `id`, `site_class`, `dispatch_enabled` |
 | `fleet_release_signatures` | `migrations/0046_fleet_keys_and_shares.sql` | 0 | `environment`, `digest`, `key_id` |
 | `fleet_releases` | `migrations/0044_fleet_control.sql` | 0 | `environment`, `digest`, `state` |
@@ -191,7 +232,10 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_jobs` | `migrations/0014_job_cancel_statuses.sql` | 10 | `id`, `project_id`, `chat_id`, `kind`, `mode`, `status`, `provider`, `provider_job_id`, `scene_id`, `object_id`, `quality`, `cost_credits`, `candidate_index`, `batch_id`, `progress`, `triangle_count`, `bbox_width`, `bbox_depth`, `bbox_height`, `started_at`, `finished_at`, `created_at`, `updated_at`, `dedupe_key`, `retry_of`, `cancellation_disposition`, `plan_id`, `plan_operation_id` |
 | `generation_plan_steps` | `migrations/0072_generation_plans.sql` | 2 | `plan_id`, `step_id`, `attempt`, `operation_id`, `fingerprint`, `state`, `updated_at` |
 | `generation_plans` | `migrations/0072_generation_plans.sql` | 2 | `id`, `project_id`, `scene_id`, `scene_revision`, `request_id`, `request_sha256`, `origin_kind`, `origin_id`, `version`, `created_at`, `updated_at` |
+| `live_link_inbox` | `migrations/0107_live_link_inbox.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `take_id`, `return_digest`, `document`, `status`, `created_at`, `decided_at`, `applied_revision` |
+| `live_link_receivers` | `migrations/0107_live_link_inbox.sql` | 1 | `token_id`, `scene_id`, `offered_revision`, `offered_at`, `application`, `application_version`, `reported_revision`, `reported_result`, `reported_at` |
 | `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
+| `notifications` | `migrations/0108_review_replies_and_notices.sql` | 1 | `seq`, `id`, `kind`, `scene_id`, `take_id`, `subject_id`, `event_key`, `created_at`, `read_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |
 | `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
@@ -203,21 +247,27 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
 | `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
 | `project_estimate_archives` | `migrations/0111_package_shares.sql` | 0 | `project_id`, `estimate_id`, `archived_at` |
+| `project_files` | `migrations/0085_project_files.sql` | 2 | `project_id`, `id`, `content_type`, `size`, `origin`, `source_file_id`, `thumbnail`, `created_at` |
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
-| `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
+| `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at`, `files_indexed_at` |
 | `request_errors` | `migrations/0013_admin.sql` | 0 | `correlation_id`, `at`, `route`, `status`, `duration_ms`, `job_id`, `export_id` |
 | `request_rollups` | `migrations/0013_admin.sql` | 0 | `minute`, `route`, `status_class`, `count`, `total_ms`, `max_ms` |
-| `review_comments` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |
+| `review_comments` | `migrations/0007_review.sql` | 4 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |
 | `review_decisions` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `decision`, `created_at` |
 | `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at` |
+| `review_take_comments` | `migrations/0108_review_replies_and_notices.sql` | 4 | `id`, `scene_id`, `take_id`, `parent_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `stop_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den`, `operation_id`, `resolved_at`, `created_at` |
 | `review_viewpoints` | `migrations/0007_review.sql` | 2 | `id`, `scene_id`, `take_id`, `position_x`, `position_y`, `position_z`, `target_x`, `target_y`, `target_z`, `fov`, `sort_order`, `created_at` |
 | `scene_commands` | `migrations/0006_scene_commands.sql` | 2 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
 | `scene_creations` | `migrations/0027_scene_creations.sql` | 2 | `request_id`, `project_id`, `scene_id`, `take_id`, `completed`, `created_at` |
 | `scene_links` | `migrations/0009_mcp.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `last_seen_at`, `last_revision`, `conflicts` |
 | `scene_operations` | `migrations/0002_scenes.sql` | 1 | `scene_id`, `revision` |
 | `scenes` | `migrations/0002_scenes.sql` | 3 | `id`, `project_id`, `discipline`, `bounds`, `revision`, `created_at`, `updated_at`, `stage`, `deleted_at`, `deleted_with_project` |
+| `scheduled_runs` | `migrations/0074_service_operations.sql` | 0 | `task`, `watched_since`, `last_ok_at`, `last_failed_at` |
+| `service_notices` | `migrations/0074_service_operations.sql` | 3 | `id`, `severity`, `area`, `starts_at`, `ends_at`, `created_at`, `ended_at` |
+| `service_switches` | `migrations/0075_service_switches.sql` | 3 | `scope`, `paused`, `changed_at` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
+| `sound_stem_versions` | `migrations/0080_sound_stem_versions.sql` | 3 | `project_id`, `asset_id`, `version`, `sha256`, `byte_length`, `sample_rate`, `channels`, `frames`, `bits_per_sample`, `created_at`, `released_at`, `withdrawn_at` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
 | `stripe_events` | `migrations/0018_stripe_event_ledger.sql` | 0 | `id`, `type`, `created`, `processed_at`, `claim` |
 | `stripe_pending_events` | `migrations/0024_stripe_pending_events.sql` | 2 | `seq`, `event_id`, `created`, `tier`, `status`, `received_at` |
@@ -226,5 +276,5 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `migrations/0001_initial_schema.sql` | 5 | `id`, `project_id`, `sprint_id`, `status`, `priority`, `due_date`, `story_points`, `created_at`, `updated_at` |
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at` |
-| `workspace_credit_reservations` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
-| `workspace_credit_wallets` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `funded_microcredits` |
+| `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
+| `workspace_credit_wallets` | `migrations/0073_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |

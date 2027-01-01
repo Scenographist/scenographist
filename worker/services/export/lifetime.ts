@@ -22,7 +22,7 @@ export const EXPIRY_BATCH = 25;
 export interface LifetimeRow {
   id: string;
   r2_prefix: string;
-  /** Absent before migration 0084. */
+  /** Absent before migration 0110. */
   expires_at?: string | null;
   expired_at?: string | null;
 }

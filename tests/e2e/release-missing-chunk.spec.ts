@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
+import { briefField } from "./new-scene";
 
 test.use({ screenshot: "off", trace: "off" });
 
@@ -100,7 +101,7 @@ test("missing parts of a page say so in their place, and the app stays", async (
 
   // This address opens New scene on the brief.
   await page.goto("/voice");
-  const brief = page.getByRole("textbox", { name: "Design brief or script page" });
+  const brief = briefField(page);
   await brief.fill("A bare black-box stage.");
   await page.getByTestId("button-brief-sketch").click();
   const board = page.getByTestId("brief-sketch");

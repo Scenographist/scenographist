@@ -26,10 +26,13 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { OwnerMark } from "@/components/review/owner-thread";
 import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
 import { savedClock, savedDetail } from "@/components/studio/saved-time";
 import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
+import { ReviewSound } from "@/components/sound/review-sound";
+import { livePose } from "@/lib/live-pose";
 import {
   Viewport,
   type CameraPose,
@@ -46,11 +49,13 @@ interface Thread {
   stop?: ReviewStopCarry | null;
   playback?: ReviewCueAnchor | null;
   authorName: string;
+  /** #1090: the signed-in owner wrote it. A typed name never sets this. */
+  byOwner?: boolean;
   body: string;
   resolvedAt: string | null;
   createdAt: string;
   outOfDate: boolean;
-  replies: { id: string; authorName: string; body: string }[];
+  replies: { id: string; authorName: string; byOwner?: boolean; body: string }[];
 }
 interface Decision {
   decision: "approved" | "changes_requested";
@@ -403,6 +408,9 @@ function ReviewView({
   // #384: VR walks the take on screen, and starts at the stop or viewpoint chosen here.
   const xrStage = useRef<XrStage | null>(null);
   const xrStageNow = useCallback(() => xrStage.current, []);
+  // The listener is the camera, also while two takes are compared.
+  const readOnlyTake = !!comparison.value;
+  const trackCamera = useCallback((camera: CameraPose) => { livePose.set(camera); if (!readOnlyTake) onCamera(camera); }, [readOnlyTake, onCamera]);
   const xrWorld = useMemo(() => xrWorldFromSnapshot(displayed.link.takeId ?? "", displayed.scene, displayed.viewpoints),
     [displayed.link.takeId, displayed.scene, displayed.viewpoints]);
   const xrOrigin = { stopId: selectedJourney?.id ?? null, viewpointId: selectedJourney ? null : stops[stop]?.id ?? null };
@@ -673,7 +681,7 @@ function ReviewView({
               </p>
               {t.replies.map((r) => (
                 <p key={r.id} className="pl-3 border-l">
-                  <span className="text-muted-foreground">{r.authorName}: </span>
+                  {r.byOwner ? <><OwnerMark />{" "}</> : <span className="text-muted-foreground">{r.authorName}: </span>}
                   {r.body}
                 </p>
               ))}
@@ -708,6 +716,7 @@ function ReviewView({
       })}
       <ObjectList scene={displayed.scene} />
       </fieldset>
+      <ReviewSound token={comparison.value?.token ?? token} grant={comparison.value?.grant ?? grant} takeId={displayed.link.takeId ?? ""} scene={displayed.scene} />
     </div>
   );
 
@@ -739,7 +748,7 @@ function ReviewView({
       readOnly
       goTo={view}
       worldLayout={mobile ? "phone" : undefined}
-      onCamera={comparison.value ? undefined : onCamera}
+      onCamera={trackCamera}
       markers={markers}
       onPick={
         canComment && !comparison.value

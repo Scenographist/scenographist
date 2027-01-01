@@ -39,7 +39,7 @@ export interface Rules { compatibleSlot: string; approved: string; failingNode: 
 export function givesUp(r: Rules, { starvingMs, turnMs }: Rebalance): string {
   const { now, freshAfter } = r;
   const waiting = `w.environment=n.environment AND w.pool_id=n.pool_id AND w.status='queued' AND w.slots_required=1 AND w.not_before_ms<=${now}`;
-  const fits = (node: string, job: string) => `EXISTS (SELECT 1 FROM json_each(${node}.slots) slot JOIN fleet_fixture_jobs j ON j.id=${job}.id WHERE ${r.compatibleSlot})`;
+  const fits = (node: string, job: string) => `EXISTS (SELECT 1 FROM json_each(${node}.slots) slot JOIN fleet_fixture_jobs j ON j.id=${job}.id WHERE ${r.compatibleSlot.replaceAll("n.", `${node}.`)})`;
   const live = (node: string) => `${node}.environment=n.environment AND ${node}.pool_id=n.pool_id AND ${node}.desired_state='active' AND ${node}.last_seen_ms>${freshAfter}
     AND ${node}.credential_expires_ms>${now} AND ${r.validRelease.replaceAll("n.", `${node}.`)} AND NOT ${r.failingNode.replaceAll("n.", `${node}.`)}`;
   return `n.tenant_id IS NOT NULL AND n.desired_state='active'

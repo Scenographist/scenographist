@@ -158,6 +158,32 @@
       "location": null,
       "agreement": null,
       "approved": null
+    },
+    {
+      "id": "speckle",
+      "name": "Speckle servers the owner allows",
+      "purpose": "Reads a model that a person chose to import",
+      "data": "Sent: the address of the model and the person's Speckle token, if they gave one. Received: the model",
+      "sentWhen": "Never yet: refused until the owner turns the import on and names a server in SPECKLE_ALLOWED_HOSTS",
+      "hosts": [],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "operator-alerts",
+      "name": "The service that takes operator alerts (the owner chooses it)",
+      "purpose": "Tells operators when a part of the service has trouble",
+      "data": "Names of console sections, their state and counts. Never an account, a prompt or an id",
+      "sentWhen": "Never yet: only once the owner sets an address, and then when a state changes",
+      "hosts": [],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
     }
   ],
   "notContacted": {
@@ -254,6 +280,12 @@
       "ifLeaked": "Set a new one. It shows states only"
     },
     {
+      "name": "ALERT_WEBHOOK_URL",
+      "purpose": "Address that operator alerts are sent to. Whoever has it can post there",
+      "rotate": "Make a new address at that service, set it here, then delete the old one",
+      "ifLeaked": "Delete the old address first; no alert is sent until the new one is set"
+    },
+    {
       "name": "MAINTENANCE_TOKEN_SHA256",
       "purpose": "Digest of the token that opens the maintenance Worker during a restore",
       "rotate": "New token for every restore; delete the digest afterwards",
@@ -264,6 +296,12 @@
       "purpose": "Lets the one registered checker record what it found in a handoff package",
       "rotate": "Set a new one here and in the checker",
       "ifLeaked": "Set a new one. Whoever had it could record false results: compare those recorded since with the checker's own log"
+    },
+    {
+      "name": "CONNECTOR_TOKEN_KEY",
+      "purpose": "Encrypts the access tokens people give for outside servers",
+      "rotate": "Set a new one. Tokens stored with the old one can no longer be read, so people enter theirs again",
+      "ifLeaked": "Set a new one, and ask people to revoke the tokens they gave: with the database, the old key reads them"
     }
   ],
   "settings": [
@@ -280,6 +318,6 @@
     "TELEMETRY",
     "WITHDRAWAL_RECORD",
     "AI_GATEWAY_ID",
-    "RESTORE_READS", "RESTORE_RAISES", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS", "EXPORT_PACKAGE_LIFETIME_DAYS", "PACKAGE_SHARING", "PACKAGE_RECIPIENT_CLAIMS"
+    "RESTORE_READS", "RESTORE_RAISES", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS", "SPECKLE_IMPORT_ENABLED", "SPECKLE_ALLOWED_HOSTS", "ASSET_RETENTION_DAYS", "EXPORT_PACKAGE_LIFETIME_DAYS", "PACKAGE_SHARING", "PACKAGE_RECIPIENT_CLAIMS"
   ]
 }

@@ -3,10 +3,11 @@
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
  * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256,
- * READINESS_SECRET)
+ * READINESS_SECRET, CONNECTOR_TOKEN_KEY)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
+import type { PlanId } from "../shared/plans";
 
 /** Cloudflare's rate limiter binding shape (not yet in @cloudflare/workers-types). */
 export interface RateLimiter {
@@ -104,11 +105,23 @@ export interface Env {
   READINESS_SECRET?: string;
 
   /**
+   * Where operator alerts are posted (#1123): an https address that takes
+   * `{ "text": ... }`. A secret. Unset means no alerts. See services/admin/alerts.ts.
+   */
+  ALERT_WEBHOOK_URL?: string;
+
+  /**
    * First-party execution policy (#372): "first-party-only" refuses every
    * hosted provider. Unset keeps today's behaviour. See services/executionPolicy.ts.
    */
   EXECUTION_POLICY?: string;
 
+  /** Speckle import (#1124): "on" only after the owner gates in docs/speckle-import.md. */
+  SPECKLE_IMPORT_ENABLED?: string;
+  /** Speckle servers that may be read, by exact host name, separated by commas (#1125). Unset: none. */
+  SPECKLE_ALLOWED_HOSTS?: string;
+  /** Secret: 32 random bytes in base64. Encrypts connection tokens (#1125). Unset: no token can be stored. */
+  CONNECTOR_TOKEN_KEY?: string;
   /** Hold uploads until a scanner passes them (#363). Unset or "off" means no scan. See services/file-scan.ts. */
   FILE_SCANNING?: string;
   /** The private scanner Worker, and the exact name it must answer with. None is approved yet. */
@@ -116,6 +129,8 @@ export interface Env {
   FILE_SCANNER_ID?: string;
   /** Days to keep refused and unchecked files in quarantine. Unset keeps them until their project is deleted. */
   QUARANTINE_RETENTION_DAYS?: string;
+  /** Whole days before an uploaded reference image that nothing uses is removed (#1103). Unset keeps them. */
+  ASSET_RETENTION_DAYS?: string;
 
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
@@ -179,8 +194,8 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
-  /** The image model was asked during this request: whether it answered, or nobody knows. Unset when it was never asked. */
-  imageCall?: "answered" | "unknown";
+  /** The image model was asked during this request: whether it answered, or nobody knows (also whether the reply with the image was saved). Unset when it was never asked. */
+  imageCall?: "answered" | "refused" | "unknown";
   /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }
@@ -207,7 +222,7 @@ export interface SessionUser {
   firstName: string | null;
   lastName: string | null;
   profileImageUrl: string | null;
-  subscriptionTier: "concept" | "studio" | "production";
+  subscriptionTier: PlanId;
   /** Stripe subscription status as last recorded by the webhook (null before any subscription). */
   subscriptionStatus: string | null;
   stripeCustomerId: string | null;

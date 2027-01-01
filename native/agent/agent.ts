@@ -4,11 +4,10 @@
  * It never listens on a port; every exchange is a request it initiates.
  */
 import { randomBytes } from 'node:crypto';
-import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
 import { AGENT_VERSION, claimableMs, type AgentConfig } from './config';
-import { attemptDir, bindingOf, runAttempt, sendFinal } from './execute';
+import { attemptDir, bindingOf, removeAttempt, runAttempt, sendFinal } from './execute';
 import { probeIsolation } from './isolation';
 import { needsEnforcedLimits, probeLimits } from './limits';
 import type { Logger } from './log';
@@ -142,7 +141,7 @@ export class Agent {
     // Replay the saved body to distinguish that duplicate from an expired lease.
     for (const active of [...this.state.active]) {
       if (!active.final) continue;
-      await rm(attemptDir(this.o.config.scratchRoot, active), { recursive: true, force: true });
+      await this.clear(active);
       try { await this.resendFinal(active.final); }
       catch (e) { if (e instanceof ProtocolError && e.code === 'revoked') { this.halt('identity revoked'); return; } throw e; }
     }
@@ -152,10 +151,14 @@ export class Agent {
       catch (e) { if (e instanceof ProtocolError && e.code === 'revoked') { this.halt('identity revoked'); return; } throw e; }
       this.o.log('info', 'recovering interrupted attempt', { jobId: active.jobId, attemptId: active.attemptId, status, phase: active.phase });
       // Partial scratch from the interrupted run is never trusted: it is removed either way.
-      await rm(attemptDir(this.o.config.scratchRoot, active), { recursive: true, force: true });
+      await this.clear(active);
       await this.forget(active.attemptId);
       if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
     }
+  }
+  /** Files that cannot be removed must not keep the agent from starting. */
+  private async clear(active: ActiveAttempt) {
+    await removeAttempt(attemptDir(this.o.config.scratchRoot, active)).catch(e => this.o.log('error', 'attempt files left behind', { jobId: active.jobId, error: (e as NodeJS.ErrnoException).code ?? 'unknown' }));
   }
   /** Results the service has not answered yet, from attempts that are no longer running. */
   private async resendWaiting() {

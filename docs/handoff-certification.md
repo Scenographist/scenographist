@@ -22,7 +22,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | One second later is 24 frames and 48,000 samples | Checked | Frame 24 to 48, sample 48,000 to 96,000, exactly. |
 | Take A unchanged after B | Checked | The browser test reads A's snapshot digest again at the end. A's four packages, made after B, name A's digest. |
 | Four packages tied to the right revision | Checked | Eight packages read. 26 planted faults refused, one of them a package from the other revision. |
-| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
+| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. A package finished after midnight has the same files: its drawings show the day it was asked for. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
 | Guided and Advanced share one scene and history | Checked | `full-second-revision.spec.ts` uses both. |
 | The same on deployed Cloudflare | Open | A deployed release and a run against it. |
 | Review of B, and a late approval on A | Checked | `second-revision.spec.ts`: a reviewer asks for changes on B, and a later approval on A does not clear them. |
@@ -41,6 +41,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #373 | Starter parts made, edited and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter`, `client/src/lib/native-geometry.test.ts` |
 | #373 | Bounds, normals, UVs, materials, hashes, bad input | Checked | `client/src/lib/native-geometry.test.ts`, `native-cad-glb.test.ts` beside it |
 | #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
+| #373 | The buttons, the size fields and a written piece share one recipe | Checked | `client/src/lib/native-brief.test.ts`, `native-starter-edit.spec.ts` |
 | #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
 | #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
 | #374 | A take without native parts can be frozen in full, and its contents are listed in words | Checked | `native-frozen-files`, `take-contents.spec.ts` |
@@ -55,7 +56,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
 | #380 | A frame rate the designer can change, with a duration choice and the rounding shown | Checked | `playback-frame-rate`, `tests/e2e/rehearsal-dock.spec.ts` at two sizes |
-| #380 | One clock in the whole app | Open | Studio's stored score and `native/render` still use the first tick rate, 705,600,000 a second. |
+| #380 | One clock in the whole app | Accepted difference | The issue asks for 48,000 ticks a second. On 29 December 2026 the owner chose to keep Studio's 705,600,000. See [playback](playback.md#time). |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
@@ -63,7 +64,14 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
-| #445 | The CPU renderer reads only the compiled take | Open | `native/render` still renders a synthetic take. |
+| #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | Frames of a compiled take follow its score | Checked | `native/render/testing/score-frames-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Checked | The compiled take is the only scene input (`take-manifest.ts`), and every recipe's test starts from one (`testing/fixture.ts`) |
+| #445 | Models with meshopt compression are drawn | Checked | Khronos' meshopt test file has the shape that Studio's loader gives (`meshopt-suite.ts`, run by `kernel-corpus.test.ts`) |
+| #445 | Models with Draco compression, and WebP or KTX2 textures, are drawn | Open | They are refused as stand-ins, with the reason. Models with PNG and JPEG textures are drawn (`upload-mesh-suite.ts`, `jpeg-suite.ts`). |
+| #446 | The kernel contract covers a real take | Checked | `beam-shape` and `texture-wrap` were added. The kernels in order give the renderer's image of a compiled take, bit for bit (`conformance-suite.ts`), and both candidates pass on a software device. |
+| #446 | A GPU passes the kernels | Open | Needs an authorised machine with a GPU, and owner decision D5. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -75,7 +83,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #148 | No pass on file validity alone | Checked | The receipt states what kind of program each reader is. |
 | #552 | Two points, 3 m minimum, either order | Checked | `workspace-edit` |
 | #552 | Duplicate delivery, two tabs, reconnect | Checked | `workspace-edit`, `studio-conflict-recovery.spec.ts` |
+| #552 | An edit that meets someone else's revision is kept for a choice, online or offline | Checked | `use-scene-recovery.test.tsx`, `studio-conflict-recovery.spec.ts`, `studio-unsaved-edits.spec.ts` |
 | #552 | Undo makes a new revision, frozen bytes stay | Checked | `workspace-edit`, `workspace-edit.spec.ts` |
+| #552 | Undo checks the rules again: refused when the other point has since moved closer | Checked | `commands` |
 | #552 | Undo and redo from the page, found in Studio (23 December report) | Checked | `free-first-scene.spec.ts`, `keyboard-focus-return.spec.ts`, `use-scene.test.tsx`. Open on the served build. |
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
@@ -84,8 +94,10 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | A change of settings, writer profile or environment expires a claim | Checked | `export-receipts`, one case for each reason |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
+| #560 | The check of one file stays within a time budget | Checked | The size limits, and work that grows only with the size: seven hostile layers, alone and in a USDZ (`portable-usdz`) |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
-| #560 | A real export is held by these checks | Open | Only tests and a script run `verifyPortableHandoff`. |
+| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named; `portable-usdz` for a USDZ |
+| #560 | FBX and binary USD copies from a provider are held when they need another file | Accepted difference | They cannot be read here. On 29 December 2026 the owner chose that the export goes out and names them as unchecked, and is not stopped (`exports`). |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -112,8 +124,10 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #567 | Ten markers with a +4,000 sample control | Checked | `scripts/sound/verify-av-sync.py` with FFmpeg 6.1.1: offsets of exactly 0 and 4,000 samples. Not part of CI. |
 | #567 | Venue drift record | Open | A venue. |
 | #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
+| #568 | Each glTF and USD mapping described | Checked | [`material-mappings.md`](material-mappings.md), kept equal to the writers by `worker/test/material-mappings.test.ts`. Blender 5.3.1 reads the glTF values (`check_gltf_materials.py`, not part of CI). MaterialX is not written. |
 | #568 | 200 cd at 1, 2 and 4 m | Checked | `engine-portability`: 200, 50 and 12.5 lx |
-| #568 | A changed transform makes only the display proof out of date | Open | I found no test for it. |
+| #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only, no calibrated screen. |
+| #568 | The display proof against an OCIO configuration, with its digest | Checked | `check_display_proof.py`, OpenColorIO 2.6.0: every finite 16-bit float value at three exposures, within one 8-bit step. Record in `receiving/2026-12-29-display-proof.json`. Not part of CI. |
 | #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
 | #569 | Second operator, venue record | Open | A person and a venue. |
 | #570 | Section kept, reissue against reprint | Checked | `print-proof` |
@@ -163,9 +177,11 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #380, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 has an accepted difference. So has #560, which was read again and closed on 29 December.
 
-On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which has not been read in full yet. #619 and #620 stay open until the limits stated in their receipts are corrected.
+#373, #379 and #568 are closed too. #568 was closed with its unrun cases named: Unity, Unreal, a calibrated screen and measured light.
+
+On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which was read in full on 29 December. #619 and #620 stay open until the limits stated in their receipts are corrected.
 
 ## Run the open receivers
 

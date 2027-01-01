@@ -29,6 +29,9 @@ export const SOURCE_ELEMENT_KIND = "source-element";
 /** Scene setting that records which version of each Speckle model a scene holds. */
 export const SPECKLE_SETTING_KEY = "connect-speckle";
 
+/** The scene log source of an import. The scene accepts the kind and the setting from this source only. */
+export const SPECKLE_SCENE_SOURCE = "connect:speckle";
+
 /** Most elements one version may map to (the scene's own object budget is 500). */
 export const MAX_IMPORT_ELEMENTS = 400;
 /** Most objects read from a version's object closure before giving up. */

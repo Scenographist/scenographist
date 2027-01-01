@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { env } from "cloudflare:test";
-import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
+import app from "../index";
+import { fundWallet, resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
 import { priceTable, spendCeiling } from "../services/pricing";
 
 beforeEach(resetDatabase);
@@ -105,7 +106,7 @@ describe("image iteration", () => {
   beforeEach(() => { priceTable.push(price); spendCeiling.approved = { accountCredits: 10, totalCredits: 10, days: 30 }; });
   afterEach(() => { priceTable.splice(priceTable.indexOf(price), 1); spendCeiling.approved = null; vi.restoreAllMocks(); });
   const iterate = async (user: TestUser, projectId: string) => {
-    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 10000000)").bind(user.id).run();
+    await fundWallet(user.id, 10000000);
     return requestAs(user, "/api/iterate", json("POST", { projectId, basePrompt: "A low stage", changes: "Add two columns",
       confirm: { credits: price.credits, operationId: crypto.randomUUID() } }));
   };
@@ -153,6 +154,19 @@ describe("image iteration", () => {
     expect(prompts).toHaveLength(1); // the model was asked; this is not the refusal for a missing price
     expect(await versions(project.id)).toEqual(before);
   });
+});
+
+it.each(["/api/generate", "/api/iterate"])("counts one %s request once against the generation limit", async (path) => {
+  const alice = await registerUser("alice@example.test"), project = await createProject(alice);
+  const keys: string[] = [];
+  const counting = { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: keys.length <= 2 }; } };
+  const send = () => app.fetch(new Request(`https://example.com${path}`, {
+    ...json("POST", path === "/api/iterate" ? { projectId: project.id, basePrompt: "a", changes: "b" } : { prompt: "a", mode: "Image" }),
+    headers: { "Content-Type": "application/json", Cookie: alice.cookie },
+  }), { ...env, RL_GENERATION: counting } as unknown as typeof env);
+  // Nothing has a price here, so a request the limiter lets through answers 503.
+  expect([(await send()).status, (await send()).status, (await send()).status]).toEqual([503, 503, 429]);
+  expect(keys).toEqual(Array(3).fill(`RL_GENERATION:user:${alice.id}`));
 });
 
 describe("3D job lifecycle", () => {

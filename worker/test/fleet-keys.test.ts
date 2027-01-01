@@ -25,7 +25,7 @@ const revokeKey = (target: string, now = at) => runFleetOperation(env, operator,
 const state = (c: string) => env.DB.prepare("SELECT state FROM fleet_releases WHERE digest=?").bind(c.repeat(64)).first<string>("state");
 async function rig(c: string, now = at) {
   const code = generateToken(), runtimeSha256 = c.repeat(64);
-  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), now + 60_000).run();
+  await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?, 'gpu')").bind(await hashToken(code), now + 60_000).run();
   const { credential } = await enrollFleetNode(env, { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256 }, now);
   const node = { ...await authenticateFleetNode(env, `Bearer ${credential}`, now), secret: credential };
   await heartbeatFleetNode(env, node, { sequence: 1, agentBuild: "test", slots: [{ id: "slot-0", deviceId: "cpu", deviceClass: "cpu", vramBytes: 0, runtimeDigests: [runtimeSha256], recipeDigests: [recipe] }] }, now);

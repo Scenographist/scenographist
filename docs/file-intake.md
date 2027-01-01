@@ -17,6 +17,8 @@ Uploads have their own limits. Any other request to the API is refused above 2 M
 
 `application/octet-stream` accepts any bytes.
 
+`POST /api/projects/:id/sounds` takes WAV only, with the same 25 MB limit. It also reads the format and refuses a compressed, cut short or empty file, or one with more than two channels ([Sounds of a project](spatial-sound.md#sounds-of-a-project-1113)).
+
 ## Scanning before a file is available
 
 Built and **switched off**. No scanner is approved, and nothing here chooses one.
@@ -28,11 +30,13 @@ Built and **switched off**. No scanner is approved, and nothing here chooses one
 | `FILE_SCANNER_ID` | the exact name the scanner must answer with, including its version |
 | `QUARANTINE_RETENTION_DAYS` | whole days to keep refused and unchecked copies. Unset or mistyped keeps them until their project is deleted |
 
-With scanning on, `POST /api/projects/:id/files` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
+With scanning on, `POST /api/projects/:id/files`, `POST /api/projects/:id/sounds` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
 
 - **Rejected:** 422, and the file is never listed or served. Sending it again does not scan it again.
 - **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.
 - **`POST /api/assets`** belongs to no project, so it is scanned in memory and stored only after a clean answer. Nothing is kept otherwise, and tries are not counted.
+- **Chat attachments** and sketches saved to a project use `POST /api/projects/:id/files`, so they are held and scanned like any project file. A message can only attach a file of its own project ([project-files.md](project-files.md)).
+- **Small pictures** (`PUT /api/projects/:id/files/:fileId/thumbnail`, at most 64 KB) are scanned in memory too, and are stored only for a file that may be opened.
 - **Splat scans** can be 100 MB, too large to hold in memory, so they answer 503 while scanning is on.
 - **Withdrawing a check** (`revokeProjectFile`) stops the project file from being opened, sent to a provider or rendering host, or added again. A job already waiting with that file, or reading it at that moment, ends without being sent; "Retry failed" passes over it. The owner can still see its name and delete it. No screen or route withdraws one yet. Copies already downloaded cannot be recalled. The same bytes in another project, a copy sent through `POST /api/assets`, pictures and models made from the file, and export packages that already contain it stay as they are.
 - **A file stored before scanning was on** stays available until someone adds it again. It is then checked once; if it fails, the stored copy is withdrawn too.

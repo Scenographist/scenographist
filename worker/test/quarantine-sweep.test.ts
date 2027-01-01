@@ -1,5 +1,5 @@
 /** #363: private copies of uploads are counted, go with their project, and are swept when nothing needs them. */
-import { env } from "cloudflare:test";
+import { createExecutionContext, createScheduledController, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../env";
@@ -94,6 +94,21 @@ it("removes a refused copy after the retention, and the same file stays refused"
   scan.mockImplementation(async () => Response.json(clean));
   expect(await upload()).toBe(422);
   expect([scan.mock.calls.length, await copies(), await states()]).toEqual([1, 0, ["rejected"]]);
+});
+
+it("removes nothing in read-only mode (#1329)", async () => {
+  scan.mockImplementation(async () => Response.json({ ...clean, clean: false }));
+  await upload();
+  const tick = async () => {
+    const ctx = createExecutionContext();
+    app.scheduled(createScheduledController({ scheduledTime: new Date(Date.now() + 8 * DAY), cron: "17 * * * *" }), withSettings({ QUARANTINE_RETENTION_DAYS: "7" }), ctx);
+    await waitOnExecutionContext(ctx);
+    return copies();
+  };
+  await env.DB.prepare("INSERT INTO service_switches (name, scope, paused, changed_at, changed_by) VALUES ('changes', 'all', 1, ?, 'test')").bind(new Date().toISOString()).run();
+  expect(await tick()).toBe(1);
+  await env.DB.prepare("DELETE FROM service_switches").run();
+  expect(await tick()).toBe(0);
 });
 
 it("forgets an upload that was never checked, so it can start again", async () => {

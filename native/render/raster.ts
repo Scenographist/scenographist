@@ -6,8 +6,10 @@
  */
 import { add, cross, dot, length, mulberry32, normalize, scale, sub, type Vec3 } from './math';
 import type { ResolvedScene } from './scene';
+import type { TextureWrap } from './take-manifest';
+import { beamShape } from '../../shared/lens/stage/light';
 
-export interface CameraParams { id: string; revision: number; position: Vec3; target: Vec3; verticalFovDeg: number; near: number }
+export interface CameraParams { id: string; revision: number; position: Vec3; target: Vec3; verticalFovDeg: number; near: number; /** World up when absent. */ up?: Vec3; /** Width over height the lens settings are for. */ aspect?: number }
 export interface RasterOptions { width: number; height: number; samples: number; seed: number; ambient?: number; exposure?: number; background?: Vec3 }
 export interface RasterResult { linear: Float32Array; ids: Int32Array; width: number; height: number; samples: number }
 
@@ -15,7 +17,7 @@ export const RENDER_DEFAULTS = { ambient: 0.08, exposure: 1, background: [0.02, 
 
 export function cameraBasis(c: CameraParams) {
   const f = normalize(sub(c.target, c.position));
-  let r = cross(f, [0, 1, 0]);
+  let r = cross(f, c.up ?? [0, 1, 0]);
   if (length(r) < 1e-9) r = [1, 0, 0];
   r = normalize(r);
   const u = cross(r, f);
@@ -73,11 +75,15 @@ export function screenTriangles(scene: ResolvedScene, cam: CameraParams, W: numb
   return screen;
 }
 
+/** Brings a texture position into 0..1 the way the texture asks for. `clamp` is left to the texel lookup. */
+export const wrapped = (x: number, how: TextureWrap = 'clamp') => how === 'clamp' ? x : how === 'repeat' ? x - Math.floor(x) : 1 - Math.abs(x - 2 * Math.floor(x / 2) - 1);
+
 /** The surface colour before any light. */
 export function albedoAt(scene: ResolvedScene, st: ScreenTri, k0: number, k1: number, k2: number): Vec3 {
   const mat = scene.materials[scene.triangles[st.tri].material];
   if (!mat.texture) return mat.base;
-  const tu = k0 * st.uv[0][0] + k1 * st.uv[1][0] + k2 * st.uv[2][0], tv = k0 * st.uv[0][1] + k1 * st.uv[1][1] + k2 * st.uv[2][1];
+  const across = mat.texture.wrap?.[0], down = mat.texture.wrap?.[1];
+  const tu = wrapped(k0 * st.uv[0][0] + k1 * st.uv[1][0] + k2 * st.uv[2][0], across), tv = wrapped(k0 * st.uv[0][1] + k1 * st.uv[1][1] + k2 * st.uv[2][1], down);
   const tx = Math.min(mat.texture.width - 1, Math.max(0, Math.floor(tu * mat.texture.width))), ty = Math.min(mat.texture.height - 1, Math.max(0, Math.floor(tv * mat.texture.height)));
   const ti = (ty * mat.texture.width + tx) * 3;
   return [mat.base[0] * mat.texture.linear[ti], mat.base[1] * mat.texture.linear[ti + 1], mat.base[2] * mat.texture.linear[ti + 2]];
@@ -102,7 +108,8 @@ export function rasterize(scene: ResolvedScene, cam: CameraParams, o: RasterOpti
       for (const l of scene.lights) {
         const L = sub(l.position, P), d2 = dot(L, L), cos = dot(N, normalize(L));
         if (cos <= 0) continue;
-        const e = (l.intensityCd * cos) / d2 / Math.PI;
+        const shape = l.beam ? beamShape(l.beam, (Math.acos(Math.max(-1, Math.min(1, -dot(l.beam.direction, normalize(L))))) * 180) / Math.PI) : 1;
+        const e = (l.intensityCd * shape * cos) / d2 / Math.PI;
         rgb = [rgb[0] + albedo[0] * l.color[0] * e, rgb[1] + albedo[1] * l.color[1] * e, rgb[2] + albedo[2] * l.color[2] * e];
       }
       rgb = scale(rgb, exposure);

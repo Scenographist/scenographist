@@ -7,7 +7,7 @@ import type { Take } from "@shared/takes";
 import { getQueryFn } from "@/lib/queryClient";
 import { sceneOutboxes } from "@/lib/scene-outbox";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
-import { TakesPanel, differenceColours, serverReason, takeTree } from "./takes-panel";
+import { TakeReviewLabels, TakesPanel, differenceColours, serverReason, takeTree } from "./takes-panel";
 import type { Viewport as StudioViewport } from "@/components/studio/viewport";
 
 // The panel's viewports need WebGL; the panel's behaviour does not.
@@ -726,4 +726,18 @@ it("Export… on a take closes the panel, then opens the Export sheet on that ta
   r.rerender(ui(false));
   await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
   expect(onExport).not.toHaveBeenCalled();
+});
+
+it("shows a reviewer's decision and open comments beside the owner's Approved mark (#1092)", async () => {
+  const said = (decision: "approved" | "changes_requested", openComments: number) => ({ latestDecision: { decision, reviewerName: "Ada", createdAt: "2026-12-02T10:00:00.000Z" }, openComments });
+  const view = (over: Partial<Take>) => render(<TakeReviewLabels take={take({ id: "t9", number: 9, ...over })} />).container.textContent;
+  expect(view({ review: said("approved", 0) })).toBe("Reviewer approved · Ada");
+  expect(view({ review: said("changes_requested", 2) })).toBe("Reviewer asked for changes · Ada2 open comments");
+  expect(view({ review: { latestDecision: null, openComments: 1 } })).toBe("1 open comment");
+  expect(view({})).toBe("");
+  cleanup();
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: takes.map((t) => (t.id === "t2" ? { ...t, review: said("changes_requested", 0) } : t)) } };
+  await setup();
+  expect(within(row(2)).getByText("Reviewer asked for changes · Ada")).toBeTruthy();
+  expect(within(row(2)).getByText("Approved")).toBeTruthy();
 });

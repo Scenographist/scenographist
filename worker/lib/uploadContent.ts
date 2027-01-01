@@ -28,6 +28,9 @@ export function matchesUploadType(bytes: Uint8Array, contentType: string): boole
       return text(bytes, 0, 3) === "\xff\xd8\xff";
     case "image/webp":
       return text(bytes, 0, 4) === "RIFF" && text(bytes, 8, 12) === "WEBP";
+    // Stored by POST /api/projects/:id/sounds only, which also reads the format.
+    case "audio/wav":
+      return text(bytes, 0, 4) === "RIFF" && text(bytes, 8, 12) === "WAVE";
     case "image/gif":
       return /^GIF8[79]a$/.test(text(bytes, 0, 6));
     case "application/pdf":

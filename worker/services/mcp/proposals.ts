@@ -2,7 +2,7 @@
  * Paid MCP calls are two-step (#21), like the rail's proposal.
  *
  * The first call plans the calls with the #11 planner, prices regenerate with
- * the #9 price table (candidateCredits through planContext) and stores the
+ * the #9 price table (candidatePrice through planContext) and stores the
  * calls here; nothing in the scene changes and no job starts. The second step
  * applies the rows it names through applyCommand with source "mcp", which
  * starts the #9 jobs, writes the batch, creates the take and records the
@@ -16,11 +16,30 @@ import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
-import { applyCommand, type OperationRow } from "../sceneCommands";
+import { tellOwners } from "../scene";
+import type { ShownPrice } from "../job-credits";
+import { appliedCommand, applyCommand, type AppliedCommand, type ApplyOptions, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
 
-export type ProposalStatus = "pending" | "applied" | "rejected";
+type StoredStatus = "pending" | "applied" | "rejected";
+export type ProposalStatus = StoredStatus | "expired";
 export type ProposalRow = Omit<OperationRow, "op" | "kind">;
+
+/** A proposal nobody answered in this many days can no longer be approved (#1094). */
+export const PROPOSAL_DAYS = 7;
+/**
+ * Why a pending proposal is no longer good, or NULL. It is worked out when read,
+ * so nothing has to run on time for an old one to be refused.
+ */
+export const expiredWhy = (p: string) => `CASE
+  WHEN ${p}.status <> 'pending' THEN NULL
+  WHEN NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = ${p}.token_id AND t.revoked_at IS NULL) THEN 'disconnected'
+  WHEN unixepoch(${p}.created_at) <= unixepoch('now', '-${PROPOSAL_DAYS} days') THEN 'old' END`;
+const EXPIRED = {
+  old: `This proposal expired. It waited more than ${PROPOSAL_DAYS} days. Ask the app to propose it again.`,
+  disconnected: "This proposal expired. The app that made it is no longer connected.",
+};
+const FIELDS = `mcp_proposals.*, ${expiredWhy("mcp_proposals")} AS expired`;
 
 export interface Proposal {
   id: string;
@@ -32,6 +51,8 @@ export interface Proposal {
   credits: number;
   revision: number;
   status: ProposalStatus;
+  /** Why it expired, in words to show; null otherwise. */
+  expiredReason: string | null;
   commandId: string | null;
   createdAt: string;
   decidedAt: string | null;
@@ -46,10 +67,11 @@ interface Row {
   rows: string;
   credits: number;
   revision: number;
-  status: ProposalStatus;
+  status: StoredStatus;
   command_id: string | null;
   created_at: string;
   decided_at: string | null;
+  expired?: keyof typeof EXPIRED | null;
 }
 const toProposal = (r: Row): Proposal => ({
   id: r.id,
@@ -60,7 +82,8 @@ const toProposal = (r: Row): Proposal => ({
   rows: JSON.parse(r.rows),
   credits: r.credits,
   revision: r.revision,
-  status: r.status,
+  status: r.expired ? "expired" : r.status,
+  expiredReason: r.expired ? EXPIRED[r.expired] : null,
   commandId: r.command_id,
   createdAt: r.created_at,
   decidedAt: r.decided_at,
@@ -79,10 +102,11 @@ export async function createProposal(
     calls: ToolCall[];
     rows: ProposalRow[];
     revision: number;
+    id?: string;
   },
 ): Promise<Proposal> {
   const row: Row = {
-    id: prefixedId("prop"),
+    id: input.id ?? prefixedId("prop"),
     scene_id: input.sceneId,
     token_id: input.tokenId,
     client_kind: input.clientKind,
@@ -112,74 +136,140 @@ export async function createProposal(
       row.created_at,
     )
     .run();
+  await tellOwners(env, input.userId, input.sceneId, { type: "proposal" });
   return toProposal(row);
 }
 
 export async function getProposal(env: Env, userId: string, proposalId: string) {
-  const row = await env.DB.prepare(`SELECT * FROM mcp_proposals WHERE id = ? AND user_id = ? AND ${liveScene("mcp_proposals.scene_id")}`)
+  const row = await env.DB.prepare(`SELECT ${FIELDS} FROM mcp_proposals WHERE id = ? AND user_id = ? AND ${liveScene("mcp_proposals.scene_id")}`)
     .bind(proposalId, userId)
     .first<Row>();
   if (!row) throw notFound("Proposal not found");
   return toProposal(row);
 }
 
-export async function listProposals(
-  env: Env,
-  userId: string,
-  sceneId: string | null,
-  status: ProposalStatus = "pending",
-) {
+/** What `listProposals` shows of the account bound first. */
+export const LISTED = `user_id = ? AND status = 'pending' AND ${liveScene("mcp_proposals.scene_id")}
+        AND unixepoch(created_at) > unixepoch('now', '-${2 * PROPOSAL_DAYS} days')`;
+/** Proposals waiting for an answer, and for a while those that expired without one, with the reason. */
+export async function listProposals(env: Env, userId: string, sceneId: string | null) {
   const { results } = await env.DB.prepare(
-    `SELECT * FROM mcp_proposals WHERE user_id = ? AND status = ? AND ${liveScene("mcp_proposals.scene_id")} ${sceneId ? "AND scene_id = ?" : ""}
+    `SELECT ${FIELDS} FROM mcp_proposals WHERE ${LISTED} ${sceneId ? "AND scene_id = ?" : ""}
       ORDER BY created_at DESC LIMIT 50`,
   )
-    .bind(...[userId, status, ...(sceneId ? [sceneId] : [])])
+    .bind(...[userId, ...(sceneId ? [sceneId] : [])])
     .all<Row>();
   return results.map(toProposal);
+}
+
+/** The prices a proposal was made with, for a caller that was shown exactly those. One from before providers were stored matches none. */
+export const proposalPrices = (proposal: Proposal, indexes?: number[]): ShownPrice[] =>
+  proposal.rows
+    .filter((r) => !r.free && (!indexes || indexes.includes(r.index)))
+    .map(({ credits, provider }) => ({ credits, provider: provider ?? "" }));
+
+export interface AppliedProposal extends AppliedCommand {
+  /** A new proposal with only the paid calls that did not start; it needs an approval of its own. Null when nothing is left or it could not be saved. */
+  restProposalId: string | null;
+}
+
+/** What did not start of a proposal waits under an id that follows from it, so that asking again finds it. */
+const restId = (proposalId: string) => `${proposalId}-rest`;
+
+/** What an applied proposal did, for whoever asks again. Null while nothing about it is recorded. */
+export async function appliedProposal(env: Env, userId: string, proposal: Proposal) {
+  const earlier = proposal.commandId && (await appliedCommand(env, userId, proposal.commandId, proposal.calls, true));
+  if (!earlier) return null;
+  const rest = await env.DB.prepare("SELECT id FROM mcp_proposals WHERE id = ? AND user_id = ?")
+    .bind(restId(proposal.id), userId)
+    .first<{ id: string }>();
+  return { ...earlier, restProposalId: rest?.id ?? null };
+}
+
+/** The refusal of a second approval says what the first one did. */
+async function alreadyApplied(env: Env, userId: string, proposal: Proposal) {
+  const earlier = await appliedProposal(env, userId, proposal);
+  if (!earlier) return "This proposal was already approved, but its result is not known yet. Look at the scene and its jobs. It is not started again.";
+  const missing = new Map(earlier.notStarted.map((n) => [n.index, n]));
+  const started = proposal.rows.filter((r) => !r.free && !missing.has(r.index)).map((r) => r.objectName);
+  return [
+    "Proposal was already applied.",
+    started.length ? `Started: ${started.join(", ")}.` : "",
+    missing.size ? `Not started: ${earlier.notStarted.map((n) => n.objectName).join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
 }
 
 /**
  * Apply the named rows (indexes into the proposal's calls; all when omitted)
  * through the #11 apply service with source "mcp". The proposal is claimed
- * first so it applies once; a refusal returns it to pending.
+ * first so it applies once. It returns to pending only when a refusal came
+ * before anything started. Once something did, this proposal is over, and what
+ * did not start waits as a new one.
  */
 export async function applyProposal(
   env: Env,
   userId: string,
   proposalId: string,
-  rows?: number[],
-) {
+  { rows, prices, admit }: { rows?: number[]; prices?: ShownPrice[]; admit?: ApplyOptions["admit"] } = {},
+): Promise<AppliedProposal> {
   const proposal = await getProposal(env, userId, proposalId);
+  if (proposal.expiredReason) throw new ApiError(409, proposal.expiredReason);
   if (proposal.status !== "pending")
-    throw new ApiError(409, `Proposal was already ${proposal.status}`);
+    throw new ApiError(409, proposal.status === "applied" ? await alreadyApplied(env, userId, proposal) : `Proposal was already ${proposal.status}`);
   const indexes = rows ?? proposal.calls.map((_, i) => i);
   if (!indexes.length || indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= proposal.calls.length))
     throw badRequest("rows must name calls of this proposal by index");
-  const calls = [...new Set(indexes)].sort((a, b) => a - b).map((i) => proposal.calls[i]);
+  const chosen = [...new Set(indexes)].sort((a, b) => a - b);
+  const calls = chosen.map((i) => proposal.calls[i]);
   const claim = await env.DB.prepare(
-    "UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+    `UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' AND ${expiredWhy("mcp_proposals")} IS NULL`,
   )
     .bind(now(), proposalId, userId)
     .run();
-  if (!claim.meta.changes) throw new ApiError(409, "Proposal was already decided");
+  if (!claim.meta.changes) throw new ApiError(409, "Proposal was already decided or has expired");
+  const progress = { started: false };
+  let result: AppliedCommand;
   try {
-    const result = await applyCommand(
+    result = await applyCommand(
       env,
       userId,
       proposal.sceneId,
-      { instruction: mcpInstruction(proposal.clientKind, calls), calls },
-      "mcp",
+      { instruction: mcpInstruction(proposal.clientKind, calls), calls, prices },
+      { source: "mcp", admit, progress },
     );
-    await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
-      .bind(result.command.id, proposalId)
-      .run();
-    return result;
   } catch (error) {
+    if (progress.started) {
+      console.error(`Proposal ${proposalId} was started, but its result was not recorded:`, error);
+      throw new ApiError(503, "This approval was started, but its result could not be saved. Look at the scene and its jobs. It is not started again.", { reason: "started" });
+    }
     await env.DB.prepare("UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?")
       .bind(proposalId)
       .run();
     throw error;
   }
+  // Work has started: from here a write that fails must not hide what did.
+  const unsaved = (what: string) => (error: unknown) => {
+    console.error(`Proposal ${proposalId} was applied, but ${what} was not saved:`, error);
+    return null;
+  };
+  await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
+    .bind(result.command.id, proposalId)
+    .run()
+    .catch(unsaved("its command"));
+  // One whose outcome is unknown may have started, so it is never offered again.
+  const rest = result.notStarted.filter((n) => !n.unknown).map((n) => chosen[n.index]);
+  const next = !rest.length ? null : await createProposal(env, {
+    id: restId(proposalId),
+    userId,
+    sceneId: proposal.sceneId,
+    tokenId: proposal.tokenId,
+    clientKind: proposal.clientKind,
+    calls: rest.map((i) => proposal.calls[i]),
+    rows: rest.flatMap((i, index) => proposal.rows.filter((r) => r.index === i).map((r) => ({ ...r, index }))),
+    revision: result.restRevision ?? proposal.revision,
+  }).catch(unsaved("the rest of it"));
+  await tellOwners(env, userId, proposal.sceneId, { type: "proposal" });
+  return { ...result, restProposalId: next?.id ?? null };
 }
 
 export async function rejectProposal(env: Env, userId: string, proposalId: string) {
@@ -190,7 +280,9 @@ export async function rejectProposal(env: Env, userId: string, proposalId: strin
     .bind(now(), proposalId, userId)
     .run();
   if (!result.meta.changes) throw new ApiError(409, "Proposal was already decided");
-  return getProposal(env, userId, proposalId);
+  const proposal = await getProposal(env, userId, proposalId);
+  await tellOwners(env, userId, proposal.sceneId, { type: "proposal" });
+  return proposal;
 }
 
 export async function tokenMaySpend(env: Env, tokenId: string) {

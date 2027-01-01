@@ -5,7 +5,9 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import type { JobTree } from "../../shared/schema";
+import { imageJobId } from "../services/generation-authorization";
 import { priceTable, spendCeiling } from "../services/pricing";
 import { recoverySection } from "../services/recovery/consistency";
 import { HELD_AFTER_SECONDS, settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
@@ -26,7 +28,7 @@ const offer = (credits = PRICE) => {
   unprice = () => { priceTable.splice(priceTable.indexOf(row), 1); unprice = () => {}; };
 };
 const fund = (credits: number, id = user.id) =>
-  env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(id, credits * MICRO).run();
+  fundWallet(id, credits * MICRO);
 const balance = () => workspaceCreditBalance(env.DB, user.id);
 const confirm = (credits = PRICE, operationId: string = crypto.randomUUID()) => ({ credits, operationId });
 const routes = {
@@ -100,14 +102,31 @@ describe.each(names)("%s", (name) => {
     offer(); await fund(100);
     const once = { confirm: confirm() };
     const first = await Promise.all([send(once), send(once), send(once)]);
-    expect(first.filter((r) => r.ok)).toHaveLength(1);
-    expect(first.filter((r) => r.status === 409)).toHaveLength(2);
+    // A repeated message that comes a moment later may already get the saved reply (200).
+    expect(first.filter((r) => r.status === (name === "message" ? 201 : 200))).toHaveLength(1);
+    expect(first.filter((r) => r.status === 409 || (name === "message" && r.status === 200))).toHaveLength(2);
     const after = await state();
     expect(after).toMatchObject({ ai: 2, reservations: 1 });
     const late = await send(once);
-    expect([late.status, await reason(late)]).toEqual([409, "already_finished"]);
+    // A message names its operation, so the page gets the first result. The other two only say that it ended.
+    if (name === "message") expect([late.status, ((await late.json()) as { replayed: boolean }).replayed]).toEqual([200, true]);
+    else expect([late.status, await reason(late)]).toEqual([409, "already_finished"]);
     expect(await state()).toEqual(after);
     expect(await balance()).toEqual({ available: 97 * MICRO, reserved: 0, spent: PRICE * MICRO });
+  });
+
+  it("appears in Queue once it has ended, with what it cost, and is never offered a retry (#1080)", async () => {
+    offer(); await fund(100);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const queue = async () => ((await (await requestAs(user, "/api/jobs/tree")).json()) as JobTree).scenes.flatMap((s) => s.jobs)
+      .map((j) => [j.kind, j.status, j.charge.state, j.charge.credits, j.retryCost]);
+    const once = { confirm: confirm() };
+    await send(once); await send(once);
+    expect(await queue()).toEqual([["image", "succeeded", "settled", PRICE, null]]);
+    image = async () => ({}); await send({ confirm: confirm() });
+    image = async () => { throw new Error("synthetic outage"); }; await send({ confirm: confirm() });
+    expect((await queue()).sort()).toEqual([
+      ["image", "failed", "released", 0, null], ["image", "failed", "reserved", PRICE, null], ["image", "succeeded", "settled", PRICE, null]].sort());
   });
 
   it("charges nothing when the model answers without an image", async () => {
@@ -127,7 +146,9 @@ describe.each(names)("%s", (name) => {
     const HELD = { available: 97 * MICRO, reserved: PRICE * MICRO, spent: 0 };
     expect(await balance()).toEqual(HELD);
     const again = await send(once);
-    expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
+    // The first message has a saved reply that says so, and gets that one again.
+    if (name === "message") expect(await again.json()).toMatchObject({ replayed: true, assistantMessage: { content: expect.stringContaining("did not answer") } });
+    else expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
     expect(await balance()).toEqual(HELD);
   });
 
@@ -142,6 +163,69 @@ describe.each(names)("%s", (name) => {
     expect((await requestAs(user, "/api/logout", { method: "POST" })).status).toBe(200);
     expect((await send(body)).status).toBe(401);
     expect(await state()).toEqual(NOTHING);
+  });
+});
+
+describe("the same message again after a reload, with an operation id of its own", () => {
+  type Saved = { userMessage: { id: string }; assistantMessage: { id: string }; replayed: boolean };
+  const say = (seen: string | null | undefined, body = {}) => routes.message({ confirm: confirm(), ...(seen === undefined ? {} : { seen }), ...body });
+
+  it("shows the reply the page has not shown yet, and makes a new one once it has", async () => {
+    offer(); await fund(100);
+    const first = (await (await say(null)).json()) as Saved;
+    const paid = await state();
+    // Reloaded before anything was saved, or while only the message was there.
+    for (const seen of [null, first.userMessage.id]) {
+      const again = await say(seen);
+      expect([again.status, await again.json()]).toEqual([200, { ...first, applied: null, replayed: true }]);
+    }
+    expect(await state()).toEqual(paid);
+    // Other words, or a page that shows the reply, ask for something new.
+    expect((await say(null, { content: "Another set" })).status).toBe(201);
+    const wanted = await say(first.assistantMessage.id);
+    expect(wanted.status).toBe(201);
+    expect(((await wanted.json()) as Saved).assistantMessage.id).not.toBe(first.assistantMessage.id);
+    expect((await balance())!.spent).toBe(3 * PRICE * MICRO);
+  });
+
+  it("is not sent while the first is being made, and says that its result is not known yet", async () => {
+    offer(); await fund(100);
+    let release!: () => void;
+    const started = new Promise<void>((entered) => {
+      image = () => { entered(); return new Promise((done) => { release = () => done({ image: btoa("late") }); }); };
+    });
+    const running = say(null);
+    await started;
+    const again = await say(null);
+    expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
+    release();
+    const first = (await (await running).json()) as Saved;
+    expect(((await (await say(null)).json()) as Saved).assistantMessage.id).toBe(first.assistantMessage.id);
+    expect((await balance())!.spent).toBe(PRICE * MICRO);
+  });
+
+  it("is made again when the first ended without a reply and was given back", async () => {
+    offer(); await fund(100);
+    await env.DB.prepare("CREATE TRIGGER fail_reply BEFORE INSERT ON chat_messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    const once = { confirm: confirm(), seen: null };
+    try { expect((await routes.message(once)).status).toBe(500); }
+    finally { await env.DB.prepare("DROP TRIGGER fail_reply").run(); }
+    // The same id is over for good; a new one is a new request.
+    const same = await routes.message(once);
+    expect([same.status, await reason(same)]).toEqual([409, "already_finished"]);
+    expect((await say(null)).status).toBe(201);
+    expect((await balance())!.spent).toBe(PRICE * MICRO);
+  });
+
+  it("keeps two accounts apart that use the same id", async () => {
+    offer(); await fund(100);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    const theirs = ((await (await requestAs(other, "/api/projects", json("POST", { title: "Stage", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+    const theirChat = ((await (await requestAs(other, `/api/projects/${theirs}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string }).id;
+    const body = { content: "A set", confirm: confirm(), seen: null };
+    expect((await routes.message(body)).status).toBe(201);
+    expect((await requestAs(other, `/api/chats/${theirChat}/messages`, json("POST", body))).status).toBe(201);
   });
 });
 
@@ -208,7 +292,7 @@ it("keeps account ledgers apart when settling", async () => {
   const other = await registerUser("other-confirm@example.test");
   const c = confirm();
   expect((await routes.generate({ confirm: c })).status).toBe(200);
-  expect(await settleWorkspaceCredits(env.DB, other.id, `image:${c.operationId}`, "x", 0)).toBe("missing");
+  expect(await settleWorkspaceCredits(env.DB, other.id, await imageJobId(user.id, c.operationId), "x", 0)).toBe("missing");
 });
 
 it("refuses 3D from a prompt before refining it, confirmed or not", async () => {
@@ -237,11 +321,46 @@ it("publishes the price only while images are offered, and rejects an unusable o
   expect(await listed(50)).toMatchObject({ state: "available", credits: PRICE });
 });
 
+describe("an answer of the image service that it did not run", () => {
+  const says = (message: string, name = "InferenceUpstreamError") => {
+    image = async () => { throw Object.assign(new Error(message), { name }); };
+  };
+  const recorded = () => env.DB.prepare("SELECT settled_microcredits AS settled, incurred_microcredits AS incurred FROM workspace_credit_reservations").first();
+  beforeEach(async () => { offer(); await fund(100); vi.spyOn(console, "error").mockImplementation(() => {}); });
+
+  it.each(names)("settles at zero at once and does not count towards the limit, for %s", async (name) => {
+    says("3040: Capacity temporarily exceeded, please try again.");
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const res = await routes[name]({ confirm: confirm() });
+    expect(res.status).toBe(name === "message" ? 201 : 503);
+    expect(await res.text()).toContain("No image was made and nothing was charged. Try again later.");
+    expect([await recorded(), await balance()]).toEqual([{ settled: 0, incurred: 0 }, { available: 100 * MICRO, reserved: 0, spent: 0 }]);
+    image = async () => ({ image: btoa("synthetic") });
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
+  });
+
+  it("settles every one of many refusals that arrive together", async () => {
+    says("5007: No such model or task");
+    const all = await Promise.all(Array.from({ length: 6 }, () => routes.generate({ confirm: confirm() })));
+    expect(all.map((r) => r.status)).toEqual(Array(6).fill(502));
+    expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+  });
+
+  it.each([
+    ["a timeout", "3007: Request timeout"], ["an abort", "3008: Request was aborted"],
+    ["an unlisted code", "1031: Internal error"], ["no code", "Network connection lost."],
+    ["a code further on", "Failed after 3040: Capacity"], ["a gateway's own number", "3040: Synthetic", "AiGatewayError"],
+  ])("keeps the credits held after %s", async (_what, message, name?: string) => {
+    says(message, name);
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(503);
+    expect(await recorded()).toEqual({ settled: null, incurred: 0 });
+  });
+});
+
 describe("the spend ceiling (#547)", () => {
   const listed = async () => ((await (await request("/api/capabilities")).json()) as
     { capabilities: { id: string; state: string; reason: string }[] }).capabilities.find((c) => c.id === "generation.image");
-  const age = (seconds: number) =>
-    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?").bind(seconds).run();
+  const age = ageReservations;
   const DAY = 86_400;
 
   it.each([
@@ -303,7 +422,7 @@ describe("the spend ceiling (#547)", () => {
     const admin = await makeSuperAdmin(await registerUser("settles@example.test"), "sub-settles");
     await age(HELD_AFTER_SECONDS + 1);
     expect((await requestAs(admin, "/api/admin/credits/settle", json("POST", {
-      userId: user.id, jobId: `image:${failed.operationId}`, outcome: "not-run", evidence: "Checked the provider log",
+      userId: user.id, jobId: await imageJobId(user.id, failed.operationId), outcome: "not-run", evidence: "Checked the provider log",
     }))).status).toBe(200);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
     await age(29 * DAY);
@@ -311,9 +430,52 @@ describe("the spend ceiling (#547)", () => {
     await age(DAY + 1);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
     // The Worker stopped midway: nobody knows whether this was charged.
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL").run();
+    await age(31 * DAY);
+    image = async () => { throw new Error("synthetic outage"); };
+    await routes.generate({ confirm: confirm() });
+    image = works;
     await age(400 * DAY);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+  });
+
+  it("counts one account's unknown outcomes towards everyone's limit only in their own period", async () => {
+    offer(); await fund(100);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const works = image;
+    image = async () => { throw new Error("synthetic outage"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await routes.generate({ confirm: confirm() });
+    image = works;
+    await age(29 * DAY);
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(429);
+    await age(DAY + 1);
+    // Still held, and still in the way of the account it belongs to.
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+    const all = await Promise.all([1, 2, 3].map(() => routes.generate({ confirm: confirm() }, other)));
+    expect(all.map((r) => r.status).sort()).toEqual([200, 429, 429]);
+    expect((await balance())!.reserved).toBe(PRICE * MICRO);
+  });
+
+  it("lets held credits without a recorded time stop only their own account, until they are settled", async () => {
+    offer(); await fund(100);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const works = image;
+    image = async () => { throw new Error("synthetic outage"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await routes.generate({ confirm: confirm() });
+    image = works;
+    // As an earlier Worker leaves it.
+    await ageReservations(null);
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(200);
+    // The other account's own work leaves the period. The one without a date does not get one.
+    await ageReservations(31 * 86_400);
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = 'synthetic', settled_microcredits = 0, incurred_microcredits = cap_microcredits WHERE settlement_event_id IS NULL").run();
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(429);
   });
 
   it.each(["message", "iterate"] as const)("counts an image that %s could not save, and does not charge for it", async (name) => {
@@ -348,13 +510,15 @@ describe("the spend ceiling (#547)", () => {
 it("shows credits left reserved by an unknown outcome to their owner and, as a count, to an admin", async () => {
   offer(); await fund(100);
   const credits = async (who = user) => ((await (await requestAs(who, "/api/billing/credits")).json()) as { held?: { count: number; items: unknown[] } }).held;
+  image = async () => { throw new Error("No answer"); };
   await routes.generate({ confirm: confirm() });
-  await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL, created_at = created_at - 600").run();
+  await ageReservations(600);
   // Ten minutes: it may still be running.
   expect(await credits()).toEqual({ count: 0, items: [] });
   expect(await recoverySection(env)).toMatchObject({ status: "ok", data: { heldCredits: { count: 0, oldestAt: null } } });
-  await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = 1700000000").run();
-  const since = "2023-11-14T22:13:20.000Z";
+  await ageReservations(30 * 86_400);
+  const at = await env.DB.prepare("SELECT created_at AS at FROM workspace_credit_reservations").first<number>("at");
+  const since = new Date(at! * 1000).toISOString();
   expect(await credits()).toEqual({ count: 1, items: [{ capability: "generation.image", reserved: PRICE * MICRO, since }] });
   const other = await registerUser("other-confirm@example.test");
   await fund(100, other.id);

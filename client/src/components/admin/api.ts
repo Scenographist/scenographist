@@ -2,6 +2,7 @@
 // fetch helper every console view uses. The server decides access; this file
 // only classifies its answers. The full contract is documented in
 // docs/super-admin.md ("Response contract").
+import type { PlanId } from "@shared/plans";
 import { ADMIN_CONTRACT_VERSION, redactPrivate } from "@shared/admin";
 
 /** The overview contract version this console was written against. */
@@ -66,7 +67,7 @@ export interface UsageData {
   jobsLast24h: number;
   creditsLast24h: number;
   creditsLast30d: number;
-  tiers: { concept: number; studio: number; production: number };
+  tiers: Record<PlanId, number>;
 }
 export interface StorageProbe {
   ok: boolean;
@@ -122,9 +123,15 @@ export interface CapabilitiesData {
   capabilities: CapabilityRow[];
 }
 
+export interface ScheduleData {
+  tasks: { task: string; lastOkAt: string | null; lastFailedAt: string | null; late: boolean }[];
+}
+
 export interface Overview {
   contractVersion?: number;
   generatedAt: string;
+  /** Whether changes are sent to operators (#1123); absent from earlier servers. */
+  alerting?: "on" | "off" | "invalid";
   sections: {
     api?: SectionEnvelope<ApiData>;
     queue?: SectionEnvelope<QueueData>;
@@ -136,10 +143,12 @@ export interface Overview {
     connectors?: SectionEnvelope<ConnectorsData>;
     /** Absent from servers before #132's admin wiring: shown as not reported. */
     capabilities?: SectionEnvelope<CapabilitiesData>;
+    /** Hourly jobs (#1323); absent from earlier servers. */
+    schedule?: SectionEnvelope<ScheduleData>;
   };
 }
 export type SectionKey = keyof Overview["sections"];
-export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
+export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities", "schedule"];
 
 export interface IncidentRef {
   id: string;

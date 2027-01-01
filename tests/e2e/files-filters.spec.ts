@@ -44,7 +44,7 @@ for (const width of [320, 390]) {
     const open = page.getByTestId('files-filters-open');
     const sheet = page.getByRole('dialog', { name: 'Filters' });
     const filters = sheet.getByRole('radiogroup');
-    const names = ['All', 'Images', 'Docs', '3D & CAD'];
+    const names = ['All', 'Images', 'Docs', 'Sounds', '3D & CAD'];
 
     async function results(name: string) {
       // The results region sits behind the modal sheet, so it is checked with the sheet closed.
@@ -103,7 +103,7 @@ for (const width of [320, 390]) {
     await expect(filters.getByRole('radio', { name: '3D & CAD', exact: true })).toBeFocused();
     await page.keyboard.press('Home');
     await selection('All');
-    for (const name of ['Images', 'Docs', '3D & CAD', 'All']) {
+    for (const name of ['Images', 'Docs', 'Sounds', '3D & CAD', 'All']) {
       await page.keyboard.press('ArrowDown');
       await expect(filters.getByRole('radio', { name, exact: true })).toBeFocused();
       await selection(name);

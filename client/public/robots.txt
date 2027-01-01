@@ -1,10 +1,10 @@
-# Public pages (the landing page, guides and the legal pages) may be indexed.
+# Public pages (the landing page, Help at /knowledge and the legal pages) may be indexed.
 # Client work, shared review links and the signed-in app may not.
 # Review links and API responses also carry "X-Robots-Tag: noindex, nofollow"
 # (client/public/_headers and worker/index.ts).
 User-agent: *
 Allow: /
-Allow: /guides
+Allow: /knowledge
 Disallow: /api/
 Disallow: /review/
 Disallow: /package/

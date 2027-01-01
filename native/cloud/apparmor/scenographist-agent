@@ -1,0 +1,14 @@
+# Lets the agent of an installed worker bundle isolate recipes when it runs as
+# an ordinary user on Ubuntu 24.04 or later (#448). There the kernel refuses
+# user namespaces to every program without a profile that allows them.
+#
+# It allows this one program one thing more, and forbids nothing: what a recipe
+# may do is set by isolate.sh and measured by the agent before it starts.
+# The folder must belong to root. Every user of the machine who can run this
+# program gets the same permission, so use it on a machine that is only a node.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile scenographist-agent /opt/scenographist/*/bin/node flags=(unconfined) {
+  userns,
+}

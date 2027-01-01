@@ -364,6 +364,7 @@ export function projectFileSink(env: Env, userId: string): ProjectFileSink {
         bytes: input.bytes,
         contentType: input.contentType,
         name: input.name,
+        origin: "import",
       });
       return { fileId: file.id };
     },

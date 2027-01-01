@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { AfterClose } from "@/components/ui/after-close";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { displayUnitsFor, formatLengthIn, formatVolume } from "@shared/units";
 import { Button } from "@/components/ui/button";
@@ -157,6 +158,8 @@ interface ExportDialogProps {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens the Share sheet on the chosen take, or the live scene (null), once this one has closed and returned focus. */
+  onShare?: (takeId: string | null) => void;
 }
 
 export function ExportDialog(props: ExportDialogProps) {
@@ -181,7 +184,8 @@ function exportOnce(sceneId: string, request: unknown) {
 
 type LastValid = { id: string; kind: PackKind };
 
-function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
+function ExportSession({ scene, open, onOpenChange, onShare }: ExportDialogProps) {
+  const sharing = useRef<{ takeId: string | null } | null>(null);
   const recommended = recommendedPack(scene.discipline);
   const queryClient = useQueryClient();
   const [view, setView] = useState<"setup" | "package">("setup");
@@ -430,6 +434,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto large-text:[&>*]:min-w-0">
+        <AfterClose run={() => sharing.current && onShare?.(sharing.current.takeId)} />
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>
@@ -776,6 +781,12 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                   <p className="text-xs text-muted-foreground" data-testid="export-held">
                     Export is held at 1 blocking.{lastValid ? ` Package ${lastValid.id} (${lastValidPack}) stays the last valid package.` : ""}
                   </p>
+                )}
+                {onShare && (
+                  <Button variant="ghost" className="min-h-11 px-2 text-primary" disabled={create.isPending} data-testid="export-to-share"
+                    onClick={() => { sharing.current = { takeId }; onOpenChange(false); }}>
+                    Share a link instead
+                  </Button>
                 )}
                 <ExportHistoryList history={history} onOpen={openPast} />
               </div>
