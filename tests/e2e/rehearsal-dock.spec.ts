@@ -178,5 +178,9 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await open();
   await expect(rate.locator('option:checked')).toHaveText('30 now');
   await expect(dock.getByRole('table')).toContainText('00:00:00:12');
-  expect(await dock.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const fits = () => dock.evaluate(node => node.scrollWidth <= node.clientWidth);
+  expect(await fits()).toBe(true);
+  // Also with a wider font, as when the page's own font has not arrived.
+  await page.addStyleTag({ content: '[data-testid="rehearsal-dock"] table { letter-spacing: 0.1em }' });
+  expect(await fits()).toBe(true);
 });
