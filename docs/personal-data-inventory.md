@@ -188,9 +188,9 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `build_pieces` | `migrations/0010_build_sheet.sql` | 4 | `id`, `scene_id`, `object_id`, `template`, `source_kind`, `fidelity`, `job_id`, `status`, `created_at`, `updated_at` |
 | `cad_operations` | `migrations/0030_cad_operations.sql` | 0 | `scene_id`, `operation_id`, `object_id`, `scene_revision`, `request_digest`, `receipt` |
 | `chat_messages` | `migrations/0001_initial_schema.sql` | 4 | `id`, `chat_id`, `project_id`, `role`, `created_at` |
-| `connector_connections` | `migrations/0080_connector_connections.sql` | 2 | `id`, `connector`, `host`, `project_id`, `scene_id`, `token_ciphertext`, `created_at`, `expires_at`, `revoked_at` |
-| `connector_previews` | `migrations/0080_connector_connections.sql` | 1 | `id`, `connection_id`, `scene_id`, `plan`, `expires_at` |
-| `connector_receipts` | `migrations/0080_connector_connections.sql` | 1 | `exchange_id`, `connection_id`, `scene_id`, `status`, `receipt`, `at` |
+| `connector_connections` | `migrations/0106_connector_connections.sql` | 2 | `id`, `connector`, `host`, `project_id`, `scene_id`, `token_ciphertext`, `created_at`, `expires_at`, `revoked_at` |
+| `connector_previews` | `migrations/0106_connector_connections.sql` | 1 | `id`, `connection_id`, `scene_id`, `plan`, `expires_at` |
+| `connector_receipts` | `migrations/0106_connector_connections.sql` | 1 | `exchange_id`, `connection_id`, `scene_id`, `status`, `receipt`, `at` |
 | `credit_disputes` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `payment_ref`, `status`, `opened_at`, `closed_at` |
 | `credit_ledger` | `migrations/0073_credit_ledger.sql` | 3 | `seq`, `kind`, `microcredits`, `source_id`, `lot_id`, `job_id`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
 | `credit_lots` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `origin`, `granted_microcredits`, `remaining_microcredits`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
@@ -212,8 +212,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_jobs` | `migrations/0014_job_cancel_statuses.sql` | 10 | `id`, `project_id`, `chat_id`, `kind`, `mode`, `status`, `provider`, `provider_job_id`, `scene_id`, `object_id`, `quality`, `cost_credits`, `candidate_index`, `batch_id`, `progress`, `triangle_count`, `bbox_width`, `bbox_depth`, `bbox_height`, `started_at`, `finished_at`, `created_at`, `updated_at`, `dedupe_key`, `retry_of`, `cancellation_disposition`, `plan_id`, `plan_operation_id` |
 | `generation_plan_steps` | `migrations/0072_generation_plans.sql` | 2 | `plan_id`, `step_id`, `attempt`, `operation_id`, `fingerprint`, `state`, `updated_at` |
 | `generation_plans` | `migrations/0072_generation_plans.sql` | 2 | `id`, `project_id`, `scene_id`, `scene_revision`, `request_id`, `request_sha256`, `origin_kind`, `origin_id`, `version`, `created_at`, `updated_at` |
-| `live_link_inbox` | `migrations/0081_live_link_inbox.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `take_id`, `return_digest`, `document`, `status`, `created_at`, `decided_at`, `applied_revision` |
-| `live_link_receivers` | `migrations/0081_live_link_inbox.sql` | 1 | `token_id`, `scene_id`, `offered_revision`, `offered_at`, `application`, `application_version`, `reported_revision`, `reported_result`, `reported_at` |
+| `live_link_inbox` | `migrations/0107_live_link_inbox.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `take_id`, `return_digest`, `document`, `status`, `created_at`, `decided_at`, `applied_revision` |
+| `live_link_receivers` | `migrations/0107_live_link_inbox.sql` | 1 | `token_id`, `scene_id`, `offered_revision`, `offered_at`, `application`, `application_version`, `reported_revision`, `reported_result`, `reported_at` |
 | `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |

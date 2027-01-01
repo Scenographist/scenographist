@@ -96,16 +96,16 @@
       "workerRollback": "Safe for the schema. The older Worker does not enforce these limits."
     },
     {
-      "number": 80,
-      "name": "0080_connector_connections.sql",
+      "number": 106,
+      "name": "0106_connector_connections.sql",
       "pr": 1502,
       "summary": "Speckle import: connections, open previews and receipts.",
       "workerFirst": "The Speckle routes fail once switched on, and the hourly preview sweep logs a warning. Nothing else reads it.",
       "workerRollback": "Safe. The older Worker does not read the tables. Imported scenes need the Worker that knows their element kind to be edited."
     },
     {
-      "number": 81,
-      "name": "0081_live_link_inbox.sql",
+      "number": 107,
+      "name": "0107_live_link_inbox.sql",
       "pr": 1502,
       "summary": "Live link: changes returned by a tool, and one record per receiver.",
       "workerFirst": "The Live link tab, list_scenes over MCP and the new push, pull, accept and reject routes fail.",
