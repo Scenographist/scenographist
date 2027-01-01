@@ -282,6 +282,7 @@ receiving tool has opened it.
 | Previs | Generated meshes | Built in | `models/{objectId}.glb` (copied from the object's stored GLB) | visual only |
 | Previs | Cameras and lights layers | Built in | `previs/cameras.usda` (`writeCamerasUsda`: the #15 camera prims under `/Scene/Cameras`, so a reference to the root's default prim keeps them) when cameras exist; `previs/lights.usda` (fixtures as `SphereLight` + `ShapingAPI`, aimed at focus) when fixtures exist | cameras: every visible object; lights: the fixtures |
 | Previs | Shot list PDF | Built in | `previs/shot-list.pdf` (`shotListPdf`, #15) when shots exist | every visible object |
+| Previs | Shot list CSV | Built in | `previs/shot-list.csv` (`shared/export/shot-list-csv.ts`, #563) when shots exist: one row per shot with its camera, frame range, focus, marks and notes. Text and IDs that could start a formula are written after an apostrophe. A package queued before this file existed does not gain it. | exact saved values |
 | Previs | Camera plan PDF | Built in | `previs/plan.pdf` (`filmPlanPdf`, #15) | every visible object |
 | Previs | World plate (PLY/SPZ) | Built in | `previs/world/{objectId}.{ply,spz}`, copied from the world's stored `splatKey` (#12). No glTF splat file. | visual only |
 | Stage | Layout DXF | Built in | `stage/layout.dxf` | per objects drawn |

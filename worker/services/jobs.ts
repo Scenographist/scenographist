@@ -4,6 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
+import { publishJob } from "./feed";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -11,9 +12,11 @@ import { toJob, type JobRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { assertProvider, isProviderId, type ProviderId } from "./providers";
+import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
+import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
   userId: string;
@@ -39,9 +42,11 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   if (!provider) throw new ApiError(400, "Generation requires an explicit provider");
   if (!isProviderId(provider))
     throw new ApiError(400, `Unknown provider ${provider}`);
+  assertProviderOpen(provider, kind);
   assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
+  requireStudioPrice({ kind, provider, quality: q });
   return {
     kind,
     provider,
@@ -51,8 +56,30 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
+  await requireUsableFiles(env, input.userId, filesNamed(input.request));
   const jobId = id("job"),
     time = now();
+  const priced = { kind, provider, quality: quality(input.request) };
+  await reserveJobCredits(env, input.userId, jobId, priced);
+  let written = true;
+  try {
+    const job = await writeJob(env, input, { jobId, time, kind, provider, cost });
+    // Another request already made this retry or split; its own reservation stands.
+    written = job.id === jobId;
+    return job;
+  } catch (error) {
+    written = !!(await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ?").bind(jobId).first());
+    throw error;
+  } finally {
+    if (!written) await releaseUnwrittenJob(env, input.userId, jobId, priced);
+  }
+}
+
+async function writeJob(
+  env: Env,
+  input: JobInput,
+  { jobId, time, kind, provider, cost }: { jobId: string; time: string; kind: string; provider: string; cost: number | null },
+) {
   // Register durable recovery before INSERT, closing the insert-to-send
   // interruption window. Only a small identity is stored in the coordinator.
   const recovery = await env.GENERATION_JOB.get(
@@ -125,6 +152,7 @@ export async function insertJob(env: Env, input: JobInput) {
     // than creating another job after an ambiguous queue acknowledgement.
     console.error(`Queue send deferred for ${jobId}`);
   }
+  await publishJob(env, input.userId, jobId);
   return getJob(env, input.userId, jobId);
 }
 
@@ -148,6 +176,8 @@ async function jobRow(env: Env, userId: string, jobId: string) {
   return row;
 }
 
+export const SCENE_GONE = "The scene of this job was deleted, so it cannot run";
+
 /**
  * A new row from the old row's request; the old row is marked superseded.
  * Other rows of the same batch are not touched and not charged again.
@@ -166,6 +196,13 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
+  // A scene deleted for good leaves the row without its id, but the stored
+  // request still names it. The result would have nowhere to go.
+  if (!old.scene_id && "sceneId" in request && request.sceneId)
+    throw new ApiError(409, SCENE_GONE);
+  // A job from before prices were required has none to confirm (#838).
+  if ((request.kind ?? "prompt") === "prompt")
+    throw new ApiError(409, "This job has no approved price, so it cannot be retried. Nothing was sent or charged.");
   const next = await insertJob(env, {
     userId,
     request,
@@ -237,6 +274,8 @@ export async function cancelJob(
         taskId: row.provider_job_id ?? "", stage: "cancelled", quality: null, attempts: 0,
       }, reason)
       .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
+  await settleJobCredits(env, userId, jobId);
+  await publishJob(env, userId, jobId);
   return getJob(env, userId, jobId);
 }
 

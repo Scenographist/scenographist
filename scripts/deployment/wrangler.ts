@@ -15,6 +15,8 @@ export function operationEnvironment(
     ...input,
     CLOUDFLARE_ACCOUNT_ID: accountId,
     WRANGLER_SEND_METRICS: "false",
+    // Its debug log would hold the signed address of a remote export.
+    WRANGLER_WRITE_LOGS: "false",
   };
   delete env.CF_ACCOUNT_ID;
   delete env.CLOUDFLARE_ENV;
