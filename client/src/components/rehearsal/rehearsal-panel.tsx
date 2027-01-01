@@ -253,10 +253,13 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
               );
             }}>Pin review comment here</button>}
           {review && !takeId && <p id="rehearsal-pin-reason">Save a take first: review comments pin to a frozen take.</p>}
-          <table aria-label="Cue sheet" className="w-full text-xs">
-            <thead><tr><th>ID</th><th>Label</th><th>Trigger</th><th>Time</th><th>Ticks</th><th>Changes</th></tr></thead>
-            <tbody>{cueSheet(score).map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.label}</td><td>{r.trigger}</td><td>{r.timecode}</td><td>{r.ticks}</td><td>{r.changes}</td></tr>)}</tbody>
-          </table>
+          {/* Wider than a phone with some fonts: it scrolls in here, and never widens the dock. */}
+          <div className="overflow-x-auto" role="region" aria-label="Cue sheet, scrolls sideways" tabIndex={0}>
+            <table aria-label="Cue sheet" className="w-full text-xs">
+              <thead><tr><th>ID</th><th>Label</th><th>Trigger</th><th>Time</th><th>Ticks</th><th>Changes</th></tr></thead>
+              <tbody>{cueSheet(score).map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.label}</td><td>{r.trigger}</td><td>{r.timecode}</td><td>{r.ticks}</td><td>{r.changes}</td></tr>)}</tbody>
+            </table>
+          </div>
         </div>
       )}
     </section>

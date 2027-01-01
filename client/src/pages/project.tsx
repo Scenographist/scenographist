@@ -62,6 +62,7 @@ function ProjectPage({ id }: { id: string }) {
               <Button variant="ghost" size="icon" className="touch:h-11 touch:w-11" aria-label="Project options"><MoreHorizontal className="h-4 w-4" aria-hidden /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild className="min-h-11 cursor-pointer sm:min-h-0"><Link href={`/projects/${id}/references`}>Knowledge</Link></DropdownMenuItem>
               <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => openRename(item)}>Rename project…</DropdownMenuItem>
               {next && <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => void setProjectStatus(client, item, next.status)}>{next.label}</DropdownMenuItem>}
               <DropdownMenuItem className="min-h-11 cursor-pointer text-destructive sm:min-h-0" onSelect={() => openDelete(item)}>Delete project…</DropdownMenuItem>
@@ -164,6 +165,7 @@ function ProjectPage({ id }: { id: string }) {
               <ul className="flex flex-wrap gap-x-5">
                 <li><Link href={`/tasks?project=${encodeURIComponent(id)}`} className={link}>Tasks</Link></li>
                 <li><Link href={`/projects/${id}/estimates`} className={link}>Estimates</Link></li>
+                <li><Link href={`/projects/${id}/deliveries`} className={link}>Who received what</Link></li>
                 <li><Link href={`${conversations}?instructions=1`} className={link}>Instructions</Link></li>
                 <li className="sm:hidden"><button type="button" className={link} onClick={share}>Share</button></li>
               </ul>
