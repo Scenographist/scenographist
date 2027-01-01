@@ -131,7 +131,7 @@ it("never deletes a file that is not the person's own generated image, whatever 
 it("finishes an interrupted deletion when it is asked again", async () => {
   const going = await chat(await project());
   await made(await say(user, going));
-  const failing = { DB: env.DB, BUCKET: { delete: async () => { throw new Error("storage down"); } } as unknown as R2Bucket };
+  const failing = { DB: env.DB, BUCKET: { list: env.BUCKET.list.bind(env.BUCKET), delete: async () => { throw new Error("storage down"); } } as unknown as R2Bucket };
   const row = [env.DB.prepare("DELETE FROM project_chats WHERE id = ?").bind(going)];
   await expect(deleteWithOutputs(failing, user.id, { chat: going }, row)).rejects.toThrow("storage down");
   expect([await messages(), (await files(user)).length]).toEqual([2, 1]);
@@ -142,7 +142,7 @@ it("finishes an interrupted deletion when it is asked again", async () => {
 it("removes a reply saved while the files were being deleted", async () => {
   const here = await project(), going = await chat(here), first = await made(await say(user, going));
   let late = "";
-  const racing = { DB: env.DB, BUCKET: { delete: async (keys: string[]) => {
+  const racing = { DB: env.DB, BUCKET: { list: env.BUCKET.list.bind(env.BUCKET), delete: async (keys: string[]) => {
     if (!late) late = await made(await say(user, going));
     await env.BUCKET.delete(keys);
   } } as unknown as R2Bucket };

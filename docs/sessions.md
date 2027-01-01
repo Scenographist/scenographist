@@ -124,7 +124,24 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `GET`, `POST /api/sessions/:id/pins`, `DELETE /api/sessions/:id/pins/:pinId` | The person's pins: a message copied as it was, or a fact in their own words. 409 `full` when one does not fit; none is shortened |
 | `GET /api/sessions/:id/ledger` | What still holds in the ledger. There is no route that adds to it |
 
-No screen uses these yet.
+What a turn may give a model, and its two routes: [session-context.md](session-context.md). No screen uses these yet.
+
+
+## Files and jobs
+
+What a session or an old project chat makes is kept under `users/{userId}/sessions/{id}/`. Listing that folder gives exactly
+its own files. Deleting the session or chat removes the folder, also after a stop half way. A file in it that a scene, a take, a render request or
+another chat still uses stays, and so does a file somebody attached. A model that was made for a scene stays too.
+
+**Older chat pictures** are copied into the folder by the hourly job, 25 messages at a time. The message then shows the copy (in
+`moved/`), and the record keeps the old address as `was`. The first copy stays until the chat is deleted, because a scene or a job may still
+use it. It takes the space twice until then, but counts once in the person's storage allowance. A picture whose file is gone is marked and
+not looked for again.
+
+**A job** can carry the session it was asked in (`generation_jobs.session_id`, `sessionId` in the queue message). It must be a
+session of the same person, or nothing is written. A message that names another session than its stored job is dropped before any
+write or call. A job stops when its session is deleted. No screen makes such a job yet. Export messages belong to a scene and carry
+no session.
 
 ## The ledger
 

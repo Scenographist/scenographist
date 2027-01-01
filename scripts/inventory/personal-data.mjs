@@ -167,6 +167,7 @@ export const RULES = [
  */
 export const KNOWN = {
   // A private conversation (docs/sessions.md), not a sign-in.
+  'generation_jobs.session_id': 'links the row to a work session',
   'scene_commands.session_id': 'links the row to a work session',
   // worker/auth/session.ts stores the hash of the session cookie's token as the row id.
   'sessions.id': SECRET,

@@ -15,6 +15,8 @@ import {
   applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, rejectProposalInput, saveDraftInput, sessionCursor,
   clearSessionInput, forkSessionInput, pinInput, type MessageList, type OpenSession, type SessionList,
 } from "../../shared/session-api";
+import { assembleContext } from "../services/sessionContext";
+import { ContextTooLarge } from "../../shared/session-context";
 import { liveEntries, type LedgerEntry } from "../../shared/session-ledger";
 import { PIN_LIMITS, SessionError } from "../../shared/sessions";
 
@@ -85,6 +87,21 @@ sessions.get("/api/sessions/:id/turns/:operationId", async (c) => {
   const [turn] = await new WorkSessions(c.env).turns(c.get("userId"), c.req.param("id"), [c.req.param("operationId")]);
   if (!turn) throw notFound();
   return c.json({ turn });
+});
+/** What a model was given for it, by id, digest and size, without the text. Null when no model was asked, as for every question today. */
+sessions.get("/api/sessions/:id/turns/:operationId/context", async (c) => {
+  const store = new WorkSessions(c.env), about = [c.get("userId"), c.req.param("id")] as const, operationId = c.req.param("operationId");
+  if (!(await store.turns(...about, [operationId])).length) throw notFound();
+  return c.json({ manifest: await store.manifest(...about, operationId) });
+});
+/** What a model would be given now, in the same form. Nothing is sent. */
+sessions.get("/api/sessions/:id/context", async (c) => {
+  try {
+    return c.json({ manifest: (await assembleContext(c.env, c.get("userId"), c.req.param("id"), null)).manifest });
+  } catch (error) {
+    if (error instanceof ContextTooLarge) throw new ApiError(422, "Your pins do not fit. Remove one.", { reason: "input_too_large", parts: error.parts });
+    throw error;
+  }
 });
 sessions.post("/api/sessions/:id/turns/:operationId/cancel", async (c) =>
   c.json({ turn: await new WorkSessions(c.env).cancel(c.get("userId"), c.req.param("id"), c.req.param("operationId")) }));

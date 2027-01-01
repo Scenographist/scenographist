@@ -94,6 +94,14 @@
       "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands.",
       "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",
       "workerRollback": "Not possible: the same release adds Durable Object v5 (WorkSession). On the schema alone the older Worker still runs, but shows work sessions as empty chats and leaves their private text behind when a project is deleted for good."
+    },
+    {
+      "number": 98,
+      "name": "0098_job_sessions.sql",
+      "pr": 1632,
+      "summary": "Adds session_id to generation_jobs: the work session a job was asked in. The number is provisional.",
+      "workerFirst": "No job can be made or started. A waiting one can end as failed, without a call to a provider.",
+      "workerRollback": "Safe. The older Worker does not write or read the column, so a job asked in a work session no longer stops when that session is deleted."
     }
   ]
 }

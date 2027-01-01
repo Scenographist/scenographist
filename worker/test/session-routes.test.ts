@@ -485,7 +485,7 @@ it("answers another person 404 on every route, and lets their session reach noth
   const calls = (session: string): [string, string, unknown?][] => [
     ["POST", `/${session}/clear`, { generation: 0 }], ["POST", `/${session}/fork`, { operationId: crypto.randomUUID(), through: 1 }], ["DELETE", `/${session}`],
     ["GET", `/${session}/ledger`], ["GET", `/${session}/pins`], ["POST", `/${session}/pins`, { id: crypto.randomUUID(), text: "x" }], ["DELETE", `/${session}/pins/x`],
-    ["GET", `/${session}/turns/${operation}`], ["POST", `/${session}/turns/${operation}/cancel`, {}],
+    ["GET", `/${session}/turns/${operation}`], ["POST", `/${session}/turns/${operation}/cancel`, {}], ["GET", `/${session}/turns/${operation}/context`], ["GET", `/${session}/context`],
     ["GET", `/${session}`], ["PATCH", `/${session}`, { title: "x" }], ["PATCH", `/${session}`, { state: "archived" }], ["GET", `/${session}/messages`], ["GET", `/${session}/draft`],
     ["PUT", `/${session}/draft`, { version: 0, text: "x", refs: [] }], ["POST", `/${session}/ask`, question(widen)], ["POST", `/${session}/proposal/recheck`, { proposalId }],
     ["POST", `/${session}/proposal/apply`, { proposalId, revision: scene.revision }], ["POST", `/${session}/proposal/reject`, { proposalId }],

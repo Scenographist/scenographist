@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { toolCallSchema } from "./scene-tools";
+import type { ContextManifest } from "./session-context";
 import type { LedgerEntry } from "./session-ledger";
 
 const id = z.string().min(1).max(100).regex(/^[\w-]+$/);
@@ -36,7 +37,7 @@ export type RunningOperation = z.infer<typeof runningOperation>;
 export const REPLY_LIMIT_MS = 120_000;
 
 /** Why a turn failed, without what was said in it. */
-export type TurnError = "too-long" | "stopped" | "project-deleted";
+export type TurnError = "too-long" | "too-large" | "stopped" | "project-deleted";
 /** One question and what became of it (#1388). It is asked again under the same `operationId` only after "failed". */
 export interface Turn {
   operationId: string;
@@ -45,6 +46,8 @@ export interface Turn {
   startedAt: string; endedAt: string | null;
   runs: number;
   error: TurnError | null;
+  /** The digest of the manifest of what the last run gave a model; null when none was asked. */
+  manifest: string | null;
   /** Null until it is completed. */
   usage: Partial<SessionUsage> | null;
 }
@@ -167,8 +170,10 @@ export interface SessionStore {
    * took longer than REPLY_LIMIT_MS, runs again.
    */
   begin(ownerId: string, sessionId: string, operation: RunningOperation, message: NewMessage): Promise<SessionMessage>;
-  /** Lets queued work run. True once, for the attempt that began last; false when it was cancelled, or runs or ran already. */
-  start(ownerId: string, sessionId: string, operationId: string, attempt: string): Promise<boolean>;
+  /** Lets queued work run, and keeps the manifest of what it gives a model. True once, for the attempt that began last; false when it was cancelled, or runs or ran already. */
+  start(ownerId: string, sessionId: string, operationId: string, attempt: string, manifest?: ContextManifest): Promise<boolean>;
+  /** What the last run of this operation gave a model, without the text. Null when no model was asked. */
+  manifest(ownerId: string, sessionId: string, operationId: string): Promise<ContextManifest | null>;
   /** Those of these operations that this session knows, in the same order. */
   turns(ownerId: string, sessionId: string, operationIds: string[]): Promise<Turn[]>;
   /** Stops a reply that is queued or running; its result is not kept. One that ended stays as it is. A job is stopped where jobs are. */

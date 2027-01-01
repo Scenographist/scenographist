@@ -21,7 +21,7 @@ export type Reply<T> = { session: Session; value: T } | { problem: SessionProble
 type State = { owner: string; asked: string; session: Omit<Session, "running">; draft: SessionDraft; proposal: SessionProposal | null; deleted: string[]; erased: number };
 type Operation = { id: string; state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; started: number; value: string };
 /** What a turn keeps besides its operation. */
-type Ended = Pick<Turn, "endedAt" | "runs" | "error" | "usage">;
+type Ended = Pick<Turn, "endedAt" | "runs" | "error" | "usage" | "manifest">;
 /** What a copy of a session gets besides its messages. */
 export interface Carried { pins: SessionPin[]; ledger: string[] }
 type Saved = Omit<SessionMessage, "seq" | "createdAt">;
@@ -39,6 +39,7 @@ export class WorkSession extends DurableObject<Env> {
     // `started` is this object's own time: what a caller calls the start is not trusted.
     sql.exec("CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, state TEXT NOT NULL, started INTEGER NOT NULL, value TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS manifests (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
     // Only ever added to. `value` is the entry's own text, which is never written again.
     sql.exec("CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -118,7 +119,8 @@ export class WorkSession extends DurableObject<Env> {
   private place(operation: RunningOperation) {
     const { operationId } = operation;
     this.rows("INSERT OR REPLACE INTO operations VALUES (?, ?, ?, ?)", operationId, operation.queued ? "queued" : "running", Date.now(), JSON.stringify(operation));
-    this.keep(operationId, { runs: this.ended(operationId).runs + 1, endedAt: null, error: null, usage: null });
+    this.keep(operationId, { runs: this.ended(operationId).runs + 1, endedAt: null, error: null, usage: null, manifest: null });
+    this.rows("DELETE FROM manifests WHERE id = ?", operationId);
   }
   private end(id: string, state: Operation["state"], { error = null, usage = null }: { error?: TurnError | null; usage?: Turn["usage"] } = {}) {
     this.rows("UPDATE operations SET state = ? WHERE id = ?", state, id);
@@ -127,7 +129,7 @@ export class WorkSession extends DurableObject<Env> {
   private keep(id: string, ended: Ended) { this.rows("INSERT OR REPLACE INTO turns VALUES (?, ?)", id, JSON.stringify(ended)); }
   private ended(id: string): Ended {
     const row = this.rows<{ value: string }>("SELECT value FROM turns WHERE id = ?", id)[0];
-    return row ? JSON.parse(row.value) : { runs: 0, endedAt: null, error: null, usage: null };
+    return row ? JSON.parse(row.value) : { runs: 0, endedAt: null, error: null, usage: null, manifest: null };
   }
   private turn({ id, state, started }: Operation): Turn {
     return { operationId: id, state: state === "succeeded" ? "completed" : state, startedAt: new Date(started).toISOString(), ...this.ended(id) };
@@ -192,13 +194,20 @@ export class WorkSession extends DurableObject<Env> {
       return question;
     });
   }
-  start(owner: string, operationId: string, attempt: string) {
+  start(owner: string, operationId: string, attempt: string, manifest?: { digest: string; text: string }) {
     return this.run(owner, true, () => {
       const operation = this.operation(operationId);
       if (operation?.state !== "queued" || (JSON.parse(operation.value) as RunningOperation).attempt !== attempt) return false;
       this.rows("UPDATE operations SET state = 'running', started = ? WHERE id = ?", Date.now(), operationId);
+      if (manifest) {
+        this.rows("INSERT OR REPLACE INTO manifests VALUES (?, ?)", operationId, manifest.text);
+        this.keep(operationId, { ...this.ended(operationId), manifest: manifest.digest });
+      }
       return true;
     });
+  }
+  manifest(owner: string, operationId: string) {
+    return this.run(owner, false, () => this.rows<{ value: string }>("SELECT value FROM manifests WHERE id = ?", operationId)[0]?.value ?? null);
   }
   turns(owner: string, operationIds: string[]) {
     return this.run(owner, false, () => operationIds.flatMap((id) => {
@@ -332,14 +341,14 @@ export class WorkSession extends DurableObject<Env> {
   /** Whether anything was ever kept here, deleted or not. */
   known() { return this.used(); }
   /** Removes everything but a mark, how many messages there were and the names of the files still to remove. Again gives the same. */
-  erase(owner: string): { files: string[]; messages: number } {
+  erase(owner: string, folder: string[] = []): { files: string[]; messages: number } {
     this.prepare();
     const before = this.read("deleted");
     if (before) return { files: before, messages: this.read("erased") ?? 0 };
     const messages = this.count();
-    const files = this.rows<{ value: string }>("SELECT value FROM messages ORDER BY seq").flatMap((r) => (JSON.parse(r.value) as SessionMessage).files);
+    const files = Array.from(new Set([...this.rows<{ value: string }>("SELECT value FROM messages ORDER BY seq").flatMap((r) => (JSON.parse(r.value) as SessionMessage).files), ...folder]));
     this.ctx.storage.transactionSync(() => {
-      for (const table of ["messages", "operations", "turns", "pins", "ledger", "state"]) this.rows(`DELETE FROM ${table}`);
+      for (const table of ["messages", "operations", "turns", "manifests", "pins", "ledger", "state"]) this.rows(`DELETE FROM ${table}`);
       this.write("owner", owner);
       this.write("deleted", files);
       this.write("erased", messages);

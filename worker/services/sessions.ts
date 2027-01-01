@@ -10,12 +10,16 @@ import type { Env } from "../env";
 import type { Carried, Reply, WorkSession } from "../durable/WorkSession";
 import { liveProject, liveScene } from "../db/deleted";
 import { now } from "../lib/ids";
-import { sha256Hex } from "../../shared/export/take-publication";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { SessionError, type Session, type SessionMessage, type SessionPage, type SessionPin, type SessionProposal, type SessionStore, type SessionSummary, type Turn } from "../../shared/sessions";
+import { sessionRoot } from "../lib/storage-keys";
+import { filesUnder } from "./chatFiles";
+import { unused, type ChatScope } from "./chat-outputs";
+import type { ContextManifest } from "../../shared/session-context";
 import { ledgerEntry, type LedgerEntry } from "../../shared/session-ledger";
 import type { DeletedSession, SessionList } from "../../shared/session-api";
 
-type SessionEnv = Pick<Env, "DB" | "WORK_SESSION">;
+type SessionEnv = Pick<Env, "DB" | "WORK_SESSION" | "BUCKET">;
 type Stub = DurableObjectStub<WorkSession>;
 interface Row {
   id: string; project_id: string; scene_id: string | null; title: string; origin: Session["origin"];
@@ -152,7 +156,14 @@ export class WorkSessions implements SessionStore {
   begin(owner: string, id: string, operation: Parameters<SessionStore["begin"]>[2], message: Parameters<SessionStore["begin"]>[3]) {
     return this.value(owner, id, (o) => o.begin(owner, operation, message));
   }
-  start(owner: string, id: string, operationId: string, attempt: string) { return this.value(owner, id, (o) => o.start(owner, operationId, attempt)); }
+  async start(owner: string, id: string, operationId: string, attempt: string, manifest?: ContextManifest) {
+    const text = manifest && canonicalJson(manifest), kept = text && { text, digest: await sha256Hex(text) };
+    return this.value(owner, id, (o) => o.start(owner, operationId, attempt, kept || undefined));
+  }
+  async manifest(owner: string, id: string, operationId: string): Promise<ContextManifest | null> {
+    const text = await this.value(owner, id, (o) => o.manifest(owner, operationId));
+    return text && JSON.parse(text);
+  }
   turns(owner: string, id: string, operationIds: string[]) { return this.value(owner, id, (o) => o.turns(owner, operationIds) as Promise<Reply<Turn[]>>); }
   cancel(owner: string, id: string, operationId: string) { return this.value(owner, id, (o) => o.cancel(owner, operationId) as Promise<Reply<Turn>>); }
   async finish(owner: string, id: string, operationId: string, result: Parameters<SessionStore["finish"]>[3], attempt?: string) {
@@ -219,14 +230,20 @@ export class WorkSessions implements SessionStore {
     if (!row && !(await this.object(owner, id).known())) throw new SessionError("not-found");
   }
   /** Mark, clear, remove the files, and drop the row last: while it is there, somebody can still find what is left to do. */
-  private async clearAway(owner: string, id: string, removeFiles: RemoveFiles) {
+  private async clearAway(owner: string, id: string, removeFiles: RemoveFiles, going: ChatScope = { chat: id }) {
     await this.account(owner).forget(id);
     await this.env.DB.prepare("UPDATE project_chats SET state = 'deleting' WHERE id = ? AND user_id = ?").bind(id, owner).run();
-    const erased = await this.object(owner, id).erase(owner);
+    const folder = await filesUnder(this.env, sessionRoot(owner, id));
+    const erased = await this.object(owner, id).erase(owner, folder);
+    // A file that a scene, a take or something else of the person still uses stays.
+    const files = await unused(this.env.DB, owner, going, erased.files);
     // R2 takes at most 1000 at once.
-    for (let i = 0; i < erased.files.length; i += 1000) await removeFiles(erased.files.slice(i, i + 1000));
+    for (let i = 0; i < files.length; i += 1000) await removeFiles(files.slice(i, i + 1000));
+    // What arrived in its folder since the list was made.
+    const late = await unused(this.env.DB, owner, going, await filesUnder(this.env, sessionRoot(owner, id)));
+    for (let i = 0; i < late.length; i += 1000) await removeFiles(late.slice(i, i + 1000));
     await this.env.DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, owner).run();
-    return erased;
+    return { ...erased, files };
   }
 
   /** Hourly: deletions that stopped half way and that nobody asked for again. In any order, so one that keeps failing holds up no other. */
@@ -244,6 +261,6 @@ export class WorkSessions implements SessionStore {
   async removeProject(projectId: string, removeFiles: RemoveFiles): Promise<void> {
     const { results } = await this.env.DB.prepare("SELECT id, user_id FROM project_chats WHERE project_id = ? AND origin <> 'chat'")
       .bind(projectId).all<{ id: string; user_id: string }>();
-    for (const { id, user_id } of results) await this.clearAway(user_id, id, removeFiles);
+    for (const { id, user_id } of results) await this.clearAway(user_id, id, removeFiles, { project: projectId });
   }
 }
