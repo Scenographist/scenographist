@@ -4,6 +4,7 @@ import { priceTable } from "../services/pricing";
 import { modelTools } from "../services/sceneCommands";
 import { tokenMaySpend } from "../services/mcp/proposals";
 import app from "../index";
+import { studio } from "./review-fixture";
 import {
   registerUser,
   requestAs,
@@ -206,10 +207,10 @@ describe("MCP protocol", () => {
       );
     }
     expect(byName.get("set_material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
-    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal"])
+    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal", "return_changes", "report_changes"])
       expect(byName.has(name)).toBe(true);
     for (const name of ["list_projects", "list_takes", "get_job"]) expect(byName.has(name)).toBe(true);
-    expect(byName.size).toBe(sceneTools.length + 9);
+    expect(byName.size).toBe(sceneTools.length + 11);
   });
 
   it("gives every tool a safe name, a title, hints and an output schema (#1284)", async () => {
@@ -394,7 +395,7 @@ describe("MCP scene tools", () => {
     const state = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
     const blender = state.clients.find((c: any) => c.kind === "blender");
     expect(blender.state).toBe("out of sync");
-    expect(blender.conflicts).toEqual([{ objectId: "truss", objectName: "Ring truss" }]);
+    expect(blender.conflicts).toMatchObject([{ objectId: "truss", objectName: "Ring truss" }]);
     // An untouched object rebases cleanly through the #11 service and clears the conflict.
     const ok = await call(token, "submit_ops", {
       sceneId,
@@ -622,6 +623,53 @@ describe("paid tools are two-step", () => {
     expect(await count("generation_jobs")).toBe(1);
   });
 
+  it("reaches the owner's open Studio and dashboard count until it is answered (#1094)", async () => {
+    const editor = await studio(user, sceneId);
+    const waiting = async () => (await (await requestAs(user, "/api/dashboard/needs-you")).json()) as any;
+    try {
+      const id = (await call(token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+      expect(await editor.next()).toEqual({ type: "proposal" });
+      const needs = await waiting();
+      expect(needs.proposals).toMatchObject({ count: 1, scenes: [{ sceneId, count: 1 }] });
+      expect(needs.items).toMatchObject([{ id: `proposal:${id}`, kind: "proposal", text: "A change from blender needs approval · 20 credits", href: `/studio/${sceneId}` }]);
+      expect(((await (await requestAs(other, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+      const told = async (who: typeof user) => ((await (await requestAs(who, "/api/auth/user")).json()) as any).waiting.proposals;
+      expect([await told(user), await told(other)]).toEqual([1, 0]);
+      await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}));
+      expect(await editor.next()).toEqual({ type: "proposal" });
+      expect((await waiting()).proposals.count).toBe(0);
+    } finally { editor.ws.close(1000); }
+  });
+
+  it.each([
+    ["it waited more than 7 days", "It waited more than 7 days.", (id: string) => env.DB.prepare("UPDATE mcp_proposals SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 7 * 86_400_000 - 1000).toISOString(), id).run()],
+    ["its app was disconnected", "The app that made it is no longer connected.", () => env.DB.prepare("UPDATE api_tokens SET revoked_at = ?").bind(new Date().toISOString()).run()],
+  ])("cannot be approved once expired because %s, says why, and can be dismissed (#1094)", async (_name, reason, expire) => {
+    const spender = await makeToken(user, "other", { allowSpending: true });
+    const id = (await call(spender.token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+    const listed = async () => ((await (await requestAs(user, `/api/live-links/proposals?sceneId=${sceneId}`)).json()) as any).proposals;
+    expect(await listed()).toMatchObject([{ id, status: "pending", expiredReason: null }]);
+    await expire(id);
+    expect(await listed()).toMatchObject([{ id, status: "expired", expiredReason: expect.stringContaining(reason) }]);
+    expect(((await (await requestAs(user, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+    const refused = await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as any).error).toContain(reason);
+    if (reason.startsWith("It waited")) {
+      const tool = await call(spender.token, "apply_proposal", { proposalId: id });
+      expect(tool.result!.structuredContent.details).toMatchObject({ status: 409, proposal: "expired" });
+    }
+    expect(await count("generation_jobs")).toBe(0);
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}))).status).toBe(200);
+    expect(await listed()).toEqual([]);
+  });
+
+  it("a proposal just inside its 7 days still applies (#1094)", async () => {
+    const id = (await call(token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+    await env.DB.prepare("UPDATE mcp_proposals SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 7 * 86_400_000 + 60_000).toISOString(), id).run();
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}))).status).toBe(201);
+  });
+
   it("places equipment where the proposal showed it, whatever is unchecked or changes later", async () => {
     const spender = await makeToken(user, "other", { allowSpending: true });
     const revision = async () => (await sceneJson(user)).revision, find = async (id: string) => (await sceneJson(user)).objects.find((o) => o.id === id)!;
@@ -805,16 +853,19 @@ describe("paid tools a connector can propose (#1288)", () => {
     expect(await count("generation_jobs")).toBe(1);
   });
 
-  it("a price that rose since the proposal is shown and approved again, never charged unseen", async () => {
+  it("a price that rose since it was shown starts nothing, and the new one needs an approval of its own", async () => {
     const quote = await propose();
-    await env.DB.prepare("UPDATE mcp_proposals SET credits = 5, rows = json_set(rows, '$[0].credits', 5) WHERE id = ?").bind(quote.proposalId).run();
-    const first = await approve(quote.proposalId);
-    expect(first.status).toBe(409);
-    expect(((await first.json()) as any).error).toMatch(/price is now 20 credits/);
+    // What the app sends: the price and provider the person saw.
+    const agree = (credits: number, provider: string) =>
+      requestAs(user, `/api/live-links/proposals/${quote.proposalId}/approve`, json("POST", { prices: [{ credits, provider }] }));
+    const refused = await agree(5, "meshy");
+    expect(refused.status).toBe(409);
+    const { details } = (await refused.json()) as any;
+    expect(details).toMatchObject({ reason: "price_changed", credits: 20, prices: [{ credits: 20 }] });
     expect(await count("generation_jobs")).toBe(0);
-    const { proposals } = (await (await requestAs(user, "/api/live-links/proposals")).json()) as any;
-    expect(proposals).toMatchObject([{ id: quote.proposalId, credits: 20 }]);
-    expect((await approve(quote.proposalId)).status).toBe(201);
+    expect(await count("scene_commands")).toBe(0);
+    expect((await agree(20, details.prices[0].provider)).status).toBe(201);
+    expect(await count("generation_jobs")).toBe(1);
   });
 
   it("a sign-in connection can never spend, even if its row says it may", async () => {

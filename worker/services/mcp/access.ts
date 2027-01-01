@@ -14,6 +14,8 @@ export interface Caller {
   token: NonNullable<Variables["apiToken"]>;
   /** This server's public origin, for links in results. */
   origin: string;
+  /** Counts a call that starts paid work against the limit for generation requests. */
+  admit?: () => Promise<void>;
 }
 
 /** What a tool needs: reading scenes, editing them, or a permission of its own. */

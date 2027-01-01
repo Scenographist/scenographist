@@ -170,6 +170,21 @@ for (const [name, mutate, expected] of [
     "QUEUE_DLQ",
   ],
   [
+    "nothing reads the DLQ",
+    (f: any) => f.env.queues.consumers.pop(),
+    "QUEUE_DLQ_READER",
+  ],
+  [
+    "a DLQ reader that gives up at once",
+    (f: any) => (f.env.queues.consumers[1].max_retries = 0),
+    "QUEUE_DLQ_READER",
+  ],
+  [
+    "a DLQ the Worker cannot recognise",
+    (f: any) => (f.env.queues.consumers[0].dead_letter_queue = f.env.queues.consumers[1].queue = "lost-messages"),
+    "QUEUE_DLQ_NAME",
+  ],
+  [
     "wrong queue retries",
     (f: any) => (f.env.queues.consumers[0].max_retries = 100),
     "QUEUE_POLICY",
@@ -419,6 +434,9 @@ test("mutation plans reject implicit/local targets and require reviewed online i
   assert.equal(p.commands.length, 2);
   assert(p.commands[1].args.includes("--env"));
   assert(p.commands[1].args.includes("preview"));
+  // Only a production build learns its address, for the sitemap of public Help.
+  assert.deepEqual(p.commands[0].env, {});
+  assert.deepEqual(plan("deploy", ["--target", "production", ...args.slice(2)], f.root).commands[0].env, { PUBLIC_ORIGIN: f.intent.publicOrigin });
   assert.throws(() => plan("create", args, f.root));
 });
 test("deploy never applies D1 migrations; they are a separate, earlier migrate step", () => {

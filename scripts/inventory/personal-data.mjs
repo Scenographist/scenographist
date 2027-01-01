@@ -154,7 +154,7 @@ export const RULES = [
   [/profile_image|avatar/, 'profile picture reference'],
   [/r2_(?:key|prefix)|(?:thumbnail|reference|output|object|storage|file)_keys?$|^(?:path|filename|file_name|attachments?|uploads?)$/, 'reference to a stored or uploaded file'],
   [/^(?:body|notes?|message|last_message|content|text|comment|instructions?|prompt|brief|description|title|name|label|reason|summary|feedback|caption|goal)$|_(?:notes?|message|prompt|brief|description|reason|text|comment|title|label|name)$/, 'free text typed by a person'],
-  [/_json$|^(?:design_intent|spatial_constraints|creation_request|request|proposal|graph|snapshot|entry|rows|calls|tags|outputs)$/, 'structured data that can contain text a person typed'],
+  [/_json$|^(?:design_intent|spatial_constraints|creation_request|request|proposal|graph|snapshot|entry|rows|calls|tags|outputs|rights)$/, 'structured data that can contain text a person typed'],
   [/^(?:user_id|owner_id|actor_id|account_id|assignee|actor)$|_user_id$|_by$/, 'links the row to an account or names a person'],
   [/^(?:options|params)$/, 'structured data that can contain text a person typed'],
   [/(?:^|_)error$|^detail$/, 'error or detail text that can repeat what a person typed'],

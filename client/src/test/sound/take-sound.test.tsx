@@ -282,6 +282,48 @@ describe("the bound panel through the normal UI (8–10)", () => {
     ).toHaveLength(2);
   });
 
+  it("keeps the other sources when one file cannot be read, and tries again on request (#1114)", async () => {
+    const f = await fixture(), read = f.ports.bytes.read.bind(f.ports.bytes);
+    let down = true;
+    f.ports.bytes = { read: async (id, version) => { if (down && id === "ast_bed") throw new Error("503"); return read(id, version); } };
+    await mount(f);
+    expect(screen.getByTestId("take-sound-bed").textContent).toContain("could not be loaded");
+    expect(screen.queryByTestId("take-sound-emitter-arrival")).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("sound-panel");
+    expect(screen.queryByTestId("take-sound-bed")).toBeNull();
+  });
+
+  it("lets only the last of two quick starts sound, and none after leaving the page (#1114)", async () => {
+    const f = await fixture(), waiting: (() => void)[] = [], audios: ReturnType<typeof fakeAudio>[] = [];
+    const createContext = () => {
+      const a = fakeAudio();
+      a.ctx.resume = () => new Promise<void>((r) => { waiting.push(r); });
+      audios.push(a);
+      return a.ctx;
+    };
+    const { unmount } = render(<TakeSoundView projectId={PROJECT} actorId={OWNER} take={f.take} {...f.ports} camera={{ position: [0, 1.6, 4], target: [0, 1.6, 0] }} createContext={createContext} isActivation={() => true} />);
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    const play = await screen.findByRole("button", { name: "Play preview" });
+    fireEvent.click(play);
+    await settle();
+    fireEvent.click(play);
+    await settle();
+    waiting.splice(0).forEach((r) => r());
+    await screen.findByRole("button", { name: "Stop preview" });
+    expect(audios.map((a) => a.closed)).toEqual([true, false]);
+    // Echo and Arrival share one recording, so it is held once.
+    expect(audios[1].log.filter((l) => l.startsWith("buffer("))).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Stop preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Play preview" }));
+    await settle();
+    unmount();
+    waiting.forEach((r) => r());
+    await settle();
+    expect(audios.map((a) => a.closed)).toEqual([true, true, true]);
+  });
+
   it("keeps a mute while another source is selected (8)", async () => {
     const f = await fixture();
     await mount(f);

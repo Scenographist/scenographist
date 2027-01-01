@@ -130,10 +130,7 @@ export async function runWorkspaceTool(caller: Caller, name: WorkspaceTool, raw:
     case "create_project": {
       const input = parseArgs(workspaceInputs.create_project, raw);
       await wholeAccount(caller, "start a project");
-      const user = await env.DB.prepare("SELECT subscription_tier FROM users WHERE id = ?")
-        .bind(userId)
-        .first<{ subscription_tier: string }>();
-      const project = await service(() => createProject(env, { id: userId, subscriptionTier: user!.subscription_tier }, input));
+      const project = await service(() => createProject(env, userId, input));
       return { id: project.id, title: project.title, category: project.category, status: project.status };
     }
     case "create_scene": {

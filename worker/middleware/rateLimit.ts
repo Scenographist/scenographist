@@ -15,6 +15,7 @@
  * Authenticated requests are keyed by user id so one abusive account cannot
  * exhaust the budget for everyone behind a shared NAT, and vice versa.
  */
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv, Env } from "../env";
 import { serviceUnavailable, tooManyRequests } from "../lib/errors";
@@ -31,9 +32,10 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP and the live channel by user).
+ * limiter instead (review links key by link id + IP, package links by IP, MCP and the live channel by user, service
+ * notices by IP in counters of their own).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/feed"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/package-links/", "/api/mcp", "/api/feed", "/api/notices"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(
@@ -72,27 +74,44 @@ export async function withinLimit(env: Env, binding: LimiterName, key: string): 
  */
 export function rateLimit(binding: LimiterName, scope?: string) {
   return createMiddleware<AppEnv>(async (c, next) => {
-    const userId = c.get("userId");
-    const review = c.get("review");
-    const ip = c.req.header("cf-connecting-ip") ?? "unknown";
-    // Review links: reviewers behind one address share a link, so key by the
-    // link and the address together rather than by address alone.
-    const key = review
-      ? `link:${review.linkId}:ip:${ip}`
-      : userId
-        ? `user:${userId}`
-        : `ip:${ip}`;
-
-    if (!(await withinLimit(c.env, binding, `${scope ? `${scope}:` : ""}${key}`))) {
-      // Counted by limiter name only (#127); the key never leaves this function.
-      c.header("Retry-After", String(PERIOD_SECONDS));
-      // A scoped route is not counted: the count would read as the routes it
-      // shares the limiter with (the admin overview shows RL_AUTH as refused
-      // sign-ins), and the table accepts no other names.
-      if (!scope) recordAuthEvent(c, `rate_limited.${binding}`);
-      throw tooManyRequests();
-    }
-
+    await countRequest(c, binding, scope);
     await next();
   });
+}
+
+/** Count this request, or refuse it. For a route that only knows later whether the limit applies. */
+export async function countRequest(c: Context<AppEnv>, binding: LimiterName, scope?: string) {
+  const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
+
+  // Only local development and tests may run without the binding. Anywhere else a
+  // missing one is a release mistake: refuse rather than run without a limit.
+  if (!limiter?.limit) {
+    if (!["development", "test"].includes(c.env.ENVIRONMENT)) {
+      console.error(`Rate limiter ${binding} is not bound`);
+      throw serviceUnavailable("This is not available right now. Please try again later.");
+    }
+    return;
+  }
+
+  const userId = c.get("userId");
+  const review = c.get("review");
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  // Review links: reviewers behind one address share a link, so key by the
+  // link and the address together rather than by address alone.
+  const key = review
+    ? `link:${review.linkId}:ip:${ip}`
+    : userId
+      ? `user:${userId}`
+      : `ip:${ip}`;
+
+  const { success } = await limiter.limit({ key: `${binding}:${scope ? `${scope}:` : ""}${key}` });
+  if (!success) {
+    // Counted by limiter name only (#127); the key never leaves this function.
+    c.header("Retry-After", String(PERIOD_SECONDS));
+    // A scoped route is not counted: the count would read as the routes it
+    // shares the limiter with (the admin overview shows RL_AUTH as refused
+    // sign-ins), and the table accepts no other names.
+    if (!scope) recordAuthEvent(c, `rate_limited.${binding}`);
+    throw tooManyRequests();
+  }
 }

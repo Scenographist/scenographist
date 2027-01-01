@@ -6,13 +6,15 @@
  * exactly. Lengths go through `readLength` and world directions follow
  * `spatial-meaning`, so a request means what the same manual edit means.
  */
+import { everyday } from "./requestWordings";
 import { offsetPosition, readLength, type Direction, type Observer } from "../../shared/spatial-meaning";
 
 /** Why the designer has to say more. Fixed codes, so no request text is stored. */
 export const QUESTIONS = [
   "missing-unit", "ambiguous-number", "unsupported-notation", "negative-number", "unknown-object",
-  "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "height-and-base", "protected", "no-line-between",
+  "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "protected", "no-line-between",
   "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction", "tilted-subject", "same-object",
+  "missing-amount", "unknown-height", "unknown-size", "higher-or-taller", "unknown-side",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
 /** Fixed wording for each question, so an answer never repeats the request. */
@@ -26,7 +28,6 @@ export const ASKED: Record<RequestQuestion, string> = {
   "unknown-measure": "Between centres, or the clear space between them? Add “centre to centre”, or set the gap directly.",
   "unknown-turn": "Which way round? Say clockwise or anticlockwise, or give the heading to turn to.",
   "unknown-material": "That is not a material this can read. Use a plain name such as brushed steel or birch plywood, or set it in the inspector.",
-  "height-and-base": "A new height also has to move the object to keep its base in place, and this cannot do both. Set the height in the inspector.",
   protected: "These objects are locked. Unlock one to move it.",
   "no-line-between": "These objects cannot be set that far apart by sliding one along the floor. Move one directly.",
   "ambiguous-direction": "In front and behind depend on where the viewer stands. Say upstage or downstage.",
@@ -34,6 +35,11 @@ export const ASKED: Record<RequestQuestion, string> = {
   "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
   "tilted-subject": "That object is tilted, so this would also move its base or lean it another way. Change it in the inspector.",
   "same-object": "That measures an object from itself. Name another object to measure from, or move it directly.",
+  "missing-amount": "By how much? For example by 20 cm, or by 45 degrees clockwise.",
+  "unknown-height": "A height above the floor can be to the underside, the middle or the top. Say how far to raise or lower it instead.",
+  "unknown-size": "Which size: width, depth or height? For example 20 cm wider, deeper or taller.",
+  "higher-or-taller": "Taller, or further off the floor? Say 20 cm taller, or raise it by 20 cm.",
+  "unknown-side": "On which side of it, and measured how? For example 1 m stage left of it with a clear gap.",
   contradiction: "That does not agree with the current size. Say only the size you want, for example make it 2 m wide.",
 };
 
@@ -49,7 +55,8 @@ export type RequestReading =
   | { kind: "none" }
   | { kind: "ask"; about: RequestQuestion }
   | { kind: "which"; phrase: string; ids: string[] }
-  | { kind: "edit"; call: Call };
+  /** `more` holds the other changes of one request, such as a move and a finish. */
+  | { kind: "edit"; call: Call; more?: Call[] };
 
 export const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** An object name as the rules compare it: "The Throne" and "throne" are one name. */
@@ -145,12 +152,54 @@ function usual(request: string, picked: boolean): string {
   return text;
 }
 
-/** `selection` is what "it" means. `preferred` says which of several objects with one name is meant. */
+const joints = /(?:,|;|\.)? (?:and then|and also|and|then) |[;.] |, /gi;
+const axesOf = (call: Call, from: ListedObject): string[] => {
+  const { size, position } = call.input as { size?: ListedObject["size"]; position?: ListedObject["position"] };
+  if (size) return (["width", "depth", "height"] as const).filter((k) => size[k] !== from.size[k]);
+  if (position) return (["x", "y", "z"] as const).filter((k) => position[k] !== from.position[k]);
+  return ["all"];
+};
+
+/**
+ * Reads a request, or several changes joined by "and", "then" or a comma. Every part
+ * has to be a whole edit: one that is not leaves the request as it was read in one piece.
+ * `selection` is what "it" means. `preferred` says which of several objects with one name is meant.
+ */
 export function readRequest(request: string, objects: ListedObject[], selection: string[], preferred = selection): RequestReading {
+  const whole = readOne(request, objects, selection, preferred);
+  if (whole.kind === "edit" || request.length > 500) return whole;
+  for (const joint of Array.from(request.matchAll(joints)).slice(0, 6)) {
+    const first = readOne(request.slice(0, joint.index), objects, selection, preferred);
+    if (first.kind !== "edit") continue;
+    const id = first.call.input.id as string, before = objects.find((o) => o.id === id)!;
+    const { size, position, rotation } = first.call.input as Partial<ListedObject>;
+    const changed = { ...before, ...(size && { size }), ...(position && { position }), ...(rotation && { rotation }) };
+    // In "widen the bench and turn it", it is the bench.
+    const after = objects.map((o) => (o === before ? changed : o)), text = request.slice(joint.index! + joint[0].length);
+    const own = readRequest(text, after, [], [id]), rest = own.kind === "edit" ? own : readRequest(text, after, [id], [id]);
+    if (rest.kind !== "edit") continue;
+    const calls = [first.call];
+    for (const call of [rest.call, ...(rest.more ?? [])]) {
+      const same = calls.findIndex((c) => c.input.id === call.input.id && c.tool === call.tool);
+      const mine = calls.filter((c) => c.input.id === call.input.id);
+      // A new height moves the centre too, so it cannot be a separate row beside a move.
+      if ([call, ...mine].some((c) => c.input.keepBase) && [call, ...mine].some((c) => c.tool === "move")) return { kind: "none" };
+      if (same < 0) { calls.push(call); continue; }
+      const from = objects.find((o) => o.id === call.input.id)!, was = axesOf(calls[same], from);
+      // Wider and then narrower, or two finishes: not one change.
+      if (call.input.id !== id || axesOf(call, changed).some((axis) => was.includes(axis))) return { kind: "ask", about: "contradiction" };
+      calls[same] = { tool: call.tool, input: { ...calls[same].input, ...call.input } };
+    }
+    return calls.length > 1 ? { kind: "edit", call: calls[0], more: calls.slice(1) } : { kind: "edit", call: calls[0] };
+  }
+  return whole;
+}
+
+function readOne(request: string, objects: ListedObject[], selection: string[], preferred = selection): RequestReading {
   // One sentence. A longer text is not one, and is not worth reading word by word.
   if (request.length > 500) return { kind: "none" };
   const picked = objects.filter((o) => selection.includes(o.id));
-  const text = usual(request, picked.length > 0);
+  const text = usual(everyday(request, objects.map((o) => o.name)), picked.length > 0);
   const names = new Map<string, ListedObject[]>();
   for (const o of objects) { const name = bare(o.name); if (name) names.set(name, [...(names.get(name) ?? []), o]); }
   // "the stage < 2 m": a sign left beside the number means something, so it is not dropped from the name.
@@ -197,25 +246,35 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     return typeof metres === "number" ? use(found.object, metres) : metres;
   };
   // A position is the centre of the box, so a new height alone would push the base into the
-  // floor or lift it off. A rail row holds one operation, so it cannot also move the object.
+  // floor or lift it off. `keepBase` also moves the centre, in the same step.
   const sized = (object: ListedObject, to: Partial<Record<Size, number>>): RequestReading => {
     if (tilted(object)) return { kind: "ask", about: "tilted-subject" };
-    if (to.height !== undefined) return { kind: "ask", about: "height-and-base" };
     if (Object.values(to).some((value) => !(value > 0))) return { kind: "ask", about: "contradiction" };
-    return { kind: "edit", call: { tool: "resize", input: { id: object.id, size: { ...object.size, ...to } } } };
+    return { kind: "edit", call: { tool: "resize", input: { id: object.id, size: { ...object.size, ...to }, ...(to.height === undefined ? {} : { keepBase: true }) } } };
   };
   const resize = (object: ListedObject, dimension: Size, value: number) => sized(object, { [dimension]: nano(value) });
   const move = ({ id, position }: ListedObject, by: { x?: number; y?: number; z?: number }): RequestReading =>
     ({ kind: "edit", call: { tool: "move", input: { id, position: {
       x: nano(position.x + (by.x ?? 0)), y: nano(position.y + (by.y ?? 0)), z: nano(position.z + (by.z ?? 0)) } } } });
 
+  const changeBy = (verb: string) => (o: ListedObject, metres: number): RequestReading => {
+    switch (verb.toLowerCase()) {
+      case "widen": return resize(o, "width", o.size.width + metres);
+      case "narrow": return resize(o, "width", o.size.width - metres);
+      case "deepen": return resize(o, "depth", o.size.depth + metres);
+      default: return move(o, { y: verb.toLowerCase() === "lower" ? -metres : metres });
+    }
+  };
+  /** The words are exactly one or more objects, or point at what is picked. */
+  const means = (phrase: string) => named(phrase).length > 0 || (points(phrase) && picked.length > 0);
+
+  const object = meansObject(text);
+  if (object.kind !== "none") return object;
   let m: RegExpExecArray | null;
 
-  if ((m = /^(widen|narrow|raise|lower) (.+) by (.+)$/i.exec(text))) {
-    const verb = m[1].toLowerCase(), sign = verb === "narrow" || verb === "lower" ? -1 : 1;
-    return apply(m[2], m[3], (o, metres) =>
-      verb === "widen" || verb === "narrow" ? resize(o, "width", o.size.width + sign * metres) : move(o, { y: sign * metres }));
-  }
+  if ((m = /^(widen|narrow|deepen|raise|lower) (.+) by (.+)$/i.exec(text))) return apply(m[2], m[3], changeBy(m[1]));
+  // "Raise the truss 1.5 m", without "by". Any other word stays in the name or the number.
+  if ((m = /^(widen|narrow|deepen|raise|lower) (?!(?:.* )?(?:to|by) )(.+)$/i.exec(text)) && cuts(m[2]).length) return measured(m[2], changeBy(m[1]));
   if ((m = /^(widen|narrow|deepen|(?:increase|extend|reduce|decrease|cut) the (?:width|depth|height) of) (.+) to (.+)$/i.exec(text))) {
     const verb = m[1].toLowerCase(), dimension = /depth|deepen/.test(verb) ? "depth" : /height/.test(verb) ? "height" : "width", grows = /^(?:widen|deepen|increase|extend)/.test(verb);
     // "Widen it to" something narrower contradicts itself.
@@ -320,7 +379,8 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     if (!angle[2]) return { kind: "ask", about: "missing-unit" };
     const value = Number(angle[1]), by = m[2].toLowerCase() === "by", way = angle[3]?.trim().toLowerCase();
     // A heading has no way round, and a turn needs one.
-    if (by ? !way || value < 0 : !!way) return { kind: "ask", about: "unknown-turn" };
+    // Half a turn ends the same either way.
+    if (by ? (!way && value !== 180) || value < 0 : !!way) return { kind: "ask", about: "unknown-turn" };
     // Turning a tilted object about its own axis is not a turn seen from above.
     if (tilted(object)) return { kind: "ask", about: "tilted-subject" };
     // Seen from above, a positive yaw is anticlockwise.
@@ -336,4 +396,101 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     return { kind: "edit", call: { tool: "set_material", input: { id: found.object.id, material: m[2].toLowerCase() } } };
   }
   return { kind: "none" };
+
+  /** Forms read only when the words around them are exactly an object, so anything else is still nothing. */
+  function meansObject(said: string): RequestReading {
+    const one = (phrase: string, use: (object: ListedObject) => RequestReading): RequestReading => { const found = target(phrase); return "object" in found ? use(found.object) : found; };
+    let f: RegExpExecArray | null;
+    // "Plinth 1.2 m wide" and "plinth 1 m upstage".
+    if ((f = /^(.+) (wide|deep|high|tall|wider|narrower|deeper|shallower|taller|higher|(?:stage |house )?(?:left|right)|upstage|downstage)$/i.exec(said)) && cuts(f[1]).some(([p]) => means(p)))
+      return readOne(`${/stage|house|left|right/i.test(f[2]) ? "move" : "make"} ${said}`, objects, selection, preferred);
+    // "20 cm wider", with something picked.
+    if (picked.length && (f = /^([-+.\d].*) (wide|deep|high|tall|wider|narrower|deeper|shallower|taller|higher|(?:stage |house )(?:left|right)|upstage|downstage)$/i.exec(said)))
+      return readOne(`${/stage|house/i.test(f[2]) ? "move" : "make"} it ${said}`, objects, selection, preferred);
+    // "Higher" is taller to one person and off the floor to another; "shorter" is a height or a length.
+    if ((f = /^make (.+) (higher|shorter|longer|bigger|smaller|larger|thicker|thinner|long)$/i.exec(said)) && cuts(f[1]).some(([p]) => means(p)))
+      return { kind: "ask", about: /higher/i.test(f[2]) ? "higher-or-taller" : "unknown-size" };
+    if ((f = /^add [-+.\d].*? to (.+)$/i.exec(said)) && means(f[1])) return { kind: "ask", about: "unknown-size" };
+    if ((f = /^(?:put|place|set|move|position) (.+?) (?:(?<!away )from|next to|beside|near) (.+)$/i.exec(said)) && cuts(f[1]).some(([p]) => means(p)) && named(f[2]).length) return { kind: "ask", about: "unknown-side" };
+    if ((f = /^(?:put|place|set|move|position|centre|center) (.+?) (?:on|to|onto) the (?:centre|center) ?line$/i.exec(said)) && means(f[1])) return one(f[1], (o) => move(o, { x: -o.position.x }));
+    // Straight along the floor towards another object, never as far as its centre.
+    if ((f = /^(?:move|shift|slide|push|pull|bring|nudge) (.+?) (closer to|nearer(?: to)?|towards?|(?:further |farther )?away from) (.+?)(?: by ([-+.\d].*))?$/i.exec(said)) && named(f[3]).length) {
+      const written = f[4], part = f[1], other = f[3], anchors = named(other), away = /away/i.test(f[2]);
+      const towards = (o: ListedObject, metres: number): RequestReading => {
+        const others = prefer(anchors.filter((a) => a !== o));
+        if (!others.length) return { kind: "ask", about: "same-object" };
+        if (others.length > 1) return { kind: "which", phrase: other.slice(0, 200), ids: others.slice(0, 20).map((a) => a.id) };
+        const dx = others[0].position.x - o.position.x, dz = others[0].position.z - o.position.z, far = Math.hypot(dx, dz);
+        const by = away ? -metres : metres;
+        return far > by && far > 1e-6 ? move(o, { x: (dx / far) * by, z: (dz / far) * by }) : { kind: "ask", about: "no-line-between" };
+      };
+      if (written && means(part)) return apply(part, written, towards);
+      if (means(part)) return { kind: "ask", about: "missing-amount" };
+      if (cuts(part).some(([p]) => means(p))) return measured(part, towards);
+    }
+    if ((f = /^(?:raise|lower) (.+) to ([-+.\d].*)$/i.exec(said)) && means(f[1])) return one(f[1], () => ({ kind: "ask", about: "unknown-height" }));
+    if ((f = /^(?:move|shift|slide|push|pull|bring|nudge) (.+?) (?:back|backwards?|forwards?)(?: (?:by )?[-+.\d].*)?$/i.exec(said)) && (means(f[1]) || cuts(f[1]).some(([p]) => means(p))))
+      return { kind: "ask", about: "ambiguous-direction" };
+    // Sizes from the object's own size.
+    if ((f = /^(double|halve|triple) the (width|depth|height) of (.+)$/i.exec(said)) && means(f[3])) {
+      const times = { double: 2, halve: 0.5, triple: 3 }[f[1].toLowerCase()]!, dimension = sizeOf[f[2].toLowerCase()];
+      return one(f[3], (o) => resize(o, dimension, o.size[dimension] * times));
+    }
+    if ((f = /^make (.+) (twice|half|three times) as (wide|deep|high|tall)$/i.exec(said)) && means(f[1])) {
+      const times = { twice: 2, half: 0.5, "three times": 3 }[f[2].toLowerCase()]!, dimension = sizeOf[f[3].toLowerCase()];
+      return one(f[1], (o) => resize(o, dimension, o.size[dimension] * times));
+    }
+    if ((f = /^(increase|extend|reduce|decrease|cut) the (width|depth|height) of (.+) by (\d+(?:\.\d+)?) ?(?:%|percent|per cent)$/i.exec(said)) && means(f[3])) {
+      const dimension = sizeOf[f[2].toLowerCase()], share = (Number(f[4]) / 100) * (/^(?:increase|extend)$/i.test(f[1]) ? 1 : -1);
+      return one(f[3], (o) => resize(o, dimension, o.size[dimension] * (1 + share)));
+    }
+    if ((f = /^make (.+) (\d+(?:\.\d+)?) ?(?:%|percent|per cent) (wider|narrower|deeper|shallower|taller|higher)$/i.exec(said)) && means(f[1])) {
+      const [dimension, sign] = ({ wider: ["width", 1], narrower: ["width", -1], deeper: ["depth", 1], shallower: ["depth", -1], taller: ["height", 1], higher: ["height", 1] } as Record<string, [Size, number]>)[f[3].toLowerCase()];
+      const share = Number(f[2]) / 100;
+      return one(f[1], (o) => resize(o, dimension, o.size[dimension] * (1 + sign * share)));
+    }
+    // Sizes from another object.
+    const same = (name: string, word: string, other: string): RequestReading | null => {
+      if (!means(name)) return null;
+      if (!named(other).length) return { kind: "ask", about: "unknown-object" };
+      const dimension = sizeOf[word.toLowerCase()];
+      return one(name, (o) => {
+        const models = prefer(named(other).filter((a) => a !== o));
+        if (!models.length) return { kind: "ask", about: "same-object" };
+        return models.length > 1 ? { kind: "which", phrase: other.slice(0, 200), ids: models.slice(0, 20).map((a) => a.id) } : resize(o, dimension, models[0].size[dimension]);
+      });
+    };
+    if ((f = /^make (.+) (wider|narrower|deeper|shallower|taller) than (.+)$/i.exec(said)) && named(f[3]).length) {
+      const [dimension, sign] = ({ wider: ["width", 1], narrower: ["width", -1], deeper: ["depth", 1], shallower: ["depth", -1], taller: ["height", 1] } as Record<string, [Size, number]>)[f[2].toLowerCase()];
+      const others = named(f[3]);
+      return measured(f[1], (o, metres) => {
+        const models = prefer(others.filter((a) => a !== o));
+        if (!models.length) return { kind: "ask", about: "same-object" };
+        return models.length > 1 ? { kind: "which", phrase: f![3].slice(0, 200), ids: models.slice(0, 20).map((a) => a.id) } : resize(o, dimension, models[0].size[dimension] + sign * metres);
+      });
+    }
+    if ((f = /^make (.+?) (?:exactly )?(?:as (wide|deep|high|tall) as|the same (width|depth|height) as) (.+)$/i.exec(said))) return same(f[1], f[2] ?? f[3], f[4]) ?? { kind: "none" };
+    if ((f = /^match the (width|depth|height) of (.+?) (?:to|with) (?:that of )?(.+)$/i.exec(said))) return same(f[2], f[1], f[3]) ?? { kind: "none" };
+    // An object's front is its local +Z side, as in `spatial-meaning`.
+    if ((f = /^(?:turn|rotate|face) (.+?) (?:to face |facing |towards? )?(the audience|upstage|downstage|stage left|stage right)$/i.exec(said)) && /^face |(?:face|facing) (?:the audience|upstage|downstage|stage (?:left|right))$/i.test(said) && means(f[1]) && !named(f[2]).length) {
+      const y = { "the audience": 0, downstage: 0, upstage: 180, "stage left": 90, "stage right": 270 }[f[2].toLowerCase()]!;
+      return one(f[1], (o) => tilted(o) ? { kind: "ask", about: "tilted-subject" } : { kind: "edit", call: { tool: "rotate", input: { id: o.id, rotation: { ...o.rotation, y } } } });
+    }
+    if ((f = /^(.+?) (?:should|must|needs to|has to) be (?:in )?([a-z-]+(?: [a-z-]+){0,2})$/i.exec(said)) && means(f[1]) && namesMaterial(f[2], objects)) {
+      const material = f[2].toLowerCase();
+      return one(f[1], (o) => ({ kind: "edit", call: { tool: "set_material", input: { id: o.id, material } } }));
+    }
+    // "Make the bench oak". Every cut is tried, because names and materials share words.
+    if ((f = /^make (.+)$/i.exec(said))) {
+      const parts = [...f[1].matchAll(/ /g)].map((gap) => [f![1].slice(0, gap.index), f![1].slice(gap.index! + 1)]).filter(([name, material]) => means(name) && namesMaterial(material, objects));
+      if (parts.length === 1) return one(parts[0][0], (o) => ({ kind: "edit", call: { tool: "set_material", input: { id: o.id, material: parts[0][1].toLowerCase() } } }));
+    }
+    // A change with no amount.
+    const vague = said.replace(/ (?:a bit|a little|slightly|a touch|a bit more|some more)$/i, "").replace(/ (?:a bit|a little|slightly|a touch) (?=\S+(?: \S+)?$)/i, " ");
+    if (((f = /^(?:widen|narrow|deepen|raise|lower|turn|rotate|lift) (.+?)(?: (?:clockwise|anticlockwise|counterclockwise))?$/i.exec(vague))
+      || (f = /^make (.+) (?:wider|narrower|deeper|shallower|taller|higher|shorter|bigger|smaller|larger)$/i.exec(vague))
+      || (f = /^(?:move|shift|slide|push|pull|bring|nudge) (.+?) (?:to )?(?:the )?(?:(?:stage |house )?(?:left|right)|upstage|downstage|up|down)$/i.exec(vague))) && means(f[1]))
+      return { kind: "ask", about: "missing-amount" };
+    return { kind: "none" };
+  }
 }

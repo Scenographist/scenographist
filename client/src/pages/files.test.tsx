@@ -288,3 +288,41 @@ it("sorts by newest first and names each file's type in the list", async () => {
   // Names that fit are text; there is nothing to press on them.
   expect(within(rows()[0]).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Actions for Site.png"]);
 });
+
+it("names what uses a file before deleting it, and draws small pictures only", async () => {
+  const id = "7".repeat(64), url = `/api/projects/p1/files/${id}`;
+  stored = [{ id, projectId: "p1", name: "plan.png", contentType: "image/png", size: 5, createdAt: "2026-12-09T00:00:00.000Z", url, thumbnailUrl: `${url}?variant=thumb` },
+    { id: "8".repeat(64), projectId: "p1", name: "old.png", contentType: "image/png", size: 5, createdAt: "2026-12-08T00:00:00.000Z", url: `/api/projects/p1/files/${"8".repeat(64)}` }];
+  const deletes: string[] = [], base = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (init?.method !== "DELETE") return base(input, init);
+    deletes.push(input);
+    if (input.endsWith("?confirm=used")) { stored = []; return new Response(null, { status: 204 }); }
+    return Response.json({ error: "used", details: { reason: "file_in_use", usedBy: [{ kind: "scene", id: "s1", name: "Main hall", deleted: true }] } }, { status: 409 });
+  }));
+  vi.stubGlobal("confirm", () => true);
+  const { container } = renderFiles();
+  await screen.findByText("plan.png");
+  fireEvent.click(screen.getByLabelText(/grid/i));
+  await screen.findByTestId(`file-card-${id}`);
+  expect(Array.from(container.querySelectorAll("img")).map((img) => img.getAttribute("src"))).toEqual([`${url}?variant=thumb`]);
+  fireEvent.keyDown(screen.getByTestId(`button-file-actions-${id}`), { key: "Enter" });
+  fireEvent.click(await screen.findByText("Delete"));
+  expect(await screen.findByText("Scene: Main hall (recently deleted)")).toBeTruthy();
+  expect(deletes).toEqual([url]);
+  fireEvent.click(screen.getByText("Delete anyway"));
+  await waitFor(() => expect(deletes).toEqual([url, `${url}?confirm=used`]));
+  await waitFor(() => expect(screen.queryByTestId("file-in-use")).toBeNull());
+});
+
+it("names a sound as a sound, not as a model", async () => {
+  stored = [{
+    id: "a".repeat(64), projectId: "p1", name: "wind.wav", contentType: "audio/wav", size: 1004,
+    createdAt: "2026-12-27T00:00:00.000Z", url: `/api/projects/p1/files/${"a".repeat(64)}`,
+  }];
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(<QueryClientProvider client={client}><FilesPage /></QueryClientProvider>);
+  const card = await screen.findByTestId(`file-card-${"a".repeat(64)}`);
+  expect(card.textContent).toContain("Sound");
+  expect(card.textContent).not.toContain("CAD");
+});

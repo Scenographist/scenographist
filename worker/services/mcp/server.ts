@@ -12,6 +12,7 @@
 import type { Scene, SceneLog } from "../../../shared/scene";
 import {
   callRefs,
+  callTarget,
   findTool,
   generateObjectTool,
   toolCallSchema,
@@ -25,15 +26,19 @@ import {
   applyCommand,
   planCommands,
   planContext,
+  type AppliedCommand,
   type BlockedRow,
   type OperationRow,
 } from "../sceneCommands";
 import {
+  appliedProposal,
   applyProposal,
   createProposal,
   getProposal,
   mcpInstruction,
+  proposalPrices,
   tokenMaySpend,
+  type AppliedProposal,
   type ProposalRow,
 } from "./proposals";
 import {
@@ -50,9 +55,10 @@ import {
   ToolError,
   type Caller,
 } from "./access";
-import { assertPlanAllowsTool } from "./planGate";
 import { toolList, toolNamed } from "./tools";
 import { isWorkspaceTool, runWorkspaceTool } from "./workspaceTools";
+import { receiveReturn, recordReport } from "./liveExchange";
+import type { LinkConflict } from "./linkState";
 import { id as prefixedId, now } from "../../lib/ids";
 
 /** Newest first: a client that asks for anything else is offered the first. */
@@ -102,7 +108,7 @@ async function touchLink(caller: Caller, sceneId: string, revision: number) {
     .run();
 }
 
-async function setConflicts(caller: Caller, sceneId: string, conflicts: { objectId: string; objectName: string }[]) {
+async function setConflicts(caller: Caller, sceneId: string, conflicts: LinkConflict[]) {
   await caller.env.DB.prepare("UPDATE scene_links SET conflicts = ? WHERE token_id = ? AND scene_id = ?")
     .bind(JSON.stringify(conflicts), caller.token.id, sceneId)
     .run();
@@ -114,7 +120,7 @@ async function setConflicts(caller: Caller, sceneId: string, conflicts: { object
  * exchange, and last_revision stay as the last read or applied write left
  * them. A token that never read the scene gets a link row with no exchange.
  */
-async function recordRefusal(caller: Caller, sceneId: string, conflicts: { objectId: string; objectName: string }[]) {
+async function recordRefusal(caller: Caller, sceneId: string, conflicts: LinkConflict[]) {
   await caller.env.DB.prepare(
     `INSERT INTO scene_links (id, user_id, scene_id, token_id, client_kind, last_seen_at, last_revision, conflicts)
      VALUES (?, ?, ?, ?, ?, NULL, 0, ?)
@@ -122,6 +128,15 @@ async function recordRefusal(caller: Caller, sceneId: string, conflicts: { objec
   )
     .bind(prefixedId("link"), caller.userId, sceneId, caller.token.id, caller.token.clientKind, JSON.stringify(conflicts))
     .run();
+}
+
+/** What a person can compare: the scene's value and the one the tool sent (#1126). */
+const COMPARED = ["name", "position", "size", "rotation", "material", "visible", "locked"] as const;
+function conflictFields(scene: Scene, calls: ToolCall[], objectId: string): LinkConflict["fields"] {
+  const object = scene.objects.find((o) => o.id === objectId);
+  if (!object) return [];
+  const sent = Object.assign({}, ...calls.filter((c) => callTarget(c.input) === objectId).map((c) => c.input)) as Record<string, unknown>;
+  return COMPARED.filter((field) => sent[field] !== undefined).map((field) => ({ field, scene: object[field], tool: sent[field] }));
 }
 
 /** Validate calls against the registry; the provenance tag and unknown keys are refused by the strict schemas. */
@@ -201,7 +216,7 @@ async function runCalls(caller: Caller, sceneId: string, calls: ConnectorCall[])
       caller.userId,
       sceneId,
       { instruction: mcpInstruction(caller.token.clientKind, calls), calls },
-      "mcp",
+      { source: "mcp" },
     ),
   );
   return commandResult(caller, sceneId, result);
@@ -219,7 +234,11 @@ const NOT_PRICED = {
 } as const;
 const notPriced = (name: keyof typeof NOT_PRICED) => new ToolError(NOT_PRICED[name], { status: 503, reason: "price_missing" });
 
-async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>>) {
+/** The paid rows that did not start, only when there are any. */
+const notStarted = (result: Pick<AppliedCommand, "notStarted"> & Partial<AppliedProposal>) =>
+  result.notStarted.length ? { notStarted: result.notStarted, restProposalId: result.restProposalId ?? null } : {};
+
+async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>> & Partial<AppliedProposal>) {
   const after = await readScene(caller, sceneId);
   await touchLink(caller, sceneId, after.revision);
   const touched = new Set(result.rows.map((r) => r.objectId));
@@ -231,6 +250,7 @@ async function commandResult(caller: Caller, sceneId: string, result: Awaited<Re
     takeId: result.takeId,
     jobs: result.jobs,
     rows: result.rows.map(rowView),
+    ...notStarted(result),
     objects: after.objects.filter((o) => touched.has(o.id)),
   };
 }
@@ -245,14 +265,15 @@ async function callTool(
   if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const grant = await tokenGrant(caller);
   requireScope(caller, grant, tool.needs, requestId);
-  await assertPlanAllowsTool(caller, tool.name);
   if (isWorkspaceTool(name)) return runWorkspaceTool(caller, name, args);
   if (name === "list_scenes") {
-    const binds: unknown[] = [caller.userId];
+    const binds: unknown[] = [caller.token.id, caller.userId];
     if (caller.token.sceneId) binds.push(caller.token.sceneId);
     if (grant.projectId) binds.push(grant.projectId);
     const { results } = await caller.env.DB.prepare(
-      `SELECT id, project_id, title, discipline, revision, updated_at FROM scenes
+      `SELECT id, project_id, title, discipline, revision, updated_at,
+              (SELECT r.offered_revision FROM live_link_receivers r LEFT JOIN scene_links l ON l.token_id = r.token_id AND l.scene_id = r.scene_id
+                WHERE r.scene_id = scenes.id AND r.token_id = ? AND r.offered_revision > COALESCE(l.last_revision, 0)) AS offered_revision FROM scenes
         WHERE user_id = ? AND ${liveScene("scenes.id")} ${caller.token.sceneId ? "AND id = ?" : ""} ${grant.projectId ? "AND project_id = ?" : ""}
         ORDER BY updated_at DESC`,
     )
@@ -266,6 +287,8 @@ async function callTool(
         discipline: r.discipline,
         revision: r.revision,
         updatedAt: r.updated_at,
+        /** The owner pushed changes up to here and this token has not read them. */
+        ...(r.offered_revision ? { pushedRevision: r.offered_revision } : {}),
       })),
     };
   }
@@ -285,8 +308,10 @@ async function callTool(
   }
   if (name === "changes_since") {
     const sceneId = str(args, "sceneId");
-    const since = int(args, "since");
+    const asked = args.since === undefined ? null : int(args, "since");
     const scene = await readScene(caller, sceneId);
+    const since = asked ?? (await caller.env.DB.prepare("SELECT last_revision FROM scene_links WHERE token_id = ? AND scene_id = ?")
+      .bind(caller.token.id, sceneId).first<{ last_revision: number }>())?.last_revision ?? 0;
     const batches = await readLog(caller, sceneId, since);
     // The log is capped; a gap between `since` and its oldest entry means the
     // tool cannot replay to the current revision and must re-read the scene.
@@ -320,7 +345,7 @@ async function callTool(
             objectName: scene.objects.find((o) => o.id === objectId)?.name ?? objectId,
           });
     if (conflicts.length) {
-      await recordRefusal(caller, sceneId, conflicts);
+      await recordRefusal(caller, sceneId, conflicts.map((c) => ({ ...c, fields: conflictFields(scene, calls, c.objectId) })));
       throw new ToolError(
         `Conflict: ${conflicts.map((c) => c.objectName).join(", ")} changed in the scene since revision ${baseRevision}. The scene is at revision ${scene.revision}. Nothing was applied.`,
         { status: 409, conflict: conflicts, baseRevision, currentRevision: scene.revision },
@@ -332,6 +357,30 @@ async function callTool(
     await setConflicts(caller, sceneId, []);
     return result;
   }
+  if (name === "return_changes") {
+    const sceneId = str(args, "sceneId");
+    if (!args.document || typeof args.document !== "object" || Array.isArray(args.document))
+      throw invalidInput("document must be an object");
+    await checkSceneScope(caller, sceneId);
+    const received = await service(() => receiveReturn(caller.env, {
+      userId: caller.userId, tokenId: caller.token.id, clientKind: caller.token.clientKind, sceneId,
+    }, args.document));
+    // Returning is not reading: the revision this token has read stays as it was.
+    await touchLink(caller, sceneId, 0);
+    return { ...received, applied: false };
+  }
+  if (name === "report_changes") {
+    const sceneId = str(args, "sceneId");
+    const revision = int(args, "revision");
+    const application = str(args, "application").trim(), version = str(args, "version").trim(), result = args.result;
+    if (!application || application.length > 60 || !version || version.length > 40)
+      throw invalidInput("application (60) and version (40) must be short names");
+    if (result !== "applied" && result !== "partly" && result !== "failed")
+      throw invalidInput("result must be applied, partly or failed");
+    await checkSceneScope(caller, sceneId);
+    await service(() => recordReport(caller.env, { userId: caller.userId, tokenId: caller.token.id, sceneId }, { revision, application, version, result }));
+    return { recorded: true };
+  }
   if (name === "apply_proposal") {
     const proposalId = str(args, "proposalId");
     const rows = args.rows;
@@ -340,17 +389,24 @@ async function callTool(
     const proposal = await service(() => getProposal(caller.env, caller.userId, proposalId));
     if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
     await checkSceneScope(caller, proposal.sceneId);
-    if (proposal.status === "applied" && proposal.commandId)
-      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId };
+    const earlier = proposal.status === "applied" && (await service(() => appliedProposal(caller.env, caller.userId, proposal)));
+    if (earlier)
+      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId, jobs: earlier.jobs, ...notStarted(earlier) };
     if (proposal.status === "rejected")
       throw new ToolError("The user rejected this proposal; nothing was applied", { status: 409, proposal: "rejected" });
+    if (proposal.expiredReason)
+      throw new ToolError(`${proposal.expiredReason} Nothing was applied.`, { status: 409, proposal: "expired" });
     if (!(await tokenMaySpend(caller.env, caller.token.id)))
       throw new ToolError("Waiting for the user to approve this proposal in Scenographist; this token may not spend credits", {
         status: 403,
         proposalId,
         approval: "pending",
       });
-    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
+    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, {
+      rows: rows as number[] | undefined,
+      prices: proposalPrices(proposal, rows as number[] | undefined),
+      admit: caller.admit,
+    }));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
   if (name === "generate_scene" || name === "render_still") throw notPriced(name);

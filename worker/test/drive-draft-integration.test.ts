@@ -223,7 +223,7 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     if (!first.ok) throw new Error(first.error);
     expect((await attachToDraft(projectId, first.reference!, fetcherFor(owner))).kind).toBe("saved");
     // Deleted through the normal Files route, as a user would.
-    expect((await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}?confirm=used`, { method: "DELETE" })).status).toBe(204);
     drive.files[0].headRevisionId = "rev-b";
     drive.files[0].bytes = pngNamed("selected-b");
     const second = await importFile("synthetic-selected-png-0001");
@@ -241,7 +241,7 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     const first = await importFile("synthetic-selected-png-0001");
     if (!first.ok) throw new Error(first.error);
     await attachToDraft(projectId, first.reference!, fetcherFor(owner));
-    await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" });
+    await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}?confirm=used`, { method: "DELETE" });
     expect((await readDraft()).references[0].status).toBe("missing");
 
     const again = await importFile("synthetic-selected-png-0001");
@@ -297,7 +297,7 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     if (!again.ok) throw new Error(again.error);
     expect(again.receipt.status).toBe("unchanged");
     // The file goes away between the pick and the attach (another tab, or the Files list).
-    await requestAs(owner, `/api/projects/${projectId}/files/${again.reference!.fileId}`, { method: "DELETE" });
+    await requestAs(owner, `/api/projects/${projectId}/files/${again.reference!.fileId}?confirm=used`, { method: "DELETE" });
     const refused = await attachToDraft(projectId, again.reference!, fetcherFor(owner));
     expect(refused).toMatchObject({ kind: "refused", status: 400 });
     expect((await readDraft())?.references ?? []).toEqual([]);
@@ -316,7 +316,7 @@ describe("#146 Drive import → project Files → brief draft (local, feature of
     await attachToDraft(projectId, first.reference!, fetcherFor(owner, async (init) => {
       if (init.method === "PUT") throw new TypeError("Failed to fetch");
     })).catch(() => null);
-    await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}`, { method: "DELETE" });
+    await requestAs(owner, `/api/projects/${projectId}/files/${first.reference!.fileId}?confirm=used`, { method: "DELETE" });
     expect(await fileIds()).toEqual([]);
 
     drive.files[0].headRevisionId = "new-provider-revision-with-same-bytes";

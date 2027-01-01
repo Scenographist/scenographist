@@ -3,6 +3,7 @@
  * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
  * mint another token and cannot approve its own paid proposal.
  */
+import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { recordRevoked } from "../services/withdrawals";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -17,11 +18,14 @@ import {
   listProposals,
   rejectProposal,
 } from "../services/mcp/proposals";
+import { countRequest } from "../middleware/rateLimit";
+import { shownPriceSchema } from "../services/job-credits";
 import { ownedScene } from "../services/scene";
 import { CONNECTION_KINDS } from "../../shared/connector-applications";
 import { EXTRA_SCOPE_IDS, extraScopes, storedScopes } from "../../shared/connector-scopes";
 import { liveProject, liveScene } from "../db/deleted";
 import { CONNECTION_ENDS, liveLinkState, shownKind, storedKind } from "../services/mcp/linkState";
+import { acceptInbound, listInbound, offerChanges, rejectInbound } from "../services/mcp/liveExchange";
 import { audit, revokeGrant } from "../services/oauth";
 
 const TOKEN_MAX_DAYS = 30;
@@ -44,7 +48,20 @@ const createTokenSchema = z
   })
   .strict();
 const approveSchema = z
-  .object({ rows: z.array(z.number().int().min(0)).min(1).max(50).optional() })
+  .object({
+    rows: z.array(z.number().int().min(0)).min(1).max(50).optional(),
+    /** What the app showed for each paid row, in order. */
+    prices: z.array(shownPriceSchema).max(50).optional(),
+  })
+  .strict();
+
+const exchangeSchema = z.object({ sceneId: z.string().min(1).max(200) }).strict();
+const acceptSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    returnDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    changes: z.array(z.object({ id: z.string().min(1).max(100), field: z.enum(["name", "position_m", "rotation_deg", "materialId"]) }).strict()).min(1).max(1000),
+  })
   .strict();
 
 interface TokenRow {
@@ -109,6 +126,9 @@ tokens.post("/api/tokens", async (c) => {
   const access = body.access ?? "write";
   const scopes = extraScopes(body.scopes ?? [], access);
   if (body.scopes?.some((s) => !scopes.includes(s))) throw badRequest("A read-only token cannot start new work");
+  await requireEntitlement(c.env, userId, "connector.kinds", storedKind(body.clientKind).client_kind);
+  const account = await requireEntitlement(c.env, userId, "token.count", 1);
+  const free = room(account, "token.count");
   const secret = `sgt_${randomToken()}`;
   const createdAt = now();
   const row: TokenRow = {
@@ -127,7 +147,7 @@ tokens.post("/api/tokens", async (c) => {
   };
   // Ending all of a person's access must not leave a token made at that moment.
   const inserted = await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)",
+    `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?) AND ${free.sql}`,
   )
     .bind(
       row.id,
@@ -145,9 +165,10 @@ tokens.post("/api/tokens", async (c) => {
       row.expires_at,
       await currentSessionId(c),
       userId,
+      ...free.args,
     )
     .run();
-  if (!inserted.meta.changes) throw unauthorized();
+  if (!inserted.meta.changes) throw await noRoom(c.env, account, "token.count") ?? unauthorized();
   // The secret is returned once; only its hash is stored.
   c.header("Cache-Control", "private, no-store");
   return c.json({ ...toToken(row), token: secret }, 201);
@@ -208,6 +229,26 @@ tokens.get("/api/live-links", async (c) => {
   return c.json({ clients: await liveLinkState(c.env, userId, sceneId) });
 });
 
+/**
+ * #1126. push: tell the tool that the scene's changes since its last read are
+ * waiting for it. pull: read what the tool returned, compared with the scene as
+ * it is now. Neither changes the scene.
+ */
+tokens.post("/api/live-links/:id/push", async (c) => {
+  const { sceneId } = await parseBody(await c.req.json().catch(() => null), exchangeSchema);
+  return c.json(await offerChanges(c.env, c.get("userId"), c.req.param("id"), sceneId));
+});
+tokens.post("/api/live-links/:id/pull", async (c) => {
+  const { sceneId } = await parseBody(await c.req.json().catch(() => null), exchangeSchema);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await listInbound(c.env, c.get("userId"), c.req.param("id"), sceneId));
+});
+tokens.post("/api/live-links/changes/:id/accept", async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), acceptSchema);
+  return c.json(await acceptInbound(c.env, c.get("userId"), c.req.param("id"), body));
+});
+tokens.post("/api/live-links/changes/:id/reject", async (c) => c.json(await rejectInbound(c.env, c.get("userId"), c.req.param("id"))));
+
 // Paid MCP calls waiting for the user (tokens without allowSpending).
 tokens.get("/api/live-links/proposals", async (c) => {
   const userId = c.get("userId");
@@ -218,7 +259,10 @@ tokens.get("/api/live-links/proposals", async (c) => {
 
 tokens.post("/api/live-links/proposals/:id/approve", async (c) => {
   const body = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, approveSchema);
-  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), body.rows), 201);
+  return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), {
+    ...body,
+    admit: () => countRequest(c, "RL_GENERATION"),
+  }), 201);
 });
 
 tokens.post("/api/live-links/proposals/:id/reject", async (c) => {

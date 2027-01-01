@@ -5,6 +5,7 @@
  * final message (resumed by services/export/dispatch.ts after a fault). Packages and files are
  * readable only by their owner (404 otherwise).
  */
+import { requireEntitlement } from "../services/entitlements";
 import { hasShots } from "../../shared/export/shot-list-csv";
 import { publishExport } from "../services/feed";
 import { hasTiming } from "../../shared/export/timing-files";
@@ -30,8 +31,12 @@ import { contentType } from "../services/export/handler";
 import { dispatchIntent, dispatchPackage, packageForRequest, registerExportRecovery } from "../services/export/dispatch";
 import { ownedTake } from "../services/takes";
 import { exportScene, optionWarnings, packOptionFields } from "../services/export/options";
+import { packageValidation } from "../services/export/validation";
+import type { PackageRow } from "../services/export/receipts";
+import type { Digests } from "../services/export/digests";
 import { zipSize, zipStream, ZipTooLargeError, ZipEntryNameError, type ZipEntry } from "../lib/zip";
 import { CANCELLED_FILE, CANCELLED_PACKAGE } from "../services/export/handler";
+import { expiredMessage, expiryStatements, packageExpiry, type LifetimeRow } from "../services/export/lifetime";
 import { userRoot } from "../lib/storage-keys";
 
 export const exportRequestSchema = z
@@ -149,6 +154,7 @@ export async function createExport(env: Env, userId: string, sceneId: string, bo
   };
   const earlier = await replay();
   if (earlier) return earlier;
+  await requireEntitlement(env, userId, "export.kinds", body.kind);
   const full = async () =>
     ((await env.DB.prepare(OPEN_EXPORTS).bind(userId, sceneId).first<number>("COUNT(*)")) ?? 0) >= MAX_OPEN_EXPORTS_PER_PROJECT;
   if (result.files.length && (await full())) throw tooManyExports();
@@ -191,6 +197,7 @@ export async function createExport(env: Env, userId: string, sceneId: string, bo
         ).bind(f.id, packageId, f.path, f.writer, f.estimatedBytes, f.fidelity, f.r2Key),
       ),
       dispatchIntent(env.DB, { packageId, userId, requestId: key ?? id("expreq"), files: files.length, time }),
+      ...expiryStatements(env, packageId, time),
     ]);
   } catch (error) {
     // A concurrent request with the same key won the insert.
@@ -279,13 +286,13 @@ exportsApp.get("/api/scenes/:id/export-history", async (c) => {
     before = c.req.query("before");
   await ownedScene(c.env.DB, sceneId, userId);
   const { results: rows } = await c.env.DB.prepare(
-    `SELECT p.id, p.kind, p.options, p.status, p.error, p.cancelled_at, p.created_at, p.updated_at, p.r2_prefix, p.take_source, ${FROZEN}
+    `SELECT p.id, p.kind, p.options, p.status, p.error, p.cancelled_at, p.created_at, p.updated_at, p.r2_prefix, p.take_source, p.expires_at, p.expired_at, ${FROZEN}
      FROM export_packages p ${FROZEN_TAKE} WHERE p.user_id = ? AND p.scene_id = ?${
        before ? " AND (p.created_at, p.id) < (SELECT created_at, id FROM export_packages WHERE id = ? AND user_id = ? AND scene_id = ?)" : ""
      } ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
   )
     .bind(userId, sceneId, ...(before ? [before, userId, sceneId] : []), HISTORY_PAGE + 1)
-    .all<FrozenRow & { id: string; kind: string; options: string; status: string; error: string | null; cancelled_at: string | null; created_at: string; updated_at: string; r2_prefix: string }>();
+    .all<FrozenRow & LifetimeRow & { kind: string; options: string; status: string; error: string | null; cancelled_at: string | null; created_at: string; updated_at: string }>();
   const page = rows.slice(0, HISTORY_PAGE);
   const packages = await Promise.all(
     page.map(async (pkg) => {
@@ -303,6 +310,7 @@ exportsApp.get("/api/scenes/:id/export-history", async (c) => {
         error: pkg.error,
         createdAt: pkg.created_at,
         updatedAt: pkg.updated_at,
+        expiry: await packageExpiry(c.env, pkg),
         source: frozenSource(pkg),
         files: { total: files.length, written: written.length, missing: missing.length, missingPaths: missing.slice(0, 3) },
       };
@@ -315,7 +323,7 @@ export async function ownedPackage(db: D1Database, packageId: string, userId: st
   const row = await db
     .prepare("SELECT * FROM export_packages WHERE id = ? AND user_id = ?")
     .bind(packageId, userId)
-    .first<{ id: string; scene_id: string; kind: string; options: string; status: string; error: string | null; cancelled_at?: string | null; created_at: string; updated_at: string }>();
+    .first<PackageRow & { error: string | null; created_at: string; updated_at: string }>();
   if (!row) throw notFound("Package not found");
   return row;
 }
@@ -352,11 +360,25 @@ exportsApp.post("/api/exports/:id/cancel", async (c) => {
 export const MAX_ARCHIVE_FILES = 4096;
 /**
  * Every written file of a succeeded package as one store-only ZIP, streamed
- * from R2 one file at a time with the package paths unchanged (#160).
+ * from R2 one file at a time with the package paths unchanged (#160). For its
+ * owner: the archive route and a connector's download link (#1287) call this.
  */
-export async function packageArchive(env: Env, userId: string, packageId: string, method: string) {
+export async function ownerArchive(env: Env, userId: string, packageId: string, method: string) {
   const pkg = await ownedPackage(env.DB, packageId, userId);
   if (packageStatus(pkg) !== "succeeded") throw new ApiError(409, "Only a succeeded package can be downloaded as a ZIP");
+  const expiry = await packageExpiry(env, pkg);
+  if (expiry.expired) throw new ApiError(409, expiredMessage(expiry));
+  return (await packageArchive(env, pkg))(method === "HEAD");
+}
+exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", (c) =>
+  ownerArchive(c.env, c.get("userId"), c.req.param("id"), c.req.method),
+);
+
+/**
+ * A finished package as a ZIP: checks its stored rows, then answers a function
+ * that sends it. With `digests`, each file has to be the upload they were read from.
+ */
+export async function packageArchive(env: Env, pkg: { id: string; kind: string; updated_at: string }, digests?: Digests) {
   const { results } = await env.DB.prepare(
     "SELECT path, r2_key, size_bytes, status FROM export_files WHERE package_id = ? ORDER BY path LIMIT ?",
   )
@@ -374,7 +396,7 @@ export async function packageArchive(env: Env, userId: string, packageId: string
       open: async () => {
         const object = await env.BUCKET.get(f.r2_key);
         if (!object) throw new Error(`${f.path} is no longer stored`);
-        if (object.size !== f.size_bytes) {
+        if (object.size !== f.size_bytes || (digests && object.version !== digests.get(f.path)?.version)) {
           await object.body.cancel();
           throw new Error(`${f.path} no longer matches the manifest size`);
         }
@@ -397,18 +419,17 @@ export async function packageArchive(env: Env, userId: string, packageId: string
   headers.set("Cache-Control", "private, no-store");
   // The preflight validates persisted metadata/ownership, not R2 existence.
   // GET validates each object as it streams, with one GET per manifest file.
-  if (method === "HEAD") return new Response(null, { headers });
-  const modified = new Date(pkg.updated_at);
-  // A fixed-length stream keeps Content-Length on the streamed response.
-  const { readable, writable } = new FixedLengthStream(length);
-  zipStream(entries, isNaN(modified.getTime()) ? new Date(0) : modified)
-    .pipeTo(writable)
-    .catch((error) => console.error(`Export ${pkg.id} ZIP failed:`, error));
-  return new Response(readable, { headers });
+  return (headOnly = false) => {
+    if (headOnly) return new Response(null, { headers });
+    const modified = new Date(pkg.updated_at);
+    // A fixed-length stream keeps Content-Length on the streamed response.
+    const { readable, writable } = new FixedLengthStream(length);
+    zipStream(entries, isNaN(modified.getTime()) ? new Date(0) : modified)
+      .pipeTo(writable)
+      .catch((error) => console.error(`Export ${pkg.id} ZIP failed:`, error));
+    return new Response(readable, { headers });
+  };
 }
-exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", (c) =>
-  packageArchive(c.env, c.get("userId"), c.req.param("id"), c.req.method),
-);
 
 /** A package with the state of every file: what the Export dialog and the connector tool report. */
 export async function packageView(env: Env, userId: string, packageId: string) {
@@ -421,6 +442,8 @@ export async function packageView(env: Env, userId: string, packageId: string) {
   const frozen = await env.DB.prepare(`SELECT p.take_source, ${FROZEN} FROM export_packages p ${FROZEN_TAKE} WHERE p.id = ?`)
     .bind(pkg.id)
     .first<FrozenRow>();
+  const expiry = await packageExpiry(env, pkg);
+  const { summary: validation } = await packageValidation(env, pkg);
   return {
     id: pkg.id,
     sceneId: pkg.scene_id,
@@ -430,6 +453,8 @@ export async function packageView(env: Env, userId: string, packageId: string) {
     error: pkg.error,
     createdAt: pkg.created_at,
     updatedAt: pkg.updated_at,
+    expiry,
+    validation,
     source: frozen && frozenSource(frozen),
     files: results.map((f) => ({
       path: f.path,
@@ -438,7 +463,7 @@ export async function packageView(env: Env, userId: string, packageId: string) {
       fidelity: f.fidelity,
       status: pkg.cancelled_at && f.status === "failed" && f.error === CANCELLED_FILE ? "cancelled" : f.status,
       error: f.error,
-      url: f.status === "succeeded" ? `/api/exports/${pkg.id}/files/${f.path}` : null,
+      url: f.status === "succeeded" && !expiry.expired ? `/api/exports/${pkg.id}/files/${f.path}` : null,
     })),
   };
 }
@@ -466,6 +491,8 @@ exportsApp.get("/api/exports/:id/files/*", async (c) => {
           : `File not found: ${of} could not be written${file.error ? ` (${file.error})` : ""}. Export again.`
         : `File not found: ${of} is not written yet. Reload the package and try again.`,
     );
+  const expiry = await packageExpiry(c.env, pkg);
+  if (expiry.expired) throw notFound(`File not found: ${of}. ${expiredMessage(expiry)}`);
   const object = await c.env.BUCKET.get(file.r2_key);
   if (!object)
     throw notFound(`File not found: ${of} was written, but the stored file is no longer available; the download link has expired. Export again.`);

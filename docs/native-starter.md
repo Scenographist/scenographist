@@ -54,6 +54,16 @@ Each layout is one group and one save. Copies share a shape, so one width change
 
 Studio's Undo covers objects only. **Remove group** and **Remove this piece** take starter pieces out. A piece with a renamed, recoloured or locked part is refused until that edit is cleared. The area, route, cameras and shots stay until removed with their own tools.
 
+## One written piece (#373)
+
+**Native assets** also takes one sentence, such as `3 m wide, 2 m high, 0.1 m deep frame with a 2 x 1.5 m opening`. `shared/native/brief.ts` reads it with fixed rules and no model, and makes the same recipe as the buttons and the size fields.
+
+- It knows panel (wall, flat), frame (doorway) and platform (riser, plinth), in m, cm or mm.
+- Every size needs a side: wide, high (tall) or deep (thick). Only an opening may be written as width x height.
+- Decimals use a point. A number such as `3.000` is refused, because it can mean three or three thousand; `0.125` is read as a decimal.
+- A missing size, an unknown word or a second piece is refused with the reason. Nothing is guessed or left out silently.
+- English only, one piece at a time. A parts list from a full project brief still makes plain blocks, not starter pieces.
+
 ## Studio authoring and freezing
 
 In Advanced Studio, open **Blockout → Native assets** and choose **Add panel**,

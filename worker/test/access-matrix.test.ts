@@ -16,8 +16,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app, { createApp } from "../index";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
+import { packageForRunner, recordValidation } from "../services/export/validation";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
+import { encodeWav16 } from "../../shared/sound/wav";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
 import { providerGlb } from "./fixtures/provider-assets";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -29,8 +31,8 @@ type Access =
   | "public"
   /** No session; the handler checks its own credential (signature, code, node key). */
   | "own-credential"
-  /** Review-link token, MCP bearer token, signed file URL or fleet node credential; never the session cookie. */
-  | "link-token" | "bearer" | "signed-url" | "node-key"
+  /** Review-link token, MCP bearer token, signed file URL, fleet node credential or package checker's secret; never the session cookie. */
+  | "link-token" | "bearer" | "signed-url" | "node-key" | "runner-key"
   /** A super admin's session. */
   | "admin"
   /** Any session; answers from the caller's own records and names no stored record in its path. */
@@ -45,6 +47,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/health": "public",
   "GET /api/release": "public",
   "GET /api/capabilities": "public",
+  "GET /api/notices": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
   "POST /api/auth/password/forgot": "public",
@@ -93,6 +96,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/review/:token/decision": "link-token",
   "GET /api/review/:token/live": "link-token",
   "GET /api/review/:token/assets/*": "link-token",
+  "GET /api/review/:token/sounds": "link-token",
+  "GET /api/review/:token/sounds/:assetId/:version/audio": "link-token",
   "GET /api/mcp": "bearer",
   "POST /api/mcp": "bearer",
   "DELETE /api/mcp": "bearer",
@@ -110,10 +115,17 @@ const ACCESS: Record<string, Access> = {
   "POST /api/admin/grants/:userId/revoke": "admin",
   "GET /api/admin/credits/held": "admin",
   "POST /api/admin/credits/settle": "admin",
+  "POST /api/admin/credits/adjust": "admin",
+  "GET /api/admin/credits/reconciliation": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/world-copies": "admin",
   "POST /api/admin/world-copies": "admin",
   "GET /api/admin/fleet": "admin",
+  "GET /api/admin/notices": "admin",
+  "GET /api/admin/switches": "admin",
+  "POST /api/admin/switches": "admin",
+  "POST /api/admin/notices": "admin",
+  "POST /api/admin/notices/:id/end": "admin",
 
   "POST /api/logout": "session",
   "GET /api/account/sessions": "session",
@@ -131,9 +143,20 @@ const ACCESS: Record<string, Access> = {
   "GET /api/deleted": "session",
   "POST /api/tokens": "session",
   "GET /api/live-links": "session",
+  // These two name a kind of tool; the scene is in the body and is the caller's own.
+  "POST /api/live-links/:id/push": "owner",
+  "POST /api/live-links/:id/pull": "owner",
+  "GET /api/connections": "session",
+  "POST /api/connections": "session",
   "GET /api/live-links/proposals": "session",
+  "GET /api/account/entitlements": "session",
   "GET /api/billing/credits": "session",
+  "GET /api/billing/credits/history": "session",
+  "GET /api/billing/credits/top-ups": "session",
+  "POST /api/billing/credits/top-up": "session",
+  "GET /api/billing/credits/purchases/:sessionId": "owner",
   "GET /api/billing/status": "session",
+  "GET /api/billing/plan": "session",
   "POST /api/stripe/checkout": "session",
   "POST /api/stripe/portal": "session",
   "GET /api/dress/options": "session",
@@ -146,6 +169,9 @@ const ACCESS: Record<string, Access> = {
   "GET /api/dashboard/scenes": "session",
   "GET /api/dashboard/scene-titles": "session",
   "GET /api/dashboard/needs-you": "session",
+  "GET /api/notifications": "session",
+  "POST /api/notifications/read": "session",
+  "POST /api/notifications/:id/read": "owner",
   "GET /api/usage/scenes": "session",
   "POST /api/generate": "session",
   "POST /api/animate": "session",
@@ -154,6 +180,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/jobs/tree": "session",
 
   "GET /api/assets/*": "owner",
+  "DELETE /api/assets/*": "owner",
   "GET /api/projects/:id": "owner",
   "PATCH /api/projects/:id": "owner",
   "DELETE /api/projects/:id": "owner",
@@ -167,6 +194,15 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/files": "owner",
   "GET /api/projects/:id/files/:fileId": "owner",
   "DELETE /api/projects/:id/files/:fileId": "owner",
+  "GET /api/projects/:id/files/:fileId/uses": "owner",
+  "PUT /api/projects/:id/files/:fileId/thumbnail": "owner",
+  "GET /api/projects/:id/resources": "owner",
+  "GET /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds/:assetId": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/release": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/withdraw": "owner",
+  "GET /api/projects/:id/sounds/:assetId/:version/audio": "owner",
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
@@ -187,6 +223,11 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/tasks/:id/active-sprint": "owner",
   "GET /api/sprints/:id": "owner",
   "DELETE /api/tokens/:id": "owner",
+  "POST /api/live-links/changes/:id/accept": "owner",
+  "POST /api/live-links/changes/:id/reject": "owner",
+  "DELETE /api/connections/:id": "owner",
+  "POST /api/connections/:id/previews": "owner",
+  "POST /api/connections/:id/previews/:previewId/decision": "owner",
   "POST /api/live-links/proposals/:id/approve": "owner",
   "POST /api/live-links/proposals/:id/reject": "owner",
   "GET /api/breakdowns/:id": "owner",
@@ -197,6 +238,25 @@ const ACCESS: Record<string, Access> = {
   "GET /api/exports/:id": "owner",
   "GET /api/exports/:id/readiness": "owner",
   "GET /api/exports/:id/archive": "owner",
+  "GET /api/exports/:id/links": "owner",
+  "POST /api/exports/:id/links": "owner",
+  "GET /api/exports/:id/links/:linkId": "owner",
+  "DELETE /api/exports/:id/links/:linkId": "owner",
+  "POST /api/package-links/:token/claims": "link-token",
+  "GET /api/projects/:id/receipts": "owner",
+  "GET /api/receipt-verification": "public",
+  "POST /api/projects/:id/estimates/:estimateId/archive": "owner",
+  "DELETE /api/projects/:id/estimates/:estimateId/archive": "owner",
+  "GET /api/package-links/:token": "link-token",
+  "POST /api/package-links/:token/unlock": "link-token",
+  "GET /api/package-links/:token/archive": "link-token",
+  "GET /api/package-links/:token/files/*": "link-token",
+  "GET /api/exports/:id/validation": "owner",
+  "POST /api/exports/:id/validation": "owner",
+  "GET /api/exports/:id/validation/:result": "owner",
+  "GET /api/validation-runner/exports/:id": "runner-key",
+  "GET /api/validation-runner/exports/:id/files/*": "runner-key",
+  "POST /api/validation-runner/exports/:id/results": "runner-key",
   "GET /api/exports/:id/receipts": "owner",
   "POST /api/exports/:id/receipts": "owner",
   "GET /api/exports/:id/receipts/:sequence": "owner",
@@ -205,6 +265,7 @@ const ACCESS: Record<string, Access> = {
   "HEAD /api/exports/:id/archive": "owner",
   "GET /api/exports/:id/files/*": "owner",
   "POST /api/exports/:id/cancel": "owner",
+  "DELETE /api/exports/:id": "owner",
   "GET /api/generate/jobs/:id": "owner",
   "GET /api/generate/jobs/:id/detail": "owner",
   "POST /api/jobs/:id/choose": "owner",
@@ -281,6 +342,9 @@ const ACCESS: Record<string, Access> = {
   "POST /api/scenes/:id/worlds/scans": "owner",
   "GET /api/scenes/:id/worlds/:worldId/jobs": "owner",
   "GET /api/scenes/:id/review": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/replies": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/resolve": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/reopen": "owner",
   "GET /api/scenes/:id/review-links": "owner",
   "POST /api/scenes/:id/review-links": "owner",
   "GET /api/scenes/:id/viewpoints": "owner",
@@ -303,6 +367,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/takes/:id/native-world/v1/cells": "owner",
   "GET /api/takes/:id/native-world/v1/files/:digest": "owner",
   "GET /api/takes/:id/native-cad/step": "owner",
+  "POST /api/takes/:id/review/comments": "owner",
   "GET /api/takes/:id/publication": "owner",
   "POST /api/takes/:id/publication": "owner",
   "GET /api/takes/:id/publication/preview": "owner",
@@ -332,6 +397,12 @@ const unlimited = Object.create(env, {
       (name) => [name, { value: undefined }],
     ),
   ),
+  PACKAGE_SHARING: { value: "on" },
+  PACKAGE_RECIPIENT_CLAIMS: { value: "on" },
+  EXPORT_VALIDATION_SECRET: { value: "synthetic-checker-secret-0123456789" },
+  // Off by default (#1124), when these routes answer nobody.
+  SPECKLE_IMPORT_ENABLED: { value: "on" },
+  SPECKLE_ALLOWED_HOSTS: { value: "speckle.example.test" },
 }) as typeof env;
 async function send(path: string, init: RequestInit = {}, user?: TestUser) {
   const headers = new Headers(init.headers);
@@ -346,8 +417,10 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
 const GLB = providerGlb();
+const WAV = encodeWav16([Float32Array.of(0, 0.5, 0, -0.5)], 48000);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
+const PURCHASE = "cs_test_matrixOwner";
 
 let alice: TestUser, bob: TestUser;
 type Ids = Awaited<ReturnType<typeof ownerFixture>>;
@@ -443,6 +516,10 @@ async function ownerFixture(user: TestUser) {
 
   const link = await ok<{ link: { id: string }; token: string }>(
     await send(`/api/scenes/${scene.id}/review-links`, json("POST", { access: "comment", takeId: take }), user), "review link");
+  const thread = (await ok(await send(`/api/review/${link.token}/comments`, json("POST", {
+    authorName: MARK, body: MARK, objectId: "deck", anchor: { x: 0, y: 0, z: 0 },
+  })), "review thread")).id;
+  const notice = (await ok<{ notifications: { id: string }[] }>(await send("/api/notifications", {}, user), "notices")).notifications[0].id;
   const estimateId = (await ok(await send(`/api/projects/${project}/estimates`, json("POST", estimate(MARK)), user), "estimate")).id;
   const chat = (await ok(await send(`/api/projects/${project}/chats`, json("POST", { title: MARK }), user), "chat")).id;
   await ok(await send(`/api/projects/${project}/versions`, json("POST", { description: MARK }), user), "version");
@@ -450,6 +527,9 @@ async function ownerFixture(user: TestUser) {
   const token = await ok<{ id: string; token: string }>(
     await send("/api/tokens", json("POST", { label: MARK, clientKind: "blender", sceneId: scene.id }), user), "token");
   const file = await ok(await upload(user, project, PNG), "file");
+  const sound = await ok<{ assetId: string }>(await send(`/api/projects/${project}/sounds`, {
+    method: "POST", headers: { "Content-Type": "audio/wav", "X-Filename": `${MARK}.wav` }, body: WAV,
+  }, user), "sound");
   const asset = await ok<{ key: string }>(
     await send("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: PNG }, user), "asset");
   await ok(await send(`/api/projects/${project}/brief-draft`, json("PUT", {
@@ -468,6 +548,13 @@ async function ownerFixture(user: TestUser) {
   const pkg = (await ok(await send(`/api/scenes/${scene.id}/exports`, json("POST", { kind: "engine", options: { target: "ue5", takeId: take } }), user), "export")).id;
   await runQueue();
   await ok(await send(`/api/exports/${pkg}/receipts`, json("POST", { recipient: MARK, purpose: "Review" }), user), "receipt");
+  await ok(await send(`/api/exports/${pkg}/validation`, { method: "POST" }, user), "validation request");
+  const packageLink = (await ok<{ link: { id: string } }>(await send(`/api/exports/${pkg}/links`, json("POST", { expiresInHours: 1, recipient: MARK }), user), "package link")).link.id;
+  const forRunner = await packageForRunner(env, pkg), checked = forRunner.files[0].path;
+  const validation = (await recordValidation(env, pkg, {
+    path: checked, sha256: forRunner.digests.get(checked)!.sha256, packageSha256: forRunner.packageSha256, tool: MARK, toolVersion: "1",
+    ranAt: new Date().toISOString(), checks: [{ name: "Errors", expected: 0, observed: 0 }], findings: [],
+  })).id;
   const publication = await ok<{ files: { url: string }[] }>(
     await send(`/api/takes/${take}/publication`, json("POST", {}), user), "publication");
   const sheet = await ok<{ dimensions: { key: string }[] }>(
@@ -497,6 +584,14 @@ async function ownerFixture(user: TestUser) {
        VALUES ('prop-b', ?, ?, ?, 'blender', '[]', '[]', 0, 1)`,
     ).bind(user.id, scene.id, token.id),
   ]);
+  const connection = (await ok<{ connectionId: string }>(await send("/api/connections", json("POST", {
+    connector: "speckle", label: MARK, host: "speckle.example.test", sceneId: scene.id,
+  }), user), "connection")).connectionId;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO connector_previews (id, user_id, connection_id, scene_id, plan, expires_at) VALUES ('preview-a', ?, ?, ?, '{}', '2999-01-01')").bind(user.id, connection, scene.id),
+    env.DB.prepare(`INSERT INTO live_link_inbox (id, user_id, scene_id, token_id, client_kind, take_id, return_digest, document, created_at)
+      VALUES ('inbound-a', ?, ?, ?, 'blender', ?, ?, ?, ?)`).bind(user.id, scene.id, token.id, take, HEX, JSON.stringify({ note: MARK }), time),
+  ]);
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
@@ -508,11 +603,11 @@ async function ownerFixture(user: TestUser) {
     requestId: crypto.randomUUID(), text: "Create the lighting and a 20 second video", sceneId: scene.id,
   }), user), "plan")).plan.id;
   return {
-    creation, plan,
+    creation, connection, plan, validation, packageLink,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
-    file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
-    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
+    file: file.id, sound: sound.assetId, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
+    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token, thread, notice,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
 }
@@ -522,6 +617,7 @@ function ownerPath(route: string, f: Ids): string {
   const { path } = split(route);
   const special: Record<string, string> = {
     "GET /api/assets/*": `/api/assets/${f.asset}`,
+    "DELETE /api/assets/*": `/api/assets/${f.asset}`,
     "GET /api/exports/:id/files/*": `/api/exports/${f.pkg}/files/engine/manifest.json`,
     "GET /api/takes/:id/publication/files/*": f.publicationFile,
     "POST /api/breakdowns/:id/retry": `/api/breakdowns/${f.failedBreakdown}/retry`,
@@ -538,26 +634,35 @@ function ownerPath(route: string, f: Ids): string {
   const first: [string, string][] = [
     ["/api/deleted/projects/", f.project], ["/api/deleted/scenes/", f.scene],
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
-    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
+    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"], ["/api/live-links/changes/", "inbound-a"], ["/api/connections/", f.connection], ["/api/live-links/", f.token],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
+    ["/api/billing/credits/purchases/", PURCHASE], ["/api/notifications/", f.notice],
     ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat], ["/api/plans/", f.plan],
   ];
   const id = first.find(([prefix]) => path.startsWith(prefix))?.[1];
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
-    .replace(/:(id|sceneId|chatId)\b/, id)
-    .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(/:(id|sceneId|chatId|sessionId)\b/, id)
+    .replace(":sequence", "1").replace(":result", f.validation).replace(":linkId", f.packageLink).replace(":fileId", f.file).replace(":assetId", f.sound).replace(":version", "1").replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
-    .replace(":estimateId", f.estimate).replace(":format", "csv").replace(":step", "video");
+    .replace(":previewId", "preview-a").replace(":estimateId", f.estimate).replace(":format", "csv").replace(":threadId", f.thread).replace(":step", "video");
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
 function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
   const bodies: Record<string, unknown> = {
     "PATCH /api/projects/:id": { title: "changed" },
+    "POST /api/live-links/:id/push": { sceneId: f.scene },
+    "POST /api/live-links/:id/pull": { sceneId: f.scene },
+    "POST /api/live-links/changes/:id/accept": { revision, returnDigest: HEX, changes: [{ id: "deck", field: "name" }] },
+    "POST /api/connections/:id/previews": {
+      sceneId: f.scene, projectId: "a1b2c3d4e5", modelId: "0f1e2d3c4b", versionId: "1111aaaa01", originOffset: { x: 0, y: 0, z: 0 },
+    },
+    "POST /api/connections/:id/previews/:previewId/decision": { decision: "decline" },
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
+    "POST /api/projects/:id/sounds/:assetId/:version/release": { basis: "own", holder: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
     "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
@@ -608,6 +713,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     },
     "POST /api/scenes/:id/exports/plan": { kind: "engine", options: { target: "ue5" } },
     "POST /api/scenes/:id/exports": { kind: "engine", options: { target: "ue5" } },
+    "POST /api/exports/:id/links": { expiresInHours: 1 },
     "POST /api/exports/:id/receipts": { recipient: "changed", purpose: "Review" },
     "POST /api/exports/:id/receipts/:sequence/claims": {
       aspect: "geometry", files: ["engine/scene.glb"], receiver: { application: "Godot", version: "4.7.2", environment: "Linux" },
@@ -617,6 +723,8 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/scenes/:id/worlds": { source: "text", quality: "draft", prompt: "changed" },
     "POST /api/scenes/:id/worlds/scans": { key: `users/${alice.id}/worlds/scans/scan.ply` },
     "POST /api/scenes/:id/review-links": { access: "view" },
+    "POST /api/scenes/:id/review/threads/:threadId/replies": { body: "changed" },
+    "POST /api/takes/:id/review/comments": { body: "changed", objectId: "deck", anchor: { x: 0, y: 0, z: 0 } },
     "PUT /api/scenes/:id/viewpoints": { viewpoints: [] },
     "PATCH /api/plans/:id/steps/:step": { version: 1, values: { seconds: 10 } },
     "POST /api/plans/:id/scene": { version: 1, revision },
@@ -628,8 +736,10 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
 function ownerRequest(route: string, f: Ids, revision?: number): [string, RequestInit] {
   const { method } = split(route);
   const path = ownerPath(route, f);
-  if (route === "POST /api/projects/:id/files")
+  if (route === "POST /api/projects/:id/files" || route === "PUT /api/projects/:id/files/:fileId/thumbnail")
     return [path, { method, headers: { "Content-Type": "image/png" }, body: PNG }];
+  if (/^POST \/api\/projects\/:id\/sounds(\/:assetId)?$/.test(route))
+    return [path, { method, headers: { "Content-Type": "audio/wav" }, body: WAV }];
   if (path.endsWith("/live")) return [path, { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } }];
   if (method === "GET" || method === "HEAD" || method === "DELETE") return [path, { method, headers: { Origin: TEST_ORIGIN } }];
   return [path, json(method, ownerBody(route, f, revision))];
@@ -660,8 +770,12 @@ async function leaks(res: Response) {
 
 beforeAll(async () => {
   await resetDatabase();
-  // Nothing here may reach a provider: jobs are held in memory and any outbound call fails.
-  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No network in the access matrix"));
+  // Nothing here may reach a provider: jobs are held in memory and any outbound call fails,
+  // but for the owner's own purchase, which only Stripe holds.
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url) !== `https://api.stripe.com/v1/checkout/sessions/${PURCHASE}?expand[]=payment_intent`) throw new Error("No network in the access matrix");
+    return Response.json({ id: PURCHASE, status: "open", payment_status: "unpaid", payment_intent: null, client_reference_id: alice.id, customer_email: alice.email, metadata: { purpose: "credit_top_up" } });
+  });
   const queue = env.GENERATION_QUEUE as unknown as Queue<QueueBody>;
   vi.spyOn(queue, "send").mockImplementation(async (body) => { queued.push(body); return undefined as never; });
   vi.spyOn(queue, "sendBatch").mockImplementation(async (messages) => {
@@ -724,7 +838,7 @@ describe("no session", () => {
   });
 
   it("does not accept the owner's session where a token is required", async () => {
-    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key")) {
+    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key", "runner-key")) {
       const { method, path } = split(route);
       const res = await send(placeholder(path), body(method), alice);
       expect([400, 401, 403, 404, 405], `${route}: ${res.status}`).toContain(res.status);
@@ -739,7 +853,7 @@ describe("another signed-in user", () => {
     const wrong: string[] = [];
     for (const route of routesOf("owner")) {
       const res = await send(...ownerRequest(route, a), bob);
-      const expected = route === "GET /api/assets/*" ? 403 : 404;
+      const expected = route.endsWith(" /api/assets/*") ? 403 : 404;
       const status = res.status;
       refusals.set(route, await answer(res.clone()));
       const shown = await leaks(res);
@@ -1005,7 +1119,9 @@ describe("a review link", () => {
 const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", "project_chats", "chat_messages", "breakdowns", "tasks"];
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
-  const apart = (route: string) => /\/api\/(tasks|sprints|tokens|assets|deleted)\//.test(route) ||
+  const apart = (route: string) => /\/api\/(billing|tasks|sprints|tokens|assets|deleted)\//.test(route) ||
+    // Like a token, a connection can always be taken back.
+    route === "DELETE /api/connections/:id" ||
     // The fixture's receipt is for another scene of the same project.
     (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
@@ -1024,9 +1140,9 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
       if (route === "GET /api/scene-creations/:id" && status === 200 && text === '{"state":"deleted"}') continue;
       if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
     }
-    // What belongs to the account still answers, without naming what is deleted. A token names its
-    // scene still, so that it can be recognised and revoked.
-    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !["GET /api/deleted", "GET /api/tokens"].includes(r))) {
+    // What belongs to the account still answers, without naming what is deleted. A token or a connection
+    // names its scene still, so that it can be recognised and revoked.
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !["GET /api/deleted", "GET /api/tokens", "GET /api/connections"].includes(r))) {
       const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
       const text = await res.text();
       const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));

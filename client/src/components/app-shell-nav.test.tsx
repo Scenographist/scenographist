@@ -446,7 +446,7 @@ describe("More", () => {
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
-      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"],
+      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Jobs", "/queue"], ["Files", "/files"], ["Tasks", "/tasks"], ["Notices", "/dashboard?notices=1"],
     ]);
     const account = screen.getByRole("region", { name: "Account" });
     expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");
@@ -458,7 +458,7 @@ describe("More", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     const palette = await screen.findByRole("dialog", { name: "Commands" });
-    for (const label of ["Go to Scenes", "Open Apps", "Speak a brief (New scene)", "Sketch a reference (New scene)", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, jobs, files, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
+    for (const label of ["Go to Scenes", "Open Apps", "Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, jobs, files, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
       expect(within(palette).getByText(label)).toBeTruthy();
     expect(within(palette).getByText("Workspace: Connect").parentElement?.textContent).toContain("g then c");
   });
@@ -469,7 +469,7 @@ describe("New scene", () => {
     serve(user);
     open("/files");
     const commands = await screen.findByRole("button", { name: /^Open commands/ });
-    const off = (palette: HTMLElement) => ["Speak a brief (New scene)", "Sketch a reference (New scene)"]
+    const off = (palette: HTMLElement) => ["Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)"]
       .map((label) => within(palette).getByText(label).closest("[cmdk-item]")?.getAttribute("aria-disabled"));
     fireEvent.click(commands);
     // The command list is a dialog itself and does not count, or its own rows could never be run.

@@ -82,7 +82,7 @@ export const availabilityText = (c: Connector, now = Date.now()) => {
   return state === "unopened" ? `${AVAILABILITY_LABELS.unopened} ${c.name}` : AVAILABILITY_LABELS[state];
 };
 
-// No plan rule for connectors or exports is decided (#1277); planGate.ts allows every plan.
+// Every plan connects everything as the plans are set today (shared/plans.ts, "connector.kinds").
 const EVERY_PLAN = "In every plan today";
 const ASSISTANT_DATA = "It can read and edit your scenes, and make exports if you allow it";
 const ASSISTANT_LOST = "It cannot open your source files, read your account details, or publish a take";
@@ -122,7 +122,8 @@ export const CONNECTORS: Connector[] = [
     data: "A selected Revit or Rhino model version, read only, with units, coordinates and source ids",
     categories: ["cad"],
     availability: "planned",
-    note: "This app cannot connect to Speckle or import a model from it.",
+    issue: 1124,
+    note: "This app cannot connect to Speckle or import a model from it yet.",
   },
   {
     id: "mcp",

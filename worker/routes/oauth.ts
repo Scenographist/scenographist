@@ -9,6 +9,7 @@
  * session itself, and the token, revoke and register endpoints authenticate
  * by what they are sent (a code with its PKCE verifier, a refresh token).
  */
+import { accountPlan, choiceRefusal } from "../services/entitlements";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv } from "../env";
@@ -276,6 +277,11 @@ oauth.post("/api/oauth/authorize", async (c) => {
   if (field("decision") !== "allow") {
     await audit(c.env, { event: "authorize", outcome: "refused", userId: user.id, clientId: request.client.id, reason: "user_denied" });
     return redirectWith(c, request, { error: "access_denied", error_description: "The user denied access" });
+  }
+  const refusal = choiceRefusal(await accountPlan(c.env.DB, user.id), "connector.kinds", "assistant");
+  if (refusal) {
+    await audit(c.env, { event: "authorize", outcome: "refused", userId: user.id, clientId: request.client.id, reason: "plan" });
+    return redirectWith(c, request, { error: "access_denied", error_description: refusal.message });
   }
   const projectId = field("project_id") || null;
   if (projectId) {

@@ -9,11 +9,11 @@
  */
 import { z } from "zod";
 import type { Env } from "../env";
-import type { Scene, SceneObject, SceneOp } from "../../shared/scene";
-import { callTarget, findTool, parseToolCall, sceneListing, type SceneToolName } from "../../shared/scene-tools";
+import type { Scene, SceneObject } from "../../shared/scene";
+import { callTarget, findTool, parseToolCall, sceneListing, type SceneToolName, type ToolCall } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { ApiError } from "../lib/errors";
-import { applyCommand, planCommands, type OperationRow, type PlanRow } from "./sceneCommands";
+import { applyCommand, planCommands, rowOps, type OperationRow, type PlanRow } from "./sceneCommands";
 import { ASKED, QUESTIONS, readRequest, type RequestQuestion } from "./requestGrammar";
 import { readScene } from "./takes";
 
@@ -173,14 +173,14 @@ export async function runWorkflow(scene: Scene, rawInput: WorkflowInput, adapter
  * the scene and never the evidence.
  */
 export const rulesAdapter: WorkflowAdapter = {
-  capability: "rules", version: "6",
+  capability: "rules", version: "7",
   next({ request, selection, results }) {
     if (!results.length) return { kind: "read", tool: "read scene" };
     const reading = readRequest(request, results[0] as ReturnType<typeof sceneListing>, selection);
     if (reading.kind === "none") return { kind: "abstain" };
     if (reading.kind === "ask") return { kind: "ask", about: reading.about };
     if (reading.kind === "which") return { kind: "propose", calls: [], ambiguity: { phrase: reading.phrase, candidates: reading.ids } };
-    return { kind: "propose", calls: [reading.call] };
+    return { kind: "propose", calls: [reading.call, ...(reading.more ?? [])] };
   },
 };
 
@@ -228,7 +228,7 @@ export async function commitWorkflow(env: Env, userId: string, run: WorkflowRun,
   const applied = await applyCommand(env, userId, inputs.sceneId, {
     instruction: commit.request, calls, guard: { operationId: commit.operationId, baseRevision: inputs.revision },
   });
-  const ops = rows.map((row) => row.op).filter((op): op is SceneOp => op !== null);
+  const ops = rows.flatMap(rowOps);
   return {
     proposal: { digest: commit.approved, rows: run.rows.length },
     accepted: { commandId: applied.command.id, revision: applied.command.batchRevision, ops, digest: await digest(ops) },

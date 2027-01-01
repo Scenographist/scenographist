@@ -73,7 +73,15 @@ names and schemas are equal. The MCP tools beside them:
 - Read: `list_scenes`, `get_scene` (same JSON as `GET /api/scenes/:id`,
   positions and sizes in metres, status, `provenance` and `revision`),
   `get_object`, `changes_since` (the batches in the scene log after a revision,
-  the same as `GET /api/scenes/:id/ops?since=`).
+  the same as `GET /api/scenes/:id/ops?since=`). Without `since`, it starts at
+  the revision this token last read. `list_scenes` adds `pushedRevision` to a
+  scene whose owner has pushed changes this token has not read.
+- `return_changes` `{ sceneId, document }`: hands back edits to a published take
+  as `scenographist.external-return/1` (`docs/external-return.md`). It never
+  changes the scene; see Live link exchange below.
+- `report_changes` `{ sceneId, revision, application, version, result }`: what
+  the application did with a revision this token has read (`applied`, `partly`
+  or `failed`). Both need a write token.
 - `submit_ops` `{ sceneId, baseRevision, calls: [{ tool, input }] }`: several
   registry calls as one batch. When an object a call targets changed in the log
   since `baseRevision` (the log's object filter), nothing is applied, the
@@ -144,7 +152,7 @@ assistant can read it and correct itself.
 ### Paid calls (regenerate, generate_object) and who confirms them
 
 A call list containing `regenerate` is two-step. The first call plans and
-prices it with the #9 price table (`candidateCredits` in `pricing.ts`), stores
+prices it with the #9 price table (`candidatePrice` in `services/dress.ts`), stores
 an `mcp_proposals` row and returns `{ applied: false, proposalId, cost: {
 credits }, rows }`. The scene does not change and no job starts.
 
@@ -155,7 +163,7 @@ Who may make the second step (decided here):
 - Any other token cannot. `apply_proposal` returns a 403 tool error with
   `approval: "pending"`; the signed-in user sees the proposal in the Live link
   tokens panel and approves (`POST /api/live-links/proposals/:id/approve`,
-  optional `{ rows }`) or rejects it. Afterwards `apply_proposal` reports
+  optional `{ rows, prices }`) or rejects it. Afterwards `apply_proposal` reports
   `status: "applied"` or a 409 for a rejected proposal.
 
 A sign-in connection can never make the second step (#1288): `tokenMaySpend`
@@ -165,26 +173,43 @@ refuses it even if its row says it may spend.
 generated model for it. It is one call, not part of `submit_ops`, and the
 command rail is never offered it. Approving it writes one `add` through the
 revision guard and starts one job through `newCandidate`. If that job cannot
-start, the shape is taken out again and the proposal waits.
+start, the shape is taken out again and the proposal waits. When nobody can say
+whether it started, the shape stays and nothing is offered again.
 
 `generate_scene` (`generate`) and `render_still` (`render`) are listed but
 always refuse with `status: 503, reason: "price_missing"`: `pricing.ts` has no
 row for either. A test fails when a row is added, so the tool is wired then.
 
-Not in place on this branch, and needed before paid tools are offered widely:
+The job reserves its credits when it is created, and the balance and the plan are
+checked before the shape is added, as for every other job. Still missing:
 
-- Jobs record their cost but do not reserve or settle credits when they are
-  created, in the app or here. A connector uses the same path (`insertJob`), so
-  it gains that when the app does (#1079, PR #1061).
-- For the same reason an account without credits is not refused, and there is
-  no upgrade payload.
 - No moderation runs on the prompt (#1256).
 
 Either way the apply goes through `applyCommand` with source `mcp`, so the job
-starts through the #9 jobs service (`newCandidate`) and the credits charged
-are the server's price at apply time. If that is more than the proposal
-shows, nothing is applied (409): the proposal takes the new price and waits for
-approval again. A proposal applies once (409 after).
+starts through the #9 jobs service (`newCandidate`), and it counts once towards
+the limit for generation requests. The credits charged are the ones the proposal
+showed: when the price or provider changed, nothing starts. The app then shows
+the new price for a new approval, and a token makes the call again for a new
+proposal.
+
+A proposal applies once (409 after), also when it is approved several times at
+once. It waits again only when it was refused before anything started. When a
+part started, `notStarted` names the other paid rows with the reason, and those
+wait as a new proposal (`restProposalId`) that needs an approval of its own;
+`null` means it could not be saved. A row that may have started after all is
+named, and not offered again. Asking again gives the same account. An object
+whose earlier result is unknown blocks the whole proposal before anything starts.
+
+A pending proposal expires after 7 days (`PROPOSAL_DAYS`), or when the token
+that made it is revoked (#1094). It is then refused with 409 and the reason, by
+the app and by `apply_proposal`. Expiry is worked out when the row is read, and
+again in the statement that claims it, so no scheduled job is needed. The
+stored status stays `pending`. An expired one is listed with its
+`expiredReason` until it is 14 days old or dismissed with `/reject`.
+
+The scene's open Studio is told of each new, applied or rejected proposal with
+`{type: "proposal"}` and shows the list. `/api/dashboard/needs-you` counts those
+that can still be approved in `proposals`.
 
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
@@ -216,7 +241,7 @@ Session-cookie routes only (a bearer token cannot mint another token):
     and Scenes (All my scenes / one project).
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
-- `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;
+- `GET /api/live-links/proposals?sceneId=` lists pending and recently expired proposals;
   `POST /api/live-links/proposals/:id/approve` and `/reject` decide them.
 
 A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.
@@ -286,10 +311,11 @@ client metadata document.
 
 `GET /api/live-links?sceneId=` (session cookie) returns one row per live
 connection that can reach the scene (#1283), app token or sign-in, newest first
-and at most 50. No connection means no row. Each has its `id`, `kind`, `label`,
+and at most 50. No connection means no row, except one whose access `ended` while
+the owner still has its returned changes to answer. Each has its `id`, `kind`, `label`,
 `signIn` and `state`: `waiting` (no recent scene read), `connected` (seen
 within 5 minutes at the current revision) or `out of sync` (behind the
-revision, or with a conflict). The UI says Waiting for scene read, Scene read
+revision, with a conflict, or with returned changes waiting). The UI says Waiting for scene read, Scene read
 recently and Needs synchronization. A row describes what the connection last
 read. It does not prove that an application imported the scene.
 
@@ -301,8 +327,37 @@ one is wrong the row reads Other MCP client, and nothing else changes. The
 database keeps the newer kinds in `api_tokens.application`, because the check
 on `client_kind` allows four values.
 
-`pendingOut` = revisions the tool has not read; `pendingIn` = changes the tool
-sent that were refused as conflicts.
+`pendingOut` = revisions in the scene's log that the tool has not read (`resync`
+when the log no longer reaches back that far); `pendingIn` = returned changes
+waiting for the owner.
+
+### Live link exchange (#1126)
+
+Session cookie only; `:id` is a connection of the account. Neither push nor pull changes the scene.
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/live-links/:id/push` `{ sceneId }` | Marks the unread changes as offered. Nothing is sent to the tool: it collects them with `changes_since`. 409 when this connection has not read the scene or its access ended |
+| `POST /api/live-links/:id/pull` `{ sceneId }` | The oldest 10 changes this connection returned, each value compared as Sent, Current and Returned (#561) |
+| `POST /api/live-links/changes/:id/accept` `{ revision, returnDigest, changes: [{ id, field }] }` | Writes the chosen values as one edit, at the revision they were compared with. This finishes the return; values left out are not kept |
+| `POST /api/live-links/changes/:id/reject` | Keeps the scene as it is |
+
+- **Repeats.** The same change sent again is the same row, whatever was decided.
+  An accept whose answer was lost is recognised from the scene's log.
+- **Stale.** A scene that moved on since the comparison gives 409 with
+  `currentRevision`. A value changed on both sides cannot be accepted.
+- **Deletion.** Leaving an object out changes nothing. An explicit deletion is
+  shown and held; the owner deletes the object in Studio.
+- **Limits.** 20 waiting changes per scene and tool; 512 KB each.
+- **Conflicts.** A refused `submit_ops` keeps the scene's value and the tool's
+  value for the owner. The tool's answer names only the objects.
+- **Receiver record.** One per token and scene: what was pushed, whether it was
+  read, and what the tool reported. A report is the tool's own word.
+
+An object whose ID the tool lost cannot be matched here. Use Review a return in
+Takes for that. No add-on for Blender, Unreal Engine or Unity exists, and which
+one comes first is the owner's decision. `worker/test/live-exchange.test.ts`
+plays the tool itself, so it shows nothing about a real application.
 
 ## Rate limiting
 

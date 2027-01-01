@@ -4,6 +4,8 @@
 
 [`policy/security-controls.json`](../policy/security-controls.json) maps each security control to the code that enforces it, the tests that prove it and its known gaps. `scripts/ci/security-controls.test.mjs` fails if a listed file or test disappears, or if a listed test is skipped.
 
+An outage, a stuck queue or failing payments: see [service-incidents.md](service-incidents.md).
+
 ## Who responds
 
 The map gives every control one of four response roles. **No person is assigned to any of them yet; the owner has to name them**, with a second person for `identity` so that losing one operator does not lock everyone out.
@@ -61,7 +63,7 @@ The operations overview says `degraded` with no figures when collection has stop
 | Stale telemetry | Reads degraded, not zero | As expected | `worker/test/admin.test.ts` |
 | Rollback across a migration | Refused, migration named | As expected | `scripts/deployment/receipt.test.ts` |
 | Restore without reviving old access | Old editors, messages and attempts refused | As expected | `worker/test/restore-rehearsal.test.ts` |
-| Pause new work at a policy revision | New work held, older work delivered | **Not run: no pause exists in the Worker (#130)** | none |
+| Pause new work at a policy revision | New work held, older work delivered | As expected for a pause by an operator (#1329). A pause tied to a policy revision does not exist (#130) | `worker/test/service-switches.test.ts` |
 | Any case on staging or production | - | **Not run** | none |
 
 Containment took 22 ms in one local run: one revocation and two refused requests against a local database. It says nothing about how long people or production would take. To measure it again:

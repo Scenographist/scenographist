@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import { VersionedConnections } from "./versioned-connections";
 import { CLIENT_LABELS, type ApiToken } from "@/components/live-link/api-tokens-panel";
 import { applicationStatus, isAssistant } from "@shared/connector-applications";
 import { EXTRA_SCOPES } from "@shared/connector-scopes";
@@ -194,6 +195,10 @@ export function ConnectDirectory({ project, connectors = CONNECTORS }: { project
                 ))}
               </ul>
             </>
+          )}
+          {/* Its routes answer 503 until the connector is switched on, so nothing is asked before then (#1124). */}
+          {group.id === "venue" && connectors.some((c) => c.id === "speckle" && c.availability === "available") && (
+            <VersionedConnections project={project} />
           )}
           {group.id === "automation" && (
             <div className="space-y-2" data-testid="connections">

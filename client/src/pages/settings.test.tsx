@@ -1,6 +1,6 @@
-// Settings → Account and Data Controls (#355): the signed-in identity and the
-// storage reading, against synthetic users and fixture responses only.
+// Settings (#355): the signed-in identity, the storage reading and the app version, against synthetic users and fixture responses only.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EXTRA_SCOPE_IDS } from "@shared/connector-scopes";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
@@ -44,7 +44,6 @@ const open = () => {
   window.history.replaceState(null, "", "/settings");
   return render(<App />);
 };
-const dataTab = async () => fireEvent.click(await screen.findByTestId("tab-data"));
 const storage = () => screen.findByTestId("settings-storage");
 const fileCalls = () => calls.filter((c) => c.endsWith("/files"));
 
@@ -136,7 +135,6 @@ describe("storage usage", () => {
   it("shows the project file total Files shows, with its scope, and no invented limit or bar", async () => {
     serve(userA, (path) => path === "/api/projects" ? Response.json(projects) : path === "/api/projects/proj-a/files" ? Response.json([file(1, 1_048_576), file(2, 524_288)]) : undefined);
     open();
-    await dataTab();
     const card = await storage();
     await waitFor(() => expect(within(card).getByTestId("settings-storage-reading").textContent).toBe("Gala stage: 2 files · 1.5 MB"));
     // Same rounding as Files.
@@ -151,7 +149,6 @@ describe("storage usage", () => {
     window.localStorage.setItem(FILES_LAST_PROJECT, "proj-b");
     serve(userA, (path) => path === "/api/projects" ? Response.json(projects) : undefined);
     open();
-    await dataTab();
     const card = await storage();
     await waitFor(() => expect(within(card).getByTestId("settings-storage-reading").textContent).toBe("Foyer: 0 files · 0 B"));
     expect(fileCalls()).toEqual(["/api/projects/proj-b/files"]);
@@ -160,7 +157,6 @@ describe("storage usage", () => {
   it("with no projects says there is nothing to count, without a figure", async () => {
     serve(userA, (path) => path === "/api/projects" ? Response.json([]) : undefined);
     open();
-    await dataTab();
     const card = await storage();
     await waitFor(() => expect(card.textContent).toContain("No projects yet"));
     expect(within(card).queryByTestId("settings-storage-reading")).toBeNull();
@@ -174,7 +170,6 @@ describe("storage usage", () => {
       if (path === "/api/projects/proj-a/files") return ++attempt === 1 ? Response.json({ message: "boom" }, { status: 503 }) : Response.json([file(1, 2048)]);
     });
     open();
-    await dataTab();
     const card = await storage();
     fireEvent.click(await within(card).findByRole("button", { name: "Try again" }));
     await waitFor(() => expect(within(card).getByTestId("settings-storage-reading").textContent).toBe("Gala stage: 1 file · 2.0 KB"));
@@ -186,18 +181,17 @@ describe("storage usage", () => {
   it("does not show a figure from malformed file sizes", async () => {
     serve(userA, (path) => path === "/api/projects" ? Response.json(projects) : path === "/api/projects/proj-a/files" ? Response.json([file(1, 100), file(2, "lots")]) : undefined);
     open();
-    await dataTab();
     const card = await storage();
     await waitFor(() => expect(card.textContent).toContain("could not be totalled"));
     expect(card.textContent).not.toMatch(/NaN|\d+(\.\d)? (B|KB|MB)/);
   });
 
-  it("reads usage once while switching sections", async () => {
+  it("reads usage once while going between sections", async () => {
     serve(userA, (path) => path === "/api/projects" ? Response.json(projects) : path === "/api/projects/proj-a/files" ? Response.json([file(1, 10)]) : undefined);
     open();
-    await dataTab();
     await waitFor(async () => expect(within(await storage()).getByTestId("settings-storage-reading")).toBeTruthy());
-    for (const id of ["tab-account", "tab-behavior", "tab-data", "tab-appearance", "tab-data"]) fireEvent.click(screen.getByTestId(id));
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    for (const button of within(nav).getAllByRole("button")) fireEvent.click(button);
     expect(within(await storage()).getByTestId("settings-storage-reading").textContent).toBe("Gala stage: 1 file · 10 B");
     expect(fileCalls()).toEqual(["/api/projects/proj-a/files"]);
   });
@@ -210,7 +204,6 @@ describe("storage usage", () => {
       if (path === "/api/projects/proj-c/files") return Response.json([file(3, 4096, "proj-c")]);
     });
     open();
-    await dataTab();
     await waitFor(() => expect(fileCalls()).toEqual(["/api/projects/proj-a/files"]));
     // Another synthetic account takes over the tab with its own projects.
     act(() => {
@@ -226,7 +219,6 @@ describe("storage usage", () => {
   it("never paints the old sample figures, even before any answer arrives", async () => {
     serve(userA, (path) => (path === "/api/projects" ? new Promise<Response>(() => {}) : undefined));
     open();
-    await dataTab();
     const card = await storage();
     expect(card.textContent).toContain("Checking your projects");
     expect(document.body.textContent).not.toMatch(/296\.55|1\.07 GB|Guest User/);
@@ -236,7 +228,7 @@ describe("storage usage", () => {
 it('labels cached storage, warns after failed refresh and recovers the actual scoped reading',async()=>{
   let fail=false,bytes=1024;
   serve(userA,path=>path==='/api/projects'?Response.json([project('proj-a','Gala stage')]):path==='/api/projects/proj-a/files'?(fail?Response.json({error:'unavailable'},{status:503}):Response.json([file(1,bytes)])):undefined);
-  open();await dataTab();const card=await storage();
+  open();const card=await storage();
   await within(card).findByTestId('settings-storage-reading');
   expect(within(card).getByTestId('settings-storage-freshness').textContent).toContain('cached at');
   fail=true;fireEvent.click(within(card).getByRole('button',{name:'Refresh storage'}));
@@ -247,33 +239,38 @@ it('labels cached storage, warns after failed refresh and recovers the actual sc
   expect(within(card).queryByRole('alert')).toBeNull();
 });
 
-// #154: on phones the sections sit behind a labelled Section chooser.
-it("names the current section in the chooser, collapses on choice and on Esc, and keeps the dialog open", async () => {
+// Settings is a page: every section is on it, and each one can be reached by name.
+it("shows all sections at once and brings one to the keyboard from the list and from Commands", async () => {
   serve(userA);
   open();
-  const chooser = await screen.findByTestId("settings-section-chooser");
-  const nav = screen.getByRole("navigation", { name: "Settings sections", hidden: true });
-  expect(chooser.textContent).toContain("Section");
-  expect(chooser.textContent).toContain("Account");
-  expect(chooser.textContent).toContain("1 of 4");
-  expect(chooser.getAttribute("aria-controls")).toBe(nav.id);
-  expect(chooser.getAttribute("aria-expanded")).toBe("false");
-  expect(nav.className).toMatch(/(^| )hidden( |$)/);
-  fireEvent.click(chooser);
-  expect(chooser.getAttribute("aria-expanded")).toBe("true");
-  expect(nav.className).not.toMatch(/(^| )hidden( |$)/);
-  fireEvent.click(screen.getByTestId("tab-data"));
-  expect(screen.getByTestId("tab-data").getAttribute("aria-current")).toBe("page");
-  expect(chooser.getAttribute("aria-expanded")).toBe("false");
-  expect(chooser.textContent).toContain("Data Controls");
-  expect(chooser.textContent).toContain("4 of 4");
-  expect(document.activeElement).toBe(chooser);
-  // Esc closes the chooser first and returns focus to it; the dialog stays.
-  fireEvent.click(chooser);
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-  expect(chooser.getAttribute("aria-expanded")).toBe("false");
-  expect(document.activeElement).toBe(chooser);
-  expect(screen.getByTestId("settings-modal")).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const names = ["Plan and tokens", "Connections", "Preferences", "Files and data", "App version"];
+  const nav = screen.getByRole("navigation", { name: "Settings sections" });
+  expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(names);
+  for (const name of names) {
+    const section = screen.getByRole("region", { name });
+    fireEvent.click(within(nav).getByRole("button", { name }));
+    expect(document.activeElement).toBe(within(section).getByRole("heading", { level: 2, name }));
+  }
+  fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
+  // The older names still find their section.
+  for (const old of [/account/, /appearance/, /data controls/]) expect(screen.getByRole("option", { name: new RegExp(`^Settings: .*${old.source}`) })).toBeTruthy();
+  fireEvent.click(screen.getByRole("option", { name: /^Settings: Connections/ }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Connections" })));
+});
+
+it("signs out from the page, and says so when it could not", async () => {
+  let ok = false;
+  serve(userA, (path) => path === "/api/logout" ? new Response("{}", { status: ok ? 200 : 503 }) : undefined);
+  open();
+  await screen.findByTestId("settings-account-name");
+  fireEvent.click(screen.getByTestId("button-settings-signout"));
+  expect(await screen.findByText("Could not sign out")).toBeTruthy();
+  expect(screen.getByTestId("settings-account-name").textContent).toBe("Ada Fixture");
+  ok = true;
+  fireEvent.click(screen.getByTestId("button-settings-signout"));
+  await waitFor(() => expect(calls.filter((c) => c === "/api/logout")).toHaveLength(2));
 });
 
 // Nothing in Settings may look as if it works or saves when it does not.
@@ -281,33 +278,36 @@ it("has no control without an effect: real destinations are links, the rest is s
   serve(userA, (path) => (path === "/api/projects" ? Response.json([]) : undefined));
   localStorage.setItem("language", "fr"); // an earlier version stored a choice nothing read
   open();
-  const modal = await screen.findByTestId("settings-modal");
-  expect(within(modal).getByTestId("settings-language").textContent).toContain("English is the only language");
+  const page = await screen.findByTestId("settings-page");
+  expect(within(page).getByTestId("settings-language").textContent).toContain("English is the only language");
   expect(localStorage.getItem("language")).toBeNull();
-  expect(modal.textContent).not.toMatch(/Birth Year/i);
-  expect(within(modal).queryByTestId("button-manage-account")).toBeNull();
+  expect(page.textContent).not.toMatch(/Birth Year/i);
+  expect(within(page).queryByTestId("button-manage-account")).toBeNull();
 
-  fireEvent.click(screen.getByTestId("tab-appearance"));
-  expect(within(modal).queryAllByRole("switch")).toEqual([]);
-  expect(modal.textContent).not.toMatch(/Density|Starry|Code Blocks|Previews/i);
+  // The only switches are the token form's permissions.
+  expect(within(page).getAllByRole("switch").map((el) => el.dataset.testid)).toEqual(["switch-token-allow-spending", ...EXTRA_SCOPE_IDS.map((id) => `switch-token-scope-${id.replace(":", "-")}`)]);
+  expect(page.textContent).not.toMatch(/Density|Starry|Code Blocks|Previews/i);
   // Reset still does something: it puts the theme back.
   fireEvent.click(screen.getByTestId("button-theme-light"));
   expect(document.documentElement.classList.contains("dark")).toBe(false);
   fireEvent.click(screen.getByTestId("button-reset-customization"));
   expect(document.documentElement.classList.contains("dark")).toBe(true);
 
-  fireEvent.click(screen.getByTestId("tab-behavior"));
-  expect(within(screen.getByTestId("settings-behavior")).queryAllByRole("switch")).toEqual([]);
-  expect(within(screen.getByTestId("settings-behavior")).queryAllByRole("button")).toEqual([]);
+  // Connections holds the working link and the way to the full list, and promises no program.
+  const connections = screen.getByRole("region", { name: "Connections" });
+  expect(within(connections).getByTestId("api-tokens-panel")).toBeTruthy();
+  expect(within(connections).getByTestId("link-apps").getAttribute("href")).toBe("/apps");
+  expect(connections.textContent).not.toMatch(/Google Drive|Photoshop/);
+  expect(page.textContent).not.toMatch(/receipt|renews|caption/i);
 
-  fireEvent.click(screen.getByTestId("tab-data"));
   expect(screen.getByTestId("link-manage-files").getAttribute("href")).toBe("/files");
   expect(screen.getByTestId("link-manage-links").getAttribute("href")).toBe("/dashboard");
   expect(screen.getByTestId("link-manage-conversations").getAttribute("href")).toBe("/projects");
-  expect(modal.textContent).toContain("Deleting your account is not available in the app yet");
-  expect(modal.textContent).toContain("Exporting your whole account is not available in the app yet");
-  expect(within(modal).queryByRole("button", { name: /Delete|Export|Clear/ })).toBeNull();
-  expect(modal.textContent).not.toMatch(/30 days\.$|cannot be undone|permanently removed/);
+  expect(page.textContent).toContain("Deleting your account is not available in the app yet");
+  expect(page.textContent).toContain("Exporting your whole account is not available in the app yet");
+  expect(within(page).queryByRole("button", { name: /Delete|Export|Clear/ })).toBeNull();
+  expect(page.textContent).not.toMatch(/30 days\.$|cannot be undone|permanently removed/);
+  expect(screen.getByTestId("link-plans").getAttribute("href")).toBe("/settings/plans");
   fireEvent.click(screen.getByTestId("link-manage-files"));
   await waitFor(() => expect(window.location.pathname).toBe("/files"));
 });

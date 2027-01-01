@@ -8,6 +8,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
 import type { ProjectListItem } from "../../shared/schema";
+import { PROJECT_MODES } from "../../shared/plans";
+import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { changedDesignIntent, changedSpatialConstraints, newDesignIntent, newSpatialConstraints } from "../../shared/project-parameters";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
@@ -33,7 +35,7 @@ export const createProjectSchema = z
       "interior-design",
       "architecture-concept",
     ]),
-    chatType: z.enum(["concept", "studio", "production"]),
+    chatType: z.enum(PROJECT_MODES),
     designIntent: newDesignIntent.prefault({}),
     spatialConstraints: newSpatialConstraints.prefault({}),
     instructions: z.string().max(10_000).optional(),
@@ -151,25 +153,11 @@ async function asRead(db: D1Database, row: ProjectRow) {
 projects.get("/api/projects/:id", async (c) =>
   c.json(await asRead(c.env.DB, await ownedProject(c.env.DB, c.req.param("id"), c.get("userId")))));
 
-/** Plan ordering, for comparing a requested chatType against what's paid for. */
-const TIER_RANK: Record<string, number> = { concept: 0, studio: 1, production: 2 };
-
-export async function createProject(
-  env: Env,
-  user: { id: string; subscriptionTier: string },
-  body: z.infer<typeof createProjectSchema>,
-) {
-  const userId = user.id;
-
-  // chatType selects the generation tier, so it has to be checked against the
-  // subscription the Stripe webhook recorded. The Express build took whatever
-  // the client sent, which made Production free for the asking.
-  if (TIER_RANK[body.chatType] > TIER_RANK[user.subscriptionTier]) {
-    throw new ApiError(
-      403,
-      `The ${body.chatType} tier requires a matching subscription. Your current plan is ${user.subscriptionTier}.`,
-    );
-  }
+export async function createProject(env: Env, userId: string, body: z.infer<typeof createProjectSchema>) {
+  // Checked against the plan the Stripe webhook recorded, never what the client says.
+  await requireEntitlement(env, userId, "project.modes", body.chatType);
+  const account = await requireEntitlement(env, userId, "project.count", 1);
+  const free = room(account, "project.count");
 
   const id = projectId();
   const timestamp = now();
@@ -178,7 +166,7 @@ export async function createProject(
     `INSERT INTO projects (id, user_id, title, category, chat_type, status,
                            design_intent, spatial_constraints, instructions,
                            created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+     SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ? WHERE ${free.sql}
      RETURNING *`,
   )
     .bind(
@@ -192,15 +180,16 @@ export async function createProject(
       body.instructions ?? null,
       timestamp,
       timestamp,
+      ...free.args,
     )
     .first<ProjectRow>();
 
-  if (!row) throw new ApiError(500, "Failed to create project");
+  if (!row) throw await noRoom(env, account, "project.count") ?? new ApiError(500, "Failed to create project");
   return toProject(row);
 }
 projects.post("/api/projects", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), createProjectSchema);
-  return c.json(await createProject(c.env, c.get("user"), body), 201);
+  return c.json(await createProject(c.env, c.get("userId"), body), 201);
 });
 
 projects.patch("/api/projects/:id", async (c) => {

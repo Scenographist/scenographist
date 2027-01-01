@@ -348,7 +348,7 @@ export const mcpTools: readonly McpTool[] = [
     needs: "read",
     title: "Read changes since a revision",
     description:
-      "Batches accepted since a revision, read from the scene log. Returns resync: true when the revision is older than the log; then call get_scene. Free.",
+      "Batches accepted since a revision, read from the scene log. Without `since`, everything this token has not read yet. Returns resync: true when the revision is older than the log; then call get_scene. Free.",
     inputSchema: input({ ...sceneArg, since: count }),
     outputSchema: result(
       fields({
@@ -374,11 +374,37 @@ export const mcpTools: readonly McpTool[] = [
     annotations: REPLACES,
   },
   {
+    name: "return_changes",
+    needs: "write",
+    title: "Return changes",
+    description:
+      "Return edits made in your application to a published take, as a scenographist.external-return/1 document (sentDigest is the publication's digest). Nothing in the scene changes: the owner compares and accepts or rejects them in Scenographist. Sending the same changes again stores nothing new and returns their status. Leaving an object out never deletes it. Free.",
+    inputSchema: input({ ...sceneArg, document: { type: "object", description: "scenographist.external-return/1" } }),
+    outputSchema: result(fields({ id: text, status: text, repeated: yesNo, applied: { const: false } })),
+    annotations: ADDS_ONCE,
+  },
+  {
+    name: "report_changes",
+    needs: "write",
+    title: "Report what was done",
+    description:
+      "Report what your application did with a scene revision this token has read. Shown to the owner as the application's own report. Changes nothing in the scene. Free.",
+    inputSchema: input({
+      ...sceneArg,
+      revision: count,
+      application: { type: "string", minLength: 1, maxLength: 60 },
+      version: { type: "string", minLength: 1, maxLength: 40 },
+      result: { type: "string", enum: ["applied", "partly", "failed"] },
+    }),
+    outputSchema: result(fields({ recorded: { const: true } })),
+    annotations: ONCE,
+  },
+  {
     name: "apply_proposal",
     needs: "write",
     title: "Apply an approved proposal",
     description:
-      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status.",
+      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status. If the price changed, nothing starts: make the call again for a new proposal. Rows that did not start are listed in notStarted and wait in the proposal restProposalId.",
     inputSchema: input(
       {
         proposalId: { type: "string", minLength: 1, maxLength: 100 },

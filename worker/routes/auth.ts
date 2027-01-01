@@ -1,4 +1,6 @@
+import { PAID_PLANS } from "../../shared/plans";
 import { Hono, type Context } from "hono";
+import { newAccountsPaused } from "../services/switches";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -12,6 +14,7 @@ import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/er
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
 import { linkGoogle } from "../services/google-link";
+import { waiting } from "../services/notifications";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
@@ -52,7 +55,7 @@ const forgotSchema = z
     returnTo: z
       .discriminatedUnion("next", [
         z.object({ next: z.literal("oauth") }).strict(),
-        z.object({ next: z.literal("checkout"), tier: z.enum(["studio", "production"]) }).strict(),
+        z.object({ next: z.literal("checkout"), tier: z.enum(PAID_PLANS) }).strict(),
         z.object({ next: z.literal("page"), path: z.string().refine(isAppPage, "Unknown page") }).strict(),
       ])
       .optional(),
@@ -205,7 +208,7 @@ auth.get("/api/auth/user", async (c) => {
   // it would advertise a console the same request cannot open.
   const isSuperAdmin =
     !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
-  return c.json({ ...session.user, isSuperAdmin });
+  return c.json({ ...session.user, isSuperAdmin, waiting: await waiting(c.env, session.user.id) });
 });
 
 auth.post("/api/logout", async (c) => {
@@ -347,6 +350,7 @@ auth.get("/api/auth/google/callback", async (c) => {
   }
 
   if (!user) {
+    if (await newAccountsPaused(c.env)) return failed("sign_ups_paused");
     user = await c.env.DB.prepare(
       `INSERT INTO users (id, email, first_name, last_name, profile_image_url,
                           google_id, auth_provider, created_at, updated_at)
@@ -484,6 +488,7 @@ auth.get("/api/auth/twitter/callback", async (c) => {
     .first<UserRow>();
 
   if (!user) {
+    if (await newAccountsPaused(c.env)) return failed("sign_ups_paused");
     // X's OAuth 2.0 user endpoint does not return an email address, so there is
     // nothing to link an existing account by. A new account is created instead
     // of guessing, which also avoids the account-takeover risk that linking on

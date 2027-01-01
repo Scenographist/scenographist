@@ -85,6 +85,8 @@ npm run deploy -- --target production --intent deployment/production.local.json 
 npm run smoke:deployment -- https://OWNER_APPROVED_PRODUCTION_ORIGIN production
 ```
 
+A production deploy gives its build the origin from the intent, and only then does the build write `sitemap.xml` ([help-articles.md](help-articles.md#what-is-public)). `client/public/_redirects` moves `/guides` to `/knowledge` with a permanent redirect, which browsers remember: after a rollback to a build without `/knowledge`, people who followed it signed out see the sign-in form there.
+
 Use `--secrets-file` only for an explicitly reviewed secret change/initial Worker. A read-scoped token passing preflight does not prove deployment write permission. CI does not contain such a token or a deploy trigger. GET-only smoke checks health's environment, anonymous API denial, the application shell, the build id, the entry script and a hydrated deep link (see "Runtime smoke" below); it does **not** register users, write data, call models, submit provider tasks or establish complete binding/provider functionality. Owner-approved authenticated preview acceptance is separate. Review error rates, queue state and resource telemetry before ending the change window.
 
 ## Runtime smoke (#474)
@@ -121,17 +123,17 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 ### Deep readiness check
 
-`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job except the operator alerts has worked in the last 2 hours 10 minutes. Each check has a 2 second limit. One deleted item that cannot be removed makes every deletion sweep count as failed, so after that time the endpoint reports a failure until the item is fixed, although the app itself works.
 
 - It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
 - The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
-- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, `checks.schedule`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
 - It spends the ordinary request limit, so probe it about once a minute, not faster.
 - Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
 
 Setting the secret is an owner step and has not been done in any environment. Nothing calls this endpoint yet: the outside probe and status page are separate work. The runtime smoke above does not use it.
 
-### Sketch and Speak accessibility readback
+### Draw and Voice accessibility readback
 
 Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.
 
@@ -139,17 +141,17 @@ Run the same Chromium check against a served `main` build and the deployed previ
 node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
 ```
 
-Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Speak in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Speak, Sketch, Use sample and Clear on the brief, including tool selection and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
+Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Voice in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Attach, Voice, Draw and Clear on the brief, including tool selection, the note before the first recording and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
 The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
 
-### Public guides readback
+### Public Help readback
 
 ```bash
 node --import tsx scripts/deployment/guide-links.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
 ```
 
-Without an account, it presses Docs in the header and the footer, opens every chapter and checks its heading, at 1440 × 900 and 390 × 844. It also checks that `/help` leads to the guides. It first compares the build with the public manifest, and lets through only reads from that origin. It does not check Help after signing in.
+Without an account, it presses Help in the header and the footer, opens every exhibition chapter and checks its heading, at 1440 × 900 and 390 × 844. It also checks that `/help` leads to `/knowledge`. It first compares the build with the public manifest, and lets through only reads from that origin. It does not check Help after signing in.
 
 ## Reviewer connections during rollout
 
@@ -276,6 +278,10 @@ npx wrangler queues pause-delivery OWNER_REVIEWED_QUEUE --env production --confi
 npx wrangler queues resume-delivery OWNER_REVIEWED_QUEUE --env production --config wrangler.toml
 ```
 
+**What a dead letter is here (#1325).** The Worker also reads the dead-letter queue. A message gets there when even its failure could not be written, usually because the database was down. The Worker records the message's id and job or package id in `dead_letters`, and does nothing else: a queued job's Durable Object sends it again every minute for about four hours, not counting time without a database, and the hourly sweep repairs exports. The operations console counts dead letters of the last 24 hours and marks the queue section degraded. While the database stays away it tries up to 100 times, at most an hour apart, which is almost three days; after that Cloudflare drops the message. The queue's name must end in `-dlq`, which is how the Worker knows it.
+
+**Before going back to a Worker without this reader,** remove its consumer, or that Worker will treat the dead letters as new work: `npx wrangler queues consumer remove DEAD_LETTER_QUEUE WORKER_NAME`.
+
 Pause/resume are owner write operations, not audit commands. They do not cancel accepted provider tasks. DLQ messages expire; use the current account retention policy and alerts rather than treating a DLQ as a backup. Inspect messages through an owner-authorized dashboard/pull consumer without publishing prompts, signed URLs or assets. Do not bulk replay or purge. Cancelled, deleted, stale, completed and unknown-paid-outcome jobs must not be re-submitted. After the relevant security changes are integrated, use the application's owner-scoped retry path for a reconciled failed job; queue at-least-once delivery still does not establish provider exactly-once billing. Record the cause, outcome and intentional retry separately.
 
 ## SAM 3D GPU deployment
@@ -301,7 +307,7 @@ These are owner operations. Verify the target, preserve the incident/change reco
 
 Every secret, how to change it and what to do if it leaks: [outside-parties.md](outside-parties.md#secrets).
 
-`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and keep working when this secret changes.
 
 The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
 

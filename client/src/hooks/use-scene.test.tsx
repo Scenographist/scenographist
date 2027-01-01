@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import { getQueryFn } from "@/lib/queryClient";
-import { useScene } from "./use-scene";
+import { sceneReviewersKey, useScene } from "./use-scene";
 
 const scene = (id: string): Scene => ({ id, projectId: "project", title: id, discipline: "stage", revision: 1,
   bounds: { width: 24, height: 12, depth: 18 }, settings: {}, objects: [] });
@@ -171,4 +171,34 @@ it('a late accepted edit acknowledgement cannot replace a newer scene or leave s
  act(()=>{client.setQueryData(['/api/scenes','ack'],stored);});
  await act(async()=>{accept(Response.json({...stored,revision:2,objects:[{...historyBox,size:{width:2,depth:1,height:1}}]}));await pending;});
  expect(result.current.data?.revision).toBe(3);expect(result.current.data?.objects[0].size.width).toBe(3);expect(result.current.canUndo).toBe(false);client.clear();
+});
+
+it("reads the review, the takes and the proposals again when the socket says they changed (#1094)", async () => {
+  const { client, wrapper } = setup();
+  client.setQueryData(["/api/scenes", "a"], scene("a"));
+  const keys = ["/api/scenes/a/review", "/api/scenes/a/takes", "/api/notifications", "/api/live-links/proposals?sceneId=a", "/api/scenes/b/review"];
+  const fresh = () => { for (const key of keys) client.setQueryData([key], {}); };
+  const stale = () => keys.filter((key) => client.getQueryState([key])?.isInvalidated);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(scene("a"))));
+  const { unmount } = renderHook(() => useScene("a"), { wrapper });
+  const socket = Socket.instances[0], say = (event: object) => act(() => socket.onmessage?.({ data: JSON.stringify(event) }));
+  fresh();
+  say({ type: "review", change: "comments" });
+  expect(stale()).toEqual(keys.slice(0, 3));
+  fresh();
+  say({ type: "proposal" });
+  expect(stale()).toEqual([keys[3]]);
+  // The page has just read these, so its first connection does not ask for them again.
+  fresh();
+  act(() => socket.onopen?.());
+  expect(stale()).toEqual([]);
+  // Coming back: whatever was sent while the socket was closed is read from the store.
+  act(() => { socket.onclose?.(); socket.onopen?.(); });
+  expect(stale()).toEqual(keys.slice(0, 4));
+  say({ type: "review-presence", reviewers: [{ sid: "x", linkId: "l", name: "Ada" }] });
+  expect(client.getQueryData(sceneReviewersKey("a"))).toHaveLength(1);
+  act(() => socket.onclose?.());
+  expect(client.getQueryData(sceneReviewersKey("a"))).toEqual([]);
+  unmount();
+  client.clear();
 });

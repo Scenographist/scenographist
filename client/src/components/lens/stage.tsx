@@ -296,7 +296,9 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
           </p>
         )}
         {patch.length ? (
-          <table className="w-full text-[11px]" aria-label="Patch table">
+          // Beside the scene it scrolls: squeezed, an address would be cut in half.
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[30rem] text-[11px]" aria-label="Patch table">
             <thead>
               <tr className="text-left text-muted-foreground">
                 <th>Ch</th><th>Fixture</th><th>Type</th><th>Position</th><th>DMX</th><th>Colour</th><th>Purpose</th><th />
@@ -359,6 +361,7 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
               })}
             </tbody>
           </table>
+          </div>
         ) : (
           <p className="text-xs text-muted-foreground">Add a bar, then hang fixtures on it.</p>
         )}

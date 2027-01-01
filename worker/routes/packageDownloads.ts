@@ -13,7 +13,7 @@ import { verifySecrets } from "../lib/signingSecrets";
 import { liveGrant } from "../services/mcp/access";
 import { ownedScene } from "../services/scene";
 import { requirePublication } from "../services/take-publish";
-import { ownedPackage, packageArchive } from "./exports";
+import { ownedPackage, ownerArchive } from "./exports";
 import { publicationArchive } from "./publications";
 
 const gone = () => notFound("This download link has ended. Ask for a new one.");
@@ -38,7 +38,7 @@ packageDownloads.on(["GET", "HEAD"], "/api/package-downloads/:token", async (c) 
   } catch (e) {
     throw e instanceof ApiError ? gone() : e;
   }
-  return (link.kind === "export" ? packageArchive : publicationArchive)(c.env, link.userId, link.id, c.req.method);
+  return (link.kind === "export" ? ownerArchive : publicationArchive)(c.env, link.userId, link.id, c.req.method);
 });
 
 export default packageDownloads;

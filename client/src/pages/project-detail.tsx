@@ -94,21 +94,23 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
 import { DeleteConversation, lastUsed, type OpenConversation } from "@/components/project/delete-conversation";
+import { EditProject } from "@/components/project/edit-project";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
-import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
 import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
+import { ProjectFilesPanel, projectFilesKey } from "@/components/project/project-files-panel";
+import { PROJECT_FILE_PICKER_ACCEPT, uploadProjectFile } from "@/lib/project-file-upload";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
 
 declare global {
@@ -143,17 +145,27 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { useSpeechNote } from "@/components/speech-note";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
+
+const MAX_ATTACHMENTS = 10;
 
 /** The price the person agreed to, and one id for that action (docs/capabilities.md). */
 interface SendConfirmation { credits: number; operationId: string }
-interface OutgoingMessage { content: string; attachments?: FileAttachment[]; confirm: SendConfirmation }
+interface OutgoingMessage {
+  content: string;
+  attachments?: FileAttachment[];
+  confirm: SendConfirmation;
+  /** The newest message shown here, so that the server knows a repeat after a reload. */
+  seen?: string | null;
+}
 /** What the server compares when an operation is repeated. */
-const sameRequest = (a: Omit<OutgoingMessage, "confirm">, b: Omit<OutgoingMessage, "confirm">) =>
+const sameRequest = (a: Pick<OutgoingMessage, "content" | "attachments">, b: Pick<OutgoingMessage, "content" | "attachments">) =>
   a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
 
 export default function ProjectDetail() {
-  const [, params] = useRoute("/projects/:id");
+  const [, params] = useRoute("/projects/:id/conversations");
+  const [asked] = useState(() => new URLSearchParams(window.location.search));
   const projectId = params?.id;
   const { toast } = useToast();
   const { setHeaderActions } = useAppContext();
@@ -161,6 +173,7 @@ export default function ProjectDetail() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
   const optionsButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const connectHeading = useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   
@@ -182,9 +195,7 @@ export default function ProjectDetail() {
   const [lightboxItem, setLightboxItem] = useState<{ url: string; name: string; type: string } | null>(null);
   
   // Edit project state
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editInstructions, setEditInstructions] = useState("");
+  const [editDialogOpen, setEditDialogOpen] = useState(asked.get("instructions") === "1");
   
   // The conversation a person is asked about before it is deleted
   const [deleting, setDeleting] = useState<OpenConversation | null>(null);
@@ -224,9 +235,8 @@ export default function ProjectDetail() {
   // Project subcategory
   const [projectSubcategory, setProjectSubcategory] = useState<string>("");
   
-  // Uploaded files for Resources
-  const [uploadedFiles, setUploadedFiles] = useState<FileAttachment[]>([]);
-  
+  const [attaching, setAttaching] = useState(0);
+
   // Voice recording
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -273,11 +283,12 @@ export default function ProjectDetail() {
 
   const unanswered = useRef<OutgoingMessage | null>(null);
   const sendMessageMutation = useMutation({
-    mutationFn: async ({ content, attachments, confirm }: OutgoingMessage) => {
+    mutationFn: async ({ content, attachments, confirm, seen }: OutgoingMessage) => {
       const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
         confirm,
+        seen,
       });
       return response.json();
     },
@@ -290,72 +301,38 @@ export default function ProjectDetail() {
       setPendingAttachments([]);
     },
     onError: (error: Error, sent) => {
-      // No answer at all: the image may exist. Sending the same message again
-      // repeats the operation, so the server cannot charge for it twice.
-      const answered = error instanceof ApiResponseError && error.status < 504;
-      unanswered.current = answered ? null : sent;
+      // The image may exist. Sending the same message again repeats the
+      // operation: the server shows its result, and cannot charge for it twice.
+      const refusal = refusalDetails(error)?.reason;
+      const unknown = refusal === "already_submitted" || outcomeUnknown(error);
+      unanswered.current = unknown ? sent : null;
       queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       toast({
-        title: "Generation failed",
-        description: serverReason(error.message),
+        title: unknown ? "Result not known yet" : "Not sent",
+        description: refusal || !unknown
+          ? serverReason(error.message)
+          : `${serverReason(error.message)} Your message may have arrived. Send it again to see its result. It is not paid twice.`,
         variant: "destructive",
       });
     },
   });
 
-  const { user: billingUser } = useAuth();
-  const confirming = useCheckoutConfirming(billingUser as BillingUser | null | undefined);
-  const { products: stripeProducts } = usePlanPrices();
+  // Only when the saved styles change: reading the project again keeps the ones being picked.
+  const savedIntent = project?.designIntent;
+  useEffect(() => setSelectedStyles(savedIntent?.styles || []), [projectId, savedIntent]);
 
-  // Checkout for a free user, the billing portal for a paid subscriber.
-  const checkoutMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () => {
-      toast({
-        title: "Stripe could not be opened",
-        description: "Nothing was charged. Please try again.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const updateProjectMutation = useMutation({
-    mutationFn: async ({ title, instructions }: { title: string; instructions: string }) => {
-      const response = await apiRequest("PATCH", `/api/projects/${projectId}`, { title, instructions });
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-      setEditDialogOpen(false);
-      toast({ title: "Project updated", description: "Your changes have been saved." });
-    },
-    onError: () => {
-      toast({ title: "Error", description: "Failed to update project.", variant: "destructive" });
-    },
-  });
-
-  // Load uploaded files from localStorage on mount
+  // Asked for once: a reload does not open the dialog again.
   useEffect(() => {
-    if (projectId) {
-      const stored = localStorage.getItem(`project_${projectId}_uploaded_files`) || "[]";
-      setUploadedFiles(JSON.parse(stored));
-    }
-  }, [projectId]);
-
-  // Initialize edit form when project loads
-  useEffect(() => {
-    if (project) {
-      setEditTitle(project.title);
-      setEditInstructions(project.instructions || "");
-      setSelectedStyles(project.designIntent?.styles || []);
-    }
-  }, [project]);
-
+    if (!project || !asked.has("instructions")) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("instructions");
+    window.history.replaceState(window.history.state, "", url);
+  }, [!project, asked]);
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
-      setSelectedChatId(projectChats[0].id);
+      // The one its link names, unless it is gone.
+      setSelectedChatId((projectChats.find((chat) => chat.id === asked.get("chat")) ?? projectChats[0]).id);
     }
   }, [projectChats, selectedChatId]);
 
@@ -433,6 +410,12 @@ export default function ProjectDetail() {
     };
   }, []);
 
+  const speechNote = useSpeechNote(() => {
+    // Keep existing message as starting point, adding space if needed
+    finalTranscriptRef.current = message.trim() ? message.trim() + " " : "";
+    recognitionRef.current.start();
+    setIsRecording(true);
+  });
   const toggleRecording = () => {
     if (!recognitionRef.current) {
       toast({
@@ -447,62 +430,33 @@ export default function ProjectDetail() {
       recognitionRef.current.stop();
       setIsRecording(false);
     } else {
-      // Keep existing message as starting point, adding space if needed
-      finalTranscriptRef.current = message.trim() ? message.trim() + " " : "";
-      recognitionRef.current.start();
-      setIsRecording(true);
+      speechNote.ask();
     }
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files) return;
-    
-    const maxSize = 50 * 1024 * 1024;
-    const maxFiles = 10;
-    
-    for (let i = 0; i < Math.min(files.length, maxFiles - pendingAttachments.length); i++) {
-      const file = files[i];
-      
-      if (file.size > maxSize) {
-        toast({
-          title: "File too large",
-          description: `${file.name} exceeds the 50MB limit.`,
-          variant: "destructive",
-        });
-        continue;
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!projectId || !chosen.length) return;
+    const room = MAX_ATTACHMENTS - pendingAttachments.length;
+    if (chosen.length > room) toast({ title: `Up to ${MAX_ATTACHMENTS} attachments in one message`, variant: "destructive" });
+    // Uploaded as project files first: a message carries their addresses, never their bytes.
+    for (const file of chosen.slice(0, room)) {
+      setAttaching((n) => n + 1);
+      try {
+        const { file: saved } = await uploadProjectFile(projectId, file, { origin: "chat-attachment" });
+        setPendingAttachments((prev) => prev.some((a) => a.id === saved.id) ? prev : [...prev, {
+          id: saved.id, name: saved.name, size: saved.size, url: saved.url,
+          type: saved.contentType.startsWith("image/") ? "image" : saved.contentType === "application/pdf" ? "pdf"
+            : saved.contentType.startsWith("model/") || /\.(dxf|dwg|obj|step|stp|stl|glb)$/i.test(saved.name) ? "cad" : "other",
+        }]);
+      } catch (error) {
+        toast({ title: `${file.name} was not attached`, description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+      } finally {
+        setAttaching((n) => n - 1);
       }
-      
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const base64 = e.target?.result as string;
-        const fileType = file.type.startsWith("image/") ? "image" as const : 
-                        file.name.endsWith(".dxf") || file.name.endsWith(".dwg") || file.name.endsWith(".stl") ? "cad" as const : 
-                        file.type === "application/pdf" ? "pdf" as const : "other" as const;
-        
-        const newAttachment: FileAttachment = {
-          id: `file-${Date.now()}-${i}`,
-          name: file.name,
-          type: fileType,
-          size: file.size,
-          url: base64,
-        };
-        
-        setPendingAttachments(prev => [...prev, newAttachment]);
-        
-        // Also add to uploaded files for Resources section
-        setUploadedFiles(prev => {
-          const updated = [...prev, newAttachment];
-          localStorage.setItem(`project_${projectId}_uploaded_files`, JSON.stringify(updated));
-          return updated;
-        });
-      };
-      reader.readAsDataURL(file);
     }
-    
-    if (event.target) {
-      event.target.value = "";
-    }
+    void queryClient.invalidateQueries({ queryKey: projectFilesKey(projectId) });
   };
   
   const openLightbox = (item: { url: string; name: string; type: string }) => {
@@ -632,7 +586,12 @@ export default function ProjectDetail() {
   const dispatch = (credits: number) => {
     const request = { content: message, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined };
     const repeat = unanswered.current && sameRequest(unanswered.current, request) ? unanswered.current.confirm.operationId : null;
-    const outgoing = { ...request, confirm: { credits, operationId: repeat ?? crypto.randomUUID() } };
+    const outgoing: OutgoingMessage = {
+      ...request,
+      confirm: { credits, operationId: repeat ?? crypto.randomUUID() },
+      // Unknown while the conversation is still loading.
+      seen: messagesLoading ? undefined : messages.at(-1)?.id ?? null,
+    };
     if (!selectedChatId) {
       // Sent whole once the chat exists, attachments included.
       setPendingMessage(outgoing);
@@ -643,7 +602,7 @@ export default function ProjectDetail() {
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
-  const canSend = gate.ok && !!message.trim() && !sending;
+  const canSend = gate.ok && !!message.trim() && !sending && attaching === 0;
   // The button and Enter share this guard; nothing is sent before the confirmation.
   const handleSubmit = () => {
     if (canSend) setConfirmPrice(gate.credits);
@@ -746,6 +705,9 @@ export default function ProjectDetail() {
                 <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
+                <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
+                  <Link href={`/projects/${project.id}/deliveries`}>Who received what</Link>
+                </DropdownMenuItem>
                 <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => openRename({ kind: "project", id: project.id, title: project.title })}>Rename project…</DropdownMenuItem>
                 <DropdownMenuItem className="min-h-11 cursor-pointer text-destructive sm:min-h-0" onSelect={() => openDelete({ kind: "project", id: project.id, title: project.title })}>Delete project…</DropdownMenuItem>
                 {openChat && (
@@ -809,7 +771,6 @@ export default function ProjectDetail() {
     );
   }
 
-  const chatInfo = chatTypeInfo[project.chatType];
   const TierIcon = chatTypeIcons[project.chatType];
 
   return (
@@ -822,6 +783,7 @@ export default function ProjectDetail() {
               <span className="text-sm font-medium">Instructions</span>
             </div>
             <Button 
+              ref={editButton}
               variant="ghost" 
               size="icon" 
               aria-label="Edit instructions"
@@ -951,80 +913,7 @@ export default function ProjectDetail() {
                 
                 <Separator />
                 
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Human Outputs</h4>
-                  {(() => {
-                    const stored = localStorage.getItem(`project_${projectId}_human_outputs`) || sessionStorage.getItem(`project_${projectId}_human_outputs`) || "[]";
-                    const humanOutputs = JSON.parse(stored) as Array<{ id: string; name: string; type: string; url: string }>;
-                    if (humanOutputs.length === 0) {
-                      return <p className="text-sm text-muted-foreground">No sketches yet</p>;
-                    }
-                    return (
-                      <div className="space-y-1">
-                        {humanOutputs.map((output) => (
-                          <div 
-                            key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
-                            data-testid={`human-output-${output.id}`}
-                            onClick={() => output.url && openLightbox({ url: output.url, name: output.name, type: output.type })}
-                          >
-                            <PenTool className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="flex-1 text-sm truncate min-w-0">{output.name}</span>
-                            {output.url && (
-                              <Button 
-                                size="icon" 
-                                variant="ghost"
-                                className="h-6 w-6 shrink-0"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDownload(output.url, output.name);
-                                }}
-                              >
-                                <Download className="h-3 w-3" />
-                              </Button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </div>
-                
-                <Separator />
-                
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Uploaded Files</h4>
-                  {uploadedFiles.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No files uploaded</p>
-                  ) : (
-                    <div className="space-y-1">
-                      {uploadedFiles.map((file) => (
-                        <div 
-                          key={file.id}
-                          className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
-                          data-testid={`uploaded-file-${file.id}`}
-                          onClick={() => file.url && openLightbox({ url: file.url, name: file.name, type: file.type })}
-                        >
-                          <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
-                          <span className="flex-1 text-sm truncate min-w-0">{file.name}</span>
-                          {file.url && (
-                            <Button 
-                              size="icon" 
-                              variant="ghost"
-                              className="h-6 w-6 shrink-0"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDownload(file.url, file.name);
-                              }}
-                            >
-                              <Download className="h-3 w-3" />
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <ProjectFilesPanel projectId={project.id} onOpen={openLightbox} />
                 
                 <Separator />
                 
@@ -1050,6 +939,7 @@ export default function ProjectDetail() {
       )}
       
       <div className="flex-1 flex flex-col overflow-hidden">
+        <Link href={`/projects/${project.id}`} className="inline-flex min-h-11 shrink-0 items-center self-start px-4 text-sm underline underline-offset-4">Back to project</Link>
         <div className="flex-1 flex flex-col overflow-hidden">
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
@@ -1131,11 +1021,12 @@ export default function ProjectDetail() {
               ref={fileInputRef}
               className="hidden"
               multiple
-              accept="image/*,.pdf,.dxf,.dwg,.stl,.obj,.step"
+              accept={PROJECT_FILE_PICKER_ACCEPT}
               onChange={handleFileUpload}
               data-testid="input-file-upload"
             />
             <div className="max-w-3xl mx-auto">
+              {attaching > 0 && <p role="status" className="mb-2 px-4 text-xs text-muted-foreground">Uploading {attaching === 1 ? "a file" : `${attaching} files`}…</p>}
               {pendingAttachments.length > 0 && (
                 <div className="mb-2 flex flex-wrap gap-2 px-4">
                   {pendingAttachments.map((attachment) => (
@@ -1199,8 +1090,8 @@ export default function ProjectDetail() {
                         onSelect={() => openNewScene({ projectId: project.id, brief: "", sketch: true })}>
                         <PenTool className="h-4 w-4" />
                         <span>
-                          Sketch a reference
-                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the sketch board.</span>
+                          Draw a reference
+                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the drawing board.</span>
                         </span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
@@ -1268,45 +1159,9 @@ export default function ProjectDetail() {
                         </ul>
                         <Separator />
                         <div className="p-3">
-                          <div className="flex items-center justify-between p-2 rounded-md bg-muted">
-                            <div className="flex items-center gap-2">
-                              <Users className="h-4 w-4" />
-                              <div>
-                                <p className="text-sm font-medium">Production</p>
-                                <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
-                              </div>
-                            </div>
-                            <Button 
-                              size="sm" 
-                              variant="default" 
-                              data-testid="button-upgrade"
-                              disabled={checkoutMutation.isPending}
-                              onClick={() => {
-                                const action = planAction(
-                                  (billingUser ?? null) as BillingUser | null,
-                                  "production",
-                                  stripeProducts,
-                                  confirming,
-                                );
-                                const message = planActionMessage(action, "Production");
-                                if (message) {
-                                  toast({
-                                    title: "Production plan",
-                                    description: message,
-                                    variant: action.kind === "unavailable" ? "destructive" : "default",
-                                  });
-                                } else {
-                                  checkoutMutation.mutate(action);
-                                }
-                              }}
-                            >
-                              {checkoutMutation.isPending ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                "Upgrade"
-                              )}
-                            </Button>
-                          </div>
+                          <Button asChild variant="outline" className="w-full min-h-11 sm:min-h-9">
+                            <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                          </Button>
                         </div>
                       </PopoverContent>
                     </Popover>
@@ -1800,55 +1655,15 @@ export default function ProjectDetail() {
         returnFocus={() => optionsButton.current?.focus()}
       />
 
-      {/* Edit Project Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Project</DialogTitle>
-            <DialogDescription>Update your project title and instructions</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-title">Project Title</Label>
-              <Input
-                id="edit-title"
-                value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
-                placeholder="Enter project title"
-                data-testid="input-edit-title"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-instructions">Instructions</Label>
-              <Textarea
-                id="edit-instructions"
-                value={editInstructions}
-                onChange={(e) => setEditInstructions(e.target.value)}
-                placeholder="Notes to keep with this project"
-                rows={4}
-                data-testid="input-edit-instructions"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button 
-              onClick={() => updateProjectMutation.mutate({ title: editTitle, instructions: editInstructions })}
-              disabled={updateProjectMutation.isPending}
-              data-testid="button-save-project"
-            >
-              {updateProjectMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                "Save Changes"
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Opened from a link, no button here has it to take focus back. */}
+      <EditProject
+        projectId={project.id}
+        open={editDialogOpen}
+        onOpenChange={setEditDialogOpen}
+        returnFocus={() => (editButton.current ?? optionsButton.current)?.focus()}
+      />
       
+      {speechNote.note}
       {/* Share sheet: review links to one take (#19) */}
       <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />
       <Sheet open={connectOpen} onOpenChange={setConnectOpen}>

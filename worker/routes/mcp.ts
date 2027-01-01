@@ -5,7 +5,8 @@
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
-import { rateLimit } from "../middleware/rateLimit";
+import { accountPlan, choiceRefusal } from "../services/entitlements";
+import { countRequest, rateLimit } from "../middleware/rateLimit";
 import { unauthorized, correlateRpcError } from "../lib/errors";
 import { handleRpc, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
 import { OAuthScopeRequired } from "../services/mcp/access";
@@ -42,8 +43,16 @@ mcp.post("/api/mcp", async (c) => {
       400,
     );
   const userId = c.get("userId");
+  // On every call, so a change of plan applies to the next one (#1277).
+  const refusal = choiceRefusal(await accountPlan(c.env.DB, userId), "connector.kinds", token.oauthClientId ? "assistant" : token.clientKind);
+  if (refusal) {
+    const id = (message as { id?: unknown } | null)?.id;
+    if (id === undefined) return c.body(null, 202);
+    const error = { code: -32001, message: refusal.message, data: refusal.details };
+    return c.json({ jsonrpc: "2.0", id, error: correlateRpcError(error, c.get("correlationId") ?? "") });
+  }
   try {
-    const response = await handleRpc({ env: c.env, userId, token, origin: serverOrigin(c.env, c.req.url) }, message);
+    const response = await handleRpc({ env: c.env, userId, token, origin: serverOrigin(c.env, c.req.url), admit: () => countRequest(c, "RL_GENERATION") }, message);
     if (!response) return c.body(null, 202);
     const correlationId = c.get("correlationId");
     if (response.error && correlationId)

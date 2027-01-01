@@ -85,9 +85,28 @@ and then imperial display units, and reads every stored file back:
   after, and expired once its stored object is gone; its download then
   returns 404.
 
-## "Expired" today
+## Expiry and deleting (#1098)
 
-Export files have no expiry or R2 lifecycle rule yet. A file reads `expired` only when its object is missing from R2, for example after a manual delete or a future lifecycle rule. Review links have their own expiry (`docs/review-links.md`).
+No package expires unless `EXPORT_PACKAGE_LIFETIME_DAYS` is set. How long to keep one is
+an owner decision, so it is unset. When it is a whole number of days, a package made from
+then on gets a date. Older packages never do.
+
+- `expiry` in the status, readiness and history answers holds `at` (the date or `null`),
+  `expired`, and `held`.
+- The hourly job removes the files of a package past its date. The package stays in the
+  list with its date, and its downloads answer 404. Running the job again changes nothing.
+- A package with a receipt that nobody revoked, or with an open [link](package-links.md), is held: it does not expire. Whether that
+  is the right rule is an owner decision too.
+- A package of a scene in Recently deleted is left alone until the scene is restored or
+  deleted for good.
+
+`DELETE /api/exports/:id` removes a finished package with its files and receipts. If a
+receipt is still current, or a link is still open, it answers 409 with `reason: "package_in_use"`, and only
+`?confirm=true` deletes it. A package that is still being written has to be cancelled
+first. The deletion is noted in the [withdrawal record](withdrawal-record.md) when that is on.
+
+A file of a package that has not expired still reads `expired` when its stored object is
+missing, for example after a manual delete.
 
 ## Tests
 
@@ -138,6 +157,9 @@ scene, so trying again after a lost reply does not save a second take
 (`client/src/components/takes/working-take.ts`). It saves nothing while the last
 edits are not on the server. If the take is saved and the export fails, the
 sheet stays on that take.
+
+**Share a link instead** closes the sheet and opens Share on the same take, or on
+the scene as it is now ([review-links.md](review-links.md)).
 
 **Check files** holds the units paragraph, the pack description, the plan notes,
 the file table with each file's units (`shared/export/file-units.ts`, the same
