@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (166)
+## Columns that can hold personal data (168)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -87,6 +87,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `mcp_proposals` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `mcp_proposals` | `calls` | structured data that can contain text a person typed | retention to be decided |
 | `mcp_proposals` | `rows` | structured data that can contain text a person typed | retention to be decided |
+| `mcp_proposals` | `by_token` | sign-in secret or token (or its hash) | retention to be decided |
 | `oauth_audit` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `oauth_audit` | `reason` | free text typed by a person | retention to be decided |
 | `oauth_clients` | `client_name` | free text typed by a person | retention to be decided |
@@ -146,6 +147,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `sessions` | `id` | sign-in secret or token (or its hash) | retention to be decided |
 | `sessions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sessions` | `auth_subject` | account identifier at an outside service | retention to be decided |
+| `sign_in_failures` | `account_hash` | sign-in secret or token (or its hash) | retention to be decided |
 | `sound_stem_versions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sound_stem_versions` | `name` | free text typed by a person | retention to be decided |
 | `sound_stem_versions` | `rights` | structured data that can contain text a person typed | retention to be decided |
@@ -182,7 +184,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (75)
+## Every table (76)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -190,7 +192,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
 | `alert_state` | `migrations/0079_dead_letters_and_alert_state.sql` | 0 | `section`, `kind`, `told_at` |
-| `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |
+| `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource`, `spend_limit_total`, `spend_limit_day` |
 | `auth_events` | `migrations/0013_admin.sql` | 0 | `minute`, `kind`, `count` |
 | `breakdowns` | `migrations/0003_breakdowns.sql` | 7 | `id`, `project_id`, `scene_id`, `discipline`, `fixed_dimensions`, `header`, `status`, `model_id`, `duration_ms`, `quoted_credits`, `created_at`, `updated_at`, `request_id`, `plan_id`, `plan_operation_id` |
 | `build_dimension_checks` | `migrations/0010_build_sheet.sql` | 1 | `piece_id`, `dim_key`, `value_m`, `checked`, `checked_at` |
@@ -220,7 +222,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_jobs` | `migrations/0014_job_cancel_statuses.sql` | 10 | `id`, `project_id`, `chat_id`, `kind`, `mode`, `status`, `provider`, `provider_job_id`, `scene_id`, `object_id`, `quality`, `cost_credits`, `candidate_index`, `batch_id`, `progress`, `triangle_count`, `bbox_width`, `bbox_depth`, `bbox_height`, `started_at`, `finished_at`, `created_at`, `updated_at`, `dedupe_key`, `retry_of`, `cancellation_disposition`, `plan_id`, `plan_operation_id` |
 | `generation_plan_steps` | `migrations/0072_generation_plans.sql` | 2 | `plan_id`, `step_id`, `attempt`, `operation_id`, `fingerprint`, `state`, `updated_at` |
 | `generation_plans` | `migrations/0072_generation_plans.sql` | 2 | `id`, `project_id`, `scene_id`, `scene_revision`, `request_id`, `request_sha256`, `origin_kind`, `origin_id`, `version`, `created_at`, `updated_at` |
-| `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
+| `mcp_proposals` | `migrations/0009_mcp.sql` | 4 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |
 | `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
@@ -247,6 +249,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `service_notices` | `migrations/0074_service_operations.sql` | 3 | `id`, `severity`, `area`, `starts_at`, `ends_at`, `created_at`, `ended_at` |
 | `service_switches` | `migrations/0075_service_switches.sql` | 3 | `scope`, `paused`, `changed_at` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
+| `sign_in_failures` | `migrations/0105_account_protection.sql` | 1 | `failures`, `wait_until`, `last_at` |
 | `sound_stem_versions` | `migrations/0080_sound_stem_versions.sql` | 3 | `project_id`, `asset_id`, `version`, `sha256`, `byte_length`, `sample_rate`, `channels`, `frames`, `bits_per_sample`, `created_at`, `released_at`, `withdrawn_at` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
 | `storage_holds` | `migrations/0104_storage_holds.sql` | 1 | `id`, `bytes`, `expires_at` |

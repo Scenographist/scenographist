@@ -43,6 +43,8 @@ import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import { sendAlerts } from "./services/admin/alerts";
 import { sweepCredits } from "./services/credit-ledger";
+import { sweepStripeComparison } from "./services/stripe-comparison";
+import { pruneSignInFailures } from "./services/sign-in-guard";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepUnusedAssets } from "./services/unused-assets";
@@ -318,6 +320,7 @@ export default {
       if (failed) throw new Error(`${failed} could not be deleted for good`);
     }).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
     ctx.waitUntil(watched(env,"sweepAccountDeletions",() => sweepAccountDeletions(env,controller.scheduledTime)).catch(cronFailure("Account deletion sweep failed","sweepAccountDeletions",run)));
+    ctx.waitUntil(watched(env,"pruneSignInFailures",() => pruneSignInFailures(env,controller.scheduledTime)).then(()=>undefined,cronFailure("Sign-in failure retention failed","pruneSignInFailures",run)));
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
@@ -325,6 +328,9 @@ export default {
     ctx.waitUntil(watched(env,"sweepJobCredits",() => sweepJobCredits(env,controller.scheduledTime)).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
     // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
     ctx.waitUntil(watched(env,"sweepCredits",() => sweepCredits(env.DB,controller.scheduledTime)).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
+    // Once a day: payments Stripe lists against the ledger (#1199). Not watched: with Stripe down for
+    // hours, /api/ready would call this service broken. A failure is logged.
+    ctx.waitUntil(sweepStripeComparison(env,controller.scheduledTime).then(()=>undefined,cronFailure("Stripe comparison failed","sweepStripeComparison",run)));
     // Private copies of uploads that nothing needs any more (#363).
     ctx.waitUntil(watched(env,"sweepQuarantine",async () => {
       if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);

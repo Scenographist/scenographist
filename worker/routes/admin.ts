@@ -9,7 +9,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { currentSessionId } from "../auth/session";
-import { badRequest, notFound } from "../lib/errors";
+import { ApiError, badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { alerting } from "../services/admin/alerts";
@@ -25,6 +25,7 @@ import { accountPlanView, giveOverride, removeOverride } from "../services/admin
 import { listDeletions } from "../services/account-deletion";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { reconcileCredits } from "../services/credit-ledger";
+import { COMPARE_DAYS, comparable, compareWithStripe } from "../services/stripe-comparison";
 import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
 import { conditionalAuditStatement, writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
@@ -173,6 +174,15 @@ admin.post("/api/admin/credits/adjust", async (c) => {
 
 /** Differences between the ledger, the balances, the reservations and the jobs (#1199). Changes nothing. */
 admin.get("/api/admin/credits/reconciliation", async (c) => c.json(await reconcileCredits(c.env.DB)));
+
+/** The same for payments, refunds and disputes in Stripe: `?days=1` to 29. Reads only. */
+admin.get("/api/admin/credits/stripe-comparison", async (c) => {
+  const days = Number(c.req.query("days") ?? 2);
+  if (!Number.isInteger(days) || days < 1 || days > COMPARE_DAYS) throw badRequest(`Give a number of days from 1 to ${COMPARE_DAYS}`);
+  if (!comparable(c.env.STRIPE_SECRET_KEY))
+    throw new ApiError(503, "There is nothing to compare: credits are not granted for payments here, or Stripe is not set up.", { reason: "not_configured" });
+  return c.json(await compareWithStripe(c.env.DB, c.env.STRIPE_SECRET_KEY, days));
+});
 
 /** One account's plan, limits and use, and what an operator gave it (#1280). */
 admin.get("/api/admin/users/:userId/plan", async (c) => c.json(await accountPlanView(c.env, c.req.param("userId"))));

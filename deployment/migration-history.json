@@ -224,6 +224,10 @@
     {
       "name": "0104_storage_holds.sql",
       "sha256": "c74e44d0703ea0b90b3d001f1c9e5367cac6ac24e13b99d21d8a59335a407519"
+    },
+    {
+      "name": "0105_account_protection.sql",
+      "sha256": "4f038a8445c94bd47db779c7ef2470a8ad06d3bcd86d4fbb9f361ebd15d56cb5"
     }
   ],
   "durableObjects": [
