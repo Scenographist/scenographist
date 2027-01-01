@@ -1,0 +1,483 @@
+{
+  "contract": "scenographist.model-service/v1",
+  "about": "Each case changes the valid document at the listed paths (a value of null is null; \"remove\" deletes). Both repositories must accept or refuse it with the same code. CONTRACT_VIOLATION means that the schema refused it.",
+  "request": {
+    "text": "{\"contract\":\"scenographist.model-service/v1\",\"kind\":\"request\",\"requestId\":\"11111111-1111-4111-8111-111111111111\",\"cancellationId\":\"22222222-2222-4222-8222-222222222222\",\"issuedAtMs\":1767225600000,\"expiresAtMs\":1767225660000,\"caller\":{\"accountId\":\"user-1\",\"projectId\":\"project-1\",\"sessionId\":\"session-1\"},\"scene\":{\"sceneId\":\"scene-1\",\"baseRevision\":7,\"snapshotSha256\":\"e750583a6d5cf7a768d96bd6137a57909e0bd01d8ccc779fcd68a46d545d41b4\"},\"context\":[{\"ref\":\"instruction\",\"kind\":\"instruction\",\"mediaType\":\"text/plain\",\"sha256\":\"d14932aef6a351469cd22d40cd4531b738e4e8c8bf497f6320e252215b72fd01\",\"text\":\"lower the ring truss by 1.5 m\"},{\"ref\":\"scene\",\"kind\":\"scene\",\"mediaType\":\"application/json\",\"sha256\":\"e750583a6d5cf7a768d96bd6137a57909e0bd01d8ccc779fcd68a46d545d41b4\",\"text\":\"{\\\"sceneId\\\":\\\"scene-1\\\",\\\"revision\\\":7,\\\"bounds\\\":{\\\"width\\\":12,\\\"depth\\\":8,\\\"height\\\":6},\\\"objects\\\":[{\\\"id\\\":\\\"truss\\\",\\\"name\\\":\\\"Ring truss\\\",\\\"kind\\\":\\\"truss\\\",\\\"position\\\":{\\\"x\\\":0,\\\"y\\\":4.5,\\\"z\\\":0},\\\"size\\\":{\\\"width\\\":4,\\\"depth\\\":4,\\\"height\\\":0.3},\\\"rotation\\\":{\\\"x\\\":0,\\\"y\\\":0,\\\"z\\\":0},\\\"locked\\\":false},{\\\"id\\\":\\\"bench\\\",\\\"name\\\":\\\"Bench\\\",\\\"kind\\\":\\\"prop\\\",\\\"position\\\":{\\\"x\\\":3,\\\"y\\\":0.25,\\\"z\\\":4},\\\"size\\\":{\\\"width\\\":1.6,\\\"depth\\\":0.4,\\\"height\\\":0.5},\\\"rotation\\\":{\\\"x\\\":0,\\\"y\\\":90,\\\"z\\\":0},\\\"locked\\\":true}]}\"}],\"task\":{\"category\":\"scene.command\",\"instructionRef\":\"instruction\"},\"model\":{\"id\":\"fixture-planner\",\"revision\":\"b1f2d7508debd778f79180c77933f21cd9017f8be97d08e54c4554e71852bd2e\"},\"budget\":{\"maxInputTokens\":4096,\"maxOutputTokens\":512,\"maxWallMs\":20000,\"maxMemoryBytes\":4096,\"maxToolCalls\":2},\"tools\":[\"scene.find\",\"scene.object\"],\"output\":{\"schemaId\":\"scenographist.command.v1\",\"schemaSha256\":\"06746a0c62e2b2d5d7123cb7f56c1fb5508bdab227623c7a7b3d856a87b52c01\",\"schemaText\":\"{\\\"type\\\":\\\"object\\\",\\\"additionalProperties\\\":false,\\\"required\\\":[\\\"calls\\\"],\\\"properties\\\":{\\\"calls\\\":{\\\"type\\\":\\\"array\\\",\\\"maxItems\\\":50,\\\"items\\\":{\\\"type\\\":\\\"object\\\",\\\"additionalProperties\\\":false,\\\"required\\\":[\\\"tool\\\",\\\"input\\\"],\\\"properties\\\":{\\\"tool\\\":{\\\"enum\\\":[\\\"move\\\"]},\\\"input\\\":{\\\"type\\\":\\\"object\\\",\\\"additionalProperties\\\":false,\\\"required\\\":[\\\"id\\\",\\\"position\\\"],\\\"properties\\\":{\\\"id\\\":{\\\"type\\\":\\\"string\\\"},\\\"position\\\":{\\\"type\\\":\\\"object\\\",\\\"additionalProperties\\\":false,\\\"required\\\":[\\\"x\\\",\\\"y\\\",\\\"z\\\"],\\\"properties\\\":{\\\"x\\\":{\\\"type\\\":\\\"number\\\"},\\\"y\\\":{\\\"type\\\":\\\"number\\\"},\\\"z\\\":{\\\"type\\\":\\\"number\\\"}}}}}}}}}}\"}}",
+    "sha256": "a6a85f6845d122344e8cd0ab59c938b27f4fe8aa8789075212d9ec288b886b8a",
+    "cases": [
+      {
+        "name": "as it is",
+        "changes": [],
+        "code": null
+      },
+      {
+        "name": "an unknown field",
+        "changes": [
+          {
+            "path": "/note",
+            "value": "x"
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "another contract",
+        "changes": [
+          {
+            "path": "/contract",
+            "value": "scenographist.model-service/v2"
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "no request identity",
+        "changes": [
+          {
+            "path": "/requestId",
+            "remove": true
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "no model revision",
+        "changes": [
+          {
+            "path": "/model/revision",
+            "value": "latest"
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "no account",
+        "changes": [
+          {
+            "path": "/caller/accountId",
+            "value": null
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "a tool that writes",
+        "changes": [
+          {
+            "path": "/tools/0",
+            "value": "scene.apply"
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "a tool twice",
+        "changes": [
+          {
+            "path": "/tools/1",
+            "value": "scene.find"
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "too many tool calls",
+        "changes": [
+          {
+            "path": "/budget/maxToolCalls",
+            "value": 17
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "no token budget",
+        "changes": [
+          {
+            "path": "/budget/maxOutputTokens",
+            "value": 0
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "a fractional revision",
+        "changes": [
+          {
+            "path": "/scene/baseRevision",
+            "value": 1.5
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "expires before it starts",
+        "changes": [
+          {
+            "path": "/expiresAtMs",
+            "value": 1767225600000
+          }
+        ],
+        "code": "LIFETIME_REFUSED"
+      },
+      {
+        "name": "lives too long",
+        "changes": [
+          {
+            "path": "/expiresAtMs",
+            "value": 1767226200001
+          }
+        ],
+        "code": "LIFETIME_REFUSED"
+      },
+      {
+        "name": "one reference twice",
+        "changes": [
+          {
+            "path": "/context/1/ref",
+            "value": "instruction"
+          }
+        ],
+        "code": "CONTEXT_REF_REPEATED"
+      },
+      {
+        "name": "changed context",
+        "changes": [
+          {
+            "path": "/context/0/text",
+            "value": "delete everything"
+          }
+        ],
+        "code": "CONTEXT_DIGEST_MISMATCH"
+      },
+      {
+        "name": "instruction points at the scene",
+        "changes": [
+          {
+            "path": "/task/instructionRef",
+            "value": "scene"
+          }
+        ],
+        "code": "INSTRUCTION_MISSING"
+      },
+      {
+        "name": "another scene snapshot",
+        "changes": [
+          {
+            "path": "/scene/snapshotSha256",
+            "value": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"
+          }
+        ],
+        "code": "SCENE_MISMATCH"
+      },
+      {
+        "name": "scene text without a scene",
+        "changes": [
+          {
+            "path": "/scene",
+            "value": null
+          }
+        ],
+        "code": "SCENE_MISMATCH"
+      },
+      {
+        "name": "a scene without a project",
+        "changes": [
+          {
+            "path": "/caller/projectId",
+            "value": null
+          }
+        ],
+        "code": "PROJECT_MISSING"
+      },
+      {
+        "name": "tools without a budget",
+        "changes": [
+          {
+            "path": "/budget/maxToolCalls",
+            "value": 0
+          }
+        ],
+        "code": "TOOL_BUDGET_MISMATCH"
+      },
+      {
+        "name": "a budget without tools",
+        "changes": [
+          {
+            "path": "/tools",
+            "value": []
+          }
+        ],
+        "code": "TOOL_BUDGET_MISMATCH"
+      },
+      {
+        "name": "another output schema",
+        "changes": [
+          {
+            "path": "/output/schemaText",
+            "value": "{}"
+          }
+        ],
+        "code": "OUTPUT_SCHEMA_MISMATCH"
+      }
+    ]
+  },
+  "response": {
+    "text": "{\"contract\":\"scenographist.model-service/v1\",\"kind\":\"response\",\"requestId\":\"11111111-1111-4111-8111-111111111111\",\"requestSha256\":\"a6a85f6845d122344e8cd0ab59c938b27f4fe8aa8789075212d9ec288b886b8a\",\"status\":\"completed\",\"output\":{\"text\":\"{\\\"calls\\\":[{\\\"tool\\\":\\\"move\\\",\\\"input\\\":{\\\"id\\\":\\\"truss\\\",\\\"position\\\":{\\\"x\\\":0,\\\"y\\\":3,\\\"z\\\":0}}}]}\",\"sha256\":\"4d1911ff87ef78d3dfc73693ebf0ca5807d8b5ac8fe3d3f6b683ed7675540cdf\"},\"error\":null,\"model\":{\"id\":\"fixture-planner\",\"revision\":\"b1f2d7508debd778f79180c77933f21cd9017f8be97d08e54c4554e71852bd2e\"},\"usage\":{\"inputTokens\":200,\"outputTokens\":20,\"wallMs\":1200,\"toolCalls\":0},\"evidence\":{\"kind\":\"fixture\",\"runtime\":{\"name\":\"fixture-runtime\",\"version\":\"1\"},\"profileSha256\":\"1900eab6c028483d7126599ee6f50de0d27907b5c65fa90524580b4b0f9852b0\",\"contextSha256\":[\"d14932aef6a351469cd22d40cd4531b738e4e8c8bf497f6320e252215b72fd01\",\"e750583a6d5cf7a768d96bd6137a57909e0bd01d8ccc779fcd68a46d545d41b4\"],\"tools\":[]}}",
+    "cases": [
+      {
+        "name": "as it is",
+        "changes": [],
+        "code": null
+      },
+      {
+        "name": "refused, with a reason",
+        "changes": [
+          {
+            "path": "/status",
+            "value": "refused"
+          },
+          {
+            "path": "/output",
+            "value": null
+          },
+          {
+            "path": "/error",
+            "value": {
+              "code": "MODEL_NOT_SERVED",
+              "message": "another model is loaded"
+            }
+          }
+        ],
+        "code": null
+      },
+      {
+        "name": "an unknown field",
+        "changes": [
+          {
+            "path": "/committed",
+            "value": true
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "no evidence",
+        "changes": [
+          {
+            "path": "/evidence",
+            "remove": true
+          }
+        ],
+        "code": "CONTRACT_VIOLATION"
+      },
+      {
+        "name": "an answer to another request",
+        "changes": [
+          {
+            "path": "/requestId",
+            "value": "33333333-3333-4333-8333-333333333333"
+          }
+        ],
+        "code": "RESPONSE_FOR_ANOTHER_REQUEST"
+      },
+      {
+        "name": "an answer to other bytes",
+        "changes": [
+          {
+            "path": "/requestSha256",
+            "value": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"
+          }
+        ],
+        "code": "RESPONSE_FOR_ANOTHER_REQUEST"
+      },
+      {
+        "name": "another model",
+        "changes": [
+          {
+            "path": "/model/id",
+            "value": "someone-else"
+          }
+        ],
+        "code": "MODEL_MISMATCH"
+      },
+      {
+        "name": "completed without output",
+        "changes": [
+          {
+            "path": "/output",
+            "value": null
+          }
+        ],
+        "code": "STATUS_MISMATCH"
+      },
+      {
+        "name": "completed with an error",
+        "changes": [
+          {
+            "path": "/error",
+            "value": {
+              "code": "BUSY",
+              "message": ""
+            }
+          }
+        ],
+        "code": "STATUS_MISMATCH"
+      },
+      {
+        "name": "failed with output",
+        "changes": [
+          {
+            "path": "/status",
+            "value": "failed"
+          }
+        ],
+        "code": "STATUS_MISMATCH"
+      },
+      {
+        "name": "changed output",
+        "changes": [
+          {
+            "path": "/output/text",
+            "value": "{\"calls\":[]}"
+          }
+        ],
+        "code": "OUTPUT_DIGEST_MISMATCH"
+      },
+      {
+        "name": "over the output budget",
+        "changes": [
+          {
+            "path": "/usage/outputTokens",
+            "value": 513
+          }
+        ],
+        "code": "BUDGET_EXCEEDED"
+      },
+      {
+        "name": "over the time budget",
+        "changes": [
+          {
+            "path": "/usage/wallMs",
+            "value": 20001
+          }
+        ],
+        "code": "BUDGET_EXCEEDED"
+      },
+      {
+        "name": "read something else",
+        "changes": [
+          {
+            "path": "/evidence/contextSha256",
+            "value": [
+              "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"
+            ]
+          }
+        ],
+        "code": "CONTEXT_MISMATCH"
+      },
+      {
+        "name": "a tool call without evidence",
+        "changes": [
+          {
+            "path": "/usage/toolCalls",
+            "value": 1
+          }
+        ],
+        "code": "TOOL_EVIDENCE_MISMATCH"
+      },
+      {
+        "name": "a tool that was not offered",
+        "changes": [
+          {
+            "path": "/usage/toolCalls",
+            "value": 1
+          },
+          {
+            "path": "/evidence/tools",
+            "value": [
+              {
+                "tool": "scene.distance",
+                "inputText": "{}",
+                "resultSha256": "454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1"
+              }
+            ]
+          }
+        ],
+        "code": "TOOL_EVIDENCE_MISMATCH"
+      }
+    ]
+  },
+  "tools": {
+    "about": "Read-only questions about the scene in the request, with the exact answer. Worked out by hand, not by either implementation: 6.562202 is the square root of 3² + 4.25² + 4².",
+    "cases": [
+      {
+        "tool": "scene.summary",
+        "input": {},
+        "result": "{\"bounds\":{\"depth\":8,\"height\":6,\"width\":12},\"kinds\":{\"prop\":1,\"truss\":1},\"objects\":2}"
+      },
+      {
+        "tool": "scene.find",
+        "input": {
+          "text": "RING"
+        },
+        "result": "{\"matches\":[{\"id\":\"truss\",\"kind\":\"truss\",\"name\":\"Ring truss\"}],\"total\":1}"
+      },
+      {
+        "tool": "scene.find",
+        "input": {
+          "kind": "chair"
+        },
+        "result": "{\"matches\":[],\"total\":0}"
+      },
+      {
+        "tool": "scene.object",
+        "input": {
+          "id": "bench"
+        },
+        "result": "{\"found\":true,\"object\":{\"id\":\"bench\",\"kind\":\"prop\",\"locked\":true,\"name\":\"Bench\",\"position\":{\"x\":3,\"y\":0.25,\"z\":4},\"rotation\":{\"x\":0,\"y\":90,\"z\":0},\"size\":{\"depth\":0.4,\"height\":0.5,\"width\":1.6}}}"
+      },
+      {
+        "tool": "scene.object",
+        "input": {
+          "id": "gone"
+        },
+        "result": "{\"found\":false}"
+      },
+      {
+        "tool": "scene.distance",
+        "input": {
+          "a": "truss",
+          "b": "bench"
+        },
+        "result": "{\"found\":true,\"metres\":6.562202}"
+      },
+      {
+        "tool": "scene.distance",
+        "input": {
+          "a": "truss"
+        },
+        "result": null
+      },
+      {
+        "tool": "scene.object",
+        "input": {
+          "id": "bench",
+          "apply": true
+        },
+        "result": null
+      }
+    ]
+  },
+  "signature": {
+    "about": "HMAC-SHA256 with this public test key over seven lines: contract, direction, path, key id, timestamp, nonce, SHA-256 of the body.",
+    "keyHex": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    "path": "/v1/requests",
+    "keyId": "test-key",
+    "timestampMs": "1767225600000",
+    "nonce": "44444444-4444-4444-8444-444444444444",
+    "body": "{}",
+    "request": "f19bce9f7713d7e99098300bbbc78d49a6006a98ba4051282980f98a5164c215",
+    "response": "a1625af96f61272adaa1b51b1b5d92e98eb0dde9a4d624392e0b2c7db2f1c539"
+  }
+}

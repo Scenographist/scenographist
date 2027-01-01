@@ -5,6 +5,9 @@ import { rotate, sub } from "@shared/lens/geometry";
 import { patternDirection } from "@shared/equipment/coverage";
 import { cabinetLayout, projectedImage } from "@shared/equipment/geometry";
 import { paramsOf } from "@shared/equipment/schema";
+import { cableRuns, hoistLines, trussTubes, tubeRadius } from "@shared/equipment/rigging";
+import { deriveStanding } from "@shared/lens/stage/sightlines";
+import { lattice } from "./lattice";
 import { FLOOR, sceneThrows, type Patch } from "@shared/equipment/projection";
 import { objectRenderers, sceneOverlays } from "@/components/studio/renderers";
 
@@ -65,7 +68,26 @@ function ledScreen(o: SceneObject) {
   }
   return g;
 }
-const shapes = { loudspeaker, projector, projection_surface: projectionSurface, led_screen: ledScreen };
+function truss(o: SceneObject) {
+  const p = paramsOf(o, "truss");
+  return p ? lattice(trussTubes(o.size, p), tubeRadius(o.size)) : box(o.size.width, o.size.height, o.size.depth, solid(0x9ca3af));
+}
+const riggingPoint = (o: SceneObject) => new THREE.Mesh(new THREE.OctahedronGeometry(0.5).scale(o.size.width, o.size.height, o.size.depth), solid(0xf59e0b));
+const hoist = (o: SceneObject) => box(o.size.width, o.size.height, o.size.depth, solid(0xb45309));
+const distribution = (o: SceneObject) => box(o.size.width, o.size.height, o.size.depth, solid(paramsOf(o, "distribution")?.type.endsWith("console") ? 0x111827 : 0x374151));
+const CABLE_COLOURS = { power: 0xef4444, data: 0x22c55e, audio: 0x3b82f6, video: 0xa855f7 };
+/** The handle a cable is picked by. The run itself is an overlay, since it follows two other objects. */
+const cable = (o: SceneObject) => new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8).scale(o.size.width, o.size.height, o.size.depth), solid(CABLE_COLOURS[paramsOf(o, "cable")?.type ?? "power"]));
+/** Plain figures, two draws for the whole crowd. */
+function standingArea(o: SceneObject) {
+  const g = new THREE.Group(), people = deriveStanding({ ...o, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }), p = paramsOf(o, "standing_area");
+  if (!p) return g;
+  const tall = p.eyeHeight - 0.13, body = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.13, tall, 8), solid(0x64748b), people.length), head = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 8, 8), solid(0x94a3b8), people.length), at = new THREE.Matrix4();
+  people.forEach((s, i) => { body.setMatrixAt(i, at.makeTranslation(s.eye.x, s.floor + tall / 2, s.eye.z)); head.setMatrixAt(i, at.makeTranslation(s.eye.x, s.eye.y, s.eye.z)); });
+  for (const m of [body, head]) { m.instanceMatrix.needsUpdate = true; m.computeBoundingBox(); m.computeBoundingSphere(); g.add(m); }
+  return g;
+}
+const shapes = { standing_area: standingArea, truss, rigging_point: riggingPoint, hoist, distribution, cable, loudspeaker, projector, projection_surface: projectionSurface, led_screen: ledScreen };
 for (const [kind, shape] of Object.entries(shapes)) if (!objectRenderers.has(kind)) objectRenderers.set(kind, shape);
 
 /** A line-up pattern made here: a 16 × 9 grid with a frame, and a different colour in each quarter so a turned image shows. */
@@ -126,3 +148,22 @@ export function projectedLight(scene: Scene) {
   return group.children.length ? group : null;
 }
 if (!sceneOverlays.has("projected-light")) sceneOverlays.set("projected-light", projectedLight);
+
+/** Hoist lines and cable runs, in scene space. */
+export function riggingLines(scene: Scene) {
+  const group = new THREE.Group(), at = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z), hung: THREE.Vector3[] = [];
+  for (const o of scene.objects) {
+    const h = o.kind === "hoist" && o.visible ? hoistLines(scene, o) : null;
+    if (!h) continue;
+    for (const leg of h.legs) hung.push(at(h.hook), at(leg.top));
+    if (h.load) hung.push(at(h.hook), at(h.load.at));
+  }
+  if (hung.length) group.add(lines(hung, 0xfbbf24));
+  for (const run of cableRuns(scene)) if (run.path) {
+    const line = lines(run.path.slice(1).flatMap((p, i) => [at(run.path![i]), at(p)]), CABLE_COLOURS[run.type]);
+    line.userData.cableId = run.id;
+    group.add(line);
+  }
+  return group.children.length ? group : null;
+}
+if (!sceneOverlays.has("rigging-lines")) sceneOverlays.set("rigging-lines", riggingLines);

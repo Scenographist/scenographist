@@ -50,7 +50,7 @@ function fixture() {
   mkdirSync(join(root, "worker"));
   writeFileSync(
     join(root, "worker/index.ts"),
-    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w";',
+    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w"; export {UserFeed} from "./u";',
   );
   mkdirSync(join(root, "deployment"));
   const save = () =>
@@ -238,10 +238,10 @@ test("DO: the current history passes, and an appended migration passes once reco
   const f = fixture();
   assert.deepEqual(
     f.config.migrations.map((m: any) => m.tag),
-    ["v1", "v2", "v3"],
+    ["v1", "v2", "v3", "v4"],
   );
   assert.equal(inspect({ ...f.options, historyBase: f.base }).report.ok, true);
-  f.config.migrations.push({ tag: "v4", new_sqlite_classes: ["Extra"] });
+  f.config.migrations.push({ tag: "v5", new_sqlite_classes: ["Extra"] });
   f.save();
   // Against the base commit an append is fine; the manifest must record it.
   assert.deepEqual(historyErrors({ ...f.options, historyBase: f.base }), [
@@ -348,7 +348,7 @@ test("DO: a base that itself has an environment override keeps that environment'
   // The base commit gave preview one more applied migration than the default.
   f.base.config.env.preview.migrations = [
     ...f.base.config.migrations,
-    { tag: "v4", new_sqlite_classes: ["Extra"] },
+    { tag: "v5", new_sqlite_classes: ["Extra"] },
   ];
   // The candidate drops the override, so preview would lose v3.
   for (const target of ["preview", "local", "production"] as const)

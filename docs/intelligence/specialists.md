@@ -7,7 +7,7 @@ It is offline only. It runs no model or agent, and makes no network call. It rea
 **Status: rules only; no role or model is qualified.**
 - `scorecards.mjs` turns #609's sealed scores into the evaluation records routing reads. No real model has been run through it. `fixtures/specialists/evaluations.json` is made up, so **routing on it proves the rules, not any model's skill.**
 - The record shapes here are not among the shared schemas of SCENO-INT-03 (#583). `validateRoles`, `validateEvaluations`, `validatePolicy`, `validateTask` and `validateReview` are the closed checks: unknown fields are refused.
-- Evaluations, tasks and route decisions are at `v2`, which adds the task class, interventions and full provenance. A `v1` record is refused, not upgraded, because it cannot say what class it measured.
+- Evaluations and tasks are at `v2`, which added the task class, interventions and full provenance. A `v1` record is refused, not upgraded, because it cannot say what class it measured. Route decisions are at `v3`, which adds the measured model and runtime.
 
 ## Roles (`sceno.intelligence.specialist-roles/v1`)
 There is one role per domain: geometry, CAD, rendering, GPU, physics, audio, interop, frontend and security. Each role declares:
@@ -24,7 +24,7 @@ No role can hold `merge`, `deploy`, `spend`, `provision`, `read_secret`, `networ
 
 The fixture's ownership map is a proposal over today's paths, for owner review. It is not a decision about code ownership. Security owns CI workflows **for review only**: its `propose_patch` excludes them.
 
-## Routing (`sceno.intelligence.route-decision/v2`)
+## Routing (`sceno.intelligence.route-decision/v3`)
 `route(task, roles, evaluations, policy)` applies these steps in order:
 1. **Validation:** invalid input abstains (`invalid-input`).
 2. **Actions:** a forbidden action gives `forbidden-action`; an action outside the catalogue gives `unknown-action`.
@@ -38,9 +38,11 @@ The fixture's ownership map is a proposal over today's paths, for owner review. 
    - were scored by neither the role nor the runner;
    - have at least `minTrials` trials.
 
+   They must all be of **one model and one runtime**, across classes and candidates too, or the result is `mixed-models`: what one model did says nothing about another. Give `route` the evaluations of the model that will run. The session then refuses any other model or runtime.
+
    **Every** usable evaluation must clear every bar, and the worst one is cited, so repeating a run until one passes does not help. The bars are the class pass rate below, a Wilson 95% lower bound of at least `minLowerBound`, and `maxInterventionRate` once it is set.
 
-   The failure reasons are `unmeasured`, `stale-evaluation`, `unmeasured-class`, `contaminated`, `self-scored`, `too-few-trials`, `budget-mismatch`, `below-threshold`, `below-class-bar` and `too-many-interventions`.
+   The failure reasons are `unmeasured`, `stale-evaluation`, `unmeasured-class`, `contaminated`, `self-scored`, `too-few-trials`, `mixed-models`, `budget-mismatch`, `below-threshold`, `below-class-bar` and `too-many-interventions`.
 6. **Budgets:** candidates measured under different budgets are not comparable, including any that fell short: `budget-mismatch`.
 7. **Ties:** if the top two qualifying roles are within `tieMargin`, the result is `ambiguous`.
 8. **Reviewers:** the routed role's first listed reviewer, plus every role whose `mustReview` covers a touched path. No reviewer gives `no-independent-reviewer`.
