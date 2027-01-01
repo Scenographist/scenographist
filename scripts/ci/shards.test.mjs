@@ -40,7 +40,7 @@ test('altered copies: a literal discovery count, a missing weight, a fixed slot 
   const cases = [
     [altered(`scripts/e2e-shards.mjs ${JOB_TOTAL}`, 'scripts/e2e-shards.mjs 4'), /discovery: count "4"/],
     [altered(`scripts/e2e-shards.mjs ${JOB_TOTAL} `, 'scripts/e2e-shards.mjs '), /discovery: count/],
-    [altered("PWTEST_SHARD_WEIGHTS: '28:19:25:28'", "PWTEST_SHARD_WEIGHTS: '45:55'"), /weights: 2 weight\(s\) for 4 matrix slot\(s\)/],
+    [altered("PWTEST_SHARD_WEIGHTS: '24:20:25:31'", "PWTEST_SHARD_WEIGHTS: '45:55'"), /weights: 2 weight\(s\) for 4 matrix slot\(s\)/],
     [altered('shard: [1, 2, 3, 4]', 'shard: [1, 2, 3, 4, 5]'), /weights: 4 weight\(s\) for 5 matrix slot\(s\)/],
     [altered(`--shard=\${{ matrix.shard }}/${JOB_TOTAL}`, `--shard=1/${JOB_TOTAL}`), /execution: shard slot "1"/],
     [altered('--shard ${{ matrix.shard }} --summary', '--shard 1 --summary'), /diagnostics: slot "1"/],
@@ -56,7 +56,7 @@ test('altered copies: a literal discovery count, a missing weight, a fixed slot 
 });
 
 test('a consistent workflow with another shard count passes (the check has no count of its own)', () => {
-  const five = altered('shard: [1, 2, 3, 4]', 'shard: [1, 2, 3, 4, 5]').replace("'28:19:25:28'", "'20:20:20:20:20'");
+  const five = altered('shard: [1, 2, 3, 4]', 'shard: [1, 2, 3, 4, 5]').replace("'24:20:25:31'", "'20:20:20:20:20'");
   assert.deepEqual(checkShardConfig(five), { ok: true, total: 5, errors: [] });
 });
 
@@ -100,7 +100,7 @@ test('altered copies: weights set anywhere but the job env fail (an inline value
     altered(run, run.replace('npm run', 'PWTEST_SHARD_WEIGHTS=10:20:70 npm run')),
     altered(run, `${run}        env:\n          PWTEST_SHARD_WEIGHTS: '70:30'\n`),
     ci.replace(/^jobs:\n/m, "env:\n  PWTEST_SHARD_WEIGHTS: '70:30'\njobs:\n"),
-    altered("      PWTEST_SHARD_WEIGHTS: '28:19:25:28'\n", "      PWTEST_SHARD_WEIGHTS: '28:19:25:28'\n      PWTEST_SHARD_WEIGHTS: '30:30:40'\n"),
+    altered("      PWTEST_SHARD_WEIGHTS: '24:20:25:31'\n", "      PWTEST_SHARD_WEIGHTS: '24:20:25:31'\n      PWTEST_SHARD_WEIGHTS: '30:30:40'\n"),
   ];
   for (const [i, workflow] of cases.entries()) {
     assert.notEqual(workflow, ci, `case ${i}`);

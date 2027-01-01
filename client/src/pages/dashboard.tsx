@@ -1,15 +1,15 @@
 // #13: scenes moving through five stages. #362: a newcomer sees Try a sample
 // first (Start blank and From brief beside it); a returning artist sees Resume
 // on the last saved scene, then New scene. Every start opens the one New scene
-// sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
+// sheet (#353); the brief opens it at its free review. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
 import { markFirstRun } from "@/components/studio/first-steps-model";
-import { briefLengthRefusal, briefLongEnough } from "@shared/brief-policy";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useId } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Paperclip, X } from "lucide-react";
+import { Notices } from "@/components/notices";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -17,10 +17,11 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief, type DraftBase } from "@/components/dashboard/saved-brief";
-import { hasFields, normalizeFields, type BriefDraft, type BriefFields, type DraftReference } from "@shared/brief-draft";
+import type { BriefDraft, BriefFields } from "@shared/brief-draft";
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
+import { categoryFor } from "@/lib/project-category";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { discardReference } from "@/lib/project-thumbnail";
@@ -36,9 +37,12 @@ import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { shownAccount } from "@/lib/shown-account";
-import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief, type KeptBrief } from "@/lib/kept-brief";
+import { useKeptBrief } from "@/hooks/use-kept-brief";
+import { holdsWork, ownProject, readKeptBrief, type KeptBrief } from "@/lib/kept-brief";
+import { pictureRefusal } from "@/lib/picture-rule";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
 import { cn } from "@/lib/utils";
+import { REFERENCE_IMAGE_TYPES } from "@shared/breakdown";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
   sceneStages,
@@ -58,13 +62,6 @@ const examples = [
   "Derelict freighter cargo bay, two levels joined by a ramp, crates for cover.",
   "Skyline terrace lounge: bar counter, eight lounge chairs, planters along the glass edge.",
 ];
-const categoryFor: Record<Discipline, string> = {
-  stage: "stage-design",
-  film: "film-scenography",
-  game: "set-design",
-  architecture: "architecture-concept",
-  interior: "interior-design",
-};
 const MAX_REFERENCES = 6;
 /** One line per stage for the first-run list, in sceneStages order. */
 const stageDescriptions: Record<SceneStage, string> = {
@@ -74,16 +71,6 @@ const stageDescriptions: Record<SceneStage, string> = {
   lit: "Lights, cameras or sightlines for the discipline.",
   handed_off: "Files written for the next tool your department opens.",
 };
-/** When a draft was kept: the time today, with the date on any other day. */
-const keptTime = (iso: string) => {
-  const at = new Date(iso);
-  return at.toDateString() === new Date().toDateString()
-    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-};
-/** Everything a kept brief says, so two tabs can tell whether they hold the same one. */
-const says = (one: Omit<KeptBrief, "base" | "open" | "savedAt">) => JSON.stringify([one.brief, one.discipline, one.references.map(({ ref }) => ref),
-  one.projectId, one.newName, one.dimensions, Object.entries(normalizeFields(one.fields ?? {})).sort()]);
 /** Letter shortcuts stay off while a dialog or sheet is open over the page. */
 const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
@@ -93,10 +80,12 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   // #514: the draft this account left in this browser. The Dashboard gives each
   // account its own composer, so this is read once.
   const [kept] = useState(() => readKeptBrief(user?.id));
-  const [savedDimensions, setSavedDimensions] = useState<{ projectId: string; dimensions?: BriefDraft["fixedDimensions"] } | undefined>(kept?.dimensions);
+  const [savedDimensions, setSavedDimensions] = useState<KeptBrief["dimensions"]>(kept?.dimensions),
+    // The size typed in New scene, any axis of which may be unknown.
+    [size, setSize] = useState(kept?.size);
   const [brief, setBrief] = useState(kept?.brief ?? ""),
     [discipline, setDiscipline] = useState<Discipline>(kept?.discipline ?? "stage"),
-    [references, setReferences] = useState<{ key: string | null; name: string; ref: DraftReference; projectId?: string }[]>(kept?.references ?? []),
+    [references, setReferences] = useState<KeptBrief["references"]>(kept?.references ?? []),
     [uploading, setUploading] = useState(false),
     [projectId, setProjectId] = useState(kept?.projectId ?? ""),
     [newName, setNewName] = useState<string | null>(kept?.newName ?? null),
@@ -105,64 +94,24 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     [base, setBase] = useState<DraftBase | undefined>(kept?.base),
     // Clear, Undo clear and a scene made from the text start another one: a reply about the earlier text is not for it.
     [textNumber, setTextNumber] = useState(0);
-  const written = !!brief.trim() || references.length > 0 || hasFields(fields);
-  const [keptAt, setKeptAt] = useState<string | null>(kept?.savedAt ?? null);
-  // Another tab of this account holds one draft with this one: its text took this one's place.
-  const [replaced, setReplaced] = useState(false);
-  const form = { brief, discipline, references, projectId, newName, dimensions: savedDimensions, fields };
-  const typed = JSON.stringify(form), link = JSON.stringify(base);
-  const last = useRef({ typed, link, open, written, fields, savedAt: kept?.savedAt ?? new Date().toISOString() });
-  /** The details a save brought back from the draft it was saved over. */
-  const filled = useRef<BriefFields>();
-  useEffect(() => {
-    const was = last.current, changed = typed !== was.typed;
-    if (!changed && link === was.link && open === was.open) return;
-    // Showing or hiding the brief, or saving it, does not make its text any newer.
-    const savedAt = changed ? new Date().toISOString() : was.savedAt;
-    last.current = { typed, link, open, written, fields, savedAt };
-    // Only an edit takes the draft back from another tab, and a clear here is not one of another tab's text.
-    const edited = changed && written && (fields === was.fields || fields !== filled.current);
-    // An empty brief that stays empty is not a clear.
-    if (replaced ? !edited : !written && !was.written) return;
-    setKeptAt(keepBrief(user?.id, { ...JSON.parse(typed), base, open, savedAt }) ? savedAt : null);
-    setReplaced(false);
-  }, [typed, link, open, written, fields, replaced, user?.id]);
-  // Clear is one press from losing a long text, so it can be taken back until something new is written.
-  const [cleared, setCleared] = useState<(() => void) | null>(null);
-  useEffect(() => { if (written) setCleared(null); }, [written]);
-  /** What was written and saved with a text goes with it. */
-  const forget = useCallback(() => { setFields({}); setSavedDimensions(undefined); setBase(undefined); setTextNumber(n => n + 1); }, []);
-  const empty = useCallback(() => { setBrief(""); setReferences([]); setProjectId(""); setNewName(null); forget(); }, [forget]);
+  const form = { brief, discipline, references, projectId, newName, dimensions: savedDimensions, size, fields, base };
+  const written = holdsWork(form);
+  // The New scene sheet over this page writes the same draft, and this page follows it.
+  const draft = useKeptBrief(user?.id, kept, {
+    content: form, open, follow: true,
+    take: (next, another) => {
+      setBrief(next.brief); setDiscipline(next.discipline); setReferences(next.references); setProjectId(next.projectId); setNewName(next.newName);
+      setSavedDimensions(next.dimensions); setSize(next.size); setFields(next.fields ?? {}); setBase(next.base);
+      if (another) setTextNumber(n => n + 1);
+    },
+  });
   const clearDraft = () => {
     if (!written || uploading) return;
-    setCleared(() => () => {
-      setBrief(brief); setReferences(references); setProjectId(projectId); setNewName(newName); setSavedDimensions(savedDimensions);
-      setFields(fields); setBase(base); setTextNumber(n => n + 1);
-    });
-    empty();
+    draft.clear();
     briefRef.current?.focus({ preventScroll: true });
   };
   const clearRef = useRef(clearDraft);
   clearRef.current = clearDraft;
-  // The New scene sheet sent this text edited, or a scene now holds it (also by a recovered reply).
-  const now = useRef(form);
-  now.current = form;
-  useEffect(() => onKeptBriefChanged(user?.id, (matches, to, left) => {
-    if (!matches(now.current.brief)) return;
-    const stay = left(now.current.references);
-    if (!to && !stay.length) return empty();
-    if (!to) forget();
-    setBrief(to);
-    setReferences(stay);
-  }), [user?.id, empty, forget]);
-  useEffect(() => onKeptBriefElsewhere(user?.id, () => {
-    const there = readKeptBrief(user?.id);
-    if (!there || says(there) !== says(now.current)) return setReplaced(true);
-    // The same brief: the draft that tab saved it to is this one's too.
-    last.current = { ...last.current, link: JSON.stringify(there.base) };
-    setBase(there.base);
-    setReplaced(false);
-  }), [user?.id]);
   // The row that stays in view must not cover what the keyboard reaches: index.css
   // scrolls each control clear of it by its height, which changes with its state.
   const actions = useRef<HTMLDivElement>(null);
@@ -178,22 +127,23 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   const destination = briefDestination(
     { data: projects.data, error: projects.error, fetching: projects.isFetching },
     // A saved draft stays with its project when another becomes the most recent one.
-    projectId || base?.projectId || "",
+    ownProject(form),
     newName,
     brief,
   );
-  const missing = destinationReason(destination);
-  // The one brief rule the sheet and the server also apply (#836), said before
-  // anything opens instead of after.
-  const reason = missing ?? (brief.trim() ? briefLengthRefusal(brief) : null);
+  // Any length can be reviewed: only the paid reading needs more words (#836), and the review says so.
+  const reason = destinationReason(destination);
   const existingProject = destination.state === "chosen" ? destination.projectId : undefined;
   // A project's own file stays with that project; an uploaded picture goes with the text.
   const scopedReferences = references.filter(({ ref, projectId }) => ref.kind === "asset" || !projectId || projectId === existingProject);
-  const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions : undefined;
+  const { width, depth, height } = size ?? {};
+  const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions
+    : width && depth && height ? { width, depth, height } : undefined;
   function resumeDraft(draft: BriefDraft, base: DraftBase) {
     setBrief(draft.brief);
     setDiscipline(draft.discipline ?? "stage");
     setSavedDimensions({ projectId: draft.projectId, dimensions: draft.fixedDimensions });
+    setSize(undefined);
     setFields(draft.fields);
     setBase(base);
     setReferences(draft.references.map(({ ref, key, status }, index) => ({
@@ -202,6 +152,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     })));
   }
   async function upload(files: File[]) {
+    const refused = pictureRefusal(files);
+    if (refused) return void toast({ title: "Nothing was added", description: refused, variant: "destructive" });
     const room = MAX_REFERENCES - scopedReferences.length;
     if (files.length > room) toast({ title: `Up to ${MAX_REFERENCES} references`, variant: "destructive" });
     setUploading(true);
@@ -223,7 +175,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       setUploading(false);
     }
   }
-  const canStart = briefLongEnough(brief) && !uploading && destinationKnown(destination);
+  const canStart = !!brief.trim() && !uploading && destinationKnown(destination);
   // One start per press: while the New scene sheet is open over the page, or
   // in the moment before it renders, a second click or ⌘↵ is ignored, so a
   // rapid double submit opens one flow.
@@ -233,9 +185,9 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     if (destination.state !== "chosen" && destination.state !== "new") return;
     starting.current = true;
     setTimeout(() => (starting.current = false), 300);
-    // A new project is named here and created by the New scene sheet only
-    // when it first sends something (the breakdown or an empty scene), so a
-    // brief that fails its check, or a closed sheet, leaves no project.
+    // Opens the free review and sends nothing. A new project is named here and
+    // created by the New scene sheet only when it first sends something (a parts
+    // list or an empty scene), so a closed sheet leaves no project.
     openNewScene({
       ...(destination.state === "chosen"
         ? { projectId: destination.projectId }
@@ -243,6 +195,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       brief,
       discipline,
       referenceKeys: scopedReferences.flatMap(r => r.key ? [r.key] : []),
+      referenceNames: Object.fromEntries(scopedReferences.flatMap(r => r.key ? [[r.key, r.name]] : [])),
       ...(fixedDimensions ? { fixedDimensions } : {}),
       startBreakdown: true,
     });
@@ -256,7 +209,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   // The field, the button and this command all run start(), one guard.
   useShortcut({
     id: "dashboard-start-breakdown",
-    label: "Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
+    label: "Dashboard: review the brief (⌘ / Ctrl+Enter in the brief)",
     key: "",
     run: useCallback(() => void startRef.current(), []),
     enabled: useCallback(() => canStartRef.current, []),
@@ -289,14 +242,14 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         <span className="flex flex-wrap items-center gap-x-3 text-xs font-mono text-muted-foreground">
           {written ? <>
             <span data-testid="brief-kept">
-              {replaced ? "Draft not kept · changed in another tab" : keptAt ? `Draft kept ${keptTime(keptAt)} · this device` : "Draft not kept · this browser blocks storage"}
+              {draft.status}
             </span>
             <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" disabled={uploading} onClick={clearDraft}>Clear draft</button>
-          </> : cleared && (
-            <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" onClick={() => { cleared(); setCleared(null); briefRef.current?.focus({ preventScroll: true }); }}>Undo clear</button>
+          </> : draft.cleared && (
+            <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" onClick={() => { draft.undoClear(); briefRef.current?.focus({ preventScroll: true }); }}>Undo clear</button>
           )}
           <span className="hidden sm:inline" data-testid="brief-keys">
-            <kbd>F</kbd> to open · <kbd>⌘⏎</kbd> to start
+            <kbd>F</kbd> to open · <kbd>⌘⏎</kbd> to review
           </span>
         </span>
       </div>
@@ -340,7 +293,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
             ))}
           </ul>
         )}
-        <input ref={file} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" data-testid="input-reference" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
+        <input ref={file} type="file" multiple accept={REFERENCE_IMAGE_TYPES.join(",")} className="hidden" data-testid="input-reference" onChange={(e) => void upload(Array.from(e.target.files ?? []))} />
         <Button variant="outline" size="sm" className={touch} disabled={uploading || scopedReferences.length >= MAX_REFERENCES} onClick={() => file.current?.click()}>
           <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${scopedReferences.length}/${MAX_REFERENCES}`}
         </Button>
@@ -349,10 +302,10 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         content={{ brief, discipline, references: scopedReferences.map(ref => ref.ref), fields, fixedDimensions }}
         base={base?.projectId === destination.projectId ? base : undefined} onBase={setBase}
         onDetails={(details, reply) => {
-          if (reply) filled.current = details.fields;
+          if (reply) draft.broughtBySave(details.fields);
           setFields(details.fields);
           // The size of another project's draft is not this one's to change.
-          if (details.fixedDimensions || fixedDimensions) setSavedDimensions({ projectId: destination.projectId, dimensions: details.fixedDimensions });
+          if (details.fixedDimensions || fixedDimensions) { setSavedDimensions({ projectId: destination.projectId, dimensions: details.fixedDimensions }); setSize(undefined); }
         }}
         onResume={resumeDraft} disabled={uploading} active={open} />}
       <details className="text-sm" data-testid="brief-options">
@@ -375,6 +328,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
           destination={destination}
           projects={projects.data ?? []}
           controlRef={projectControl}
+          newName={newName}
           onChoose={setProjectId}
           onName={setNewName}
           onRetry={() => void projects.refetch()}
@@ -389,7 +343,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
             aria-describedby={reason ? "brief-start-reason" : undefined}
             data-testid="button-start-breakdown"
           >
-            {destination.state === "new" ? "Create project and start" : "Start breakdown"} <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
+            Review brief · free <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
           </Button>
         </div>
         {reason && (
@@ -409,6 +363,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
 function BriefProjectLine({
   destination,
   projects,
+  newName,
   controlRef,
   onChoose,
   onName,
@@ -417,6 +372,8 @@ function BriefProjectLine({
 }: {
   destination: BriefDestination;
   projects: Project[];
+  /** The new project the draft names, also while another one is chosen. */
+  newName: string | null;
   controlRef: MutableRefObject<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>;
   onChoose: (id: string) => void;
   onName: (name: string) => void;
@@ -426,6 +383,22 @@ function BriefProjectLine({
   const ref = (el: HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null) => {
     controlRef.current = el;
   };
+  const picker = (
+    <select
+      ref={ref}
+      aria-label="Project"
+      className={`border bg-background rounded p-2 text-sm max-w-64 ${touch}`}
+      value={destination.state === "chosen" ? destination.projectId : ""}
+      onChange={(e) => onChoose(e.target.value)}
+      aria-invalid={destination.state === "reselect" || undefined}
+    >
+      {destination.state === "reselect" && <option value="" disabled>Choose again</option>}
+      {projects.map((p) => (
+        <option key={p.id} value={p.id}>{p.title}</option>
+      ))}
+      {newName !== null && destination.state !== "reselect" && <option value="">New project…</option>}
+    </select>
+  );
   let body: ReactNode;
   switch (destination.state) {
     case "loading":
@@ -451,11 +424,11 @@ function BriefProjectLine({
     case "new":
       body = (
         <>
-          <StatusLabel intent="neutral">No projects yet · confirmed</StatusLabel>
+          {projects.length ? picker : <StatusLabel intent="neutral">No projects yet · confirmed</StatusLabel>}
           <label className="flex items-center gap-2 text-xs font-mono">
             New project name
             <Input
-              ref={ref}
+              ref={projects.length ? undefined : ref}
               value={destination.name}
               maxLength={200}
               onChange={(e) => onName(e.target.value)}
@@ -473,19 +446,7 @@ function BriefProjectLine({
     case "reselect":
       body = (
         <>
-          <select
-            ref={ref}
-            aria-label="Project"
-            className={`border bg-background rounded p-2 text-sm max-w-64 ${touch}`}
-            value={destination.state === "chosen" ? destination.projectId : ""}
-            onChange={(e) => onChoose(e.target.value)}
-            aria-invalid={destination.state === "reselect" || undefined}
-          >
-            {destination.state === "reselect" && <option value="" disabled>Choose again</option>}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.title}</option>
-            ))}
-          </select>
+          {picker}
           {destination.state === "chosen" ? (
             <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground">
               <Check className="h-3 w-3" aria-hidden /> {destination.explicit ? "chosen" : "most recent"}
@@ -547,6 +508,8 @@ export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error |
         {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.scenes, data && data.failedJobs.scenes.length > 1 ? "/queue?status=failed" : null)}
         {data && data.decisions !== undefined &&
           entry("Decisions to act on", data.decisions?.count ?? null, data.decisions?.scenes, null)}
+        {data && data.proposals !== undefined &&
+          entry("Proposals to approve", data.proposals?.count ?? null, data.proposals?.scenes, null)}
       </div>
       {data?.items && <NeedsYouList items={data.items} truncated={truncatedKinds(data)} />}
     </section>
@@ -563,12 +526,14 @@ const kindLabel: Record<NeedsYouItem["kind"], string> = {
   review: "Awaiting decision",
   comment: "Comment",
   decision: "Decision",
+  proposal: "Proposal",
 };
 const truncatedLabel: Record<NeedsYouItem["kind"], string> = {
   failed_job: "failed jobs",
   review: "review links awaiting a decision",
   comment: "unresolved comments",
   decision: "decisions",
+  proposal: "proposals",
 };
 /** A kind whose items the server capped: how many came back of how many. */
 export interface TruncatedKind {
@@ -584,6 +549,7 @@ export function truncatedKinds(data: NeedsYou): TruncatedKind[] {
     ["review", data.reviews],
     ["comment", data.comments],
     ["decision", data.decisions],
+    ["proposal", data.proposals],
   ];
   return kinds
     .filter(([, c]) => c?.truncated)
@@ -899,7 +865,7 @@ function BesideThisStep() {
       <ol className="space-y-2 font-mono text-xs" aria-label="First scene steps">
         {[
           ["Open the sample", "Try a sample · ↵"],
-          ["One edit: widen Opening B to 2.20 m", "Adjust · Length"],
+          ["One edit: widen Opening B to 2.20 m", "Pick it · Width"],
           ["Undo it", "Undo scene edit · ⌘Z"],
           ["Saved as you go", "Studio header"],
           ["Reopen from Scenes", "Resume"],
@@ -941,7 +907,7 @@ function BesideThisStep() {
 export default function Dashboard() {
   const accountId = useAuth().user?.id ?? null;
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
-  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
+  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0, refetchOnWindowFocus: true });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"], staleTime: 0 });
   const assistance = useAssistanceAvailability();
@@ -1013,9 +979,11 @@ export default function Dashboard() {
   const recentProject = useRef<string | undefined>(undefined);
   recentProject.current = projects.data?.[0]?.id;
   const startScene = useCallback((start?: CreationStart) => {
-    const projectId = recentProject.current;
+    // A kept draft opens in the form with its own project; one that names a new project says so itself.
+    const kept = readKeptBrief(accountId);
+    const projectId = ownProject(kept) || (kept && kept.newName !== null ? undefined : recentProject.current);
     openNewScene({ ...(projectId ? { projectId } : {}), ...(start ? { start } : {}) });
-  }, []);
+  }, [accountId]);
   const newScene = useCallback(() => startScene(), [startScene]);
   const openBrief = useCallback(() => {
     setBriefOpen(true);
@@ -1157,6 +1125,7 @@ export default function Dashboard() {
             ) : null}
             {/* One position in the tree for every state, so the brief's text survives a reload of the list. */}
             <BriefBox key={accountId} projects={projects} briefRef={briefRef} open={briefOpen} />
+            <Notices />
             {latest && !scenes.error && (
               <>
                 {/* Zero activity folds into Scene options; anything waiting stays in view. */}
@@ -1253,7 +1222,7 @@ export default function Dashboard() {
   );
 }
 
-/** The breakdown price from the price table, shown before Start breakdown. */
+/** What having the brief read costs, from the price table. The review that opens first is free. */
 function BriefPrice({ references }: { references: number }) {
   const assistance=useAssistanceAvailability();
   const { data } = useQuery<BreakdownPrice>({ queryKey: [`/api/breakdowns/price?references=${references}`] });
@@ -1261,6 +1230,7 @@ function BriefPrice({ references }: { references: number }) {
   if (!data) return <CostLine state="estimating" />;
   return (
     <span title={data.imagesNote ?? undefined} data-testid="brief-price">
+      <span className="text-xs text-muted-foreground">Having it read, after the review</span>
       <CostLine state="known" amount={data.credits} unit={data.unit} />
     </span>
   );

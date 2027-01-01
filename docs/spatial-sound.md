@@ -159,3 +159,39 @@ seek/pause on the browser rehearsal scheduler and real stereo/headphone or
 headset listening remain. Pure scheduler tests are separate from these graph
 measurements. No audible listening pass occurred, so #417's first-listening
 gate remains unmet. No paid generation, deployment or device claim is made.
+
+## Sounds of a project (#1113)
+
+Code: `shared/sound/project-stems.ts`, `worker/services/sound-stems.ts`, `worker/routes/sounds.ts`, `client/src/lib/sound/project-stems.ts`. Table: `sound_stem_versions`.
+
+A sound is an uploaded WAV with numbered versions. The bytes are a project file, so deleting, storage limits and the safety check work as for every other file.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/projects/:id/sounds` | Every version, newest first |
+| `POST /api/projects/:id/sounds` | Raw WAV with `X-Filename`; 201 for a new draft, 200 when the project already has these bytes |
+| `POST /api/projects/:id/sounds/:assetId` | The next version of that sound |
+| `POST .../:assetId/:version/release` | Release it, with a statement of rights |
+| `POST .../:assetId/:version/withdraw` | Stop every use of it. This cannot be undone |
+| `GET .../:assetId/:version/audio` | The bytes, whole or one range. A withdrawn version is 404 |
+| `GET /api/review/:token/sounds` | The sounds the link's take uses that are released now, without the project's name or its other sounds |
+| `GET /api/review/:token/sounds/:assetId/:version/audio` | The same for a reviewer, only when the link's take uses this exact version and it is released now |
+
+- **Formats.** PCM WAV (16, 24 or 32 bit) or 32-bit float, mono or stereo, up to 25 MB, 500 versions in a project. Everything else is refused in plain words and not stored.
+- **Rights.** `basis` is `own`, `licensed` or `public_domain`; `holder` is required, and `licence` too when it is licensed. This is what the owner states. Nothing checks it, and it cannot be changed after release: withdraw the version and upload the sound again.
+- **Reviewers.** A draft, a withdrawn sound, one the take does not use and one that never existed all give the same 404. Audio is never kept by the browser, so a withdrawal stops the next play. A preview that is playing stops within about half a minute (see #1114 below). Audio someone saved cannot be recalled.
+- **Release ledger.** #363's `project_media_versions` records the safety check of the bytes, by digest. This table records the owner's decision about a sound and its rights. Both must allow a read.
+- **After a database restore** a sound withdrawn since the backup is released again. The [withdrawal record](withdrawal-record.md) does not cover sounds yet, so withdraw it again by hand before reopening.
+- **Playback.** `projectStemPorts(projectId)` gives `loadTakeSound` and `TakeSoundView` their `ReleaseAdapter`, `AssetAuthority` and `AssetBytes`.
+
+Not built: compressed formats. Export packages do not carry these records yet.
+
+### In a scene, a take and a review link (#1114)
+
+- **Studio.** Advanced, then Sound: upload a WAV, state the right to use it, and place it as a point source or everywhere. Placing, moving, muting and removing are ordinary scene edits, saved in the `sound` setting. A new source starts in the middle of the scene, 1.6 m up.
+- **Takes.** A take keeps the layout it was frozen with. Later edits do not reach it.
+- **Review links.** "Sound in this take" reads nothing until it is opened. It plays only released sounds and says which ones are not available. The reviewer can mute and solo, but not move a source. The camera is the listener.
+- **Withdrawing** ends the next play everywhere, in frozen takes too. Studio and review links ask the server at every Play, and every half minute while playing. A preview stops when one of its sounds was withdrawn, the link was revoked, or the server cannot be asked. A sound can so go on for up to half a minute, plus the time the answer takes. This guards the page, not the bytes: someone who already has the audio can keep it.
+- **Not done:** uploading a new version of a sound from Studio, cues and timing, and anything about how it sounds in a room. Decoded sounds stay in memory while the panel is open, and a preview holds a second copy of each file it plays, one per file and not per source. A 25 MB mono 16-bit file takes about 50 MB for each copy, so many long files are heavy.
+
+`tests/e2e/sound-in-scene.spec.ts` takes a synthetic tone from a file on disk to a reviewer's browser. It shows that playing starts, not that it was heard.

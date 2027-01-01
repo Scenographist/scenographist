@@ -22,7 +22,7 @@ export interface RestoredState {
   tasks: string[];
   /** Every object of the project but the brief draft, by R2 key, with the SHA-256 of its bytes. */
   media: Record<string, string>;
-  /** Grants that still work, as `review-link:<id>` or `api-token:<id>`. */
+  /** Grants that still work, as `review-link:<id>`, `package-link:<id>` or `api-token:<id>`. */
   grants: string[];
   /** Generation jobs still queued or running. */
   unfinishedJobs: string[];
@@ -123,6 +123,9 @@ export function planReopen(
   const chats = keep("project_chats", restored.chats, restore.deletedChats);
   const tasks = keep("tasks", restored.tasks, restore.deletedTasks);
 
+  // Its files leave with the media below.
+  for (const id of restore.deletedPackages) run("DELETE FROM export_packages WHERE id = ?", id);
+
   // What the backup listed is what was reviewed: anything else in the copy goes too.
   // A file whose safety check was withdrawn stays unusable. If the backup knows of no check to withdraw, the file goes.
   for (const digest of new Set(current.revokedChecks)) {
@@ -143,6 +146,7 @@ export function planReopen(
     if (keepGrants.has(grant)) { grants.push(grant); continue; }
     const [kind, id] = [grant.slice(0, grant.indexOf(":")), grant.slice(grant.indexOf(":") + 1)];
     if (kind === "review-link") run("UPDATE review_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
+    else if (kind === "package-link") run("UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else if (kind === "api-token") run("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else missing.push(`a way to revoke ${grant}`);
   }

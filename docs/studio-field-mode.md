@@ -32,9 +32,9 @@ opens there too: it has the keys and shows the percentage in its caption, but no
 buttons, because that pane can be too small for them. Field draws no frame rate,
 grid note or selection size on the canvas; the scale bar stays.
 
-The last measurement and the draft notes can be read outside Field: in Guided in
-the object's size panel (and all of them in Scene tools; the object list marks
-their rows "note"), in Advanced above the inspector. **Open in Field** goes to
+The last measurement and the draft notes can be read outside Field: in Guided on
+a computer in Precision, From the site, and on a phone in the object's size sheet and
+in Scene tools, From the site (the object list marks their rows "note"), in Advanced above the inspector. **Open in Field** goes to
 the note or the measurement. They are still only in this browser.
 
 A sheet takes its own place between the scene and the thumb actions, and beside
@@ -54,6 +54,7 @@ Save draft and the field in view, and the rest scrolls.
 | Select in the canvas | Q or O opens the real outliner; Tab and Enter select a row | Escape or selecting a row returns to Select |
 | Measure two picked places | M opens the sheet: the clear gap from the selected object to another by name, or two points by coordinates | Keep measurement, Measure coordinates or Escape returns to Measure |
 | Note on the selected object | N opens the Note sheet; the draft is kept on this device as you type; Attach adds the last measurement | Escape, Save draft or swipe down returns to Note; the draft stays |
+| Post a note for yourself | Post for me only in Note, on the latest saved take. No link is made and no reviewer sees it | Stays on Note |
 | Post a note / comment on a saved take | Shift+J, or Post to review in Note, opens the saved-take handoff | Escape returns to Note |
 | Plan or 3D | V, the switch on the canvas, or the palette | Focus stays on the switch |
 | Dimensions of the selection (width, depth, height) | Dimensions in the selection strip, or Shift+I; All properties goes on to the inspector | Escape returns to Dimensions; the browser's Back closes the sheet and saves the size being typed |

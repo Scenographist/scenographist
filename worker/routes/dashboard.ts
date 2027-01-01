@@ -18,7 +18,10 @@ import type {
   UsageResponse,
 } from "../../shared/schema";
 import { disciplineSchema, type Discipline, type Scene, type SceneObject } from "../../shared/scene";
+import { clip, reviewHref, toIso } from "../lib/dashboard-text";
 import { hasColumns } from "../lib/schema-probe";
+import { expiredWhy } from "../services/mcp/proposals";
+import { unreadNotices } from "../services/notifications";
 import { footprint } from "../../shared/lens/geometry";
 import { liveJob, liveScene } from "../db/deleted";
 import { assetUrl } from "../db/rows";
@@ -109,11 +112,6 @@ async function pointedTakes(db: D1Database, userId: string, rows: SummaryRow[]) 
   return new Map(Array.from(pointers, ([id, p]) => [id, { currentTake: ref(id, p.currentTakeId), approvedTake: ref(id, p.approvedTakeId) }]));
 }
 /** D1's datetime('now') ("YYYY-MM-DD HH:MM:SS", UTC) or ISO, as ISO 8601. */
-export function toIso(at: string) {
-  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(at) ? `${at.replace(" ", "T")}Z` : at;
-}
-const clip = (text: string, max = 140) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-const reviewHref = (sceneId: string) => `/studio/${sceneId}?review=1`;
 
 /** Items returned per Needs you kind: the newest ones; counts stay exact. */
 export const NEEDS_YOU_ITEM_LIMIT = 50;
@@ -174,7 +172,9 @@ async function failedJobs(db: D1Database, userId: string): Promise<{ counted: Ne
   const reason = (await hasColumns(db, "generation_jobs", "status_reason"))
     ? "substr(COALESCE(j.status_reason, j.error), 1, 140)"
     : "substr(j.error, 1, 140)";
-  const notCancelled = " AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')";
+  // A picture that failed was answered in its chat, and nothing here can retry or clear it.
+  const picture = (await hasColumns(db, "generation_jobs", "kind")) ? " AND j.kind IS NOT 'image'" : "";
+  const notCancelled = ` AND NOT (j.status='failed' AND COALESCE(j.error,'')='Cancelled')${picture}`;
   const { results } = await db
     .prepare(
       capped(
@@ -338,6 +338,31 @@ async function decisionsWaiting(db: D1Database, userId: string): Promise<WithIte
     // Approved: the next step is in Studio (hand off). Changes: read the review.
     target: r.decision === "approved" ? "studio" : "review",
     href: r.decision === "approved" ? `/studio/${r.scene_id}` : reviewHref(r.scene_id!),
+  }));
+}
+
+/** Paid changes proposed by a connected app that can still be approved (#1094). */
+async function proposalsWaiting(db: D1Database, userId: string): Promise<WithItems> {
+  if (!(await hasColumns(db, "mcp_proposals", "token_id", "credits", "status"))) return null;
+  const { results } = await db
+    .prepare(
+      capped(
+        `SELECT p.id, p.scene_id, s.title, p.credits, p.client_kind, p.created_at AS at
+         FROM mcp_proposals p JOIN scenes s ON s.id=p.scene_id AND s.user_id=p.user_id
+         WHERE p.user_id=? AND ${liveScene("s.id")} AND p.status='pending' AND ${expiredWhy("p")} IS NULL`,
+      ),
+    )
+    .bind(userId)
+    .all<CappedRow & { credits: number; client_kind: string }>();
+  return withItems(results, (r) => ({
+    id: `proposal:${r.id}`,
+    kind: "proposal",
+    text: `A change from ${r.client_kind === "other" ? "a connected app" : r.client_kind} needs approval · ${r.credits} credits`,
+    sceneId: r.scene_id,
+    sceneTitle: r.title,
+    at: toIso(r.at),
+    target: "studio",
+    href: `/studio/${r.scene_id}`,
   }));
 }
 
@@ -518,8 +543,10 @@ dashboard.get("/api/dashboard/needs-you", async (c) => {
   const comments = await openComments(c.env.DB, userId);
   const failed = await failedJobs(c.env.DB, userId);
   const decisions = await decisionsWaiting(c.env.DB, userId);
+  const proposals = await proposalsWaiting(c.env.DB, userId);
   const items = [
     ...failed.items,
+    ...(proposals?.items ?? []),
     ...(reviews?.items ?? []),
     ...(comments?.items ?? []),
     ...(decisions?.items ?? []),
@@ -529,8 +556,10 @@ dashboard.get("/api/dashboard/needs-you", async (c) => {
     comments: comments?.counted ?? null,
     failedJobs: failed.counted,
     decisions: decisions?.counted ?? null,
+    proposals: proposals?.counted ?? null,
     items,
     itemLimit: NEEDS_YOU_ITEM_LIMIT,
+    unreadNotices: (await hasColumns(c.env.DB, "notifications", "seq", "read_at")) ? await unreadNotices(c.env, userId) : null,
   };
   return c.json(body);
 });

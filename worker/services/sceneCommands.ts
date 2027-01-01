@@ -1,24 +1,30 @@
 /**
- * Command rail (#11). A natural-language request becomes tool calls from
- * shared/scene-tools.ts; planCommands checks and prices them without saving.
+ * Command rail (#11). A written request becomes tool calls from
+ * shared/scene-tools.ts, by fixed rules first (ruleProposal.ts) and by a model
+ * only where one may run; planCommands checks and prices them without saving.
  * Apply re-plans on the server against the scene as it is now, ignoring any
  * cost, before value or provenance the client sent, and sends the operations
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { assertGeneration } from "./switches";
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
+import { requireEntitlement, requireJobs } from "./entitlements";
 import { z } from "zod";
 import { historyPage } from "../db/history";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
+import { readByRules } from "./ruleProposal";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
-import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
-import { quoteJob } from "./jobs";
+import { candidatePrice, dressableObject, newCandidate, providerFor } from "./dress";
+import { objectJobs, quoteJob, startRun } from "./jobs";
+import { requireBalance, requireShownPrices, type ShownPrice } from "./job-credits";
+import { priceFor, studioJobs } from "./pricing";
 import {
   applyOps,
   blockoutSettings,
@@ -34,13 +40,16 @@ import {
 import {
   callRefs,
   callTarget,
+  findTool,
+  generateObjectTool,
   parseToolCall,
   sceneTools,
-  type ToolCall,
+  type ConnectorCall,
 } from "../../shared/scene-tools";
+import { resized } from "../../shared/resize";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { RECONCILIATION_REQUIRED, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 import { pinPlacement, type PlaceInput } from "../../shared/equipment/place";
-import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
 /* ------------------------------------------------------------------ rows */
 
@@ -53,7 +62,7 @@ export interface Change {
 interface RowBase {
   /** Index of the call in the request; the client sends selected calls back. */
   index: number;
-  call: ToolCall;
+  call: ConnectorCall;
   tool: string;
   objectId: string;
   objectName: string;
@@ -61,9 +70,15 @@ interface RowBase {
 export interface OperationRow extends RowBase {
   kind: "operation";
   op: SceneOp | null;
+  /** Every operation of this row, when it takes more than `op`. They are saved and undone together. */
+  ops?: SceneOp[];
   changes: Change[];
   credits: number;
   free: boolean;
+  /** Who a paid row is bought from. */
+  provider?: string;
+  /** The candidate starts from a picture, which has its own price. */
+  reference?: boolean;
   summary: string;
 }
 export interface BlockedRow extends RowBase {
@@ -84,6 +99,10 @@ export interface Ambiguity {
 export interface PlanContext {
   /** Credits for a regenerate call on an object at a quality. */
   regenerateCredits: (objectId: string, quality: Quality) => number;
+  regenerateProvider?: (objectId: string, quality: Quality) => string | undefined;
+  regenerateReference?: (objectId: string, quality: Quality) => boolean | undefined;
+  /** The model of an object that is added in the same call (#1288). Set for connector calls only. */
+  generatePrice?: (quality: Quality) => { credits: number; provider: string };
   newId?: () => string;
 }
 
@@ -97,8 +116,11 @@ export function describeChange(c: Change) {
 }
 export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "changes" | "credits">) {
   const changes = row.changes.map(describeChange).filter((s) => s !== "removed");
-  return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
+  return [`${row.tool.replace(/_/g, " ")} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
+
+/** What a row saves. Empty for a row that starts a job instead. */
+export const rowOps = (row: Pick<OperationRow, "op" | "ops">): SceneOp[] => row.ops ?? (row.op ? [row.op] : []);
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObject | undefined): Change[] {
@@ -137,11 +159,11 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
   }
 }
 
-const PLACE = "place equipment";
+const PLACE = "place_equipment";
 /** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
 const orderedOps = (rows: PlanRow[]) => {
-  const ops = rows.filter((r): r is OperationRow & { op: SceneOp } => r.kind === "operation" && !!r.op);
-  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].map((r) => r.op);
+  const ops = rows.filter((r): r is OperationRow => r.kind === "operation");
+  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].flatMap(rowOps);
 };
 const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
 
@@ -180,14 +202,14 @@ export function planCommands(
   const newId = context.newId ?? newObjectId;
   let placed = scene;
 
-  const calls = rawCalls.map(parseToolCall);
+  const calls = rawCalls.map((raw) => parseToolCall(raw, !!context.generatePrice));
   const plan = (parsed: ReturnType<typeof parseToolCall>, index: number) => {
     if (!parsed) {
       discarded++;
       return;
     }
     const { tool, input } = parsed;
-    const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
+    const call = { tool: tool.name, input } as ConnectorCall;
     const target = callTarget(input);
     const place = tool.name === PLACE ? (input as PlaceInput) : null, base = place ? placed : scene;
     if (callRefs(input).some((ref) => ambiguous.has(ref))) {
@@ -239,6 +261,8 @@ export function planCommands(
         changes,
         credits,
         free: false,
+        provider: context.regenerateProvider?.(object.id, quality),
+        ...(context.regenerateReference?.(object.id, quality) ? { reference: true } : {}),
         summary: rowSummary(row),
       });
       return;
@@ -263,10 +287,15 @@ export function planCommands(
     // An object the scene has and the request removes: one id for both would leave undo nothing to put back.
     if (place && byId.has(opId))
       return blocked(opId, byId.get(opId)!.name, { code: "duplicate-id", message: "Object id already exists", objectIds: [opId] });
+    let ops = [op];
+    if (op.type === "resize" && input.keepBase) {
+      const { position } = resized(object!, op.size);
+      if (position.y !== object!.position.y) ops = [op, { type: "move", id: opId, position }];
+    }
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(base, [op]);
+      const full = carryMounted(base, ops);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
       next = applyOps(base, full);
     } catch (e) {
@@ -285,6 +314,17 @@ export function planCommands(
     if (place) placed = next;
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
+    // generate_object: the grey shape, then one job for its model.
+    let credits = 0, provider: string | undefined;
+    if (tool.spendsCredits) {
+      const quality = input.quality as Quality;
+      try {
+        ({ credits, provider } = context.generatePrice!(quality));
+      } catch (e) {
+        return blocked(opId, after!.name, null, e instanceof Error ? e.message : "No price");
+      }
+      changes.push({ field: "model", before: "blockout", after: `new ${quality} candidate`, unit: null });
+    }
     const objectName = object?.name ?? after!.name;
     rows.push({
       kind: "operation",
@@ -294,10 +334,12 @@ export function planCommands(
       objectId: opId,
       objectName,
       op,
+      ...(ops.length > 1 ? { ops } : {}),
       changes,
-      credits: 0,
-      free: true,
-      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
+      credits,
+      free: !tool.spendsCredits,
+      ...(provider ? { provider } : {}),
+      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits }),
     });
   };
   const places = (parsed: ReturnType<typeof parseToolCall>) => parsed?.tool.name === PLACE;
@@ -387,15 +429,18 @@ Use only the listed tools and object ids from the scene listing. Lengths are met
 rotations degrees. position is the box centre; "height" of an object usually means
 its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
 its position.y. Objects in "mentions" are the ones the designer picked with @.
-Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
+Use "place_equipment" for sound, projection, lighting, screens, rigging, audience and
 cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
 In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
 position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
+/** The model call has no price and nothing charges for it, so only the free rules read commands wherever work is charged (#1079). */
+const hostedModelAllowed = (env: Env) => !studioJobs.charge && !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
+
 export const defaultCommandModel: CommandModel = async (env, request) => {
-  if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
+  if (!hostedModelAllowed(env))
     throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
 
   const result = await env.AI.run(
@@ -417,39 +462,73 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 /* -------------------------------------------------------------- services */
 
 /** Prices for every regenerate call, looked up before the pure planner runs. */
-export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
-  const prices = new Map<string, number>();
+export async function planContext(
+  env: Env,
+  userId: string,
+  scene: Scene,
+  calls: unknown[],
+  source: CommandSource = "rail",
+): Promise<PlanContext> {
+  const prices = new Map<string, Awaited<ReturnType<typeof candidatePrice>>>();
+  const held = new Map<string, string>();
   for (const raw of calls) {
     const parsed = parseToolCall(raw);
     if (parsed?.tool.name !== "regenerate") continue;
     const target = callTarget(parsed.input);
     const quality = (parsed.input.quality as Quality) ?? "draft";
     if (!target || !scene.objects.some((o) => o.id === target)) continue;
+    // regenerateObject refuses this one, so it must not be approved as one part of a run.
+    const [latest] = await objectJobs(env, userId, scene.id, target);
+    if (latest?.kind === "object" && latest.reconciliationRequired) {
+      held.set(target, `${scene.objects.find((o) => o.id === target)!.name}: ${RECONCILIATION_REQUIRED}`);
+      continue;
+    }
     try {
-      prices.set(`${target}:${quality}`, await candidateCredits(env, userId, scene.id, target, quality));
+      prices.set(`${target}:${quality}`, await candidatePrice(env, userId, scene.id, target, quality));
     } catch {
       // Left unpriced; the planner blocks the row.
     }
   }
   return {
     regenerateCredits: (objectId, quality) => {
-      const credits = prices.get(`${objectId}:${quality}`);
-      if (credits === undefined) throw new Error("No price for this generation");
-      return credits;
+      const price = prices.get(`${objectId}:${quality}`);
+      if (!price) throw new Error(held.get(objectId) ?? "No price for this generation");
+      return price.credits;
     },
+    regenerateProvider: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.provider,
+    regenerateReference: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.reference,
+    ...(source === "mcp"
+      ? { generatePrice: (quality: Quality) => ({ credits: priceFor("object", providerFor(quality), quality).credits, provider: providerFor(quality) }) }
+      : {}),
   };
 }
+
+export interface CommandRequest {
+  instruction: string;
+  mentions?: string[];
+  selection?: string[];
+}
+const inScene = (scene: Scene, ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
+/** The fixed rules on one scene, planned with the scene's own checks. */
+export const proposeByRules = (scene: Scene, input: CommandRequest) =>
+  readByRules(scene, input.instruction, inScene(scene, input.mentions), inScene(scene, input.selection), (calls, ambiguity) =>
+    planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
 
 export async function proposeCommand(
   env: Env,
   userId: string,
   sceneId: string,
-  input: { instruction: string; mentions?: string[] },
+  input: CommandRequest,
   model: CommandModel = defaultCommandModel,
   signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
-  const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
+  const mentions = inScene(scene, input.mentions);
+  // Rules first: they call no model and propose only free edits.
+  const rules = proposeByRules(scene, input);
+  if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
+    return { revision: scene.revision, ...rules };
+  await requireEntitlement(env, userId, "generation.kinds", "commands");
   const ask = async (full: ReadonlySet<string>) => {
     const request = {
       instruction: input.instruction,
@@ -486,7 +565,7 @@ export async function proposeCommand(
   if (output.unseen.length) throw inputTooLarge('This scene is too large to search in one request. Pick the objects to change with "@", then ask again.');
   const context = await planContext(env, userId, scene, output.calls);
   const plan = planCommands(scene, output.calls, output.ambiguity ?? null, context);
-  return { revision: scene.revision, ...plan };
+  return { revision: scene.revision, reader: "model" as const, reason: null, message: null, examples: [], ...plan };
 }
 
 export interface CommandRecord {
@@ -529,11 +608,6 @@ async function sceneError(response: Response, fallback: string) {
   return new ApiError(response.status as 422, body.error ?? fallback, body.details);
 }
 
-/**
- * Apply the selected calls as one batch with source "rail" (or "mcp" when the
- * remote MCP server calls it, #21), start one job per regenerate row, save one
- * take and record the command.
- */
 export type CommandSource = "rail" | "mcp";
 /** A retried apply sends the same operation id, and the revision its preview was checked against (#552). */
 export interface CommandGuard {
@@ -542,33 +616,67 @@ export interface CommandGuard {
 }
 export interface CommandInput {
   instruction: string;
-  calls: ToolCall[];
+  calls: ConnectorCall[];
   guard?: CommandGuard;
+  /** The price the person saw for each paid call, in order. */
+  prices?: ShownPrice[];
+}
+export interface ApplyOptions {
+  source?: CommandSource;
+  /** Counts a command that starts paid work against the limit for generation requests. */
+  admit?: () => Promise<void>;
+  /** Set once anything changed or started, so that a caller never offers all of it again. */
+  progress?: { started: boolean };
 }
 
 /** The same request always gets the same command id, so the primary key admits it once. */
-const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
+const guardedId = async (userId: string, sceneId: string, { prices: _prices, ...input }: CommandInput) =>
   `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
 
-async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
+export async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
   const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
   if (!response.ok) throw await sceneError(response, "Could not read the scene history");
   return (await response.json()) as SceneLog[];
 }
 
+export interface NotStartedCall {
+  index: number;
+  objectId: string;
+  objectName: string;
+  reason: string;
+  /** It may have started after all, so it must not simply be sent again. */
+  unknown?: true;
+}
 export interface AppliedCommand {
   command: CommandRecord;
   summary: string;
   takeId: string | null;
   takeName: string | null;
   jobs: string[];
+  /** What was done. */
   rows: Omit<OperationRow, "op">[];
+  /** Paid calls that did not start, by their index in the request. */
+  notStarted: NotStartedCall[];
+  /** The scene's revision now, its take included: what applying the rest starts from. Null when nothing is left. */
+  restRevision: number | null;
   /** An earlier delivery of the same request applied it; this one wrote nothing. */
   replayed: boolean;
 }
 
-/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. */
-async function appliedCommand(env: Env, userId: string, commandId: string): Promise<AppliedCommand | null> {
+/** The jobs a command started, oldest first. A retry keeps its batch, so it is left out. */
+async function commandJobs(env: Env, userId: string, commandId: string) {
+  return (await env.DB.prepare(
+    "SELECT id, object_id FROM generation_jobs WHERE batch_id = ? AND user_id = ? AND retry_of IS NULL ORDER BY created_at, id",
+  ).bind(commandId, userId).all<{ id: string; object_id: string | null }>()).results;
+}
+
+const startsJob = (tool: string) => (findTool(tool) ?? generateObjectTool).spendsCredits;
+
+/** Long after any request has ended. Until then a paid call without a job may still be starting. */
+const STARTING_MS = 5 * 60_000;
+
+/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. `ended`: it is known to be over. */
+export async function appliedCommand(env: Env, userId: string, commandId: string, calls: ConnectorCall[], ended = false): Promise<AppliedCommand | null> {
   const row = await env.DB.prepare(
     `SELECT c.*, t.name AS take_name, t.summary AS take_summary FROM scene_commands c
      LEFT JOIN takes t ON t.id = c.take_id WHERE c.id = ? AND c.user_id = ?`,
@@ -576,28 +684,54 @@ async function appliedCommand(env: Env, userId: string, commandId: string): Prom
     .bind(commandId, userId)
     .first<CommandRow & { take_name: string | null; take_summary: string | null }>();
   if (!row) return null;
+  const jobs = await commandJobs(env, userId, commandId);
+  const left = [...jobs];
+  const missing = calls.flatMap((call, index) => {
+    if (!startsJob(call.tool)) return [];
+    const objectId = callTarget(call.input) ?? "";
+    const at = left.findIndex((j) => j.object_id === objectId);
+    if (at < 0) return [{ index, objectId }];
+    left.splice(at, 1);
+    return [];
+  });
+  if (!ended && missing.length && !row.take_id && Date.now() - Date.parse(row.created_at) < STARTING_MS)
+    throw new ApiError(409, "This is still being started. Apply it again in a moment to see the result. Nothing is started twice.", { reason: "in_progress" });
+  const scene = missing.length ? await readScene(env, userId, row.scene_id) : null;
   return {
     command: toCommand(row),
     summary: row.take_summary ?? "",
     takeId: row.take_id,
     takeName: row.take_name,
-    jobs: [],
+    jobs: jobs.map((j) => j.id),
     rows: [],
+    notStarted: missing.map((m) => ({
+      ...m,
+      objectName: scene!.objects.find((o) => o.id === m.objectId)?.name ?? m.objectId,
+      reason: "It was not started by the earlier request.",
+    })),
+    restRevision: scene?.revision ?? null,
     replayed: true,
   };
 }
 
+/**
+ * Apply the selected calls as one batch with source "rail" (or "mcp" when the
+ * remote MCP server calls it, #21), start one job per regenerate row, save one
+ * take and record the command. It throws only while nothing was started or when
+ * the record itself fails; anything else that did not start is in `notStarted`.
+ */
 export async function applyCommand(
   env: Env,
   userId: string,
   sceneId: string,
   input: CommandInput,
-  source: CommandSource = "rail",
+  options: ApplyOptions = {},
 ): Promise<AppliedCommand> {
+  const { source = "rail", admit, progress = { started: false } } = options;
   const { guard } = input;
   const commandId = guard ? await guardedId(userId, sceneId, input) : id("cmd");
   if (guard) {
-    const earlier = await appliedCommand(env, userId, commandId);
+    const earlier = await appliedCommand(env, userId, commandId, input.calls);
     if (earlier) return earlier;
   }
   let scene = await readScene(env, userId, sceneId);
@@ -613,7 +747,7 @@ export async function applyCommand(
     batchRevision = next.revision;
   }
   const resumed = batchRevision !== null;
-  const context = await planContext(env, userId, scene, input.calls);
+  const context = await planContext(env, userId, scene, input.calls, source);
   const { rows, discarded } = planCommands(scene, input.calls, null, context);
   if (discarded) throw badRequest("A selected call does not match its tool");
   const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
@@ -626,19 +760,33 @@ export async function applyCommand(
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, orderedOps(rows));
-  const regenerate = operations.filter((r) => !r.op);
-  // Refuse before any write when a provider is not configured.
-  for (const r of regenerate) {
-    const object = dressableObject(scene, r.objectId);
-    const quality = (r.call.input.quality as Quality) ?? "draft";
-    quoteJob(env, {
-      kind: "object",
-      provider: await candidateProvider(env, userId, scene.id, object.id, quality),
-      quality,
-    } as never);
-  }
+  const paid = operations.filter((r) => !r.free);
+  const quality = (r: OperationRow) => (r.call.input.quality as Quality) ?? "draft";
+  // Refuse before any write: a provider that is not configured or is paused, another price than
+  // the one shown, a plan or balance with too little left for all of it, or too many requests.
+  const check = async () => {
+    for (const r of paid) {
+      if (!r.op) dressableObject(scene, r.objectId);
+      quoteJob(env, { kind: "object", provider: r.provider, quality: quality(r), referenceKey: r.reference } as never);
+    }
+    if (paid.length) await assertGeneration(env, userId, ...paid.map((r) => r.provider!));
+    const jobs = paid.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference }));
+    await requireJobs(env, userId, jobs);
+    requireShownPrices(paid.map((r) => ({ credits: r.credits, provider: r.provider! })), input.prices);
+    await requireBalance(env, userId, jobs);
+    // An interrupted delivery was already counted before it wrote its batch.
+    if (paid.length && !resumed) await admit?.();
+  };
+  let refusal: unknown;
+  await check().catch((error) => {
+    // The free edits of a resumed command are in the scene already; only its paid part is refused.
+    if (!resumed) throw error;
+    refusal = error;
+  });
 
   if (ops.length && !resumed) {
+    // From here only a refusal proves that nothing changed; a lost answer does not.
+    progress.started = true;
     const response = await writeScene(
       env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn", guard && commandId,
     );
@@ -646,8 +794,11 @@ export async function applyCommand(
     // The revision has moved, so this call answers from what is recorded. A 409
     // at the same revision is a refusal, such as a direct edit of a CAD part.
     if (guard && response.status === 409 && (await readScene(env, userId, sceneId)).revision !== scene.revision)
-      return applyCommand(env, userId, sceneId, input, source);
-    if (!response.ok) throw await sceneError(response, "The scene refused the command");
+      return applyCommand(env, userId, sceneId, input, options);
+    if (!response.ok) {
+      progress.started = false;
+      throw await sceneError(response, "The scene refused the command");
+    }
     scene = (await response.json()) as Scene;
     batchRevision = scene.revision;
   }
@@ -659,35 +810,66 @@ export async function applyCommand(
   )
     .bind(commandId, sceneId, userId, input.instruction, batchRevision, now())
     .run();
-  if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId))!;
+  if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId, input.calls))!;
 
-  const jobs = [];
-  for (const r of regenerate) {
+  const run = await startRun(paid, async (r) => {
+    if (refusal) throw refusal;
     const object = scene.objects.find((o) => o.id === r.objectId);
-    if (!object) continue;
-    jobs.push(
-      await newCandidate(env, userId, scene, object, {
-        quality: (r.call.input.quality as Quality) ?? "draft",
-        ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
-      }),
-    );
-    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
-      .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
-      .run();
+    if (!object) throw new ApiError(409, "The object is no longer in the scene.");
+    const job = await newCandidate(env, userId, scene, object, {
+      quality: quality(r),
+      ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
+    }, {
+      batchId: commandId,
+      operation: `command:${commandId}:${r.index}`,
+      confirm: { prices: [{ credits: r.credits, provider: r.provider! }] },
+    });
+    progress.started = true;
+    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ? AND user_id = ?")
+      .bind(job.costCredits ?? 0, commandId, userId)
+      .run()
+      .catch(() => console.error(`Command ${commandId} does not show the price of ${job.id}`));
+    return job;
+  });
+  if (run.error && run.nothing && batchRevision === null) {
+    // Nothing was done, so the same request may be applied again.
+    await env.DB.prepare("DELETE FROM scene_commands WHERE id = ? AND user_id = ?").bind(commandId, userId).run();
+    throw run.error;
   }
-  const summary = operations.map((r) => r.summary).join("; ");
+  if (run.error && run.nothing && paid.length === operations.length && paid.every((r) => r.op)) {
+    // Only generated objects were asked for and none of them started. Their grey shapes go again:
+    // nobody asked for those alone, and the proposal would add a second one when it is tried again.
+    await undoCommand(env, userId, commandId);
+    progress.started = false;
+    throw run.error;
+  }
+  progress.started = true;
+  const named = (r: { index: number; objectId: string; objectName: string }) => ({ index: r.index, objectId: r.objectId, objectName: r.objectName });
+  const notStarted: NotStartedCall[] = [
+    // Only a resumed command gets here with a paid call that can no longer be planned.
+    ...blocked.filter((b) => startsJob(b.tool)).map((b) => ({ ...named(b), reason: b.reason })),
+    ...run.notStarted.map(({ item, ...n }) => ({ ...named(item), ...n })),
+  ];
+  const done = operations.filter((r) => r.op || run.started.some((s) => s.item === r));
+  const summary = [...done.map((r) => r.summary), ...notStarted.map((n) => `not started: ${n.objectName}, ${n.reason}`)].join("; ");
+  // Everything that was going to start has started: a take that cannot be saved must not hide that.
   const take = await createTake(env, userId, sceneId, {
     name: input.instruction.slice(0, 200),
     summary: summary.slice(0, 300),
+  }).catch((error) => {
+    console.error(`No take was saved for command ${commandId}:`, error);
+    return null;
   });
-  await env.DB.prepare("UPDATE scene_commands SET take_id = ? WHERE id = ?").bind(take.id, commandId).run();
+  if (take) await env.DB.prepare("UPDATE scene_commands SET take_id = ? WHERE id = ?").bind(take.id, commandId).run();
   return {
     command: await getCommand(env, userId, commandId),
     summary,
-    takeId: take.id,
-    takeName: take.name,
-    jobs: jobs.map((j) => j.id),
-    rows: operations.map(({ op: _op, ...r }) => r),
+    takeId: take?.id ?? null,
+    takeName: take?.name ?? null,
+    jobs: run.started.map((s) => s.job.id),
+    rows: done.map(({ op: _op, ...r }) => r),
+    notStarted,
+    restRevision: notStarted.length ? await readScene(env, userId, sceneId).then((s) => s.revision, () => scene.revision) : null,
     replayed: false,
   };
 }
@@ -729,7 +911,7 @@ export function replay(snapshot: Scene, entries: Pick<SceneLog, "ops">[]): Scene
   return scene;
 }
 
-const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
+export const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
 
 /** Object fields a command can change. */
 const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;

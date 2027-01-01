@@ -124,13 +124,14 @@
     "uuid": "11.1.1",
     "vaul": "^1.1.2",
     "wouter": "^3.3.5",
-    "ws": "^8.23.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@cloudflare/workers-types": "^5.20260821.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@playwright/test": "^1.65.2",
     "@replit/vite-plugin-cartographer": "^0.4.4",
     "@replit/vite-plugin-dev-banner": "^0.1.1",

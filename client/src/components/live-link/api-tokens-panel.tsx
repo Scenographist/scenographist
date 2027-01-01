@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { APPLICATION_NAMES, type ConnectionKind } from "@shared/connector-applications";
+import { EXTRA_SCOPES, extraScopes, type ExtraScope } from "@shared/connector-scopes";
 import { McpProposalsList } from "./mcp-proposals";
 import {
   Select,
@@ -18,12 +20,14 @@ import {
 export interface ApiToken {
   id: string;
   label: string;
-  clientKind: "blender" | "unreal" | "unity" | "other";
+  clientKind: ConnectionKind;
   sceneId: string | null;
   /** #142: limited to one project's scenes. */
   projectId?: string | null;
   /** #142: "read" lists and reads scenes only. */
   access?: "read" | "write";
+  /** #1287: permissions beyond scenes. */
+  scopes?: ExtraScope[];
   /** The token may confirm calls that spend credits itself (#21). */
   allowSpending: boolean;
   createdAt: string;
@@ -33,15 +37,12 @@ export interface ApiToken {
 }
 
 export const CLIENT_LABELS: Record<ApiToken["clientKind"], string> = {
-  blender: "Blender",
-  unreal: "Unreal Engine",
-  unity: "Unity",
   other: "Other MCP client",
+  ...APPLICATION_NAMES,
 };
 
 /**
- * Create, list and revoke the API tokens an MCP client (Blender, Unreal
- * Engine, Unity or any other) uses to reach /api/mcp (#21). The secret is
+ * Create, list and revoke the API tokens an MCP client uses to reach /api/mcp (#21). The secret is
  * shown once, right after creation.
  */
 export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
@@ -50,10 +51,11 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
     queryKey: ["/api/tokens"],
   });
   const [label, setLabel] = useState("");
-  const [kind, setKind] = useState<ApiToken["clientKind"]>("blender");
+  const [kind, setKind] = useState<ApiToken["clientKind"]>("other");
   const [secret, setSecret] = useState<string | null>(null);
   const [allowSpending, setAllowSpending] = useState(false);
   const [access, setAccess] = useState<"read" | "write">("write");
+  const [asked, setAsked] = useState<ExtraScope[]>([]);
   const [projectId, setProjectId] = useState<string>("all");
   // A scene-limited panel already has its scope; otherwise offer projects.
   const projects = useQuery<{ id: string; title: string }[]>({
@@ -70,6 +72,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           label: label.trim() || CLIENT_LABELS[kind],
           clientKind: kind,
           access,
+          scopes: extraScopes(asked, access),
           allowSpending: access === "write" && allowSpending,
           ...(sceneId ? { sceneId } : {}),
           ...(!sceneId && projectId !== "all" ? { projectId } : {}),
@@ -80,6 +83,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
       setLabel("");
       setAllowSpending(false);
       setAccess("write");
+      setAsked([]);
       setProjectId("all");
       void client.invalidateQueries({ queryKey: ["/api/tokens"] });
       void client.invalidateQueries({ queryKey: ["/api/live-links"] });
@@ -96,20 +100,20 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
   return (
     <div className="rounded-lg border p-4 space-y-4" data-testid="api-tokens-panel">
       <div className="flex items-center gap-3">
-        <KeyRound className="h-5 w-5 text-muted-foreground" />
-        <div>
+        <KeyRound className="h-5 w-5 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <p className="font-medium">Live link tokens</p>
           <p className="text-sm text-muted-foreground">
-            Lets Blender, Unreal Engine, Unity or another MCP client read and edit
+            Lets Claude, ChatGPT or another MCP client read and edit
             your scenes through <code className="font-mono text-xs">{endpoint}</code>. New tokens expire after 30 days.
           </p>
         </div>
       </div>
       <div className="flex flex-wrap items-end gap-2">
-        <div className="space-y-1">
+        <div className="min-w-0 max-w-full space-y-1">
           <Label htmlFor="token-kind">Client</Label>
           <Select value={kind} onValueChange={(v) => setKind(v as ApiToken["clientKind"])}>
-            <SelectTrigger id="token-kind" className="h-11 w-44 sm:h-9" data-testid="select-token-kind">
+            <SelectTrigger id="token-kind" className="h-11 w-44 max-w-full sm:h-9" data-testid="select-token-kind">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -121,10 +125,10 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1">
+        <div className="min-w-0 max-w-full space-y-1">
           <Label htmlFor="token-access">Access</Label>
           <Select value={access} onValueChange={(v) => setAccess(v as "read" | "write")}>
-            <SelectTrigger id="token-access" className="h-11 w-40 sm:h-9" data-testid="select-token-access">
+            <SelectTrigger id="token-access" className="h-11 w-40 max-w-full sm:h-9" data-testid="select-token-access">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -134,10 +138,10 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           </Select>
         </div>
         {!sceneId && (
-          <div className="space-y-1">
+          <div className="min-w-0 max-w-full space-y-1">
             <Label htmlFor="token-project">Scenes</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger id="token-project" className="h-11 w-48 sm:h-9" data-testid="select-token-project">
+              <SelectTrigger id="token-project" className="h-11 w-48 max-w-full sm:h-9" data-testid="select-token-project">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -151,7 +155,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
             </Select>
           </div>
         )}
-        <div className="space-y-1 flex-1 min-w-40">
+        <div className="min-w-0 flex-1 basis-40 space-y-1">
           <Label htmlFor="token-label">Label</Label>
           <Input
             id="token-label"
@@ -185,6 +189,24 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           and the request waits below for you to approve it.
         </Label>
       </div>
+      {EXTRA_SCOPES.map((scope) => {
+        const blocked = access === "read" && scope.needsWrite;
+        const id = `token-scope-${scope.id.replace(":", "-")}`;
+        return (
+          <div key={scope.id} className="flex items-start gap-2">
+            <Switch
+              id={id}
+              checked={!blocked && asked.includes(scope.id)}
+              disabled={blocked}
+              onCheckedChange={(on) => setAsked((now) => (on ? [...now, scope.id] : now.filter((s) => s !== scope.id)))}
+              data-testid={`switch-${id}`}
+            />
+            <Label htmlFor={id} className="text-sm font-normal leading-snug">
+              {scope.label}
+            </Label>
+          </div>
+        );
+      })}
       {create.isError && (
         <p className="text-sm text-destructive" role="alert">
           Could not create the token: {(create.error as Error).message}
@@ -220,7 +242,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
       ) : error ? (
         <p className="text-sm text-destructive">Could not load tokens.</p>
       ) : live.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No tokens yet. Every client reads “not installed”.</p>
+        <p className="text-sm text-muted-foreground">No tokens yet. Assistants that signed in are listed here too.</p>
       ) : (
         <ul className="divide-y text-sm">
           {live.map((t) => (
@@ -235,6 +257,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
                   {t.access === "read" ? " · read only" : ""}
                   {t.sceneId ? " · one scene" : t.projectId ? ` · ${projectTitle(t.projectId)}` : ""}
                   {t.allowSpending ? " · may spend credits" : ""}
+                  {EXTRA_SCOPES.filter((s) => t.scopes?.includes(s.id)).map((s) => ` · ${s.label.toLowerCase()}`)}
                   {t.expiresAt && <> · expires <time dateTime={t.expiresAt}>{new Date(t.expiresAt).toLocaleDateString()}</time></>}
                 </p>
               </div>

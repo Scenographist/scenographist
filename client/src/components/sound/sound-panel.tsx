@@ -122,6 +122,9 @@ function ScatterEditor({ emitter: e, playing, onCommit }: { emitter: ScatterEmit
   );
 }
 
+/** How often a running preview asks whether it may go on. */
+export const CONFIRM_EVERY_MS = 30_000;
+
 export function SoundPanel({
   layout,
   onChange,
@@ -130,6 +133,9 @@ export function SoundPanel({
   stemFor,
   createContext = browserAudio(),
   isActivation = (event) => event.isTrusted,
+  listenOnly = false,
+  onRemove,
+  confirm,
 }: {
   layout: SoundLayout;
   onChange: (next: SoundLayout) => void;
@@ -143,6 +149,12 @@ export function SoundPanel({
   createContext?: (() => AudioContextLike) | null;
   /** Whether an event is a real user activation. Browsers mark clicks and key presses as trusted. */
   isActivation?: (event: Event) => boolean;
+  /** For someone who may hear the layout but not change it: positions are not shown as fields. */
+  listenOnly?: boolean;
+  /** Offers to take a source out of the layout. */
+  onRemove?: (emitterId: string) => void;
+  /** Which sources may still play. Asked at every Play, and every half minute while playing. */
+  confirm?: () => Promise<(emitter: Emitter) => boolean>;
 }) {
   const [mode, setMode] = useState<MonitorMode>("stereo");
   const [solo, setSolo] = useState<Set<string>>(new Set());
@@ -150,6 +162,11 @@ export function SoundPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const preview = useRef<Preview | null>(null);
   const [playing, setPlaying] = useState(false);
+  /** The sources the running preview started with. */
+  const started = useRef<string[]>([]);
+  /** Counts starts and stops, so a start that was overtaken never sounds. */
+  const turn = useRef(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   const placed = useMemo(
     () => placeEmitters(layout, objects),
     [layout, objects],
@@ -166,6 +183,7 @@ export function SoundPanel({
 
   useEffect(
     () => () => {
+      turn.current++;
       void preview.current?.dispose();
       preview.current = null;
     },
@@ -180,13 +198,57 @@ export function SoundPanel({
   }, [placed]);
 
   const stop = async () => {
-    await preview.current?.dispose();
+    turn.current++;
+    const old = preview.current;
     preview.current = null;
     setPlaying(false);
+    await old?.dispose();
   };
+  // A source that was withdrawn, or taken out by undo, must not go on sounding.
+  const playable = layout.emitters
+    .filter((e) => stemFor(e))
+    .map((e) => e.id)
+    .join(" ");
+  useEffect(() => {
+    if (!playing) return;
+    const now = new Set(playable.split(" "));
+    if (started.current.some((id) => !now.has(id))) {
+      void stop();
+      setNotice("The preview stopped because one of its sounds was removed.");
+    }
+  }, [playing, playable]);
+
+  const ask = useRef(confirm);
+  ask.current = confirm;
+  const now = useRef(layout.emitters);
+  now.current = layout.emitters;
+  const asks = !!confirm;
+  useEffect(() => {
+    if (!playing || !asks) return;
+    const mine = turn.current;
+    const end = (why: string) => {
+      if (mine !== turn.current) return;
+      void stop();
+      setNotice(why);
+    };
+    const timer = setInterval(() => {
+      void ask.current!().then(
+        (may) => {
+          if (now.current.some((e) => started.current.includes(e.id) && !may(e)))
+            end("The preview stopped because one of its sounds may no longer be played.");
+        },
+        () => end("The preview stopped because it could not be checked that its sounds may still be played."),
+      );
+    }, CONFIRM_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [playing, asks]);
 
   const play = async (event: Event) => {
-    await stop();
+    const stopped = stop(), mine = turn.current;
+    await stopped;
+    if (mine !== turn.current) return;
+    if (confirm) setNotice("Starting…");
+    let may: ((emitter: Emitter) => boolean) | undefined;
     const r = await startPreview({
       activation: { isTrusted: isActivation(event) },
       createContext,
@@ -196,9 +258,18 @@ export function SoundPanel({
       stems: stemFor,
       listener: listenerFromCamera(camera),
       loop: true,
+      ...(confirm && { confirm: async () => (may = await confirm()) }),
     });
+    // Stopped, pressed again or left while it was starting.
+    if (mine !== turn.current) {
+      if (r.state === "playing") await r.preview.dispose();
+      return;
+    }
     if (r.state === "playing") {
       preview.current = r.preview;
+      started.current = layout.emitters
+        .filter((e) => stemFor(e) && (!may || may(e)))
+        .map((e) => e.id);
       r.preview.setSolo(solo);
       setPlaying(true);
       setNotice(null);
@@ -216,7 +287,7 @@ export function SoundPanel({
 
   return (
     <section aria-label="Sound" data-testid="sound-panel">
-      <h2>Sound</h2>
+      <h2 ref={heading} tabIndex={-1}>Sound</h2>
       <p role="status" aria-live="polite">
         {notice ?? status.message}
       </p>
@@ -292,8 +363,20 @@ export function SoundPanel({
               >
                 Solo {e.name}
               </button>
-              {e.kind === "scatter" && <ScatterEditor emitter={e} playing={playing} onCommit={(change) => onChange(setScatter(layout, e.id, change))} />}
-              {e.kind !== "ambient" && (
+              {onRemove && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void stop();
+                    onRemove(e.id);
+                    heading.current?.focus();
+                  }}
+                >
+                  Remove {e.name}
+                </button>
+              )}
+              {e.kind === "scatter" && !listenOnly && <ScatterEditor emitter={e} playing={playing} onCommit={(change) => onChange(setScatter(layout, e.id, change))} />}
+              {e.kind !== "ambient" && !listenOnly && (
                 <PositionEditor
                   emitter={e}
                   onCommit={(position) => {

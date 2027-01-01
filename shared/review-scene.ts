@@ -11,6 +11,8 @@ import { unlistedMaterial } from "./materials";
 import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema, type NativeComposition } from "./native/composition";
 import { nativeRecipeSchema, type NativeRecipe } from "./native/recipe";
 import { PLAYBACK_SETTINGS_KEY, scoreOf, type Score } from "./playback/score";
+import { SOUND_KEY, soundLayoutOf, type Emitter, type SoundLayout } from "./sound/layout";
+import type { StemReference } from "./sound/ports";
 import { blockoutSettings, paletteOf, PARTS_MATERIALS_KEY, type BlockoutSettings, type PartsMaterials, type Scene, type SceneMaterial, type SceneObject } from "./scene";
 
 /** The params each kind is drawn from. A kind that is drawn from its size alone has none. */
@@ -123,6 +125,22 @@ function reviewNative(world: NativeComposition, { listed }: Materials): NativeCo
   };
 }
 
+/** Where each sound plays and how loud. The audio is asked for by itself, and only a released sound is given out. */
+function reviewSound(layout: SoundLayout): SoundLayout {
+  const stem = ({ assetId, version, sha256 }: StemReference): StemReference => ({ assetId, version, sha256 });
+  const emitter = (e: Emitter): Emitter => {
+    const common = { id: e.id, name: e.name, gainDb: e.gainDb, muted: e.muted };
+    if (e.kind === "ambient") return { kind: e.kind, ...common, stem: stem(e.stem) };
+    const placed = { ...common, anchorObjectId: e.anchorObjectId, position: e.position, distance: e.distance };
+    if (e.kind === "point") return { kind: e.kind, ...placed, stem: stem(e.stem) };
+    return {
+      kind: e.kind, ...placed, stems: e.stems.map(stem), region: e.region, interval: e.interval,
+      gainVaryDb: e.gainVaryDb, pitchVary: e.pitchVary, seed: e.seed,
+    };
+  };
+  return { version: layout.version, units: layout.units, upAxis: layout.upAxis, handedness: layout.handedness, emitters: layout.emitters.map(emitter) };
+}
+
 /** A setting this version cannot read is left out: the page cannot read it either. */
 function readPlan(scene: Scene) {
   try { return experienceOf(scene); } catch { return null; }
@@ -136,9 +154,10 @@ export function reviewScene(scene: Scene): Scene {
   const settings: Scene["settings"] = { blockout };
   const native = nativeCompositionSchema.safeParse(scene.settings[NATIVE_COMPOSITION_KEY]);
   if (native.success) settings[NATIVE_COMPOSITION_KEY] = reviewNative(native.data, materials);
-  const plan = readPlan(scene), score = scoreOf(scene);
+  const plan = readPlan(scene), score = scoreOf(scene), sound = soundLayoutOf(scene);
   if (plan) settings[EXPERIENCE_KEY] = reviewPlan(plan);
   if (score.status === "ok") settings[PLAYBACK_SETTINGS_KEY] = reviewScore(score.score);
+  if (sound.state === "present") settings[SOUND_KEY] = reviewSound(sound.layout);
   if (materials.used.size) settings[PARTS_MATERIALS_KEY] = { materials: Array.from(materials.used.values()), locked: false } satisfies PartsMaterials;
   return {
     id: scene.id, discipline: scene.discipline, bounds: scene.bounds, revision: scene.revision, settings, objects,

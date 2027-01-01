@@ -8,14 +8,14 @@ import type { Numbers } from './reference';
 export const SPEC = JSON.parse(readFileSync(new URL('./spec.json', import.meta.url), 'utf8')) as {
   device: { subPixelPrecisionBits: number };
   dispatch: { maxInvocationsPerWorkgroup: number; maxWorkgroupsPerDispatch: number; maxStorageBindingBytes: number };
-  fixtures: { seed: number; inputsSha256: string; expectedSha256: string };
-  bands: { edgePixels: number; texel: number; displayCode: number };
+  fixtures: { seed: number; inputsSha256: string; expectedSha256: string; added: { seed: number; inputsSha256: string; expectedSha256: string } };
+  bands: { edgePixels: number; texel: number; displayCode: number; beamRadians: number };
   kernels: Record<string, { params: string; in: string; out: string; range: string; ops: number; tolerance: string; failure: string }>;
 };
 const u = 2 ** -23, { bands } = SPEC, ops = (id: KernelId) => SPEC.kernels[id].ops * u, f = Math.fround;
 
 export type KernelId = 'world-to-view' | 'near-clip' | 'perspective-project' | 'coverage' | 'depth-test' | 'perspective-correct-interpolation'
-  | 'texture-nearest' | 'lambert-point-lights' | 'proxy-hatch' | 'sample-accumulate' | 'id-pass' | 'display-encode';
+  | 'texture-nearest' | 'lambert-point-lights' | 'proxy-hatch' | 'sample-accumulate' | 'id-pass' | 'display-encode' | 'beam-shape' | 'texture-wrap';
 /** One dispatch: the same parameters, many records. */
 export interface Case { kernel: KernelId; name: string; params: number[]; records: number[][] }
 interface Kernel {
@@ -79,6 +79,14 @@ export const KERNEL: Record<KernelId, Kernel> = {
     } },
   'display-encode': { in: 'fff', out: 'iii', reference: ref.displayEncode,
     limits: v => [0, 1, 2].map(k => { const x = srgbEncode(v[k]) * 255; return abs(x - Math.floor(x) - 0.5) <= bands.displayCode ? 1 : 0; }) },
+  'beam-shape': { in: 'fff', out: 'f', reference: ref.beamShape,
+    limits: (v, p, [s]) => {
+      const angle = ref.beamAngleAt(v, p), [half, n] = [p[6], p[7]], at = (a: number) => ref.beamStrength(Math.max(0, a), half, n);
+      if (!n) return abs(angle - half) <= bands.beamRadians ? null : [0];
+      const r = angle / half, q = Math.LN2 * r ** n, t = r ? n * abs(Math.log2(r)) : 0;
+      return [Math.max(at(angle - bands.beamRadians) - s, s - at(angle + bands.beamRadians)) + (s ? s * u * (5 * q * (t + n + 1) + 2 * q + 3) : 0) + 2 ** -60];
+    } },
+  'texture-wrap': { in: 'ff', out: 'ff', reference: ref.textureWrap, limits: (_v, p) => [0, 1].map(k => [0, 1, 4][p[k]] * u) },
 };
 
 /** The host's own refusal, before any dispatch: WGSL lets a device assume that NaN and infinity never happen. */
@@ -100,7 +108,9 @@ function source(seed: number) {
 }
 const many = (n: number, make: (i: number) => number[]) => Array.from({ length: n }, (_, i) => make(i).map(x => x === (x | 0) ? x : f(x)));
 
-export function cases(): Case[] {
+export const cases = (): Case[] => [...firstCases(), ...addedCases()];
+
+function firstCases(): Case[] {
   const { within, vec, int } = source(SPEC.fixtures.seed), unit = (): Vec3 => normalize(vec(1)).map(f) as Vec3;
   const axes = () => { const w = unit(), r = normalize(cross(w, [0, 1, 0])), up = cross(r, w); return [...r, ...up, ...w].map(f); };
   const vertex = (z: number) => [...vec(20).slice(0, 2), z, ...vec(1000), within(0, 1), within(0, 1)];
@@ -135,6 +145,29 @@ export function cases(): Case[] {
     { kernel: 'id-pass', name: 'tie, large ids and background', params: [], records: [[4, 4, ...big, 16777217, ...big, 5], [4, 4, ...big, 5, ...big, 16777217], [4, 4, ...big, 2147483647, ...big.map((x, k) => k % 3 === 2 ? 0.5 : x), 0], [-2000, 0, ...big, 1, ...big, 2]] },
     { kernel: 'display-encode', name: 'every code value and its neighbours', params: [], records: many(256, i => { const e = i / 255, x = e <= 0.04045 ? e / 12.92 : ((e + 0.055) / 1.055) ** 2.4; return [x, x * 0.999, x * 1.001]; }) },
     { kernel: 'display-encode', name: 'outside the range, and the curve\'s join', params: [], records: [[-1, 0, 1], [2, 65504, -65504], [f(0.0031308), f(0.0031307), f(0.0031309)]] },
+  ];
+}
+
+/** From their own seed, so the cases above keep their pinned bytes. */
+function addedCases(): Case[] {
+  const { within, vec, int } = source(SPEC.fixtures.added.seed), unit = (): Vec3 => normalize(vec(1)).map(f) as Vec3;
+  /** Points from the axis out to `reach` times the half beam angle, 0.5 to 40 m away. */
+  const beam = (name: string, beamAngle: number, fieldAngle: number | undefined, reach: number): Case => {
+    const d = unit(), [x, y, z] = d, position = vec(20), params = ref.beamParams({ position, beam: { direction: d, beamAngle, fieldAngle } }).map(f);
+    const side = normalize(cross(d, abs(y) < 0.9 ? [0, 1, 0] : [1, 0, 0])), up = cross(side, d);
+    return { kernel: 'beam-shape', name, params, records: many(256, i => {
+      const a = Math.min(Math.PI, (i < 2 ? 0 : within(0, reach)) * params[6]), turn = within(0, 2 * Math.PI), far = within(0.5, 40);
+      return [x, y, z].map((c, k) => position[k] + far * (Math.cos(a) * c + Math.sin(a) * (Math.cos(turn) * side[k] + Math.sin(turn) * up[k])));
+    }) };
+  };
+  const wraps = (u: number, v: number, name: string): Case => ({ kernel: 'texture-wrap', name, params: [u, v], records: [
+    ...many(128, () => [within(-4, 4), within(-4, 4)]), ...many(32, () => [int(2001) - 1000 + within(0, 1), int(2001) - 1000 + within(0, 1)]),
+    ...[[0, 1], [1, 0], [-1, 2], [2, -1], [-2, 3], [0.5, -0.5], [f(-1e-9), f(1e-9)], [1.5, 2.5]]] });
+  return [
+    beam('a profile spot, 19° and 26°', 19, 26, 3), beam('a narrow beam, 1° and 2°', 1, 2, 4), beam('a wide flood, 120° and 170°', 120, 170, 3),
+    beam('a soft field, 10° and 60°', 10, 60, 12), beam('nearly even, 30° and 30.3°', 30, 30.3, 1.2),
+    beam('an even cone, 36°', 36, undefined, 2), beam('a narrow even cone, 1°', 1, undefined, 2),
+    wraps(1, 1, 'repeat'), wraps(2, 2, 'mirror'), wraps(1, 2, 'repeat across, mirror down'), wraps(0, 0, 'clamp leaves it alone'),
   ];
 }
 

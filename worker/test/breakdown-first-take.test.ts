@@ -9,6 +9,7 @@ import { createApp } from "../index";
 import { STALE_WORKING_MS } from "../services/breakdown";
 import type { Breakdown } from "../../shared/breakdown";
 import type { Scene } from "../../shared/scene";
+import { assumedSizes } from "../../shared/assumed-sizes";
 import { takesSettings } from "../../shared/takes";
 import { json, registerUser, resetDatabase, type TestUser } from "./helpers";
 import { edit, getScene } from "./scene-fixtures";
@@ -43,7 +44,7 @@ beforeEach(async () => {
   await resetDatabase();
   user = await registerUser("first-take@example.test");
   const project = (await (await call("/api/projects", json("POST", { title: "Built", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
-  const rows = [{ element: "Bench", type: "set", quantity: 2, size: { width: 2, depth: 0.5, height: 0.5 }, material: "oak", sourcePhrase: null }];
+  const rows = [{ element: "Bench", type: "set", quantity: 2, size: { width: 2, depth: 0.5, height: 0.5 }, material: "oak", sourcePhrase: null, assumedSize: { height: 0.5 } }];
   const made = await call("/api/breakdowns/manual", json("POST", { projectId: project.id, brief: "Two oak benches on an empty stage.", discipline: "stage", rows }));
   expect(made.status, await made.clone().text()).toBe(201);
   draft = (await made.json()) as Breakdown;
@@ -65,7 +66,11 @@ it("undoes the first Ask on a built scene", async () => {
   expect((await getScene(user, scene.id)).objects[0].material).toBe("steel");
   const undone = await call(`/api/commands/${command.id}/undo`, json("POST", {}));
   expect(undone.status, await undone.clone().text()).toBe(200);
-  expect((await getScene(user, scene.id)).objects).toEqual(scene.objects);
+  const back = await getScene(user, scene.id);
+  expect(back.objects).toEqual(scene.objects);
+  // The Ask and its undo leave the assumed sizes as the scene was built with.
+  expect(assumedSizes(scene)!.parts).toEqual([{ ids: scene.objects.map((o) => o.id), assumed: { height: 0.5 } }]);
+  expect(back.settings).toMatchObject({ "assumed-sizes": assumedSizes(scene) });
 });
 
 it("makes one scene and one current Take 1 from two confirms and a repeat, and answers with the scene as saved", async () => {
@@ -76,6 +81,7 @@ it("makes one scene and one current Take 1 from two confirms and a repeat, and a
   expect(others).toEqual([]);
   expect(take).toMatchObject({ scene_id: scene.id, number: 1, name: "Take 1", scene_revision: 1 });
   expect((JSON.parse(take.snapshot) as Scene).objects).toEqual(scene.objects);
+  expect(assumedSizes(JSON.parse(take.snapshot) as Scene)).toEqual(assumedSizes(scene));
   const saved = await getScene(user, scene.id);
   expect(takesSettings(saved).currentTakeId).toBe(take.id);
   expect(repeated).toEqual(saved);
@@ -103,6 +109,7 @@ it("saves Take 1 when an interrupted confirm is recovered", async () => {
   expect(((await (await call(`/api/breakdowns/${draft.id}`)).json()) as Breakdown).status).toBe("confirmed");
   const [take] = await takes();
   expect(take).toMatchObject({ scene_id: scene.id, number: 1 });
+  expect(assumedSizes(await getScene(user, scene.id))!.parts).toHaveLength(1);
   expect(takesSettings(await getScene(user, scene.id)).currentTakeId).toBe(take.id);
 });
 

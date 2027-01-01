@@ -8,6 +8,7 @@ import { SEARCHES } from "../services/file-references";
 import { reconcileProjectFiles, sweepProjectFileIndex } from "../services/project-file-index";
 import { sweepUnusedAssets } from "../services/unused-assets";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { createScene } from "./scene-fixtures";
 
 const png = (marker: string) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(marker)]);
 const DAY = 86_400_000;
@@ -266,10 +267,29 @@ describe("unused reference images", () => {
     // A new table goes here only if it cannot hold a file ID or an image key,
     // or another table does for it: a statement names only files of evidence_versions.
     // Checks and receipts of packages (#1488, #1491) note digests of what was sent; they use no project file.
-    const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|api_tokens$|auth_events$|evidence_(sources|items|approvals|pins)$|build_dimension_checks$|build_parts$|connector_|export_dispatches$|export_files$|export_repairs$|export_validation|live_link_|notifications$|oauth_|package_|password_resets$|project_chats$|project_estimate_archives$|project_media_versions$|project_versions$|publication_acknowledgements$|request_|review_|scene_commands$|scene_links$|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
+    // Dead-letter receipts are job/package IDs only; alert state is section, reason and time.
+    const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|alert_state$|dead_letters$|api_tokens$|auth_events$|evidence_(sources|items|approvals|pins)$|build_dimension_checks$|build_parts$|connector_|credit_|export_dispatches$|export_files$|export_repairs$|export_validation|live_link_|notifications$|oauth_|package_|password_resets$|project_chats$|project_estimate_archives$|project_media_versions$|project_versions$|publication_acknowledgements$|request_|review_|scene_commands$|scene_links$|scheduled_runs$|service_|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>();
     const searched = new Set(SEARCHES.map((s) => s.table));
     expect(results.map((t) => t.name).filter((name) => !searched.has(name) && !CANNOT.test(name))).toEqual([]);
+  });
+});
+
+describe("a saved plan", () => {
+  it("counts as a use of the files its steps were given and made, in its own project", async () => {
+    const [given, made, unused] = [(await upload("given")).file, (await upload("made")).file, (await upload("unused")).file];
+    const time = new Date().toISOString(), scene = (await createScene(owner)).id;
+    // The first plan has no project of its own, only a scene.
+    for (const [id, project, onScene, json] of [["plan-a", null, scene, "{}"], ["plan-b", projectId, null, JSON.stringify({ inputs: [{ step: "still", sha256: given.id }] })]])
+      await env.DB.prepare("INSERT INTO generation_plans (id, user_id, project_id, scene_id, request_id, request_sha256, plan_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?1, 'x', ?5, ?6, ?6)")
+        .bind(id, owner.id, project, onScene, json, time).run();
+    await env.DB.prepare("UPDATE scenes SET project_id = ? WHERE id = ?").bind(projectId, scene).run();
+    await env.DB.prepare("INSERT INTO generation_plan_steps (plan_id, step_id, user_id, outputs_json, updated_at) VALUES ('plan-a', 'still', ?, ?, ?)").bind(owner.id, JSON.stringify([made.id]), time).run();
+    const uses = async (file: ProjectFile) => ((await (await requestAs(owner, `${file.url}/uses`)).json()) as { usedBy: FileReference[] }).usedBy;
+    expect(await uses(made)).toEqual([{ kind: "plan", id: "plan-a", name: null, deleted: false }]);
+    expect(await uses(given)).toEqual([{ kind: "plan", id: "plan-b", name: null, deleted: false }]);
+    expect(await uses(unused)).toEqual([]);
+    expect((await requestAs(owner, made.url, { method: "DELETE" })).status).toBe(409);
   });
 });
 

@@ -8,13 +8,11 @@
  * assigns a subscriber's tier from the price's lookup key; the owner sets
  * both in Stripe (see the deployment handoff).
  */
-import { isMonthlyPlanPrice } from "@shared/billing-sale";
+import { planOffer, planOnSale } from "@shared/billing-sale";
+import { FREE_PLAN, paidPlan, planOf, type PaidPlan, type PlanTier } from "@shared/plans";
 import type { BillingStatus } from "@shared/billing-status";
 import { apiRequest } from "@/lib/queryClient";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
-
-export type PlanTier = "concept" | "studio" | "production";
-export type PaidTier = Exclude<PlanTier, "concept">;
 
 /** One product from GET /api/stripe/products. */
 export interface StripeProduct {
@@ -45,43 +43,24 @@ export interface BillingUser {
 /** Statuses in which a subscription still exists and can bill (mirrors the server's checkout guard). */
 const LIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
 
-export function isPaidTier(value: unknown): value is PaidTier {
-  return value === "studio" || value === "production";
-}
 
 /** The plan the server has recorded for this user; anything else is the free tier. */
 export function currentTier(user: BillingUser | null | undefined): PlanTier {
-  const tier = user?.subscriptionTier;
-  return isPaidTier(tier) ? tier : "concept";
+  return planOf(user?.subscriptionTier);
 }
 
-/** The active product for a tier, by its metadata. */
-export function productForTier(products: StripeProduct[], tier: PlanTier) {
-  return products.find((p) => p.active && p.metadata?.tier === tier);
-}
-
-/** A product's flat monthly price, or null when it has none the app can show or sell. */
-export function monthlyPrice(product: StripeProduct | undefined): StripePrice | null {
-  const price = product?.prices.find(
-    (p) =>
-      p.active &&
-      typeof p.unit_amount === "number" &&
-      p.recurring?.interval === "month" &&
-      (p.recurring.usage_type === undefined || p.recurring.usage_type === "licensed") &&
-      (p.recurring.interval_count ?? 1) === 1,
-  );
-  return (price as StripePrice | undefined) ?? null;
-}
+/** The prices of every active product tagged with a tier. An older product can carry the same tag. */
+const pricesForTier = (products: StripeProduct[], tier: PlanTier) =>
+  products.filter((p) => p.active && p.metadata?.tier === tier).flatMap((p) => p.prices);
 
 /**
- * The price sold for a tier: its product's flat monthly price, which must also
- * carry the tier as its lookup key. The webhook assigns a subscriber's plan
+ * The price sold for a tier: the only flat monthly price of its products that also
+ * carries the tier as its lookup key. The webhook assigns a subscriber's plan
  * from the lookup key, so a price without it would take payment and leave the
  * buyer on the free tier.
  */
 export function priceForTier(products: StripeProduct[], tier: PlanTier): StripePrice | null {
-  const price = productForTier(products, tier)?.prices.find(candidate => isMonthlyPlanPrice(candidate, tier));
-  return (price as StripePrice | undefined) ?? null;
+  return planOffer(pricesForTier(products, tier), tier) as StripePrice | null;
 }
 
 /** How long a loaded price list is used before it is read again. */
@@ -94,7 +73,7 @@ export const PLAN_PRICES_FRESH_MS = 5 * 60 * 1000;
  */
 export function planPriceText(products: StripeProduct[], tier: PlanTier): string | null {
   const price = priceForTier(products, tier);
-  if (tier === "concept" && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
+  if (tier === FREE_PLAN && (price ? price.unit_amount === 0 : !pricesForTier(products, tier).some((p) => p.active)))
     return "Free";
   return price ? formatStripeUnitAmount(price.unit_amount, price.currency) : null;
 }
@@ -108,6 +87,8 @@ export type PlanAction =
   | { kind: "checkout"; priceId: string }
   /** No usable Stripe price for this plan. */
   | { kind: "unavailable" }
+  /** The plan is not open yet, whatever Stripe lists. */
+  | { kind: "closed" }
   /** A checkout just finished and Stripe has not confirmed it yet. */
   | { kind: "pending" };
 
@@ -128,7 +109,8 @@ export function planAction(
 ): PlanAction {
   const current = currentTier(user);
   if (tier === current) return { kind: "current" };
-  if (current !== "concept") return { kind: "portal" };
+  if (tier !== FREE_PLAN && !planOnSale(tier)) return { kind: "closed" };
+  if (current !== FREE_PLAN) return { kind: "portal" };
   // Recorded as free, but a subscription still exists (a payment problem or
   // one not yet confirmed): fix it in the portal rather than buy a second.
   if (user?.subscriptionStatus && LIVE_STATUSES.has(user.subscriptionStatus)) return { kind: "portal" };
@@ -160,7 +142,8 @@ export async function runPlanAction(action: PlanAction, go: (url: string) => voi
  * environment). That is not a passing error: say payment is unavailable
  * rather than asking the user to try again.
  */
-export const BILLING_UNAVAILABLE_MESSAGE = "Payment is unavailable: billing is not set up yet. Nothing was charged.";
+export const BILLING_NOT_SET_UP = "Payment is unavailable: billing is not set up yet.";
+export const BILLING_UNAVAILABLE_MESSAGE = `${BILLING_NOT_SET_UP} Nothing was charged.`;
 
 export function isBillingUnavailable(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith("503:");
@@ -173,6 +156,8 @@ export function planActionMessage(action: PlanAction, planName: string): string 
       return `You are already on the ${planName} plan.`;
     case "unavailable":
       return `The ${planName} plan has no price set up yet, so it cannot be bought right now.`;
+    case "closed":
+      return `The ${planName} plan is not open yet. Nothing was charged.`;
     case "pending":
       return "Your last payment is still being confirmed. Your plan updates in a moment.";
     default:
@@ -187,7 +172,7 @@ const INTENT_KEY = "scenographist.plan-intent";
 export const PLAN_INTENT_TTL_MS = 30 * 60 * 1000;
 
 export function rememberPlanIntent(tier: unknown, now = Date.now()) {
-  if (!isPaidTier(tier)) return;
+  if (!planOnSale(tier)) return;
   try {
     sessionStorage.setItem(INTENT_KEY, JSON.stringify({ tier, at: now }));
   } catch {
@@ -196,12 +181,12 @@ export function rememberPlanIntent(tier: unknown, now = Date.now()) {
 }
 
 /** The remembered plan, if any and still fresh, without clearing it. */
-export function peekPlanIntent(now = Date.now()): PaidTier | null {
+export function peekPlanIntent(now = Date.now()): PaidPlan | null {
   try {
     const raw = sessionStorage.getItem(INTENT_KEY);
     if (!raw) return null;
     const { tier, at } = JSON.parse(raw) as { tier?: unknown; at?: unknown };
-    if (isPaidTier(tier) && typeof at === "number" && now - at >= 0 && now - at < PLAN_INTENT_TTL_MS) return tier;
+    if (planOnSale(tier) && typeof at === "number" && now - at >= 0 && now - at < PLAN_INTENT_TTL_MS) return tier;
     sessionStorage.removeItem(INTENT_KEY);
     return null;
   } catch {
@@ -218,17 +203,17 @@ export function clearPlanIntent() {
 }
 
 /** Read and clear the remembered plan. */
-export function takePlanIntent(now = Date.now()): PaidTier | null {
+export function takePlanIntent(now = Date.now()): PaidPlan | null {
   const tier = peekPlanIntent(now);
   clearPlanIntent();
   return tier;
 }
 
 /** Read the plan from a /login?next=checkout&tier=… link. */
-export function planIntentFromSearch(search: string): PaidTier | null {
+export function planIntentFromSearch(search: string): PaidPlan | null {
   const params = new URLSearchParams(search);
   const tier = params.get("tier");
-  return params.get("next") === "checkout" && isPaidTier(tier) ? tier : null;
+  return params.get("next") === "checkout" && planOnSale(tier) ? tier : null;
 }
 
 // After Stripe sends the user back, the webhook records the plan a little

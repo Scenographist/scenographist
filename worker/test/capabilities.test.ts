@@ -17,7 +17,7 @@ import {
 import { overrideProvider } from "../services/providers";
 import { quoteJob } from "../services/jobs";
 import { assistanceModel, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
-import { COMMAND_MODEL } from "../services/sceneCommands";
+import { BREAKDOWN_MODEL } from "../services/breakdown";
 import { makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 import { buildOverview } from "../services/admin/overview";
 import { createScene } from "./scene-fixtures";
@@ -95,7 +95,8 @@ describe("evaluation per environment", () => {
         "analysis.reference-images": "disabled:terms_unconfirmed",
         // The binding is present; the configured text model is retired (assistanceModels.ts).
         "analysis.breakdown": "disabled:runtime_not_permitted",
-        "analysis.commands": "disabled:runtime_not_permitted",
+        // Read by fixed rules, so no binding, model or policy decides it.
+        "analysis.commands": "available:ok",
         // None of these has a machine to run on (#1143).
         "inference.first-party": "disabled:no_machine",
         "render.still": "disabled:no_machine",
@@ -152,26 +153,31 @@ describe("evaluation per environment", () => {
 });
 
 describe("first-party rows (#1143)", () => {
-  const commands = (over: Record<string, unknown> = {}) =>
-    byId(evaluateCapabilities({ ...envFor("staging"), ...over } as unknown as typeof env, [], AT).capabilities)["analysis.commands"];
+  const row = (id: string, over: Record<string, unknown> = {}) =>
+    byId(evaluateCapabilities({ ...envFor("staging"), ...over } as unknown as typeof env, [], AT).capabilities)[id];
 
-  it("gives the command rail each reason in turn: policy, binding, retired model, then available", () => {
-    const manual = "You can still change objects directly.";
-    expect(commands({ EXECUTION_POLICY: "first-party-only", AI: undefined })).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
-    expect(commands({ AI: undefined })).toMatchObject({ state: "unconfigured", reason: "binding_missing", missing: ["AI"] });
+  it("gives a capability that asks a model each reason in turn: policy, binding, retired model, then available", () => {
+    const breakdown = (over?: Record<string, unknown>) => row("analysis.breakdown", over), manual = "You can still write it by hand.";
+    expect(breakdown({ EXECUTION_POLICY: "first-party-only", AI: undefined })).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
+    expect(breakdown({ AI: undefined })).toMatchObject({ state: "unconfigured", reason: "binding_missing", missing: ["AI"] });
     const restorePolicy = overrideRuntimePolicy(workersAiAllowedPolicy);
     try {
-      expect(commands()).toMatchObject({ state: "disabled", reason: "model_retired", message: `Editing by written command is not offered yet. ${manual}` });
-      const restoreModel = overrideAssistanceModel({ ...assistanceModel(COMMAND_MODEL)!, status: "available", retiredOn: null });
+      expect(breakdown()).toMatchObject({ state: "disabled", reason: "model_retired", message: `Brief breakdown is not offered yet. ${manual}` });
+      const restoreModel = overrideAssistanceModel({ ...assistanceModel(BREAKDOWN_MODEL)!, status: "available", retiredOn: null });
       try {
-        expect(commands()).toMatchObject({ state: "available", reason: "ok" });
+        expect(breakdown()).toMatchObject({ state: "available", reason: "ok" });
       } finally {
         restoreModel();
       }
     } finally {
       restorePolicy();
     }
-    expect(commands()).toMatchObject({ reason: "runtime_not_permitted", message: `Editing by written command does not run here. ${manual}` });
+    expect(breakdown()).toMatchObject({ reason: "runtime_not_permitted", message: `Brief breakdown does not run here. ${manual}` });
+  });
+
+  it("offers written changes with no binding and hosted work refused, and says only what the rules do", () => {
+    expect(row("analysis.commands", { EXECUTION_POLICY: "first-party-only", AI: undefined }))
+      .toMatchObject({ state: "available", reason: "ok", message: "Reading simple written changes is available." });
   });
 
   it("names the missing machine first; with one ready, stills are still not offered", () => {
@@ -438,7 +444,7 @@ describe("admin readiness: configured is not verified (billing)", () => {
     return `t=${t},v1=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
   };
   const deliver = async (id: string, type: string, object: Record<string, unknown> = {}) => {
-    const payload = JSON.stringify({ id, type, created: Math.floor(NOW / 1000), data: { object } });
+    const payload = JSON.stringify({ livemode: false, id, type, created: Math.floor(NOW / 1000), data: { object } });
     const res = await request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": await sign(payload) }, body: payload });
     expect(res.status).toBe(200);
   };

@@ -12,14 +12,14 @@ State on 26 December 2026. The code is in [`integrations/`](../integrations/READ
 
 | | Blender | Unreal | Unity |
 | --- | --- | --- | --- |
-| Reads | A published take (Download file drop) | An engine pack for Unreal and its receipt | An engine pack for Unity and its receipt |
+| Reads | A published take, downloaded in Blender or in Studio | An engine pack for Unreal and its receipt | An engine pack for Unity and its receipt |
 | Checks every file's size and digest before it starts | Yes | Written, not run in Unreal | Written, not run |
 | Keeps the object id and the package digest | On each object | As actor tags | On a component |
 | Updates by id | Yes | Written, not run in Unreal | Written, not run |
 | Collision by object id | Not in a published take | Written, not run in Unreal | Written, not run |
 | Detail levels from the manifest | Not in a published take | Written, not run in Unreal | Written, not run |
 | Return file for Review return | Yes | No | No |
-| Lists scenes with a token | Yes | No | No |
+| Lists scenes and published takes with a token | Yes | No | No |
 
 All three follow the same rules:
 
@@ -38,7 +38,8 @@ All three follow the same rules:
 
 ## Sign-in
 
-- A token works only on the MCP address. There it can list scenes. No MCP tool lists published takes or downloads their files, so a person downloads the file in Studio. Listing takes from Blender needs a new route or tool.
+- A token works only on the MCP address (docs/mcp.md). Blender uses three of its tools: `list_scenes`, `list_publications` and `get_publication`. The last two need the export permission. The download link they give works for ten minutes, must be on the same server, and is opened without the token. The take is then checked against its listed digest.
+- This was tested with a stand-in for the server, on one computer. It has not been run against a real Scenographist.
 - The server has a browser sign-in with a return to the same computer. The token it gives has the same limits, so the extension does not use it.
 - Studio shows a package's receipt but has no button to save it. A signed-in person can save the answer of `/api/exports/EXPORT_ID/receipts/NUMBER` from the browser. The importers read that file as it is.
 
@@ -65,7 +66,7 @@ Every line must say `ok`. Copy `OUT/record.json` to `docs/receiving/` with the d
 
 1. Install the ZIP. Import a real take, move one object and save a return file.
 2. Load it in **Review return** in Studio. Only that object may be offered.
-3. With online access on, list the scenes with a test token. Revoke the token and check that the list is refused.
+3. With online access on, list the scenes and published takes with a test token that has the export permission, and open one. Try a token without that permission: Blender must say what is missing. Revoke the token and check that the lists are refused.
 
 ## Qualify Unreal or Unity
 

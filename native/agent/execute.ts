@@ -10,9 +10,10 @@
 import type { FleetAttemptLog } from '../../shared/fleet';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { chmod, lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentConfig } from './config';
+import { ID, type AgentConfig } from './config';
 import { recipeCommand, RECIPE_ENV } from './isolation';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type ControlPlane, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
@@ -20,7 +21,6 @@ import { AGENT_ROOT, RECIPES, resolveRecipe, type RecipeEntry } from './recipes'
 import { limitedGroup, needsEnforcedLimits, OUTPUT_TOO_LARGE, SCRATCH_FULL, WATCHDOG_GRACE_MS, type LimitedGroup } from './limits';
 import { overLimit, recipeLimits, treeUsage, type RecipeLimits } from './usage';
 
-const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const NAME = /^[a-z][a-z0-9-]{0,40}$/;
 
 export class ExecutionError extends Error {
@@ -65,7 +65,19 @@ export function preflight(a: Assignment, config: Pick<AgentConfig, 'limits'> & P
 }
 
 export const bindingOf = (a: Assignment) => (a.binding ? { binding: a.binding } : {});
-export const attemptDir = (scratchRoot: string, a: Pick<Assignment, 'jobId' | 'attemptId'>) => path.join(scratchRoot, a.jobId, a.attemptId);
+export function attemptDir(scratchRoot: string, a: Pick<Assignment, 'jobId' | 'attemptId'>) {
+  if (!ID.test(a.jobId) || !ID.test(a.attemptId)) throw new ExecutionError('refused', 'Job and attempt ids must be short identifiers');
+  return path.join(scratchRoot, a.jobId, a.attemptId);
+}
+/** Removes an attempt's folder, also when its recipe took away the rights to do so. Never follows a link. */
+export async function removeAttempt(dir: string) {
+  const unlock = async (at: string) => {
+    if (!(await lstat(at).catch(() => null))?.isDirectory()) return;
+    await chmod(at, 0o700);
+    for (const entry of await readdir(at, { withFileTypes: true })) if (entry.isDirectory()) await unlock(path.join(at, entry.name));
+  };
+  await rm(dir, { recursive: true, force: true }).catch(async () => { await unlock(dir); await rm(dir, { recursive: true, force: true }); });
+}
 
 /** A contract output must be a regular file directly inside out/, not a link or a path elsewhere. */
 export async function confinedOutput(dir: string, name: string): Promise<string> {
@@ -74,9 +86,25 @@ export async function confinedOutput(dir: string, name: string): Promise<string>
   const stat = await lstat(file).catch(() => null);
   if (!stat) throw new ExecutionError('output', `Recipe did not write ${name}`);
   if (!stat.isFile()) throw new ExecutionError('output', `${name} is not a regular file`);
-  const [real, root] = await Promise.all([realpath(file), realpath(out)]);
-  if (path.dirname(real) !== root) throw new ExecutionError('output', `${name} resolves outside the attempt directory`);
+  // The attempt's own folder is the agent's. The recipe may have replaced out/ itself by a link.
+  const [real, root] = await Promise.all([realpath(file), realpath(dir)]);
+  if (path.dirname(real) !== path.join(root, 'out')) throw new ExecutionError('output', `${name} resolves outside the attempt directory`);
   return real;
+}
+
+/** Reads an output once, so that what was checked is what is uploaded, and never more than its limit. */
+async function readOutput(dir: string, slot: Assignment['outputs'][number]): Promise<Buffer> {
+  // Not through a link, and without waiting for a pipe: a process left behind may still change the file.
+  const handle = await open(await confinedOutput(dir, slot.name), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(e => { throw e instanceof ExecutionError ? e : new ExecutionError('output', `${slot.name} changed while it was read`); });
+  try {
+    const stat = await handle.stat(), named = await lstat(await confinedOutput(dir, slot.name));
+    if (!stat.isFile() || stat.ino !== named.ino || stat.dev !== named.dev) throw new ExecutionError('output', `${slot.name} changed while it was read`);
+    if (stat.size > slot.maxBytes) throw new ExecutionError('output', `${slot.name} is ${stat.size} bytes, over its ${slot.maxBytes}-byte limit`);
+    const bytes = Buffer.alloc(stat.size);
+    let read = 0;
+    for (let n = 1; n && read < bytes.length; read += n) n = (await handle.read(bytes, read, bytes.length - read, read)).bytesRead;
+    return bytes.subarray(0, read);
+  } finally { await handle.close(); }
 }
 
 export async function directoryBytes(dir: string): Promise<number> {
@@ -151,7 +179,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
   }, o.renewEveryMs ?? Math.max(250, Math.floor(lease / 3)));
   let result: FinalResult, group: LimitedGroup | null = null;
   try {
-    await rm(dir, { recursive: true, force: true });
+    await removeAttempt(dir);
     await mkdir(path.join(dir, 'in'), { recursive: true, mode: 0o700 });
     await mkdir(path.join(dir, 'out'), { recursive: true, mode: 0o700 });
     await progress('accepted');
@@ -210,18 +238,18 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
         else resolve();
       });
     });
-    const outputs: FinalResult['outputs'] = [];
+    const outputs: FinalResult['outputs'] = [], bodies: Buffer[] = [];
     for (const slot of a.outputs) {
-      const file = await confinedOutput(dir, slot.name), bytes = await readFile(file);
-      if (bytes.length > slot.maxBytes) throw new ExecutionError('output', `${slot.name} is ${bytes.length} bytes, over its ${slot.maxBytes}-byte limit`);
+      const bytes = await readOutput(dir, slot);
+      bodies.push(bytes);
       outputs.push({ name: slot.name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
     }
     await progress('outputs-written');
     if (stopReason) throw stopReason;
     // Only contract-named outputs leave the node; anything else the recipe wrote stays in scratch and is deleted.
-    for (const slot of a.outputs) {
+    for (const [i, slot] of a.outputs.entries()) {
       if (stopReason) throw stopReason;
-      const body = await readFile(path.join(dir, 'out', slot.name));
+      const body = bodies[i];
       await retryTransient(() => o.control.upload(o.identity(), a, slot.name, body), o, `upload ${slot.name}`, TRANSFER_TRIES, () => stopReason, () => note({ event: 'retry', transfer: 'upload' }));
     }
     await progress('uploaded');
@@ -238,7 +266,8 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     o.signal.removeEventListener('abort', onCancel);
     if (child && (child as ChildProcess).exitCode === null && (child as ChildProcess).pid) try { process.kill(-(child as ChildProcess).pid!, 'SIGKILL'); } catch { /* gone */ }
     await group?.remove().catch(e => o.log('error', 'control group left behind', { jobId: a.jobId, error: (e as Error).message }));
-    await rm(dir, { recursive: true, force: true });
+    // The result still counts if this fails.
+    await removeAttempt(dir).catch(e => o.log('error', 'attempt files left behind', { jobId: a.jobId, error: (e as NodeJS.ErrnoException).code ?? 'unknown' }));
   }
   if (!publishable) return null;
   await sendLog(a, record, o);

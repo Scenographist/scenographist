@@ -15,7 +15,7 @@
  },
  "checks": [
   {
-   "check": "offline Blender does not list scenes",
+   "check": "offline Blender does not list scenes or takes",
    "passed": true
   },
   {
@@ -48,6 +48,22 @@
   },
   {
    "check": "the take again changes nothing",
+   "passed": true
+  },
+  {
+   "check": "published takes are listed",
+   "passed": true
+  },
+  {
+   "check": "a listed take is downloaded and checked",
+   "passed": true
+  },
+  {
+   "check": "the token is not sent with the download",
+   "passed": true
+  },
+  {
+   "check": "a take that is not the one listed is refused",
    "passed": true
   },
   {

@@ -8,7 +8,7 @@ import { readScene } from "../services/takes";
 import { routeWrittenRequest } from "../services/requestRouter";
 import { parseBody } from "./projects";
 
-const input = z
+export const requestInput = z
   .object({
     text: z.string().trim().min(1).max(4000),
     sceneId: z.string().min(1).max(100).optional(),
@@ -21,7 +21,7 @@ const input = z
 
 const requests = new Hono<AppEnv>();
 requests.post("/api/requests", rateLimit("RL_GENERATION"), async (c) => {
-  const { sceneId, ...request } = await parseBody(await c.req.json().catch(() => null), input);
+  const { sceneId, ...request } = await parseBody(await c.req.json().catch(() => null), requestInput);
   const userId = c.get("userId");
   if (sceneId) await ownedScene(c.env.DB, sceneId, userId);
   c.header("Cache-Control", "private, no-store");
