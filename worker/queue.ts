@@ -7,8 +7,10 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
+import { accountPlan, limitOf, requireJobKind } from "./services/entitlements";
 import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
+import { notifyJob } from "./services/notifications";
 import { withoutDrawing } from "../shared/drawing/document";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
@@ -16,11 +18,13 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob, SCENE_GONE } from "./services/jobs";
+import { stayingAccount } from "./db/deleted";
+import { startsFromPicture } from "./services/pricing";
+import { cancelJob, quoteJob, refuseQueuedJob, SCENE_GONE, showStopped } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
-import { assertReserved, settleJobCredits } from "./services/job-credits";
+import { sendRefusal, settleJobCredits } from "./services/job-credits";
 import { ApiError } from "./lib/errors";
 import { ownsKey } from "./lib/storage-keys";
 import { filesNamed, requireUsableFiles } from "./services/file-scan";
@@ -152,7 +156,7 @@ export async function handleQueueBatch(
 
 /** Equals max_retries for the consumer in wrangler.toml; keep them together. */
 export const MAX_START_ATTEMPTS = 3;
-/** Provider tasks one user may have running at once; the rest stay queued. */
+/** Provider tasks one user may have running at once when the plan sets no number; the rest stay queued. */
 export const RUNNING_CAP = 4;
 /** Delay before a capped message is looked at again. */
 export const CAP_DELAY_SECONDS = 30;
@@ -182,14 +186,11 @@ export async function handleGenerationBatch(
       // working on.
       if (message.attempts >= MAX_START_ATTEMPTS || (error instanceof ApiError && error.status >= 400 && error.status < 500)) {
         const reason =
-          error instanceof ApiError ? error.message : "Could not start generation";
-        await env.DB.prepare(
-          "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'queued'",
-        )
-          .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId)
-          .run();
+          error instanceof SubmissionBusy ? "The provider is busy. Try again later." : error instanceof ApiError ? error.message : "Could not start generation";
+        await refuseQueuedJob(env, stoppedJob(message.body), reason);
         await settleJobCredits(env, message.body.userId, message.body.jobId);
         await publishJob(env, message.body.userId, message.body.jobId);
+        await notifyJob(env, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -270,17 +271,32 @@ async function recordUnbilledCancellation(
     .run();
 }
 
+/** What the scene needs to show that a job stopped. The scene update checks it against the stored job. */
+const stoppedJob = (job: GenerationMessage) => ({
+  jobId: job.jobId,
+  userId: job.userId,
+  kind: job.kind ?? "prompt",
+  provider: job.provider!,
+  sceneId: "sceneId" in job ? job.sceneId : null,
+  objectId: "objectId" in job ? job.objectId : null,
+});
+
 export async function startJob(
   job: GenerationMessage,
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status,cost_credits,kind,provider,scene_id,object_id,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits,kind,provider,scene_id,object_id,quality,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; request_json: string | null }>();
+    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; quality: Quality | null; request_json: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
+  // Its owner asked for the account to be deleted (#1116): end it here, which gives its credits back.
+  if (!(await env.DB.prepare(`SELECT ${stayingAccount("?")} AS ok`).bind(job.userId).first<number>("ok"))) {
+    await cancelJob(env, job.userId, job.jobId, "The account is being deleted");
+    return "skipped";
+  }
 
   if (!row.provider) throw new ApiError(400, "Stored generation request has no provider");
   // The durable recovery record can redeliver the stored request. A stale or
@@ -306,27 +322,29 @@ export async function startJob(
   // Checked again here: a check can be withdrawn while the job waits.
   await requireUsableFiles(env, job.userId, filesNamed(job));
 
-  if (executionRefused(env, provider)) {
-    // Decided before the cap and the retry budget, so a redelivered or
-    // replayed message ends here. A row with no recorded start keeps no quote.
-    const time = new Date().toISOString();
-    await env.DB.prepare(
-      `UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ?,
-         cost_credits = CASE WHEN started_at IS NULL AND provider_job_id IS NULL THEN NULL ELSE cost_credits END
-       WHERE id = ? AND user_id = ? AND status = 'queued'`,
-    )
-      .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
-      .run();
+  // Decided before the cap and the retry budget, so a redelivered or
+  // replayed message ends here.
+  const refusal = executionRefused(env, provider)
+    ? HOSTED_OFF
+    : await sendRefusal(env, job.userId, job.jobId, { kind, provider, quality: row.quality, reference: startsFromPicture(row.request_json) });
+  if (refusal) {
+    await refuseQueuedJob(env, { jobId: job.jobId, userId: job.userId, kind, provider, sceneId: row.scene_id, objectId: row.object_id }, refusal);
     await publishJob(env, job.userId, job.jobId);
+    await notifyJob(env, job.jobId);
     return "skipped";
   }
+
+  // The plan as it is now, not as it was when the job was queued (#1273).
+  const account = await accountPlan(env.DB, job.userId);
+  requireJobKind(account, { kind, quality: row.quality });
+  const runningCap = limitOf(account.values, "jobs.running") ?? RUNNING_CAP;
 
   const running = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'running'",
   )
     .bind(job.userId)
     .first<{ n: number }>();
-  if ((running?.n ?? 0) >= RUNNING_CAP) return "capped";
+  if ((running?.n ?? 0) >= runningCap) return "capped";
 
   const adapter = findAdapter(kind, provider);
   if (!adapter) throw new ApiError(503, `No ${kind} adapter for ${provider}`);
@@ -339,8 +357,6 @@ export async function startJob(
       409,
       "The recorded quote changed; request a new estimate",
     );
-  const quality = "quality" in job ? (job.quality ?? null) : null;
-  await assertReserved(env, job.userId, job.jobId, { kind, provider, quality });
   await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 
@@ -379,10 +395,10 @@ export async function startJob(
   // Separate SELECT/UPDATE operations allow concurrent consumers to overspend.
   const claimed = await env.DB.prepare(
     `UPDATE generation_jobs SET status = 'running'
-    WHERE id = ? AND user_id = ? AND status = 'queued'
+    WHERE id = ? AND user_id = ? AND status = 'queued' AND ${stayingAccount("generation_jobs.user_id")}
     AND (SELECT COUNT(*) FROM generation_jobs WHERE user_id = ? AND status = 'running') < ?`,
   )
-    .bind(job.jobId, job.userId, job.userId, RUNNING_CAP)
+    .bind(job.jobId, job.userId, job.userId, runningCap)
     .run();
   if (!claimed.meta.changes) {
     const current = await env.DB.prepare(
@@ -467,7 +483,7 @@ export async function startJob(
         error instanceof ApiError && error.status === 409
           ? error
           : new SubmissionUnknown();
-      await env.DB.prepare(
+      const ended = await env.DB.prepare(
         "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running' AND provider_job_id IS NULL",
       )
         .bind(
@@ -479,7 +495,9 @@ export async function startJob(
           job.userId,
         )
         .run();
+      if (ended.meta.changes) await showStopped(env, stoppedJob(job), failure.message);
       await publishJob(env, job.userId, job.jobId);
+      await notifyJob(env, job.jobId);
       throw failure;
     }
     await env.DB.prepare(

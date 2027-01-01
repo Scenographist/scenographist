@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { projectName, trySample } from './new-scene';
+import { openObjects, toAdvanced, toSimple, toolsButton } from './simple-studio';
 
 // A new browser: no stored workspace, so Studio opens in Guided.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -13,9 +15,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await fixtureOwner(context, `first-steps-${size.width}`);
   await page.goto('/dashboard');
   await page.getByTestId('first-run').getByRole('button', { name: /^Try a sample/ }).click();
-  const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await sheet.getByLabel('Project name', { exact: true }).fill('Synthetic first project');
-  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
+  await projectName(page).fill('Synthetic first project');
+  await trySample(page);
   await expect(page).toHaveURL(/\/studio\//);
   const id = new URL(page.url()).pathname.split('/').pop()!;
   const steps = page.getByTestId('first-steps'), next = page.getByTestId('first-steps-next');
@@ -29,7 +30,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   }
 
   // One edit, saved on its own; Undo; and a switch of workspace is not a reopening.
-  const row = page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option').first();
+  const row = (await openObjects(page)).getByRole('option').first();
   await row.focus(); await page.keyboard.press('Enter');
   const height = page.getByLabel('Height', { exact: true });
   await height.fill('2.5'); await height.press('Enter');
@@ -42,8 +43,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Undo scene edit' }).click();
   await expect(next).toContainText('First scene · 4 of 6 · Leave, and open it again');
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Guided', exact: true }).click();
+  await toAdvanced(page);
+  await toSimple(page);
   await expect(next).toContainText('Leave, and open it again');
   await steps.getByRole('button', { name: 'All steps' }).click();
   await expect(steps.getByRole('listitem').filter({ hasText: 'done' })).toHaveCount(4);
@@ -55,7 +56,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await page.reload();
   await expect(next).toContainText('Leave, and open it again');
   if (phone) await page.getByRole('banner').getByRole('button', { name: /Back/ }).or(page.getByRole('banner').getByRole('link', { name: /Back/ })).first().click();
-  else await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Scenes', exact: true }).click();
+  else await page.getByRole('navigation', { name: 'Primary' }).getByTestId('link-scenes').click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByTestId('resume')).toBeVisible();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('scenographist.first-run')), 'no second first run').toBeNull();
@@ -73,7 +74,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   // Hidden for good, unless asked for.
   await steps.getByRole('button', { name: 'Hide first scene steps' }).click();
   await expect(steps).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Scene tools', exact: true })).toBeFocused();
+  await expect(toolsButton(page)).toBeFocused();
   if (phone) expect((await page.getByTestId('guided-scene').boundingBox())!.height).toBe(canvas.height);
   await page.reload();
   await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);

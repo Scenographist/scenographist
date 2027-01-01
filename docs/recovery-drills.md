@@ -11,13 +11,13 @@ console shows it as the "Recovery check" panel on the Operations overview.
 - **`degraded`** when a row names a missing object or an object has no owning row.
 - **Partial checks.** A bound that cut a check short is stated in `reason` ("partial check: …") and marked "partial" on the figure, never reported as a full pass.
 - **`unavailable`** (`source query failed`, no `data`) when D1 or R2 cannot be read.
-- **Dead letters** show as "not observable here", not 0.
+- **Dead letters** show how many were recorded in the last 24 hours (#1325).
 
 | Measure | Source | Notes |
 | --- | --- | --- |
 | Queue age by workload, failed exports | #166 `worker/services/admin/overview.ts` | Already in the overview; not duplicated here. |
 | Retry continuations and failed jobs, last 24 h | `generation_jobs.retry_of`, `status` | |
-| Dead letters | — | Not observable from the Worker: the dead-letter queue has no consumer. The report says so instead of returning 0. Read the depth in the Cloudflare dashboard. |
+| Dead letters | `dead_letters` | Recorded in the last 24 hours. One that could not be recorded yet is still in its queue: read the depth in the Cloudflare dashboard. |
 | Rows whose object is missing | Newest succeeded `generation_jobs` (output keys) and `export_files` | `HEAD` per key, bounded by `rowLimit` (200). |
 | Objects with no row | R2 `users/` listing, bounded by `listLimit` (5000) | Only owned prefixes are checked: `models/`, `layouts/`, `worlds/<object>/<job>/`, `exports/<package>/`, and project files `projects/<project>/files/<sha256>` (#152; the project must exist and belong to the user in the key). User uploads are never reported as orphans. |
 

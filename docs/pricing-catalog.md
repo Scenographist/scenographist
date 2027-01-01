@@ -37,7 +37,7 @@ cost and is never a retail line.
 
 **Kept out:**
 - **Test fixtures** have `kind: "fixture"` and live in `worker/test/fixtures/rate-cards.ts`. Live lookups refuse them.
-- **Owned-GPU tariffs, subscriptions and signup allowances** are separate decisions. A card only accepts `hosting: "cloudflare-workers-ai"`.
+- **Owned-GPU tariffs** (`shared/pricing/tariff.ts`, empty), **subscriptions and signup allowances** are separate decisions. A card only accepts `hosting: "cloudflare-workers-ai"`.
 - **Currencies other than USD** are refused, not defaulted.
 
 **Credit conversion:** today's fixed `CREDIT.usd = 0.02` in `worker/services/pricing.ts` is recorded as `credits/provisional-0.02` with `approved: false`. Quotes therefore show credits as unavailable until the owner approves a conversion version.

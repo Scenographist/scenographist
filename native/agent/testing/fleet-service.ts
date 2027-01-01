@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stringify } from 'smol-toml';
 import { unstable_dev } from 'wrangler';
-import type { FleetAction, FleetAssignment, FleetAttemptLog, FleetReceipt } from '../../../shared/fleet';
+import type { FleetDeviceClass, FleetAction, FleetAssignment, FleetAttemptLog, FleetReceipt } from '../../../shared/fleet';
 import { Agent, type AgentOptions } from '../agent';
 import { installedDigest } from '../capabilities';
 import type { AgentConfig } from '../config';
@@ -24,12 +24,11 @@ export type Intercept = (path: string, send: (init?: RequestInit) => Promise<Res
 export interface AttemptRow { id: string; number: number; outcome: string | null; failure: string | null; nodeId: string; slotId: string; ms: number | null; status: string; requestId: string }
 export type FleetService = Awaited<ReturnType<typeof startFleetService>>;
 
-/** Statements of the migrations the fleet needs. A trigger body holds its own semicolons. */
+/** Statements of every migration, as in a real database: a finished job also settles its usage. A trigger body holds its own semicolons. */
 async function migrations() {
-  const folder = path.join(root, 'migrations'), read = async (f: string) => (await readFile(path.join(folder, f), 'utf8')).replace(/^\s*--.*$/gm, '');
-  const audit = await read('0013_admin.sql'), files = (await readdir(folder)).filter(f => /fleet/.test(f)).sort();
-  const texts = [audit.slice(audit.indexOf('CREATE TABLE admin_audit'), audit.indexOf('CREATE TABLE request_rollups')), ...await Promise.all(files.map(read))];
-  return texts.flatMap(sql => (sql.match(/\s*CREATE TRIGGER[\s\S]*?\nEND;|[^;]+;/g) ?? []).map(s => s.trim()).filter(Boolean));
+  const folder = path.join(root, 'migrations'), files = (await readdir(folder)).filter(f => f.endsWith('.sql')).sort();
+  const texts = await Promise.all(files.map(async f => (await readFile(path.join(folder, f), 'utf8')).replace(/^\s*--.*$/gm, '')));
+  return texts.flatMap(sql => (sql.match(/\s*CREATE TRIGGER[\s\S]*?\bEND;|[^;]+;/g) ?? []).map(s => s.trim()).filter(Boolean));
 }
 
 /** `approved` is the bundle digest the service accepts; without it, this checkout's own. */
@@ -65,14 +64,15 @@ export async function startFleetService(approved?: string) {
       return service.intercept ? service.intercept(target.pathname, send, init) : send();
     },
     sql: async (...statements: string[]) => assert.equal((await step('setup', { statements })).status, 200),
-    grant: async () => { const code = randomBytes(32).toString('base64url'); await step('grant', { code }); return code; },
+    /** A code for a node with the harness's synthetic GPU, or the kind of device given. */
+    grant: async (deviceClass: FleetDeviceClass = 'gpu-simulated') => { const code = randomBytes(32).toString('base64url'); await step('grant', { code, deviceClass }); return code; },
     /** An enrolled agent, or the same node again when given its earlier config. */
-    agent: async (options: Partial<AgentOptions> = {}, existing?: AgentConfig) => {
+    agent: async (options: Partial<AgentOptions> = {}, existing?: AgentConfig, deviceClass?: FleetDeviceClass) => {
       const config = existing ?? await tempConfig({ environment: 'test', pool: 'local', slots: 1, serviceUrl: SERVICE }), lines: string[] = [];
       let agent!: Agent;
       agent = new Agent({ config, control: new HttpControlPlane(SERVICE, service.wire), probes: { ...fakeProbes, digest: async () => runtime }, sleep: async () => {}, retryMs: 5,
         log: createLogger(l => lines.push(l), () => agent.secrets()), ...options });
-      await agent.start(existing ? undefined : await service.grant());
+      await agent.start(existing ? undefined : await service.grant(deviceClass));
       return { agent, config, lines };
     },
     admit: async (jobId: string, assignment: FleetAssignment, files: Record<string, Uint8Array> = {}, { tenant = 'tenant-a', maxAttempts = 2 } = {}) =>

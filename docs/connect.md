@@ -4,10 +4,10 @@ The Apps page opens with a Connect directory: every connector, grouped by
 **Venue input**, **Scene automation** and **Handoff**, and each Live link token
 as a connection.
 
-From a project, open **Add attachment**, then **Connectors**. The sheet shows
-the project's name and grants scoped to the project or one of its scenes. The
-full list, including grants that cover all scenes, is available in Apps. If
-the scene list fails to load, project grants stay visible while scene-only
+From a project, choose **Open conversations**, then **Add attachment**, then
+**Connectors**. The sheet shows the project's name and grants scoped to the
+project or one of its scenes. The full list, including grants that cover all
+scenes, is available in Apps. If the scene list fails to load, project grants stay visible while scene-only
 grants wait for a successful retry. Closing the sheet returns focus to the
 attachment button and preserves the draft in the composer.
 
@@ -23,9 +23,33 @@ Every connector in `client/src/components/connect/catalogue.ts` declares one:
 
 A test asserts that no `files` connector is labelled live. A connector is
 marked **Available** only when this build does it. Otherwise it reads **Not
-available yet** with its issue, or, for Blender, Unreal Engine and Unity,
-**Receiving application not verified**. Our MCP side is built, but no bridge
-inside those applications has been verified (see `docs/mcp.md`).
+available yet** with its issue.
+
+## One card per application (#1283)
+
+Claude, ChatGPT, Godot, Blender, Unreal Engine and Unity each have a card. The
+card's state is never typed into the catalogue. `applicationStatus` in
+`shared/connector-applications.ts` reads it from `APPLICATION_RECORDS`, where
+each line names a dated file in `docs/receiving` or `docs/evidence`:
+
+| State | When |
+| --- | --- |
+| Available | The newest record passed and covers the whole run |
+| Partly tested | The newest record passed, but some steps were not done |
+| Last test failed | The newest record failed |
+| Last test is out of date | A weekly check failed, or no pass was recorded for nine days |
+| Not yet opened in … | A 3D application with no record (Unreal Engine and Unity, until #562) |
+| Not tested yet | An assistant with no record |
+
+The weekly Godot job cannot write to the repository, and the app does not ask
+GitHub. Someone must add each pass to `SCHEDULED_CHECKS`; if nobody does, or the
+job fails, the card goes out of date by itself. To say so at once, record the
+failure there.
+
+The assistant cards show the address with a copy button, how to sign in or use
+a token, the permissions, and that a sign-in cannot spend. To test one for
+real, follow [connector-runs.md](connector-runs.md). The order of the cards is
+an owner decision (#1311); today they follow the groups on the page.
 
 ## Connections
 
@@ -111,4 +135,4 @@ npm run test:client -- client/src/components/connect/directory.test.tsx --maxWor
 SCENOGRAPHIST_E2E_PORT=50674 npx playwright test tests/e2e/connect-directory.spec.ts --max-failures=1
 ```
 
-Speckle is now listed under **Venue input**, coming in, to match #143's read-only import. It was previously listed as an outbound handoff. Its offline boundary on this contract (version-pinned preview, units, axis, origin offset and source ids) is in `docs/speckle-import.md`; the connector stays not available.
+Speckle is now listed under **Venue input**, coming in, to match #143's read-only import. It was previously listed as an outbound handoff. Its offline boundary on this contract (version-pinned preview, units, axis, origin offset and source ids) is in `docs/speckle-import.md`, with its routes, stores and reader (#1124, #1125). It is switched off by default, so the connector stays not available. When its catalogue entry becomes available, the directory also lists Speckle connections with a Revoke button.

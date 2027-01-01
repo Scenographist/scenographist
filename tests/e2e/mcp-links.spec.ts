@@ -19,10 +19,11 @@ test('MCP token activity, live Studio moves and revocation stay truthful across 
   async function liveTab() {
     await page.getByRole('button', { name: 'Export', exact: true }).click();
     await page.getByRole('tab', { name: 'Live link', exact: true }).click();
-    return page.getByTestId('live-link-blender');
+    return page.getByTestId(/^live-link-(?!tab)/);
   }
   let row = await liveTab();
-  await expect(row.getByText('No token', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Nothing is connected to this scene yet/)).toBeVisible();
+  await expect(row).toHaveCount(0);
   await page.keyboard.press('Escape');
   const minted = await context.request.post('/api/tokens', { data: { label: 'HTTP fixture only', clientKind: 'blender', sceneId: scene.id } });
   expect(minted.status()).toBe(201);
@@ -61,7 +62,7 @@ test('MCP token activity, live Studio moves and revocation stay truthful across 
     await page.setViewportSize(viewport);
     row = await liveTab();
     await expect(row.getByText('Scene read recently', { exact: true })).toBeVisible();
-    await expect(page.getByText(/Connection states reflect token activity/)).toBeVisible();
+    await expect(page.getByText(/what each connection last read/)).toBeVisible();
     await expect(row.getByRole('button', { name: 'Push changes (0)', exact: true })).toBeDisabled();
     const bounds = await row.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
@@ -74,5 +75,6 @@ test('MCP token activity, live Studio moves and revocation stay truthful across 
   expect((await context.request.delete(`/api/tokens/${credential.id}`)).status()).toBe(204);
   expect((await rpc('ping', {})).status()).toBe(401);
   // Keep the dialog mounted: external revocation must refresh without reopening.
-  await expect(row.getByText('No token', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Nothing is connected to this scene yet/)).toBeVisible();
+  await expect(row).toHaveCount(0);
 });

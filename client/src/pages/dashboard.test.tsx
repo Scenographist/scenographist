@@ -2,10 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
+import { Toaster } from "@/components/ui/toaster";
+import { keepTypedBrief, readKeptBrief } from "@/lib/kept-brief";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
 import { CommandPalette } from "@/components/command-palette";
 import type { DashboardScene } from "@shared/schema";
+import { answerPaged } from "@/test/paged-answer";
 import Dashboard from "./dashboard";
 
 // cmdk measures its list; jsdom has neither API.
@@ -18,6 +21,10 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+/** Both long lists are asked for in pages; the tests give whole ones. */
+const stubFetch = (answer: (url: string, init?: RequestInit) => Promise<Response>) =>
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => answerPaged(url, (path) => answer(path, init))));
 
 const scene = (over: Partial<DashboardScene>): DashboardScene => ({
   id: "s1",
@@ -43,20 +50,17 @@ const price = { state: "known", credits: 1, usd: 0.02, unit: "credits", minutes:
 
 let account = "account-a";
 function serve(scenes: DashboardScene[] | "fail", calls: string[] = []) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      calls.push(url);
-      if (url === "/api/auth/user") return Response.json({ id: account, email: `${account}@example.test` });
-      if (url === "/api/dashboard/scenes")
-        return scenes === "fail" ? Response.json({ error: "Database unavailable" }, { status: 503 }) : Response.json(scenes);
-      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
-      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
-      if (url === "/api/projects") return Response.json([{ id: "p1", title: "Opera" }]);
-      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
-      return new Response("not found", { status: 404 });
-    }),
-  );
+  stubFetch(async (url: string) => {
+    calls.push(url);
+    if (url === "/api/auth/user") return Response.json({ id: account, email: `${account}@example.test` });
+    if (url === "/api/dashboard/scenes")
+      return scenes === "fail" ? Response.json({ error: "Database unavailable" }, { status: 503 }) : Response.json(scenes);
+    if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+    if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+    if (url === "/api/projects") return Response.json([{ id: "p1", title: "Opera" }]);
+    if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+    return new Response("not found", { status: 404 });
+  });
   return calls;
 }
 function renderDashboard(extra?: React.ReactNode) {
@@ -86,6 +90,9 @@ async function openAllScenes() {
   return all;
 }
 
+/** The server counts and filters, so what a filter found comes with its answer. */
+const counted = (text: string) => waitFor(() => expect(screen.getByTestId("scene-count").textContent).toBe(text));
+
 it("shows the handoff formats on each card in API order, or a dash when none", async () => {
   serve(fourScenes);
   renderDashboard();
@@ -109,14 +116,14 @@ it("finds scenes by name in All scenes, with / to reach the field and X to clear
   expect(all.open).toBe(true);
   const title = fourScenes[0].title;
   fireEvent.change(field, { target: { value: `  ${title.toUpperCase()} ` } });
-  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 4 scenes");
+  await counted("1 of 4 scenes");
   expect(screen.getByTestId(`scene-card-${fourScenes[0].id}`)).toBeTruthy();
   expect((screen.getByTestId("all-scenes") as HTMLDetailsElement).open).toBe(true);
   fireEvent.change(field, { target: { value: "zz-none" } });
-  expect(screen.getByTestId("all-scenes").textContent).toContain("No scenes match “zz-none”.");
+  await screen.findByText("No scenes match “zz-none”.");
   // Typing x in the field is text; on the page it clears.
   key("x", field);
-  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  await counted("0 of 4 scenes");
   // Clear filters goes with its message; the field has the focus instead of the page.
   const clear = within(all).getByRole("button", { name: "Clear filters" });
   clear.focus();
@@ -138,22 +145,22 @@ it("counts filtered scenes and clears filters with the button, the no-match mess
   expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 
   fireEvent.change(screen.getByLabelText("Filter by discipline"), { target: { value: "interior" } });
-  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 4 scenes");
+  await counted("1 of 4 scenes");
   expect(screen.queryByTestId("scene-card-a")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
 
   fireEvent.change(screen.getByLabelText("Filter by discipline"), { target: { value: "film" } });
-  expect(screen.getByText("No scenes match these filters.")).toBeTruthy();
+  expect(await screen.findByText("No scenes match these filters.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
 
   fireEvent.change(screen.getByLabelText("Filter by stage"), { target: { value: "brief" } });
   fireEvent.change(screen.getByLabelText("Handoff formats"), { target: { value: "IFC4" } });
-  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  await counted("0 of 4 scenes");
   // X is ignored while typing in the brief, even with a filter active.
   key("x", await openBrief());
-  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  await counted("0 of 4 scenes");
   key("x");
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
   expect((screen.getByLabelText("Filter by stage") as HTMLSelectElement).value).toBe("all");
@@ -198,10 +205,10 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
   expect(within(firstRun).getByText("Sample · 3 rooms · 1 route · 3 stops")).toBeTruthy();
   expect(within(screen.getByRole("list", { name: "First scene steps" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
     "1Open the sample · Try a sample · ↵",
-    "2One edit: widen Opening B to 2.20 m · Adjust · Length",
+    "2One edit: widen Opening B to 2.20 m · Pick it · Width",
     "3Undo it · Undo scene edit · ⌘Z",
     "4Saved as you go · Studio header",
-    "5Reopen from Scenes · Resume",
+    "5Reopen from Studio · Resume",
     "6Hand off a revision · Studio · Export",
   ]);
   expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
@@ -231,15 +238,15 @@ it.each([
   ["an HTML page", () => new Response("<html>Bad gateway</html>", { status: 502 }), "Scenographist is not answering right now."],
   ["no reply", () => Promise.reject(new TypeError("Failed to fetch")), "Scenographist could not be reached. Check your connection."],
 ])("says why a list failed in plain words for %s", async (_name, answer, text) => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer()));
+  stubFetch(async (url: string) =>
+    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer());
   renderDashboard();
   const failed = await screen.findByTestId("scenes-failed");
   expect(failed.textContent).toContain(text);
   expect(failed.textContent).not.toMatch(/Failed to fetch|\{"|<html|50[23]:/);
 });
 
-it("shows a returning artist Resume on the last saved scene, then New scene, four recent rows and All scenes", async () => {
+it("shows a returning artist Resume on the last saved scene, then the start row, four recent rows and All scenes", async () => {
   const many = Array.from({ length: 12 }, (_, i) =>
     scene({ id: `m${i}`, title: `Scene ${i}`, updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(), stage: i === 10 ? "handed_off" : "blockout" }),
   );
@@ -260,7 +267,8 @@ it("shows a returning artist Resume on the last saved scene, then New scene, fou
   expect(rows[1].textContent).toContain("Blockout · not handed off");
   expect(within(screen.getByTestId("all-scenes")).getByText("All scenes (12)")).toBeTruthy();
   expect(screen.getByTestId("scenes-status").textContent).toMatch(/^12 scenes · last saved/);
-  fireEvent.click(within(resume).getByRole("button", { name: /^New scene/ }));
+  expect(within(resume).getByRole("link", { name: "Open the project" }).getAttribute("href")).toBe("/projects/p1");
+  fireEvent.click(within(screen.getByTestId("start-row")).getByRole("button", { name: /^Continue/ }));
   key("n");
   key("b");
   expect(opened).toEqual([{ projectId: "p1" }, { projectId: "p1" }, { projectId: "p1", start: "blank" }]);
@@ -279,10 +287,10 @@ it.each([
   const answer = fetch;
   let arrive!: () => void;
   const listed = new Promise<void>((resolve) => { arrive = resolve; });
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  stubFetch(async (url: string) => {
     if (url === "/api/dashboard/scenes") await listed;
     return answer(url);
-  }));
+  });
   render(<main><button data-testid="opener">Opener</button><CommandPalette /></main>);
   renderDashboard();
   if (fromControl) screen.getByTestId("opener").focus();
@@ -346,6 +354,81 @@ it("restores the kept brief on opening, and an untouched empty brief never drops
   localStorage.clear();
 });
 
+it("an empty brief takes up the words kept from the New scene sheet, with their pictures", async () => {
+  localStorage.clear();
+  serve([]);
+  renderDashboard();
+  const box = await openBrief();
+  const key = "users/account-a/2026-01-01/plan.png";
+  act(() => { keepTypedBrief("account-a", { brief: "Typed in the sheet.", discipline: "stage", references: [{ key, name: "Reference 1", ref: { kind: "asset", key } }], projectId: "", newName: null, open: true, savedAt: "2026-12-27T10:00:00.000Z" }); });
+  await waitFor(() => expect(box.value).toBe("Typed in the sheet."));
+  expect(screen.getByRole("list", { name: "References" }).textContent).toContain("Reference 1");
+  expect(readKeptBrief("account-a")).toMatchObject({ brief: "Typed in the sheet.", references: [{ key }] });
+  localStorage.clear();
+});
+
+it("with storage full, an edit in New scene changes the words here and leaves the details it does not show", async () => {
+  localStorage.clear();
+  serve([]);
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  try {
+    renderDashboard(<NewSceneSheet />);
+    const box = await openBrief();
+    fireEvent.change(box, { target: { value: longBrief } });
+    fireEvent.click(await screen.findByText("Saved draft and experience details"));
+    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "Families" } });
+    const sheet = async () => within(await screen.findByRole("dialog", { name: "New scene" }));
+    fireEvent.click(screen.getByTestId("button-start-breakdown"));
+    fireEvent.click(await (await sheet()).findByRole("button", { name: "Back to the brief" }));
+    fireEvent.change((await sheet()).getByLabelText("Brief"), { target: { value: `${longBrief} More.` } });
+    fireEvent.click((await sheet()).getByRole("button", { name: "Clear draft" }));
+    expect(box.value).toBe("");
+    fireEvent.click((await sheet()).getByRole("button", { name: "Undo clear" }));
+    fireEvent.click((await sheet()).getByRole("button", { name: "Close" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close anyway" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(box.value).toBe(`${longBrief} More.`);
+    expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+    expect(screen.getByTestId("brief-kept").textContent).toBe("Draft not kept · this browser blocks storage or has no room for it");
+  } finally { full.mockRestore(); }
+  // With room again, the next change keeps all of it.
+  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "A hall." } });
+  expect(readKeptBrief("account-a")).toMatchObject({ brief: "A hall.", fields: { audience: "Families" } });
+  localStorage.clear();
+});
+
+it("a new project named in New scene is the brief's here too, until another is chosen", async () => {
+  localStorage.clear();
+  serve([]);
+  localStorage.setItem("scenographist:brief:kept:account-a", JSON.stringify({ brief: longBrief, discipline: "stage", references: [], projectId: "", newName: "Gala", open: true, savedAt: "2026-01-01T10:00:00.000Z" }));
+  renderDashboard(<NewSceneSheet />);
+  expect(await screen.findByTestId("input-new-project-name")).toHaveProperty("value", "Gala");
+  const picker = screen.getByLabelText<HTMLSelectElement>("Project");
+  expect(picker.selectedOptions[0].textContent).toBe("New project…");
+  expect(screen.queryByText("No projects yet · confirmed")).toBeNull();
+  fireEvent.change(picker, { target: { value: "p1" } });
+  expect(screen.queryByTestId("input-new-project-name")).toBeNull();
+  fireEvent.change(picker, { target: { value: "" } });
+  fireEvent.click(screen.getByTestId("button-start-breakdown"));
+  const sheet = within(await screen.findByRole("dialog", { name: "New scene" }));
+  fireEvent.click(await sheet.findByRole("button", { name: "Back to the brief" }));
+  await waitFor(() => expect(sheet.getByLabelText<HTMLSelectElement>("Project").selectedOptions[0].textContent).toBe("New project…"));
+  expect(sheet.getByLabelText("Name of the new project")).toHaveProperty("value", "Gala");
+  localStorage.clear();
+});
+
+it("offers PNG, JPEG and WebP only, and says so for another file without sending it", async () => {
+  localStorage.clear();
+  const calls = serve([]);
+  renderDashboard(<Toaster />);
+  await openBrief();
+  const field = screen.getByTestId<HTMLInputElement>("input-reference");
+  expect(field.accept).toBe("image/png,image/jpeg,image/webp");
+  fireEvent.change(field, { target: { files: [new File(["x"], "loop.gif", { type: "image/gif" })] } });
+  expect(await screen.findByText("“loop.gif” cannot be a reference image. Use PNG, JPEG or WebP images")).toBeTruthy();
+  expect(calls).not.toContain("/api/assets");
+});
+
 it("keeps a resumed draft's details, size and project while the person works elsewhere", async () => {
   localStorage.clear();
   serve([]);
@@ -354,7 +437,7 @@ it("keeps a resumed draft's details, size and project while the person works els
     fields: { audience, access: "Step-free" }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
   const drafts: Record<string, ReturnType<typeof draft>> = { opera: draft("opera", longBrief, "Families"), fair: draft("fair", `${longBrief} For the fair.`, "Trade visitors") };
   let projects = [{ id: "opera", title: "Opera" }, { id: "fair", title: "Fair" }];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+  stubFetch(async (url: string, init?: RequestInit) => {
     const id = /^\/api\/projects\/(\w+)\/brief-draft$/.exec(url)?.[1];
     if (url === "/api/projects") return Response.json(projects);
     if (!id) return page(url, init);
@@ -363,7 +446,7 @@ it("keeps a resumed draft's details, size and project while the person works els
     if (baseVersion !== drafts[id].version) return Response.json({ error: "stale", details: { draft: drafts[id] } }, { status: 409 });
     drafts[id] = { ...body, projectId: id, version: baseVersion + 1, updatedAt: "" };
     return Response.json({ draft: drafts[id] });
-  }));
+  });
   const press = async (name: string) => { fireEvent.click(await screen.findByRole("button", { name })); };
   const first = renderDashboard();
   const brief = await openBrief();
@@ -396,7 +479,7 @@ it("a save answered after Clear draft does not link the next brief to that draft
   serve([]);
   const page = globalThis.fetch;
   let stored: { version: number; brief: string } | null = null, reply: (() => void) | undefined, held = true;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+  stubFetch(async (url: string, init?: RequestInit) => {
     if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
     if (!url.endsWith("/brief-draft")) return page(url, init);
     if (init?.method !== "PUT") return stored ? Response.json(stored) : new Response("{}", { status: 404 });
@@ -405,7 +488,7 @@ it("a save answered after Clear draft does not link the next brief to that draft
     stored = { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" };
     if (held) await new Promise<void>(resolve => { reply = resolve; });
     return Response.json({ draft: stored });
-  }));
+  });
   renderDashboard();
   const brief = await openBrief();
   fireEvent.change(brief, { target: { value: longBrief } });
@@ -426,13 +509,13 @@ it("a save does not take the device copy back from another tab's newer text", as
   localStorage.clear();
   serve([]);
   const page = globalThis.fetch;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+  stubFetch(async (url: string, init?: RequestInit) => {
     if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
     if (!url.endsWith("/brief-draft")) return page(url, init);
     if (init?.method !== "PUT") return new Response("{}", { status: 404 });
     const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
     return Response.json({ draft: { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" } });
-  }));
+  });
   renderDashboard();
   fireEvent.change(await openBrief(), { target: { value: longBrief } });
   fireEvent.click(await screen.findByText("Saved draft and experience details"));
@@ -476,7 +559,7 @@ it("keeps the last listed scene and New scene open when the list fails, and Retr
   fireEvent.click(within(failed).getByRole("button", { name: /^New scene/ }));
   expect(opened).toEqual([{ projectId: "p1" }]);
   // The brief opens from the failed state too, and survives the retry.
-  fireEvent.click(within(failed).getByRole("button", { name: /From brief/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^More brief options/ }));
   const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
   fireEvent.change(brief, { target: { value: longBrief } });
   serve(fourScenes, calls);
@@ -530,7 +613,7 @@ it("opens the brief with F, lets f and n be typed there, and starts with ⌘⏎ 
   key("f");
   const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
   await waitFor(() => expect(document.activeElement).toBe(brief));
-  expect(screen.getByTestId("brief-keys").textContent).toBe("F to open · ⌘⏎ to start");
+  expect(screen.getByTestId("brief-keys").textContent).toBe("F to open · ⌘⏎ to review");
   key("x", brief);
   key("n", brief);
   key("f", brief);
@@ -571,14 +654,14 @@ it("registers N, B, F, X and R with labels and opens the New scene sheet without
       "x|Dashboard: clear filters",
       "r|Dashboard: retry loading scenes or projects",
       "p|Dashboard: choose the brief's project",
-      "|Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
+      "|Dashboard: review the brief (⌘ / Ctrl+Enter in the brief)",
     ]),
   );
   fireEvent.change(await openBrief(), { target: { value: "A bare black-box stage for a two-hander with one table and two chairs." } });
   fireEvent.click(screen.getByTestId("button-start-breakdown"));
   expect(await screen.findByRole("dialog")).toBeTruthy();
   const after = Array.from(document.querySelectorAll('[aria-label="Registered"] li')).map((li) => li.textContent);
-  expect(after).toContain("mod+enter|Draft blockout");
+  expect(after).toContain("mod+enter|Open the scene");
   // Letter keys are off while the sheet is open over the dashboard.
   key("f");
   expect(document.activeElement).not.toBe(screen.getByTestId("input-brief"));
@@ -586,28 +669,25 @@ it("registers N, B, F, X and R with labels and opens the New scene sheet without
 
 /** A first-run user with no project: records each call as "METHOD url". */
 function serveNoProject(calls: string[], projects: { id: string; title: string }[] = []) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      calls.push(`${method} ${url}`);
-      if (url === "/api/capabilities") return Response.json({contract:"scenographist.capabilities/v1",capabilities:[{id:"analysis.breakdown",state:"available",message:"Synthetic recorded-response test only"}]});
-      if (url === "/api/dashboard/scenes") return Response.json([]);
-      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
-      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
-      if (url === "/api/projects" && method === "POST") {
-        projects.push({ id: "p-new", title: JSON.parse(String(init!.body)).title });
-        return Response.json({ id: "p-new", title: "New" }, { status: 201 });
-      }
-      if (url === "/api/projects") return Response.json(projects);
-      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
-      if (url === "/api/breakdowns" && method === "POST") return Response.json({ error: "Synthetic stop" }, { status: 503 });
-      return new Response("not found", { status: 404 });
-    }),
-  );
+  stubFetch(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    if (url === "/api/capabilities") return Response.json({contract:"scenographist.capabilities/v1",capabilities:[{id:"analysis.breakdown",state:"available",message:"Synthetic recorded-response test only"}]});
+    if (url === "/api/dashboard/scenes") return Response.json([]);
+    if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+    if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+    if (url === "/api/projects" && method === "POST") {
+      projects.push({ id: "p-new", title: JSON.parse(String(init!.body)).title });
+      return Response.json({ id: "p-new", title: "New" }, { status: 201 });
+    }
+    if (url === "/api/projects") return Response.json(projects);
+    if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && method === "POST") return Response.json({ error: "Synthetic stop" }, { status: 503 });
+    return new Response("not found", { status: 404 });
+  });
 }
 
-it("does not start or create a project from a first-run brief that is too short", async () => {
+it("opens the free review of a first-run brief that is too short to be read, and creates nothing", async () => {
   const calls: string[] = [];
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
@@ -617,16 +697,17 @@ it("does not start or create a project from a first-run brief that is too short"
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
   expect((screen.getByTestId("input-new-project-name") as HTMLInputElement).value).toBe("Two chairs.");
   const field = screen.getByTestId("input-brief"), start = screen.getByTestId("button-start-breakdown") as HTMLButtonElement;
-  expect(start.disabled).toBe(true);
-  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Too short to break down: 2 words, and at least 12 are needed. Your text is kept.");
-  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  // The boundary: 11 words are refused, 12 can start.
-  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
-  expect(start.disabled).toBe(true);
-  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
+  // Length holds up the paid reading only, and the review says so there.
   expect(start.disabled).toBe(false);
   expect(screen.queryByTestId("brief-start-reason")).toBeNull();
+  fireEvent.change(field, { target: { value: "  " } });
+  expect(start.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  const review = within(await screen.findByRole("dialog"));
+  expect(await review.findByRole("button", { name: "Read the brief · 1 credits" })).toHaveProperty("disabled", true);
+  expect(review.getByText("Too short to break down: 11 words, and at least 12 are needed.")).toBeTruthy();
+  expect(review.getByRole("button", { name: "List the parts yourself · free" })).toHaveProperty("disabled", false);
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
 });
 
@@ -639,7 +720,12 @@ it("creates the first project once, just before the breakdown is sent", async ()
   fireEvent.change(screen.getByTestId("input-brief"), {
     target: { value: "A bare black-box stage for a two-hander with one table and two chairs." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Create project and start" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review brief · free" }));
+  const read = await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  await waitFor(() => expect(read).toHaveProperty("disabled", false));
+  // The review alone made nothing.
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+  fireEvent.click(read);
   await waitFor(() => expect(calls).toContain("POST /api/breakdowns"));
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/projects", "POST /api/breakdowns"]);
   const sent = (vi.mocked(fetch).mock.calls.find(([u, i]) => u === "/api/breakdowns" && i?.method === "POST")![1]!.body) as string;
@@ -651,23 +737,20 @@ it("creates the first project once, just before the breakdown is sent", async ()
 type ProjectsAnswer = { id: string; title: string }[] | "fail";
 function serveProjects() {
   const state = { answer: [] as ProjectsAnswer, gate: null as Promise<void> | null, gets: 0, posts: [] as string[] };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      if (method !== "GET") state.posts.push(`${method} ${url}`);
-      if (url === "/api/dashboard/scenes") return Response.json(fourScenes);
-      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
-      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
-      if (url === "/api/projects") {
-        state.gets++;
-        if (state.gate) await state.gate;
-        return state.answer === "fail" ? Response.json({ error: "Synthetic outage" }, { status: 503 }) : Response.json(state.answer);
-      }
-      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
-      return new Response("not found", { status: 404 });
-    }),
-  );
+  stubFetch(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method !== "GET") state.posts.push(`${method} ${url}`);
+    if (url === "/api/dashboard/scenes") return Response.json(fourScenes);
+    if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+    if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+    if (url === "/api/projects") {
+      state.gets++;
+      if (state.gate) await state.gate;
+      return state.answer === "fail" ? Response.json({ error: "Synthetic outage" }, { status: 503 }) : Response.json(state.answer);
+    }
+    if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+    return new Response("not found", { status: 404 });
+  });
   return state;
 }
 function recordOpens() {
@@ -694,7 +777,7 @@ it("keeps typing open while projects load, blocks click and ⌘↵ alike, then s
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(startButton().disabled).toBe(true);
   expect(screen.getByTestId("brief-start-reason").textContent).toBe(
-    "Start is unavailable until the project list loads and a project is chosen. Your text is kept.",
+    "The review opens once the project list loads and a project is chosen. Your text is kept.",
   );
   expect(brief.getAttribute("aria-describedby")).toBe("brief-start-reason");
   fireEvent.click(startButton());
@@ -727,9 +810,9 @@ it("picks no project after a load failure, and Retry or R reloads in place witho
   expect(within(destination()).getByRole("alert").textContent).toContain("Couldn't load projects");
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(screen.queryByTestId("input-new-project-name")).toBeNull();
-  expect(startButton().textContent).toContain("Start breakdown");
+  expect(startButton().textContent).toContain("Review brief · free");
   expect(startButton().disabled).toBe(true);
-  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Start needs a project. Retry, then choose one. Your text is kept.");
+  expect(screen.getByTestId("brief-start-reason").textContent).toBe("The review needs a project. Retry, then choose one. Your text is kept.");
   fireEvent.click(startButton());
   fireEvent.keyDown(brief, { key: "Enter", metaKey: true });
   expect(opened).toHaveLength(0);
@@ -760,10 +843,10 @@ it("names a new project only after the list is confirmed empty, and needs a name
   expect(destination().textContent).toContain("No projects yet · confirmed");
   fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms" } });
   expect(name.value).toBe("Harbour light exhibition, three rooms");
-  expect(startButton().textContent).toContain("Create project and start");
+  expect(startButton().textContent).toContain("Review brief · free");
   fireEvent.change(name, { target: { value: "  " } });
   expect(startButton().disabled).toBe(true);
-  expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project before starting.");
+  expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project first.");
   fireEvent.change(name, { target: { value: "Harbour light" } });
   fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way, with a low bench in each room" } });
   expect(name.value).toBe("Harbour light"); // an edited name no longer follows the brief

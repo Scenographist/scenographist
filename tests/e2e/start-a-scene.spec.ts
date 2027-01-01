@@ -2,7 +2,10 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { openBrief } from './brief-destination';
+import { homeHeading } from './home';
 import { fixtureOwner } from './fixture-auth';
+import { blankButton, brief as briefInSheet, chooseProject, expectProject, expectStart, listParts, openForm, projectPicker, sceneName, sheet as sheetOf, startBlank, trySample } from './new-scene';
+import { closeSizes, pickObject, simpleStudio, toolsButton } from './simple-studio';
 
 // Starting a scene (#353, #362, #514): the sample takes every step the page
 // names, a brief stays with its scene and with this device, Start is in
@@ -12,7 +15,6 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 const BRIEF = 'INT. SYNTHETIC HALL, NIGHT. A circular stage about 14 m across sits under a floating ring truss, with three stepped platforms upstage for a chorus of twelve and two towers at the edges. Last words of the brief.';
 const sizes = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
-const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'New scene' });
 const briefOf = (page: Page) => page.getByRole('region', { name: 'Brief', exact: true });
 const project = async (context: BrowserContext, title: string) =>
   await (await context.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
@@ -32,28 +34,27 @@ for (const size of sizes) {
     await page.goto('/dashboard');
     const steps = page.getByRole('list', { name: 'First scene steps' }).getByRole('listitem');
     await expect(steps).toHaveText([
-      /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Adjust · Length$/, /Undo it · Undo scene edit · ⌘Z$/,
-      /Saved as you go · Studio header$/, /Reopen from Scenes · Resume$/, /Hand off a revision · Studio · Export$/,
+      /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Pick it · Width$/, /Undo it · Undo scene edit · ⌘Z$/,
+      /Saved as you go · Studio header$/, /Reopen from Studio · Resume$/, /Hand off a revision · Studio · Export$/,
     ]);
     // 1 · Try a sample has focus, so Enter opens the sheet on it.
     await expect(page.getByTestId('button-try-sample')).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(sheetOf(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
-    await sheetOf(page).getByRole('button', { name: /^Create project and scene/ }).click();
+    await expectStart(page, 'sample');
+    await trySample(page);
     await expect(page).toHaveURL(/\/studio\//);
     const id = sceneId(page);
     const widthOfB = async () => (await scene(context, id)).objects.find((o: { name: string }) => o.name === 'Opening B').size.width;
     expect(await widthOfB()).toBe(2);
-    // 2 · Opening B, Adjust, Length.
-    await page.getByRole('option', { name: /^Opening B/ }).click();
-    const panel = page.getByRole('complementary', { name: 'Opening B size and position' });
+    // 2 · Opening B, then its Width.
+    const panel = await pickObject(page, 'Opening B');
     if (!await panel.isVisible()) await page.getByRole('button', { name: /^Adjust/ }).click();
-    const length = panel.getByRole('textbox', { name: 'Length', exact: true });
+    const length = panel.getByRole('textbox', { name: 'Width', exact: true });
     await length.fill('2.20 m'); await length.press('Enter');
     await expect.poll(widthOfB).toBe(2.2);
     await expect(page.getByText(/Edit rolled back/)).toHaveCount(0);
     // 3 · ⌘Z, away from the text field.
-    await panel.getByRole('button', { name: 'Close' }).click();
+    await closeSizes(page, 'Opening B');
     await expect(page.getByRole('button', { name: /^Undo scene edit/ })).toBeEnabled();
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(widthOfB).toBe(2);
@@ -64,8 +65,8 @@ for (const size of sizes) {
     await page.getByTestId('resume').getByRole('link', { name: /^Resume/ }).click();
     await expect(page).toHaveURL(new RegExp(`/studio/${id}$`));
     // 6 · Export, from Studio, down to a file that names the route's stops.
-    // Export stands in the header, or in Scene tools where the layout keeps it there.
-    const exporting = page.getByRole('button', { name: /^Export/ }).first(), tools = page.getByRole('button', { name: /^Scene tools/ });
+    // Export stands in the header, or in Precision or Scene tools where the layout keeps it there.
+    const exporting = page.getByRole('button', { name: /^Export/ }).first(), tools = toolsButton(page);
     await expect(exporting.or(tools).first()).toBeVisible();
     if (!await exporting.isVisible()) await tools.click();
     await exporting.click();
@@ -120,7 +121,7 @@ for (const size of sizes) {
     await openBrief(page);
     await briefOf(page).getByTestId('input-brief').fill(BRIEF);
     await briefOf(page).getByTestId('button-start-breakdown').click();
-    await sheetOf(page).getByRole('button', { name: 'Create empty scene' }).click();
+    await startBlank(page);
     await expect(page).toHaveURL(/\/studio\//);
     const id = sceneId(page);
     expect(JSON.stringify(await scene(context, id))).not.toContain('Last words');
@@ -177,7 +178,7 @@ test('a scene with a brief leaves the top bar its workspace chooser at every wid
   expect(widths[briefed.id].slice(0, 7)).toEqual(widths[plain.id].slice(0, 7));
   await page.setViewportSize({ width: 834, height: 1112 });
   const more = page.getByTestId('button-more');
-  await expect(more).toHaveAccessibleName('More: scene brief, apps, jobs, files, account');
+  await expect(more).toHaveAccessibleName('More: scene brief, renders, files, apps, account');
   await more.click();
   await expect(page.getByTestId('menu-scene-brief')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -225,7 +226,7 @@ test('no control of the brief takes focus behind the row that stays in view', as
     await page.setViewportSize({ width, height });
     await page.reload();
     await page.addStyleTag({ content: `html { font-size: ${text}px }` });
-    await page.getByRole('heading', { name: 'Scenes', exact: true }).scrollIntoViewIfNeeded();
+    await homeHeading(page).scrollIntoViewIfNeeded();
     const start = briefOf(page).getByTestId('button-start-breakdown');
     await expect(start).toBeEnabled();
     await expect(page.getByTestId('first-run')).toBeVisible();
@@ -251,16 +252,13 @@ test('no control of the brief takes focus behind the row that stays in view', as
 test('a scene made without writing a brief has none to show', async ({ page, context }) => {
   await fixtureOwner(context, 'start-no-brief');
   const { id } = await project(context, 'Synthetic pavilion');
-  await page.goto('/projects/new');
-  const sheet = sheetOf(page);
-  await sheet.getByText('More options').click();
-  await sheet.getByRole('button', { name: 'Write a brief instead' }).click();
-  await sheet.getByRole('combobox', { name: 'Project', exact: true }).selectOption(id);
-  await sheet.getByRole('button', { name: 'Write rows manually' }).click();
-  await expect(sheet.getByText('Draft breakdown · every cell is editable')).toBeVisible();
+  const sheet = await openForm(page);
+  await chooseProject(page, id);
+  await listParts(page, 'manual');
+  await expect(sheet.getByText('Every part and size can be changed. Edits are saved as you go.')).toBeVisible();
   await expect(sheet.getByText('Manual scene elements')).toHaveCount(0);
   await expect(sheet.getByText('No model call for an empty scene', { exact: true })).toBeVisible();
-  await sheet.getByRole('button', { name: 'Create empty scene' }).click();
+  await startBlank(page);
   await expect(page).toHaveURL(/\/studio\//);
   expect(await (await context.request.get(`/api/scenes/${sceneId(page)}/brief`)).json()).toEqual({ brief: null });
   await expect(page.getByTestId('button-scene-brief')).toHaveCount(0);
@@ -278,7 +276,7 @@ test('an empty scene says it leaves the reference image, which stays in the comp
   await expect(briefOf(page).getByText('plan.png')).toBeVisible();
   await briefOf(page).getByTestId('button-start-breakdown').click();
   await expect(sheetOf(page).getByText('No model call for an empty scene · the brief is kept with it · its reference image is not attached')).toBeVisible();
-  await sheetOf(page).getByRole('button', { name: 'Create empty scene' }).click();
+  await startBlank(page);
   await expect(page).toHaveURL(/\/studio\//);
   await page.goto('/dashboard');
   await expect(briefOf(page).getByText('plan.png')).toBeVisible();
@@ -294,9 +292,9 @@ test('a brief edited in the sheet and saved after a lost reply and a reload is n
   await briefOf(page).getByTestId('input-brief').fill(BRIEF);
   await briefOf(page).getByTestId('button-start-breakdown').click();
   const edited = `${BRIEF} And one more stair.`;
-  await sheetOf(page).getByLabel('Design brief or script page').fill(edited);
+  await (await briefInSheet(page)).fill(edited);
   await page.route('**/api/scenes/create', route => route.abort());
-  await sheetOf(page).getByRole('button', { name: 'Create empty scene' }).click();
+  await startBlank(page);
   await expect(sheetOf(page).getByRole('alert')).toContainText('not acknowledged');
   await page.unroute('**/api/scenes/create');
   await page.reload();
@@ -347,15 +345,17 @@ test('the proposed name waits for the names in use, and a list that fails is sai
   const held = new Promise<void>(resolve => { answer = resolve; });
   await page.route('**/api/dashboard/scenes', async route => { await held; await route.continue(); });
   await page.goto('/projects/new');
-  const sheet = sheetOf(page), name = sheet.getByLabel('Scene name'), create = sheet.getByRole('button', { name: /^Create scene/ });
-  await expect(sheet.getByTestId('creation-destination')).toHaveText('Synthetic pavilion');
+  const sheet = sheetOf(page), create = blankButton(page);
+  await expectProject(page, 'Synthetic pavilion');
+  const name = await sceneName(page);
   await expect(name).toHaveValue('');
   await expect(sheet.getByText('Reading the names in use')).toBeVisible();
   await expect(create).toBeDisabled();
   // A typed name does not wait for the list.
   await name.fill('Entry court');
   await expect(create).toBeEnabled();
-  await page.goto('/projects/new');
+  await openForm(page);
+  await sceneName(page);
   await expect(name).toHaveValue('');
   // It arrives while the field is in use: what is typed next takes its place.
   await name.focus();
@@ -419,30 +419,43 @@ test('a typed brief survives a reload, is cleared by the person, and never reach
 test('a brief for a project deleted elsewhere asks for another, keeps the text and creates nothing', async ({ page, context }) => {
   await fixtureOwner(context, 'start-removed');
   const kept = await project(context, 'Synthetic pavilion');
-  for (const action of ['Write rows manually', 'Create empty scene']) {
+  for (const start of [() => listParts(page, 'manual'), () => startBlank(page)]) {
     const gone = await project(context, 'Removed elsewhere');
     await page.goto('/dashboard');
     await openBrief(page);
     const line = briefOf(page).getByRole('combobox', { name: 'Project', exact: true });
     await line.selectOption(gone.id);
     await briefOf(page).getByTestId('input-brief').fill(BRIEF);
-    expect((await context.request.delete(`/api/projects/${gone.id}`)).ok()).toBe(true);
     await briefOf(page).getByTestId('button-start-breakdown').click();
-    const sheet = sheetOf(page), choice = sheet.getByRole('combobox', { name: 'Project', exact: true });
-    await sheet.getByRole('button', { name: action }).click();
+    const sheet = sheetOf(page), choice = projectPicker(page);
+    // Deleted once the form has read its projects: only the server can say so.
+    await expect(sheet.getByRole('cell', { name: /^Removed elsewhere/ })).toBeVisible();
+    expect((await context.request.delete(`/api/projects/${gone.id}`)).ok()).toBe(true);
+    await start();
     await expect(sheet.getByRole('alert')).toContainText('Choose another destination');
     await expect(choice).toHaveValue('');
     await expect(choice.locator('option:checked')).toHaveText('Choose again');
     await expect(choice.locator(`option[value="${gone.id}"]`)).toHaveCount(0);
-    await expect(sheet.getByLabel('Design brief or script page')).toHaveValue(BRIEF);
+    await expect(await briefInSheet(page)).toHaveValue(BRIEF);
     expect((await (await context.request.get('/api/projects')).json()).map((p: { id: string }) => p.id)).toEqual([kept.id]);
     await page.keyboard.press('Escape');
     // The page behind it asks again as well.
     await expect(briefOf(page).getByTestId('brief-destination')).toHaveAttribute('data-state', 'reselect');
   }
+  // Deleted before the form opens: the form reads its projects then, and asks before anything is sent.
+  const early = await project(context, 'Removed before');
+  await page.goto('/dashboard');
+  await briefOf(page).getByRole('combobox', { name: 'Project', exact: true }).selectOption(early.id);
+  expect((await context.request.delete(`/api/projects/${early.id}`)).ok()).toBe(true);
+  await briefOf(page).getByTestId('button-start-breakdown').click();
+  await expect(sheetOf(page).getByText('Go back to the brief and choose a project first.')).toBeVisible();
+  await expect(sheetOf(page).getByRole('button', { name: 'List the parts yourself · free' })).toBeDisabled();
+  await expect(await briefInSheet(page)).toHaveValue(BRIEF);
+  await page.keyboard.press('Escape');
+  await page.reload();
   await briefOf(page).getByRole('combobox', { name: 'Project', exact: true }).selectOption(kept.id);
   await briefOf(page).getByTestId('button-start-breakdown').click();
-  await sheetOf(page).getByRole('button', { name: 'Create empty scene' }).click();
+  await startBlank(page);
   await expect(page).toHaveURL(/\/studio\//);
   expect((await scene(context, sceneId(page))).projectId).toBe(kept.id);
 });
@@ -452,23 +465,22 @@ test('the proposed scene name is free in the chosen project, and a typed name is
   const one = await project(context, 'One scene'), none = await project(context, 'No scene');
   await context.request.post(`/api/projects/${one.id}/scenes`, { data: { title: 'Entry court', discipline: 'stage', bounds: { width: 12, depth: 8, height: 4 } } });
   await page.goto('/projects/new');
-  const sheet = sheetOf(page), name = sheet.getByLabel('Scene name');
-  await sheet.getByRole('button', { name: 'Change' }).click();
-  const destination = sheet.getByRole('combobox', { name: 'Project', exact: true });
-  await destination.selectOption(one.id);
+  const name = await sceneName(page);
+  await chooseProject(page, one.id);
   await expect(name).toHaveValue('Scene 2');
-  await destination.selectOption(none.id);
+  await chooseProject(page, none.id);
   await expect(name).toHaveValue('Scene 1');
-  await destination.selectOption(one.id);
-  await sheet.getByRole('button', { name: /^Create scene/ }).click();
+  await chooseProject(page, one.id);
+  await startBlank(page);
   await expect(page).toHaveURL(/\/studio\//);
   expect((await scene(context, sceneId(page))).title).toBe('Scene 2');
   // The next one, from Studio, counts on.
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await expect(simpleStudio(page)).toBeVisible();
   await page.keyboard.press('n');
+  await sceneName(page);
   await expect(name).toHaveValue('Scene 3');
   await name.fill('Scene 2');
-  await sheet.getByRole('radio', { name: /Try a sample/ }).check();
+  await chooseProject(page, none.id);
   await expect(name).toHaveValue('Scene 2');
 });
 
@@ -497,7 +509,7 @@ test('Plan, Rehearse, Takes and Review read the sample like any other scene', as
   await fixtureOwner(context, 'start-sample-tools');
   await page.goto('/dashboard');
   await page.getByTestId('button-try-sample').click();
-  await sheetOf(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await trySample(page);
   await expect(page).toHaveURL(/\/studio\//);
   const id = sceneId(page);
   await page.goto(`/studio/${id}?workspace=advanced`);

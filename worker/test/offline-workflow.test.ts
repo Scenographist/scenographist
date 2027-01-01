@@ -134,7 +134,7 @@ describe("the rules path", () => {
 describe("explicit apply", () => {
   const two = steps({ kind: "propose", calls: [
     { tool: "resize", input: { id: "opening", size: { width: 2.2, depth: 0.4, height: 2.4 } } },
-    { tool: "set material", input: { id: "opening", material: "oak" } },
+    { tool: "set_material", input: { id: "opening", material: "oak" } },
   ] });
   async function reviewed(adapter: WorkflowAdapter = rulesAdapter) {
     const run = await runWorkflow(scene, input(), adapter);

@@ -22,8 +22,8 @@ test('a failed account check offers a retry in place, not a sign-in form or a gu
   await expect(alert.getByRole('button', { name: 'Try again' })).toBeFocused();
   down = false;
   await alert.getByRole('button', { name: 'Try again' }).press('Enter');
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true, level: 2 })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard\?show=projects$/);
 });
 
 test('the front page says so too, and a retry opens the dashboard', async ({ page }, info) => {

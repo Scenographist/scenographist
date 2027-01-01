@@ -12,6 +12,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
+import { providerGlb } from "./fixtures/provider-assets";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { writeScene } from "../services/scene";
 import { defaultArchSettings } from "../../shared/lens/arch/schema";
@@ -27,7 +28,7 @@ const base = (id: string, over: Partial<SceneObjectInput> = {}): SceneObjectInpu
 /** Known before any export runs; nothing below derives them from Scenographist output. */
 const PLINTH_A = { position: { x: -2, y: 0.3, z: 0 }, size: { width: 1.2, height: 0.6, depth: 0.9 } };
 const PLINTH_B = { position: { x: -3, y: 0.4, z: 1 }, size: { width: 2, height: 0.8, depth: 0.9 } };
-const MESH = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
+const MESH = providerGlb();
 
 let user: TestUser, scene: Scene, sent: QueueBody[];
 const meshKey = () => `users/${user.id}/models/job-1.glb`;

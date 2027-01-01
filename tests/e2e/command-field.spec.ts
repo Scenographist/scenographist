@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 
-/** Proposals are recorded, so no model runs. Applying and storing are real. */
+/** The full workspace asks in a session too. The local server reads, applies and stores. */
 const bench: SceneObjectInput = {
   id: "bench", name: "Bench", parentId: null, group: "set", role: "", kind: "box", params: {},
   position: { x: 0, y: 0.5, z: 0 }, size: { width: 2, height: 1, depth: 0.5 }, rotation: { x: 0, y: 0, z: 0 },
@@ -20,15 +20,7 @@ async function setup(page: Page, context: BrowserContext, name: string) {
   await fixtureOwner(context, name);
   const project = await (await context.request.post("/api/projects", { data: { title: "Synthetic set", category: "stage-design", chatType: "concept" } })).json() as { id: string };
   const asked: string[] = [];
-  await page.route("**/commands/propose", async (route) => {
-    const id = route.request().url().split("/").at(-3)!;
-    asked.push(id);
-    const { revision } = await (await context.request.get(`/api/scenes/${id}`)).json() as Scene;
-    const position = { x: 3, y: 0.5, z: 0 };
-    await route.fulfill({ json: { revision, discarded: 0, rows: [{ kind: "operation", index: 0, call: { tool: "move", input: { id: "bench", position } },
-      tool: "move", objectId: "bench", objectName: "Bench", op: { type: "move", id: "bench", position },
-      changes: [{ field: "x", before: 0, after: 3, unit: "m" }], credits: 0, free: true }] } });
-  });
+  page.on("request", (request) => { if (request.url().endsWith("/ask")) asked.push(request.url()); });
   const x = async (id: string) => (await (await context.request.get(`/api/scenes/${id}`)).json() as Scene).objects[0].position.x;
   return { project, asked, x };
 }
@@ -40,17 +32,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const scene = await newScene(context, project.id, "Lobby");
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    await page.route("**/commands/apply", async (route) => { await gate; await route.continue(); });
+    await page.route("**/proposal/apply", async (route) => { await gate; await route.continue(); });
     await page.goto(`/studio/${scene.id}?workspace=advanced`);
     const command = page.getByRole("combobox", { name: "Command" });
-    // Said before anything is typed (#1143); the local Worker has no model. The whole reason shows on focus.
-    await expect(command).toHaveAttribute("placeholder", /^Commands unavailable/);
-    const note = page.getByTestId("command-rail-unavailable");
-    expect((await note.boundingBox())!.width).toBeLessThanOrEqual(1);
-    await command.focus();
-    await expect(note).toHaveText("Editing by written command is not set up here yet. Type / for actions.");
-    expect((await note.boundingBox())!.width).toBeGreaterThan(200);
-    await command.fill("move the bench to 3 m");
+    // Rules read simple changes in the local Worker too, so nothing says commands are unavailable.
+    await expect(command).toHaveAttribute("placeholder", /@ object/);
+    await expect(page.getByTestId("command-rail-unavailable")).toHaveCount(0);
+    await command.fill("move the bench 3 m stage left");
     await command.press("Enter");
     const card = page.getByRole("region", { name: "Proposed operations" });
     await card.getByRole("button", { name: /Apply selected/ }).click();
@@ -64,6 +52,43 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+test("a written change is read by rules, applied and undone, and an unread one keeps its text", async ({ page, context }) => {
+  await fixtureOwner(context, "command-field-rules");
+  const project = await (await context.request.post("/api/projects", { data: { title: "Synthetic set", category: "stage-design", chatType: "concept" } })).json() as { id: string };
+  const scene = await newScene(context, project.id, "Lobby");
+  const width = async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects[0].size.width;
+  await page.goto(`/studio/${scene.id}?workspace=advanced`);
+  const command = page.getByRole("combobox", { name: "Command" });
+  const card = page.getByRole("region", { name: "Proposed operations" });
+  await command.fill("make it feel warmer");
+  await command.press("Enter");
+  const answer = page.getByRole("region", { name: "Answer" });
+  await expect(answer).toContainText("I can't read that yet.");
+  await expect(card).toHaveCount(0);
+  await expect(command).toHaveValue("make it feel warmer");
+  // An example only fills the field.
+  await answer.getByRole("button", { name: "make Bench 20 cm wider" }).click();
+  await expect(command).toHaveValue("make Bench 20 cm wider");
+  await expect(command).toBeFocused();
+  await expect(card).toHaveCount(0);
+  // "It" is what is selected in this workspace too.
+  await page.getByRole("treeitem").getByRole("button", { name: /^Bench/ }).click();
+  await command.fill("make it 30 cm wider");
+  await command.press("Enter");
+  await expect(card).toContainText("width 2.0 m → 2.3 m");
+  await command.fill("widen the bench by 20 cm");
+  await command.press("Enter");
+  await expect(card).toContainText("resize Bench");
+  expect(await width()).toBe(2);
+  const applied = page.waitForResponse((r) => r.url().endsWith("/proposal/apply"));
+  await card.getByRole("button", { name: /Apply selected/ }).click();
+  const { applied: { command: { id } } } = await (await applied).json() as { applied: { command: { id: string } } };
+  await expect(card).toHaveCount(0);
+  expect(await width()).toBe(2.2);
+  expect((await context.request.post(`/api/commands/${id}/undo`, { data: {} })).status()).toBe(200);
+  expect(await width()).toBe(2);
+});
+
 test("a proposal stays with its scene", async ({ page, context }) => {
   const { project, x } = await setup(page, context, "command-field-scenes");
   const lobby = await newScene(context, project.id, "Lobby"), stage = await newScene(context, project.id, "Main stage");
@@ -73,7 +98,7 @@ test("a proposal stays with its scene", async ({ page, context }) => {
   // Inside the app, as New scene does: the page is not loaded again.
   await page.evaluate((to) => window.history.pushState(null, "", to), `/studio/${stage.id}?workspace=advanced`);
   await expect(page.getByText("Main stage").first()).toBeVisible();
-  await command.fill("move the bench to 3 m");
+  await command.fill("move the bench 3 m stage left");
   await command.press("Enter");
   const card = page.getByRole("region", { name: "Proposed operations" });
   await expect(card).toBeVisible();

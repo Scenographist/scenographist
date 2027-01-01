@@ -130,11 +130,16 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
   const endpoint = `/api/projects/${projectId}/estimates`;
   const [version, setVersion] = useState("");
   const [edit, setEdit] = useState<"new" | EstimateVersion | null>(null);
+  const [archived, setArchived] = useState(false);
+  const move = useMutation({
+    mutationFn: ({ id, back }: { id: string; back: boolean }) => apiRequest(back ? "DELETE" : "POST", `${endpoint}/${id}/archive`),
+    onSuccess: () => { setVersion(""); void client.invalidateQueries({ queryKey: [endpoint] }); },
+  });
   const history = useInfiniteQuery({
-    queryKey: [endpoint], initialPageParam: "",
+    queryKey: [endpoint, archived], initialPageParam: "",
     queryFn: async ({ pageParam, signal }) => {
-      const query = pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : "";
-      const response = await fetch(endpoint + query, { credentials: "include", signal });
+      const query = new URLSearchParams({ ...(archived ? { archived: "true" } : {}), ...(pageParam ? { cursor: pageParam } : {}) }).toString();
+      const response = await fetch(query ? `${endpoint}?${query}` : endpoint, { credentials: "include", signal });
       if (!response.ok) throw new Error("Could not load estimate versions");
       return response.json() as Promise<Listing>;
     },
@@ -164,11 +169,17 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
       </label>}
       {history.hasNextPage && <Button type="button" variant="outline" disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>Load more versions</Button>}
       <Button type="button" onClick={() => setEdit("new")}>New estimate</Button>
+      <Button type="button" variant="ghost" aria-pressed={archived} onClick={() => { setVersion(""); move.reset(); setArchived(!archived); }}>Archived</Button>
     </div>}
-    {!edit && history.isSuccess && !versions.length && <p className="text-sm text-muted-foreground">No saved estimates for this project.</p>}
+    {!edit && history.isSuccess && !versions.length && !history.hasNextPage && <p className="text-sm text-muted-foreground">{archived ? "No archived estimates." : "No saved estimates for this project."}</p>}
+    {!edit && move.isSuccess && !version && <p role="status" className="flex flex-wrap items-center gap-2 text-sm">{move.variables.back ? "Restored." : "Archived. It is kept, and off this list."}
+      {!move.variables.back && <Button type="button" variant="outline" size="sm" disabled={move.isPending} onClick={() => move.mutate({ id: move.variables.id, back: true })}>Undo</Button>}</p>}
+    {!edit && move.isError && <p role="alert" className="text-sm text-destructive">The estimate could not be {move.variables.back ? "restored" : "archived"}. Try again.</p>}
     {edit && <EstimateEditor projectId={projectId} endpoint={endpoint} base={edit === "new" ? undefined : edit} cancel={() => setEdit(null)} saved={created => {
       client.setQueryData([`${endpoint}/${created.id}`], created);
       void client.invalidateQueries({ queryKey: [endpoint] });
+      setArchived(false);
+      move.reset();
       setVersion(created.id);
       setEdit(null);
     }} />}
@@ -177,7 +188,10 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
     {!edit && selected && summary && publicView && <article className="space-y-4 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-serif text-2xl">{selected.estimate.label}</h2>
-        <Button type="button" variant="outline" onClick={() => setEdit(selected)}>Revise estimate</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => setEdit(selected)}>Revise estimate</Button>
+          <Button type="button" variant="outline" disabled={move.isPending} onClick={() => move.mutate({ id: selected.id, back: archived })}>{archived ? "Restore" : "Archive"}</Button>
+        </div>
       </div>
       <p className="text-sm">As of {selected.estimate.asOf} · Total {summary.total ?? "Unpriced"} {selected.estimate.currency} · {leadText(summary.lead)}</p>
       {summary.delta && <p className="text-sm">Revision delta {summary.delta} {selected.estimate.currency}</p>}

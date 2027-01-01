@@ -7,5 +7,5 @@ import { useShortcut } from '@/lib/shortcuts';
 export function useStudioGuidanceCommand(guided:boolean,onChange:(value:boolean)=>void,available:boolean){
   const toggle=useCallback(()=>onChange(!guided),[guided,onChange]);
   const enabled=useCallback(()=>available,[available]);
-  useShortcut({id:'studio-guidance',key:'shift+g',label:'Studio: toggle Guided / Advanced workspace',run:toggle,enabled});
+  useShortcut({id:'studio-guidance',key:'shift+g',label:`Studio: switch to the ${guided?'full workspace':'simple Studio'}`,run:toggle,enabled});
 }

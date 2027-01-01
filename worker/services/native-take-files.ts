@@ -5,20 +5,21 @@
  * hash it and once to copy it, and the copy is refused if the bytes differ.
  */
 import type { Scene } from '../../shared/scene';
-import { objectFileKeys, objectsWithFiles, type FrozenSceneFile } from '../../shared/native/frozen-scene';
+import { objectFileKeys, objectsWithFiles, unmadeWorlds, type FrozenSceneFile } from '../../shared/native/frozen-scene';
 import { nativeDigest } from '../../shared/native/recipe';
 import type { Env } from '../env';
 import { ApiError } from '../lib/errors';
 import { isOwnerSceneMedia } from '../lib/scene-media-access';
 import { nativeTakeProjectPrefix } from './projectFiles';
-import { requireStorageRoom } from './storage-limit';
+import { withStorageRoom } from './storage-limit';
 
 export const FROZEN_FILE_LIMITS = { files: 100, bytes: 512 * 1024 * 1024, textures: 400, glbJson: 8 * 1024 * 1024 };
-type Reason = 'missing' | 'unreadable' | 'outside-texture';
+type Reason = 'missing' | 'unreadable' | 'outside-texture' | 'unmade';
 const WHY: Record<Reason, string> = {
   missing: 'the file is missing',
   unreadable: 'the file is damaged',
   'outside-texture': 'the file needs a texture that is not inside it',
+  unmade: 'its world has no finished file',
 };
 class Unusable extends Error {
   constructor(readonly reason: Reason) { super(WHY[reason]); }
@@ -77,7 +78,7 @@ async function textures(env: Env, key: string, head: R2Object): Promise<FrozenSc
 
 /** Copy every file the snapshot needs, or refuse and name each object whose file cannot be used. */
 export async function freezeSceneFiles(env: Env, userId: string, snapshot: Scene, proxies: ReadonlySet<string>): Promise<Map<string, FrozenSceneFile>> {
-  const needing = objectsWithFiles(snapshot), known = new Set(needing.map(object => object.id));
+  const needing = objectsWithFiles(snapshot), unmade = unmadeWorlds(snapshot), known = new Set([...needing, ...unmade].map(object => object.id));
   const stranger = [...proxies].find(id => !known.has(id));
   if (stranger !== undefined) throw new ApiError(422, `Only an object with a file can become a box: ${stranger}`);
   const wanted = new Map<string, { objectId: string; name: string }[]>();
@@ -85,7 +86,8 @@ export async function freezeSceneFiles(env: Env, userId: string, snapshot: Scene
     wanted.set(key, [...(wanted.get(key) ?? []), { objectId: object.id, name: object.name }]);
   }
   if (wanted.size > FROZEN_FILE_LIMITS.files) throw tooMuch('more files');
-  const heads = new Map<string, R2Object>(), unusable: { objectId: string; name: string; reason: Reason }[] = [];
+  const heads = new Map<string, R2Object>(), unusable: { objectId: string; name: string; reason: Reason }[] = unmade
+    .filter(object => !proxies.has(object.id)).map(object => ({ objectId: object.id, name: object.name, reason: 'unmade' }));
   let total = 0;
   const refuse = (key: string, reason: Reason) => {
     for (const object of wanted.get(key)!) if (!unusable.some(item => item.objectId === object.objectId)) unusable.push({ ...object, reason });
@@ -123,14 +125,16 @@ export async function freezeSceneFiles(env: Env, userId: string, snapshot: Scene
     const stored = absent.has(file.sha256) ? null : await env.BUCKET.head(frozenFileKey(userId, snapshot.projectId, file.sha256));
     if (stored?.size !== file.byteLength) absent.set(file.sha256, { key, head: read.get(key)!, file });
   }
-  if (absent.size) await requireStorageRoom(env, userId, [...absent.values()].reduce((sum, item) => sum + item.file.byteLength, 0));
-  for (const { key, head, file } of absent.values()) {
-    const object = await env.BUCKET.get(key, { onlyIf: { etagMatches: head.etag } });
-    if (!object || !('body' in object)) throw new ApiError(409, 'A file changed while the take was being frozen. Try again.');
-    await env.BUCKET.put(frozenFileKey(userId, snapshot.projectId, file.sha256), object.body, {
-      sha256: file.sha256, httpMetadata: { contentType: file.mediaType },
-    });
-  }
+  const copyAll = async () => {
+    for (const { key, head, file } of absent.values()) {
+      const object = await env.BUCKET.get(key, { onlyIf: { etagMatches: head.etag } });
+      if (!object || !('body' in object)) throw new ApiError(409, 'A file changed while the take was being frozen. Try again.');
+      await env.BUCKET.put(frozenFileKey(userId, snapshot.projectId, file.sha256), object.body, {
+        sha256: file.sha256, httpMetadata: { contentType: file.mediaType },
+      });
+    }
+  };
+  if (absent.size) await withStorageRoom(env, userId, [...absent.values()].reduce((sum, item) => sum + item.file.byteLength, 0), copyAll);
   return files;
 }
 

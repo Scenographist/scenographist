@@ -33,6 +33,12 @@ export function takesSettings(scene: Pick<Scene, "settings" | "bounds">): TakesS
     : { currentTakeId: null, approvedTakeId: null, camera: defaultTakeCamera(scene.bounds) };
 }
 
+/** What reviewers said about one take (#1092). It never sets the owner's Approved take. */
+export interface TakeReview {
+  latestDecision: { decision: "approved" | "changes_requested"; reviewerName: string; createdAt: string } | null;
+  /** Threads not yet resolved: on this take's review links, and the owner's own. */
+  openComments: number;
+}
 export interface Take {
   id: string;
   sceneId: string;
@@ -47,6 +53,8 @@ export interface Take {
   createdAt: string;
   current: boolean;
   approved: boolean;
+  /** Absent when nobody has commented or decided. */
+  review?: TakeReview;
   /** Only on GET /api/takes/:id. */
   snapshot?: Scene;
 }

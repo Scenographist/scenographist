@@ -7,7 +7,7 @@ import { benchmarkDigest, compareRuns, loadBenchmark, rulesRanker, runRanker, se
 import { baselineReport } from "../../shared/intent-eval/report";
 import { scoreReply, summarise, type Score } from "../../shared/intent-eval/score";
 import { applyOps, validateScene, type Scene, type SceneObject } from "../../shared/scene";
-import { json, requestAs } from "./helpers";
+import { fundWallet, json, requestAs } from "./helpers";
 import { edit, getScene } from "./scene-fixtures";
 import { sceneFor } from "./lens-helpers";
 
@@ -71,7 +71,7 @@ describe("eight requests, three replies, two lifecycles through the scene route 
   it.each(intentCases.map((c) => [c.id, c] as const))("%s", async (id, c) => {
     const outside = vi.fn(() => { throw new Error("No outside call is allowed here"); });
     const { user, projectId } = await sceneFor(`intent-${id}@example.com`, "stage");
-    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 5000000)").bind(user.id).run();
+    await fundWallet(user.id, 5000000);
     const spend = async () => [
       await env.DB.prepare("SELECT funded_microcredits FROM workspace_credit_wallets WHERE user_id = ?").bind(user.id).first(),
       await env.DB.prepare("SELECT COUNT(*) AS jobs FROM generation_jobs WHERE user_id = ?").bind(user.id).first(),

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { serverReason } from "@/lib/request-reason";
-import { packageDate } from "./export-history";
+import { packageDate } from "./package-date";
 import { takeLabel } from "./export-source";
 import { IssueReceiptForm, RecordCheckForm, RevokeForm } from "./receipt-forms";
 import { receiverName, type JudgedClaim, type ReceiptDetail, type Receipts } from "./receipt-data";
@@ -29,6 +29,7 @@ function Check({ claim }: { claim: JudgedClaim }) {
     <li data-state={claim.state}>
       <span aria-hidden>{r.result === "passed" ? "✓ " : r.result === "failed" ? "✕ " : "~ "}</span>
       {r.aspect} {r.result} · {receiverName(r.receiver)} · {r.evidence} · {r.reviewer}, {packageDate(claim.recordedAt)}
+      <span className="block text-muted-foreground">{claim.source === "recipient" ? `Typed in by the recipient, through the link for ${claim.link?.recipient ?? "this package"}. Who they are was not checked.` : "Typed in by the package owner."} Not a tool result.</span>
       <span className="block text-muted-foreground">
         Test: {r.test} Files: {r.files.join(", ")}
       </span>

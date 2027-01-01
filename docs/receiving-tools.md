@@ -795,7 +795,7 @@ repeated here.
 | Vectorworks Spotlight, grandMA3 onPC, Capture, Depence | MVR/GDTF (#144) | Commercial or Windows-only; none available here. |
 | Revit, Archicad, BlenderBIM/Bonsai | IFC (BIM pack) | Bonsai was approved on 10 December for local, file-only runs on `bpy` 5.3.1, but is not reachable: `extensions.blender.org` and GitHub releases are refused by the network policy. Revit and Archicad are not available. Parser-level file validity and the procedure are under "File validity only". |
 | AutoCAD, LibreCAD | DXF | Not run; Blender's importer is the only DXF receiver recorded. |
-| Speckle | Revit/Rhino import (#143) | Not started. Needs the #141 entry point and a real, authorised Speckle project. |
+| Speckle | Revit/Rhino import (#143) | Not run. The import is built and switched off; it needs a real, authorised Speckle project. The steps are in `docs/speckle-import.md`. |
 
 A row is added only after a named version of the application has been run.
 Records are never edited after the fact; a new date gets a new file.

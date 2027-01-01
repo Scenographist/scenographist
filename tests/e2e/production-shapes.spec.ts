@@ -1,6 +1,7 @@
 import { expect, test, type APIResponse } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { simpleStudio, toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 1000 } });
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
@@ -16,7 +17,8 @@ test('exact production shapes are added, measured and saved', async ({ page, con
   const project = await payload<{ id: string }>(await api.post('/api/projects', { data: { title: 'Shapes', category: 'stage-design', chatType: 'concept' } }), 201);
   const scene = await payload<Scene>(await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Shapes', discipline: 'stage', bounds: { width: 20, depth: 14, height: 8 } } }), 201);
   await page.goto(`/studio/${scene.id}`);
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(simpleStudio(page)).toBeVisible();
+  await toAdvanced(page);
   await page.getByRole('button', { name: 'Native assets' }).click();
   const dialog = page.getByRole('dialog', { name: 'Native assets' });
   await dialog.getByText('Production shapes').click();

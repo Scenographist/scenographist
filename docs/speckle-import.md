@@ -1,19 +1,22 @@
-# Speckle read-only import (#143): offline boundary
+# Speckle read-only import (#143, #1124, #1125)
 
-**Status: not available.**
-- `SPECKLE_IMPORT_ENABLED` is `false`.
-- There is no route and no live Speckle client.
-- Connect still lists Speckle as "Not available yet".
+**Status: built, switched off, and never run against a real Speckle server.**
+- The routes answer 503 `connector_disabled` unless `SPECKLE_IMPORT_ENABLED` is `on`.
+- No server is approved: `SPECKLE_ALLOWED_HOSTS` is empty unless it is set.
+- Connect still lists Speckle as "Not available yet". The app has no screen for adding a connection or a preview.
 
-This document fixes how one selected Revit or Rhino model version becomes scene objects. Three modules implement it:
+This document fixes how one selected Revit or Rhino model version becomes scene objects. These modules implement it:
 
 | File | What it does |
 | --- | --- |
 | `shared/speckle-mapping.ts` | Pure reader and mapping: units, axis, origin offset, source ids, diff |
 | `worker/services/speckle-import.ts` | Version-pinned preview and apply, through an injected read client |
-| `worker/services/speckle-exchange.ts` | Integration seam with the Connect v1 receipt and preview rules (#141, #217) |
+| `worker/services/speckle-exchange.ts` | Connect v1 receipt and preview rules (#141, #217) |
+| `worker/services/speckle-store.ts` | Connections, previews and receipts in D1 (#1124) |
+| `worker/services/speckle-client.ts` | The reader that contacts a Speckle server (#1125) |
+| `worker/routes/connections.ts` | The routes |
 
-They are checked offline by `worker/test/speckle-import.test.ts` and `worker/test/speckle-exchange.test.ts`. The test data is the authored fixture `docs/contracts/speckle-import.v1.fixture.json` (`speckle-two-versions-synthetic`): a Revit-shaped model in two versions, served by a fake client. **No Speckle account, server, token or paid call was used.**
+They are checked offline by the `worker/test/speckle-*.test.ts` files; the reader is checked with a stubbed `fetch` only. The test data is the authored fixture `docs/contracts/speckle-import.v1.fixture.json` (`speckle-two-versions-synthetic`): a Revit-shaped model in two versions, served by a fake client. **No Speckle account, server, token or paid call was used.**
 
 ## What survives the import
 
@@ -61,7 +64,7 @@ The `source-element` kind has `overlap: false`, because venue walls and columns 
    3. The connection is a read-only Speckle import scoped to that project or scene.
    4. The connection is not revoked or expired.
 
-   Ownership and scope failures (checks 2 and 3) are `not_owner` (404). A revoked or expired connection (check 4) is `connection_revoked` (401). After these, the host must be on the owner-approved list (`host_not_allowed` 503); the list is empty in this build.
+   Ownership and scope failures (checks 2 and 3) are `not_owner` (404). A revoked or expired connection (check 4) is `connection_revoked` (401). After these, the host must be on the owner-approved list (`host_not_allowed` 503); the list is empty by default.
 3. **Read.** The client makes two calls, both by exact id:
    - `getVersion` (GraphQL `project.model.version`);
    - `getObjectClosure` (REST `/objects/:projectId/:objectId`).
@@ -94,6 +97,53 @@ The apply batch's last op writes the version record, with its `exchangeId`, in t
 | The write committed but its answer was lost; the retry gets 409 | The seam re-reads the scene, finds its own `exchangeId`, and records `applied` with the committed revision, not `preview_stale`. |
 | The apply stopped after the scene commit, before the receipt | Replaying the preview is refused (a preview is taken once). The next import of that version is `unchanged`, writes nothing, and restores the missing `applied` receipt from the scene's record. |
 
+## Settings
+
+| Setting | Value | When it is missing |
+| --- | --- | --- |
+| `SPECKLE_IMPORT_ENABLED` | exactly `on` | Every route answers 503 `connector_disabled`, except revoking |
+| `SPECKLE_ALLOWED_HOSTS` | Server names, separated by commas or spaces. No address, port or `*` | No server can be contacted (`host_not_allowed` 503) |
+| `CONNECTOR_TOKEN_KEY` (secret) | 32 random bytes in base64 | A connection with a token is refused, 503 `token_storage_unavailable`. A public model needs no token |
+
+Changing `CONNECTOR_TOKEN_KEY` makes stored tokens unreadable (503 `token_unreadable`): revoke those connections and connect again. There is no re-encryption step.
+
+## Routes (owner's session only; another account gets 404)
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/connections` | The caller's connections with their last import. Says whether there is a token, never the token |
+| `POST /api/connections` | `{ connector: "speckle", label, host, projectId?, sceneId?, token?, expiresInDays? }` |
+| `DELETE /api/connections/:id` | Revokes: forgets the token and open previews, keeps the receipts. Works while the import is off, so a token can always be taken back |
+| `POST /api/connections/:id/previews` | `{ sceneId, projectId, modelId, versionId, originOffset }`. The two calls to Speckle happen here |
+| `POST /api/connections/:id/previews/:previewId/decision` | `{ decision: "accept" }` or `"decline"`, once |
+
+## What is stored (migration 0064)
+
+- **Token:** AES-256-GCM, bound to its account and connection, so a copied row does not open elsewhere. It is read only to call the connection's own server, and never returned or logged.
+- **Preview:** one open preview per connection and scene. Taking it deletes it in the same statement. An hourly sweep removes expired ones.
+- **Receipts:** one row per exchange, never changed.
+- **Database restore:** a restore to an earlier moment can bring back a connection revoked since. The withdrawal record (#548) does not cover these connections. Revoke it again, and revoke the token at Speckle.
+
+## The reader
+
+It sends two requests, a GraphQL `POST /graphql` and `GET /objects/<project>/<object>`, over https to the connection's server.
+
+| Rule | Limit | Refusal (`source_unavailable`, 502, unless stated) |
+| --- | --- | --- |
+| Server on the approved list, by exact name | – | nothing is sent |
+| Redirects | none followed, not even to the same server | `redirected` |
+| Time | 20 s for the version, 60 s for the objects | `timeout` |
+| Size | 256 KB for the version, 24 MB for the objects | `too_large` 413 |
+| 401, 403 or a GraphQL access error | – | `access_refused`; the message says the token may have been revoked |
+
+An error never repeats the server's own text. Scenographist **cannot check what a token is allowed to do**. Give it a token that can only read.
+
+## The kind and the version record belong to the importer
+
+`shared/registrations.ts` registers `source-element` and `connect-speckle` always, whatever the setting, because a scene with an unregistered kind refuses every edit.
+
+SceneGraph refuses (422) any other write that adds an imported element, changes where one came from, or changes the version record. This covers the HTTP routes, MCP and commands. Unlocking, moving, resizing and deleting an imported element stay allowed. Restoring a take is the one exception, because the take was frozen from the same scene. Putting a deleted imported element back in any other way, Undo included, is refused: restore a take or import the version again.
+
 ## Fixture `speckle-two-versions-synthetic`
 
 - **Model:** a Revit-shaped model in `mm` at the synthetic host `speckle.example.test`. Its source origin is placed **12 m east (+x) and 3 m toward the audience (+z)** of the scene origin.
@@ -122,19 +172,27 @@ The acceptance item "Not marked passed without a real Speckle project" stands. A
 1. **One authorised model version:** the server host (for example `app.speckle.systems`), the project id, the model id and the **version id**. Ideally it is small and public, comes from Revit or Rhino, and has known units and a deliberate origin offset. Also needed: the expected placement offset, and a few measured dimensions to compare against.
 2. **Network:** approval to allow that host in the environment.
 3. **Access, if the model is not public:** a read-only Speckle token, added through the environment's credential form, never in chat.
-4. **Integration decisions.** `worker/test/speckle-durability.test.ts` shows where main's boundary ends, using the existing fixture and the real write path (`writeScene` → SceneGraph `/ops` → D1):
-   - **On main,** SceneGraph refuses an imported object: `400 Unknown kind or invalid kind params`. Nothing is stored.
-   - **With the kind registered** in the same runtime, the fixture survives preview, apply, the D1 `scenes.graph` row, reopen through the API, a second version and a re-import. Source ids, scene ids, revision, locks, the user's own object and dimensions all match hand-computed values.
+4. **Settings on a preview deployment:** the three above. Generate the key with `openssl rand -base64 32` and store it with `wrangler secret put CONNECTOR_TOKEN_KEY`.
 
-   **Registration** is the smallest decision: call `registerSpeckleScene()` (from `shared/speckle-mapping.ts`) where the Worker and the client load `shared/scene`. It adds the `source-element` kind and the `connect-speckle` setting, and nothing else.
-   - **Effect:** scenes can hold imported, locked venue elements. MCP and the HTTP ops route could then also add `source-element` objects with arbitrary params, because the kind is not reserved to the importer. Reserving it would be a further small check in SceneGraph's commit.
-   - **It must not follow the connector flag.** The test shows that if the kind is unregistered after a scene holds imported objects, the scene stays readable but **every edit to it is refused**, the user's own objects included. Rolling back by disabling the flag must leave the registration in place.
+### The live run, step by step
 
-   **Storage** of previews (15 minutes, server side) and receipts needs a decision on where they live: a migration, or KV for previews. Losing a receipt is recoverable (see above), but a lost preview means previewing again.
-When these exist, the remaining work is:
-- the production `SpeckleReadClient`;
-- the stores behind `ExchangeDeps`;
-- one route pair, preview and apply, calling `startPreview` and `finishPreview`;
-- switching the catalogue entry to available behind the connector flag.
+Nobody has done this yet. Use a scene made for the test, on a preview deployment, signed in as its owner. Steps 2 to 8 are requests from the signed-in browser session.
 
-Rollback stays as the issue states: disable the flag. The registration stays (see the Integration decisions above).
+1. In Speckle, make a token that can only read projects, on an account that sees only the chosen project. Write down the expected size and position of three elements.
+2. `GET /api/connections` answers `{ "connections": [] }`. A 503 means the import is still off.
+3. `POST /api/connections` with the host and, if the model is private, the token. Check that the answer has `hasToken` and no token.
+4. `POST /api/connections/:id/previews` with the exact ids and origin offset. Record the units, the counts and the skipped list. Check that the scene's revision has not moved.
+5. Accept it. Check the receipt, the three elements in Studio, and that the revision went up by one.
+6. Preview and accept the same version again: `alreadyApplied` is true and the revision stays.
+7. In the source application, move one element, delete one and add one. Send a new version. Preview it: the counts must match those edits. Accept it, and check that elements that did not change keep their scene ids.
+8. Revoke the token in Speckle and preview again: 502, with the message that access may have been revoked, and an unchanged scene. Then `DELETE` the connection.
+9. Read the Worker's logs for the run and check that the token is not there.
+10. Record the server, the Speckle version, the source application and version, the ids, the measured differences and the date in `docs/receiving-tools.md`.
+
+If the reader fails at step 4 with `unreadable`, the server's answer differs from what the stubbed tests assume. Keep the import off and record the difference.
+
+Only after this run: switch the catalogue entry to `available`, which also shows the connections list in Connect, and build the screen for adding a connection.
+
+## Rollback
+
+Set `SPECKLE_IMPORT_ENABLED` to anything but `on`. Imported scenes stay readable and editable, because the registration stays. An older Worker without the registration refuses every edit to a scene that holds imported elements.

@@ -9,10 +9,10 @@
  * Each value is then planned again by `workspacePlan`, the guard that runs at Apply,
  * and anything that guard refuses is not offered.
  */
-import { assessAuthoringRules, authoringRules, AUTHORING_REQUIREMENTS } from "./authoring-constraints";
+import { assessAuthoringRules, authoringRules, authoringViolations, AUTHORING_REQUIREMENTS } from "./authoring-constraints";
 import { diagnose, type Problem, type Rule } from "./constraint-diagnosis";
 import { resized, restingHeight } from "./resize";
-import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, validateScene, type Scene, type SceneObject, type SceneOp } from "./scene";
+import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, validateScene, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "./scene";
 import { spatialMetres } from "./spatial-intent";
 import { EIGHTH_M, inFeet, writeFeet, writeLength } from "./spatial-meaning";
 import { offsetMeaning, workspacePlan, type WorkspaceAction } from "./workspace-edit";
@@ -38,9 +38,18 @@ export type WorkspaceHelp =
   /** A requirement can't be measured, or is malformed. */
   | { state: "unknown"; requirements: string[] }
   /** The search ran out before it could answer. */
-  | { state: "inconclusive" }
-  /** A size of a tilted object whose centre does not move the way the requirements are measured. */
-  | { state: "not-searched" };
+  | { state: "inconclusive" };
+
+/** One value that was checked, the request first, and what every requirement says at it (#556). */
+export interface TriedValue {
+  /** In the terms of the request, as `after` is above. */
+  value: number;
+  passes: boolean;
+  /** With the rule's id, the objects it is about, and what it needs and gets in metres. */
+  rules: ReturnType<typeof assessAuthoringRules>["rules"];
+  /** What the scene's other checks refuse. */
+  other: string[];
+}
 
 const BUDGET = 4_000;
 /** Objects passed on one side before giving up. */
@@ -119,7 +128,8 @@ function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
   return { before, after: from + side * metres, field: "x", min, max, write: after => side * (after - from), place };
 }
 
-export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceHelp | null {
+/** `tried` receives each value that was put through the whole guard. A value that the search proved wrong is not in it. */
+export function workspaceHelp(scene: Scene, action: WorkspaceAction, tried: TriedValue[] = []): WorkspaceHelp | null {
   const plan = workspacePlan(scene, action);
   if (plan.state !== "blocked") return null;
   if (plan.violations.some(v => v.code === "object-locked" || v.code === "structure-locked")) return { state: "locked" };
@@ -134,12 +144,10 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   if (unmeasured.length) return { state: "unknown", requirements: unmeasured.map(r => r.requirement) };
   if (min > max) return { state: "no-room" };
   const o = scene.objects.find(x => x.id === action.target)!;
-  if (action.kind === "resize" && parsed.data.length) {
-    // The requirements measure centres. An upright object's rises by half of a new height and
-    // stays for a new width or depth; a tilted object's moves at another rate.
-    const rise = restingHeight(o, { ...o.size, [action.axis]: before + 1 }) - o.position.y;
-    if (Math.abs(rise - (action.axis === "height" ? 0.5 : 0)) > 1e-6) return { state: "not-searched" };
-  }
+  // The requirements measure centres. An upright object's rises by half of a new height and stays for
+  // a new width or depth. A tilted object's rises at another rate, but still along one straight line.
+  const rise = action.kind === "resize" ? restingHeight(o, { ...o.size, [action.axis]: before + 1 }) - o.position.y : 0;
+  const onLine = field === "along" || action.kind === "resize" && Math.abs(rise - (action.axis === "height" ? 0.5 : 0)) > 1e-6;
 
   // The closest allowed value to the request, which is the request itself when it is inside the boundary.
   const start = Math.min(max, Math.max(min, um(requested)));
@@ -148,8 +156,8 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
     return r.kind === "minimum-width" ? { ...base, kind: "size", object: r.object, size: "width" } : { ...base, kind: "centre-distance", objects: r.objects };
   });
   const search = (from: number, to: number, asked: number) => {
-    // On a line in any direction, the requirements are treated below like objects in the way.
-    if (!rules.length || field === "along") return { state: "feasible" as const, value: asked };
+    // On any other straight line, the requirements are treated below like objects in the way.
+    if (!rules.length || onLine) return { state: "feasible" as const, value: asked };
     const low = Math.ceil(placed(from)), high = Math.floor(placed(to));
     if (low > high) return { state: "inconclusive" as const };
     const near = Math.min(high, Math.max(low, Math.round(placed(asked))));
@@ -170,16 +178,21 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   const boundary = takesBounds(o.kind);
   const siblings = scene.objects.filter(x => x.id !== o.id && mayCollide(o, x)).map(x => ({ name: x.name, box: objectBox(x) }));
   type Obstacle = (typeof siblings)[number] | { rule: string } | null;
-  // Two centres are too close over one unbroken stretch of a line. A width does not change along it.
-  const spacing = field === "along" ? parsed.data.map(r => ({ rule: r.id })) : [];
-  const falls = (rule: string, placedAt: SceneObject) => assessAuthoringRules({ settings: scene.settings, objects: scene.objects.map(x => x.id === o.id ? placedAt : x) })
-    .rules.some(r => r.ruleId === rule && r.status !== "satisfied");
+  // Two centres are too close over one unbroken stretch of a line, and a width is too small up to one value.
+  const spacing = onLine ? parsed.data.map(r => ({ rule: r.id })) : [];
+  const sceneAt = (placedAt: SceneObject): Scene => ({ ...scene, objects: scene.objects.map(x => x.id === o.id ? placedAt : x) });
+  const falls = (rule: string, placedAt: SceneObject) => assessAuthoringRules(sceneAt(placedAt)).rules.some(r => r.ruleId === rule && r.status !== "satisfied");
   const hits = (obstacle: Obstacle, value: number) => {
     const at = place(value / 1e6);
     if (obstacle && "rule" in obstacle) return falls(obstacle.rule, at);
     const box = objectBox(at);
     return obstacle ? boxesOverlap(box, obstacle.box) : boundary && outsideBounds(box, scene.bounds);
   };
+  const judge = (value: number, violations: SceneViolation[]) => {
+    const at = sceneAt(place(value)), byRule = new Set(authoringViolations(at).map(v => v.message));
+    tried.push({ value, passes: !violations.length, rules: assessAuthoringRules(at).rules, other: Array.from(new Set(violations.map(v => v.message).filter(m => !byRule.has(m)))) });
+  };
+  judge(requested, plan.violations);
   const inTheWay = new Set<string>(), unmet = new Set<string>();
   /** The first value from `value` towards `limit` that nothing is in the way of, or null when there is none. */
   const clear = (value: number, limit: number): number | null => {
@@ -220,10 +233,11 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   // so a distance or a change comes out whole. `write` only shifts the value and may turn it round.
   const feet = inFeet(action.quantity), eighth = um(EIGHTH_M), zero = um(-target.write(0) * (target.write(1) - target.write(0)));
   const alternatives: WorkspaceAlternative[] = [], refused = new Set<string>();
-  let keepsCurrent = false, undecided = false;
+  let keepsCurrent = false, undecided = false, empty = 0;
   for (const [from, to, outward] of [[min, start, Math.floor], [start, max, Math.ceil]] as const) {
     const hit = closest(from, to, outward === Math.floor);
     if (hit.state === "inconclusive") undecided = true;
+    if (hit.state === "infeasible") empty++;
     if (hit.state !== "feasible") continue;
     // A whole millimetre, or eighth of an inch, is easier to build to. The exact value is the fallback.
     const millimetre = outward(hit.value / 1000) * 1000;
@@ -236,16 +250,23 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
       if (Math.abs(after - before) <= 1e-6) {
         // It counts only if it passes itself, and a finer value may still be closer to the request.
         const now = validateScene(scene);
+        if (!tried.some(t => Math.abs(t.value - before) <= 1e-6)) judge(before, now);
         if (now.length) now.forEach(v => refused.add(v.message)); else keepsCurrent = true;
         continue;
       }
       const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: write(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
       const checked = workspacePlan(scene, next);
       if (checked.state === "ready" && Math.abs(checked.after - shift - after) < 1e-6) {
-        if (!alternatives.some(a => Math.abs(a.after + shift - checked.after) < 1e-6)) alternatives.push({ action: next, after: checked.after - shift, op: checked.op });
+        if (!alternatives.some(a => Math.abs(a.after + shift - checked.after) < 1e-6)) {
+          alternatives.push({ action: next, after: checked.after - shift, op: checked.op });
+          judge(after, []);
+        }
         break;
       }
-      if (checked.state === "blocked") checked.violations.forEach(v => refused.add(v.message));
+      if (checked.state === "blocked") {
+        checked.violations.forEach(v => refused.add(v.message));
+        judge(after, checked.violations);
+      }
     }
   }
   if (alternatives.length)
@@ -255,7 +276,9 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   if (undecided) return { state: "inconclusive" };
   const named = (ids: Iterable<string>) => Array.from(ids, id => parsed.data.find(r => r.id === id)!.requirement);
   if (inTheWay.size) return { state: "in-the-way", objects: Array.from(inTheWay), requirements: named(unmet) };
-  if (field === "along") return unmet.size ? { state: "conflict", requested, requirements: named(unmet) } : { state: "inconclusive" };
+  // With both sides proved empty, and no object and no requirement in the way, only the boundary is left.
+  if (empty === 2 && !unmet.size) return { state: "no-room" };
+  if (onLine) return empty === 2 ? { state: "conflict", requested, requirements: named(unmet) } : { state: "inconclusive" };
   const whole = search(min, max, start);
   if (whole.state !== "infeasible") return { state: "inconclusive" };
   return { state: "conflict", requested, requirements: named(whole.conflict) };

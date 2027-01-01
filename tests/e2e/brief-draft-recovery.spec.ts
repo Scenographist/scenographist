@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { authSlot, fixtureOwner } from './fixture-auth';
 import { breakdownRequestFromDraft, type BriefDraft } from '../../shared/brief-draft';
 import { briefDestinationKnown, openBrief } from './brief-destination';
+import { readBrief } from './new-scene';
 
 // #134 acceptance at the application boundary, without product UI (the First
 // project frames await owner sign-off). The merged typed client
@@ -108,10 +109,14 @@ test('a draft with every optional field empty submits the exact body today\'s Ne
   await page.goto('/dashboard');
   await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
-  // Ctrl/⌘+Enter on the dashboard opens New scene and starts the breakdown.
+  // Ctrl/⌘+Enter on the dashboard opens the free review; its paid button sends the brief.
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
+  await readBrief(page);
   await expect.poll(() => sent).not.toBeNull();
-  const today = JSON.parse(sent!) as { projectId: string };
+  // The price on the button and the id of this press are the person's agreement, not part of the brief.
+  const { prices, operationId, ...today } = JSON.parse(sent!) as { projectId: string; prices: unknown; operationId: unknown };
+  expect(prices).toEqual([{ credits: expect.any(Number), provider: expect.any(String) }]);
+  expect(operationId).toEqual(expect.any(String));
 
   // The same brief saved as a draft with blank optional fields, then reopened.
   const saved = await save(page, today.projectId, 0, {
@@ -120,7 +125,7 @@ test('a draft with every optional field empty submits the exact body today\'s Ne
   expect(saved.kind).toBe('saved');
   const draft = (await load(page, today.projectId))!;
   expect(draft.fields).toEqual({});
-  expect(JSON.stringify(breakdownRequestFromDraft(draft))).toBe(sent);
+  expect(JSON.stringify(breakdownRequestFromDraft(draft))).toBe(JSON.stringify(today));
 });
 
 test('a stale tab is refused with the other tab\'s draft and nothing is overwritten', async ({ context }) => {

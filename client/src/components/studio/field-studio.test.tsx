@@ -68,12 +68,12 @@ it("useFieldNotes follows a draft changed in another tab, and the next one typed
   expect(readFieldNotes("scene")).toEqual({ "Vitrine 4": "New text", Bench: "Here" });
 });
 
-function renderField(options: { refused?: string; scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: Measured | null; view?: FieldView } = {}) {
+function renderField(options: { onPost?: (id: string, text: string) => Promise<string>; refused?: string; scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: Measured | null; view?: FieldView } = {}) {
   const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], edits: [] as unknown[], exits: 0, measurements: [] as (Measured | null)[] };
   const props = {
     scene: options.scene ?? scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
     onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: (ops: unknown[]) => void calls.edits.push(ops), onTool: () => {},
-    onComment: (id: string) => calls.comments.push(id), onExit: () => { calls.exits++; },
+    onComment: (id: string) => calls.comments.push(id), onPost: options.onPost ?? (async () => ""), onExit: () => { calls.exits++; },
     onTakes: () => {}, onShare: () => {}, onExport: () => {}, inspector: null, jobs: [], disabled: false, assetUrl: (k: string) => k,
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, ...options.history }, connection: "live", refused: options.refused,
     view: options.view ?? ("perspective" as FieldView), onViewChange: (v: FieldView) => calls.views.push(v),
@@ -207,4 +207,22 @@ it("keeps the measurement until the geometry changes, wherever that happens", ()
   expect(result.current[0]?.metres).toBe(5);
   rerender({ scene: { ...scene, revision: 4, objects: scene.objects.map(o => ({ ...o, position: { ...o.position, x: 1 } })) } });
   expect(result.current[0]).toBeNull();
+});
+
+it("posts a note as the account in one action, then clears the draft (#1091)", async () => {
+  const onPost = vi.fn(async () => "Posted on Take 3. Only you see it.");
+  const calls = renderField({ selected: ["Vitrine 4"], panel: "note", notes: { "Vitrine 4": " Move west " }, onPost });
+  fireEvent.click(screen.getByRole("button", { name: "Post for me only" }));
+  expect((await screen.findByText("Posted on Take 3. Only you see it.")).getAttribute("role")).toBe("status");
+  expect(onPost).toHaveBeenCalledWith("Vitrine 4", "Move west");
+  expect(calls.notes).toEqual([["Vitrine 4", ""]]);
+  // No review link is opened on the way.
+  expect(calls.comments).toEqual([]);
+});
+
+it("keeps a note that could not be posted, and says why (#1091)", async () => {
+  const calls = renderField({ selected: ["Vitrine 4"], panel: "note", notes: { "Vitrine 4": "Move west" }, onPost: async () => { throw new Error("Save a take first."); } });
+  fireEvent.click(screen.getByRole("button", { name: "Post for me only" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Not confirmed. Your note is kept. Save a take first.");
+  expect(calls.notes).toEqual([]);
 });

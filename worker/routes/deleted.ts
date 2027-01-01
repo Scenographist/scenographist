@@ -17,7 +17,8 @@ const deleted = new Hono<AppEnv>();
 
 /** Records with an id of their own answer as unknown while what they belong to is deleted. */
 const GATES: [path: string, table: string, live: string, message: string][] = [
-  ["/api/chats/:id/*", "project_chats", liveProject("r.project_id"), "Chat not found"],
+  // A work session is in the same table. These routes would write past its private storage, or leave it behind.
+  ["/api/chats/:id/*", "project_chats", `r.origin = 'chat' AND ${liveProject("r.project_id")}`, "Chat not found"],
   ["/api/breakdowns/:id/*", "breakdowns", liveProject("r.project_id"), "Breakdown not found"],
   ["/api/exports/:id/*", "export_packages", liveScene("r.scene_id"), "Package not found"],
   ["/api/commands/:id/*", "scene_commands", liveScene("r.scene_id"), "Command not found"],

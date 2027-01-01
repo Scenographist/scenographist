@@ -214,6 +214,36 @@ it("shows a newer revision made meanwhile and keeps the waiting values for a cho
   expect(result.current.conflict).toBeNull();
 });
 
+it("keeps an edit that meets somebody else's revision while online, for the same choice (#552)", async () => {
+  const { result } = open();
+  server.commit(rename("Theirs"), "user-c");
+  await act(() => result.current.edit(widen(2)));
+  expect(result.current).toMatchObject({ refused: null, conflict: { batches: [widen(2)] }, pending: false, unsaved: null, canUndo: false });
+  expect(result.current.data).toMatchObject({ revision: 2, objects: [{ name: "Theirs", size: { width: 1 } }] });
+  expect(server.scene.revision).toBe(2);
+  await act(() => result.current.resolveConflict());
+  expect(server.scene).toMatchObject({ revision: 3, objects: [{ name: "Theirs", size: { width: 2 } }] });
+  expect(result.current.conflict).toBeNull();
+});
+
+it("refuses an undo that meets somebody else's revision, and keeps their edit (#552)", async () => {
+  const { result } = open();
+  await act(() => result.current.edit(widen(2)));
+  server.commit(widen(7), "user-c");
+  await act(() => result.current.undo());
+  await waitFor(() => expect(width(result.current.data)).toBe(7));
+  expect(result.current).toMatchObject({ conflict: null, canUndo: false, refused: { message: "Scene revision changed; reload and retry" } });
+  expect(width(server.scene)).toBe(7);
+});
+
+it("does not offer to undo the same edit made by somebody else first (#552)", async () => {
+  const { result } = open();
+  server.commit(widen(2), "user-c");
+  await act(() => result.current.edit(widen(2)));
+  expect(result.current).toMatchObject({ conflict: null, refused: null, canUndo: false });
+  expect(server.scene.revision).toBe(2);
+});
+
 it("keeps the conflict when the object is gone, and drops it on request", async () => {
   const { result } = open();
   server.mode = "offline";
@@ -386,4 +416,23 @@ it("sends nothing when a fixture on the bar is locked, and says which", async ()
   expect(server.posts).toHaveLength(0);
   expect(heights(result.current.data)).toEqual({ lx1: 6, a: 5.75, b: 5.75 });
   expect(result.current.refused).toMatchObject({ message: "LX 1 was not moved: b hangs on it and is locked", ops: lowerBar });
+});
+
+it("says which revision an edit was saved as, also after a lost reply or a conflict, and never for an undo", async () => {
+  const { result } = open(), saved = vi.fn();
+  await act(() => result.current.edit(widen(2), saved));
+  await act(() => result.current.undo());
+  expect([server.scene.revision, saved.mock.calls]).toEqual([3, [[2]]]);
+  server.mode = "lost-reply";
+  await act(() => result.current.edit(widen(3), saved));
+  await waitFor(() => expect(saved.mock.calls).toEqual([[2], [4]]));
+  server.mode = "offline";
+  await act(() => result.current.edit(widen(5), saved));
+  server.commit(rename("Theirs"), "user-a");
+  server.mode = "ok";
+  await back();
+  await waitFor(() => expect(result.current.conflict).not.toBeNull());
+  expect(saved).toHaveBeenCalledTimes(2);
+  await act(() => result.current.resolveConflict());
+  await waitFor(() => expect(saved.mock.calls).toEqual([[2], [4], [6]]));
 });

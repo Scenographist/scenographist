@@ -11,6 +11,8 @@ import { HeadsetReadiness } from "@/components/review/headset-readiness";
 import { SiteReview } from "@/components/review/site-review";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
+import { CHOSE_VIEW, ReviewVisit } from "@/components/review/visit";
+import type { VisitHandle } from "@/components/studio/visit-player";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,10 +28,13 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { OwnerMark } from "@/components/review/owner-thread";
 import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
 import { savedClock, savedDetail } from "@/components/studio/saved-time";
 import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
+import { ReviewSound } from "@/components/sound/review-sound";
+import { livePose } from "@/lib/live-pose";
 import {
   Viewport,
   type CameraPose,
@@ -46,11 +51,13 @@ interface Thread {
   stop?: ReviewStopCarry | null;
   playback?: ReviewCueAnchor | null;
   authorName: string;
+  /** #1090: the signed-in owner wrote it. A typed name never sets this. */
+  byOwner?: boolean;
   body: string;
   resolvedAt: string | null;
   createdAt: string;
   outOfDate: boolean;
-  replies: { id: string; authorName: string; body: string }[];
+  replies: { id: string; authorName: string; byOwner?: boolean; body: string }[];
 }
 interface Decision {
   decision: "approved" | "changes_requested";
@@ -225,9 +232,16 @@ function ReviewView({
   // one meanwhile, and leaving the comparison returns the walkthrough to it.
   const sourceStopIds = useMemo(() => new Set(reviewStops(data.scene).map(s => s.id)), [data.scene]);
   const [sourceJourney, setSourceJourney] = useState(journeyId);
-  const selectJourney = useCallback((id: string) => {
+  const visit = useRef<VisitHandle>(null);
+  // While a stop comment is being written the visit moves the view only: the comment stays on this stop.
+  const writing = useRef(false), [writtenFor, setWrittenFor] = useState<string | null>(null);
+  const onWriting = useCallback((now: boolean) => { writing.current = now;if (!now) setWrittenFor(null); }, []);
+  const showJourney = useCallback((id: string) => {
     setJourneyId(id);if (sourceStopIds.has(id)) setSourceJourney(id);setStop(-1);setFocusVersion(v => v + 1);
   }, [sourceStopIds]);
+  // What the reviewer chooses to look at stops the visit, or its next cue would take the view away.
+  const selectJourney = useCallback((id: string) => { visit.current?.pause(CHOSE_VIEW);setWrittenFor(null);showJourney(id); }, [showJourney]);
+  const selectViewpoint = useCallback((next: number | ((i: number) => number)) => { visit.current?.pause(CHOSE_VIEW);setStop(next); }, []);
   const displayedStops = useMemo(() => reviewStops(displayed.scene), [displayed.scene]);
   const selectedJourney = displayedStops.find(s => s.id === journeyId);
   const focusStopOnReturn = useRef(false);
@@ -403,6 +417,9 @@ function ReviewView({
   // #384: VR walks the take on screen, and starts at the stop or viewpoint chosen here.
   const xrStage = useRef<XrStage | null>(null);
   const xrStageNow = useCallback(() => xrStage.current, []);
+  // The listener is the camera, also while two takes are compared.
+  const readOnlyTake = !!comparison.value;
+  const trackCamera = useCallback((camera: CameraPose) => { livePose.set(camera); if (!readOnlyTake) onCamera(camera); }, [readOnlyTake, onCamera]);
   const xrWorld = useMemo(() => xrWorldFromSnapshot(displayed.link.takeId ?? "", displayed.scene, displayed.viewpoints),
     [displayed.link.takeId, displayed.scene, displayed.viewpoints]);
   const xrOrigin = { stopId: selectedJourney?.id ?? null, viewpointId: selectedJourney ? null : stops[stop]?.id ?? null };
@@ -413,9 +430,9 @@ function ReviewView({
   const go = useCallback(
     (delta: number) => {
       if (displayedStops.length) { const i = displayedStops.findIndex(s => s.id === journeyId);selectJourney(displayedStops[i < 0 ? 0 : (i + delta + displayedStops.length) % displayedStops.length].id); }
-      else if (stops.length) setStop(i => i < 0 ? 0 : (i + delta + stops.length) % stops.length);
+      else if (stops.length) selectViewpoint(i => i < 0 ? 0 : (i + delta + stops.length) % stops.length);
     },
-    [stops.length, displayedStops, journeyId, selectJourney],
+    [stops.length, displayedStops, journeyId, selectJourney, selectViewpoint],
   );
   const prev = useCallback(() => go(-1), [go]);
   const next = useCallback(() => go(1), [go]);
@@ -426,9 +443,9 @@ function ReviewView({
   useEffect(() => {
     const off = displayedStops.length ? displayedStops.slice(0, 9).map((s, i) =>
       registerShortcut({id: `review-stop-${i + 1}`, label: `Go to journey stop ${s.number}: ${s.zoneName}`, key: String(i + 1), run: () => selectJourney(s.id)})) : stops.slice(0, 9).map((s, i) =>
-      registerShortcut({id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => setStop(i)}));
+      registerShortcut({id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => selectViewpoint(i)}));
     return () => off.forEach((fn) => fn());
-  }, [stops, displayedStops, selectJourney]);
+  }, [stops, displayedStops, selectJourney, selectViewpoint]);
   const toggleSheet = useCallback(() => setSheet((v) => !v), []);
   useEffect(
     () => (mobile ? registerShortcut({ id: "review-comments", label: "Show or hide comments", key: "c", run: toggleSheet }) : undefined),
@@ -535,13 +552,19 @@ function ReviewView({
       <Button size="sm" variant="outline" className="min-h-11 mt-1" onClick={returnToSource}>Return to source take</Button>
     </div>}
     <JourneyWalkthrough scene={displayed.scene} selected={journeyId} onSelect={selectJourney} />
+    {/* Two takes are two visits: the source take's keeps its place, stopped, while they are compared. */}
+    <ReviewVisit ref={visit} scene={data.scene} mobile={mobile} off={comparing} covered={mobile && sheet}
+      onStop={(id) => {
+        if (writing.current) setWrittenFor((held) => held ?? sourceJourney);
+        if (id !== journeyId || stop >= 0) showJourney(id);
+      }} />
     <ComparisonControls state={{...comparison, clear: returnToSource}} />
   </>;
 
   const stopsRow = stops.length > 0 && (
     <nav
       aria-label="Guided viewpoints"
-      className={`flex gap-2 p-2 border-t ${mobile ? "overflow-x-auto snap-x snap-mandatory" : "justify-center flex-wrap"}`}
+      className={`flex gap-2 p-2 border-t ${mobile ? "shrink-0 overflow-x-auto snap-x snap-mandatory" : "justify-center flex-wrap"}`}
     >
       {stops.map((s, i) => (
         <Button
@@ -551,7 +574,7 @@ function ReviewView({
           aria-current={i === stop ? "step" : undefined}
           data-review-viewpoint={s.id}
           className={mobile ? "snap-start shrink-0" : ""}
-          onClick={() => setStop(i)}
+          onClick={() => selectViewpoint(i)}
         >
           {s.name}
         </Button>
@@ -622,7 +645,8 @@ function ReviewView({
       {canComment && (
         <StopComment
           stops={journeyStops}
-          selectedId={sourceJourney}
+          selectedId={writtenFor ?? sourceJourney}
+          onWriting={onWriting}
           onSelect={selectJourney}
           disabled={needName}
           author={name.trim()}
@@ -673,7 +697,7 @@ function ReviewView({
               </p>
               {t.replies.map((r) => (
                 <p key={r.id} className="pl-3 border-l">
-                  <span className="text-muted-foreground">{r.authorName}: </span>
+                  {r.byOwner ? <><OwnerMark />{" "}</> : <span className="text-muted-foreground">{r.authorName}: </span>}
                   {r.body}
                 </p>
               ))}
@@ -708,6 +732,7 @@ function ReviewView({
       })}
       <ObjectList scene={displayed.scene} />
       </fieldset>
+      <ReviewSound token={comparison.value?.token ?? token} grant={comparison.value?.grant ?? grant} takeId={displayed.link.takeId ?? ""} scene={displayed.scene} />
     </div>
   );
 
@@ -739,7 +764,7 @@ function ReviewView({
       readOnly
       goTo={view}
       worldLayout={mobile ? "phone" : undefined}
-      onCamera={comparison.value ? undefined : onCamera}
+      onCamera={trackCamera}
       markers={markers}
       onPick={
         canComment && !comparison.value
@@ -756,7 +781,8 @@ function ReviewView({
     return (
       <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
-        <div ref={viewportHost} className="relative flex-1 min-h-0">
+        {/* An open visit can take room from the view: it is drawn smaller, and never over the rows below. */}
+        <div ref={viewportHost} className="relative grow basis-40 min-h-0 overflow-hidden [&>[role=group]]:min-h-20">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
             <Button ref={commentsButton} size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>
@@ -791,7 +817,8 @@ function ReviewView({
   return (
     <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
-      <div className="flex flex-1 min-h-0">
+      {/* In a low window an open visit can take this row's room: the canvas must not lie over it. */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
         <aside tabIndex={0} className="w-80 border-l overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Comment threads">
           {threadList}

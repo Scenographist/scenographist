@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { brief, chooseProject, listParts, openForm, openScene, readButton, toReview } from './new-scene';
 
 for (const width of [1440,390]) test(`free manual rows work without a hosted quote, save edits and reopen at ${width}px`,async({page,context})=>{
   await page.setViewportSize({width,height:900});
@@ -7,15 +8,14 @@ for (const width of [1440,390]) test(`free manual rows work without a hosted quo
   const project=await (await context.request.post('/api/projects',{data:{title:'Manual exhibition',category:'stage-design',chatType:'concept'}})).json();
   let hosted=0;page.on('request',r=>{if(r.method()==='POST' && new URL(r.url()).pathname==='/api/breakdowns') hosted++;});
   await page.route('**/api/breakdowns/price?*',r=>r.fulfill({status:503,json:{error:'Synthetic unavailable historical quote'}}));
-  await page.goto('/projects/new');
-  const sheet=page.getByRole('dialog',{name:'New scene'});
-  // #353: the sheet opens on creation; free brief authoring is under More options.
-  await sheet.getByText('More options').click();
-  await sheet.getByRole('button',{name:'Write a brief instead'}).click();
-  await expect(sheet.getByRole('button',{name:'Start breakdown',exact:true})).toBeDisabled();
-  await sheet.getByRole('combobox',{name:'Project',exact:true}).selectOption(project.id);
+  const sheet=await openForm(page);
+  await toReview(page);
+  await expect(sheet.getByRole('button',{name:'List the parts yourself · free'})).toBeVisible();
+  await expect(readButton(page)).toHaveCount(0);
+  await brief(page);
+  await chooseProject(page,project.id);
   const made = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/breakdowns/manual');
-  await sheet.getByRole('button',{name:'Write rows manually'}).click();
+  await listParts(page,'manual');
   const id = (await (await made).json()).id;
   await sheet.getByLabel('Element 1',{exact:true}).fill('Sculpture plinth');
   await sheet.getByLabel('Material 1',{exact:true}).fill('birch plywood');
@@ -24,11 +24,9 @@ for (const width of [1440,390]) test(`free manual rows work without a hosted quo
   await page.keyboard.press('Escape');
   await page.getByTestId('button-new-scene-header').click();
   // #353: choosing the project as the destination restores its saved draft.
-  await sheet.getByRole('button',{name:'Change'}).click();
-  await sheet.getByRole('combobox',{name:'Project',exact:true}).selectOption(project.id);
+  await chooseProject(page,project.id);
   await expect(sheet.getByLabel('Element 1',{exact:true})).toHaveValue('Sculpture plinth');
-  await sheet.getByRole('button',{name:'Review confirmation'}).click();
-  await sheet.getByRole('button',{name:/Draft blockout/}).click();
+  await openScene(page);
   await expect(page).toHaveURL(/\/studio\//);
   const scene=await (await context.request.get(new URL(page.url()).pathname.replace('/studio/','/api/scenes/'))).json();
   expect(scene.objects[0]).toMatchObject({name:'Sculpture plinth',material:'birch plywood'});
@@ -49,7 +47,7 @@ test('Commands discovers the three-room recipe; a real committed draft survives 
     if(!dropped){dropped=true;const response=await route.fetch();expect(response.status()).toBe(201);originalId=(await response.json()).id;await route.abort('failed');}
     else await route.continue();
   });
-  await sheet.getByRole('button',{name:'Parse explicit dimensions'}).click();
+  await listParts(page,'listed');
   await expect(sheet.getByRole('alert').filter({hasText:/acknowledgement/})).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByTestId('button-new-scene-header').click();

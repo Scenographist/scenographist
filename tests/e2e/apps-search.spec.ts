@@ -9,11 +9,11 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await fixtureOwner(page.context(), 'apps-search');
     await page.goto('/apps');
     const search = page.getByRole('textbox', { name: 'Search apps' }), cards = page.getByTestId(/^connector-/), count = page.getByTestId('apps-count');
-    await expect(cards).toHaveCount(7);
+    await expect(cards).toHaveCount(12);
     await search.focus();
     await page.keyboard.type('SPECKLE');
     await expect(cards).toHaveCount(1);
-    await expect(count).toHaveText('1 of 7 apps shown');
+    await expect(count).toHaveText('1 of 12 apps shown');
 
     await page.getByTestId('apps-filters-open').click();
     await page.getByRole('radio', { name: /^3D & CAD/ }).click();
@@ -28,7 +28,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 
     await page.getByRole('button', { name: 'Clear search and category' }).press('Enter');
     await expect(search).toBeFocused();
-    await expect(cards).toHaveCount(7);
+    await expect(cards).toHaveCount(12);
     await expect(page.getByTestId('featured-integration').getByRole('button', { name: 'Integration unavailable' })).toBeDisabled();
   });
 }

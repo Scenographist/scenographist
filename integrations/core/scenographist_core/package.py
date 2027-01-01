@@ -216,7 +216,7 @@ def _open(path):
 
 def _expect(digest, expected):
     if expected and expected.strip().lower().removeprefix("sha256").strip(" :") != digest:
-        raise Refused("The package does not match the digest you entered.")
+        raise Refused("The package does not match the digest it should have.")
 
 
 def read_take(path, expected_digest=None):

@@ -16,13 +16,15 @@ for(const state of ['unconfigured','disabled','unknown','error']) it(`${state} a
  render(<QueryClientProvider client={client}><NewSceneSheet/></QueryClientProvider>);
  act(()=>openNewScene({projectId:'owned-project',brief:'An exhibition hall with three quiet rooms and a well marked visitor route.',startBreakdown:true}));
  await waitFor(()=>expect(client.getQueryState(['/api/capabilities'])?.status).toBe(state==='error'?'error':'success'));
- await waitFor(()=>expect(screen.getByRole('button',{name:'Start breakdown'})).toHaveProperty('disabled',true));
+ // The server's reason stands in its place, and no paid button does.
+ await screen.findByText(state==='unconfigured'||state==='disabled'?/Analysis is unavailable$/:/availability could not be established/);
+ expect(screen.queryByRole('button',{name:/^Read the brief/})).toBeNull();
  expect(screen.queryByTestId('breakdown-price')).toBeNull();
- expect(screen.getByRole('button',{name:'Write rows manually'})).toHaveProperty('disabled',false);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'List the parts yourself · free'})).toHaveProperty('disabled',false));
  expect(writes).toEqual([]);
 });
 
-it('choosing manual rows cancels assisted-entry intent before a late availability response',async()=>{
+it('a late availability response starts nothing over rows chosen by hand',async()=>{
  let release!:(response:Response)=>void;const pending=new Promise<Response>(resolve=>release=resolve),writes:string[]=[];
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
   const path=String(input);if(init?.method==='POST')writes.push(path);
@@ -34,8 +36,14 @@ it('choosing manual rows cancels assisted-entry intent before a late availabilit
  const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:'throw'})}}});
  render(<QueryClientProvider client={client}><NewSceneSheet/></QueryClientProvider>);
  act(()=>openNewScene({projectId:'owned-project',brief:'An exhibition hall with three quiet rooms and a well marked visitor route.',startBreakdown:true}));
- const {fireEvent}=await import('@testing-library/react');fireEvent.click(screen.getByRole('button',{name:'Write rows manually'}));
+ const {fireEvent}=await import('@testing-library/react');
+ // The project list still decides: nothing is offered before it has loaded.
+ await waitFor(()=>expect(screen.getByRole('button',{name:'List the parts yourself · free'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'List the parts yourself · free'}));
  await screen.findByLabelText('Element 1');
+ // The starting box says of itself that nobody gave its size.
+ const sent=vi.mocked(fetch).mock.calls.find(([path])=>path==='/api/breakdowns/manual')![1]!.body as string;
+ expect(JSON.parse(sent).rows).toMatchObject([{size:{width:1,depth:1,height:1},assumedSize:{width:1,depth:1,height:1}}]);
  await act(async()=>release(Response.json({contract:'scenographist.capabilities/v1',capabilities:[{id:'analysis.breakdown',state:'available',message:'Synthetic test only'}]})));
  await waitFor(()=>expect(client.getQueryState(['/api/capabilities'])?.status).toBe('success'));
  expect(writes).toEqual(['/api/breakdowns/manual']);expect(screen.getByLabelText('Element 1')).toHaveProperty('value','New element');

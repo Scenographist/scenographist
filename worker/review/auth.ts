@@ -13,7 +13,7 @@ import { hashToken } from "../auth/session";
 import { ApiError, notFound } from "../lib/errors";
 import { verifyGrant } from "./grant";
 import { verifySecrets } from "../lib/signingSecrets";
-import { liveScene } from "../db/deleted";
+import { liveScene, stayingAccount } from "../db/deleted";
 
 export interface ReviewLinkRow {
   id: string;
@@ -30,6 +30,8 @@ export interface ReviewLinkRow {
   last_opened_at: string | null;
   revoked_at: string | null;
   created_at: string;
+  /** 0 for a link made before clients could see stop notes; undefined before migration 0049. */
+  full_captions?: number;
 }
 
 export function linkState(row: Pick<ReviewLinkRow, "revoked_at" | "expires_at">, now = Date.now()) {
@@ -42,7 +44,7 @@ export async function findLinkByToken(db: D1Database, token: string) {
   if (!token || token.length > 200) return null;
   return db
     // The link of a deleted scene is unknown until the scene is restored.
-    .prepare(`SELECT * FROM review_links WHERE token_hash = ? AND ${liveScene("review_links.scene_id")}`)
+    .prepare(`SELECT * FROM review_links WHERE token_hash = ? AND ${liveScene("review_links.scene_id")} AND ${stayingAccount("review_links.user_id")}`)
     .bind(await hashToken(token))
     .first<ReviewLinkRow>();
 }
