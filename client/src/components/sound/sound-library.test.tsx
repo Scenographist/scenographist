@@ -8,6 +8,7 @@ import type { ProjectStem, StemRights } from "@shared/sound/project-stems";
 import { encodeWav16 } from "@shared/sound/wav";
 import { accept, base } from "@/components/lens/lens-test-utils";
 import { fakeAudio } from "@/test/sound/fake-audio";
+import { LIST_LIMIT_MS } from "@/lib/sound/project-stems";
 import { ReviewSound } from "./review-sound";
 import { newSource } from "./sound-library";
 import { CONFIRM_EVERY_MS } from "./sound-panel";
@@ -86,6 +87,8 @@ it("uploads a sound, asks for its rights, places it, and stops it when it is wit
   await screen.findByRole("button", { name: "Play preview" });
   expect(heard.closed).toBe(true);
   audio.make = null;
+  // The pressed button is gone with its sound.
+  await waitFor(() => expect(document.activeElement?.textContent).toBe("Project sounds"));
   expect(screen.queryByTestId("project-sound-stem_rain-1")).toBeNull();
 });
 
@@ -124,7 +127,7 @@ it("plays a take's released sound to a reviewer, who cannot move it", async () =
 });
 /** The review section, opened, with one released sound. */
 async function openReview() {
-  await fetch("/api/projects/p/sounds", { method: "POST" });
+  if (!stems.length) await fetch("/api/projects/p/sounds", { method: "POST" });
   stems[0].state = "released";
   const audios: ReturnType<typeof fakeAudio>[] = [];
   const view = render(<ReviewSound token="t" grant="" takeId="take-1" scene={take()} createContext={() => { const a = fakeAudio(); audios.push(a); return a.ctx; }} isActivation={() => true} />);
@@ -168,6 +171,57 @@ it.each([["is withdrawn", () => { stems[0].state = "withdrawn"; }], ["can no lon
     expect(audios[0].closed).toBe(true);
   } finally { vi.useRealTimers(); }
 });
+it("stops a running loop when the server never answers, and asks no more once stopped or closed", async () => {
+  const signals: AbortController[] = [], limits: number[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => { limits.push(ms); signals.push(new AbortController()); return signals.at(-1)!.signal; });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const tick = (times = 1) => act(async () => { vi.advanceTimersByTime(CONFIRM_EVERY_MS * times); await new Promise((r) => setTimeout(r, 20)); });
+  try {
+    const { audios, unmount } = await openReview(), answer = vi.mocked(fetch).getMockImplementation()!;
+    press("Play preview");
+    await screen.findByRole("button", { name: "Stop preview" });
+    vi.mocked(fetch).mockImplementation((_url, init) => new Promise((_, no) => init!.signal!.addEventListener("abort", () => no(init!.signal!.reason))));
+    await tick();
+    expect(audios[0].closed).toBe(false);
+    signals.at(-1)!.abort();
+    await screen.findByRole("button", { name: "Play preview" });
+    expect([audios[0].closed, new Set(limits)]).toEqual([true, new Set([LIST_LIMIT_MS])]);
+
+    vi.mocked(fetch).mockImplementation(answer);
+    asked = [];
+    await tick(3);
+    expect(asked).toEqual([]);
+    press("Play preview");
+    await screen.findByRole("button", { name: "Stop preview" });
+    unmount();
+    asked = [];
+    await tick(3);
+    expect([asked, vi.getTimerCount()]).toEqual([[], 0]);
+  } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
+});
+it("asks for a take's list once, also when that fails, and keeps the keyboard's place after another try", async () => {
+  await fetch("/api/projects/p/sounds", { method: "POST" });
+  stems[0].state = "released";
+  const scene = take(), rain = newSource(stems[0], "point", "rain");
+  scene.settings = { sound: { ...emptySoundLayout(), emitters: [rain, ...Array.from({ length: 9 }, (_, i) => ({ ...newSource({ ...stems[0], assetId: `stem_${i}` }, "point", `s${i}`), name: `Other ${i}` }))] } };
+  const answer = vi.mocked(fetch).getMockImplementation()!, lists = () => asked.filter((a) => a.endsWith("/sounds")).length;
+  vi.mocked(fetch).mockImplementation(async (url, init) => { await answer(url, init); return new Response("{}", { status: 429 }); });
+  render(<ReviewSound token="t" grant="" takeId="take-1" scene={scene} />);
+  const box = screen.getByTestId("review-sound") as HTMLDetailsElement;
+  asked = [];
+  box.open = true;
+  fireEvent(box, new Event("toggle"));
+  const again = await screen.findByRole("button", { name: "Try again" });
+  expect(lists()).toBe(1);
+
+  vi.mocked(fetch).mockImplementation(answer);
+  again.focus();
+  fireEvent.click(again);
+  await waitFor(() => expect(screen.queryByText(/could not be loaded/)).toBeNull());
+  expect(await screen.findByTestId("take-sound")).toBe(document.activeElement);
+  expect(screen.queryByText(/^rain: /)).toBeNull();
+  expect(lists()).toBe(2);
+});
 it("offers another try when a sound of the scene could not be loaded, in Studio too", async () => {
   await fetch("/api/projects/p/sounds", { method: "POST" });
   stems[0].state = "released";
@@ -176,8 +230,10 @@ it("offers another try when a sound of the scene could not be loaded, in Studio 
   render(<Studio start={take()} />);
   await screen.findByText(/could not be loaded/);
   vi.mocked(fetch).mockImplementation(answer);
+  screen.getByRole("button", { name: "Try again" }).focus();
   press("Try again");
   await waitFor(() => expect(screen.queryByText(/could not be loaded|Stem unavailable/)).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Sound of this scene" }));
 });
 it("tells a reviewer that a sound is not available, without the owner's instructions", async () => {
   await fetch("/api/projects/p/sounds", { method: "POST" });

@@ -9,7 +9,7 @@
  * remounts the panel, which closes the previous audio context and stops its
  * sources.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AssetAuthority, AssetBytes } from "@shared/sound/ports";
 import { stemsOf, type Emitter, type SoundLayout } from "@shared/sound/layout";
 import {
@@ -48,7 +48,7 @@ export function TakeSoundView({
   isActivation?: (event: Event) => boolean;
   /** For a reviewer: plain words in place of what an owner could do about a missing sound. */
   listenOnly?: boolean;
-  /** The stems released right now. With it, every Play asks again and a stem that is gone stops playing. */
+  /** The stems released right now. With it, every load and every Play asks again, and a stem that is gone stops playing. */
   current?: () => Promise<{ assetId: string; version: number; sha256: string }[]>;
 }) {
   const key = `${projectId}/${take.identity.takeId}/${take.identity.digest}`;
@@ -65,6 +65,8 @@ export function TakeSoundView({
     setLoaded(null);
     setLayout(null);
     setFailed(false);
+    // One question for the whole load. Its failure is reported by the load itself.
+    void current?.().catch(() => {});
     void loadTakeSound({
       actorId,
       projectId,
@@ -82,28 +84,35 @@ export function TakeSoundView({
     };
     // The key names the take; ports are stable for one project.
   }, [key, attempt]);
+  const root = useRef<HTMLDivElement>(null), retried = useRef(false);
+  // "Try again" is gone once pressed. Focus stays with this take, unless it was moved elsewhere meanwhile.
+  useEffect(() => {
+    if (!retried.current) return;
+    if (!document.activeElement || document.activeElement === document.body) root.current?.focus();
+    if (loaded || failed) retried.current = false;
+  }, [attempt, loaded, failed]);
   const retry = (
-    <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+    <button type="button" onClick={() => { retried.current = true; setLoaded(null); setFailed(false); setAttempt((n) => n + 1); }}>
       Try again
     </button>
   );
 
   if (failed)
     return (
-      <section aria-label="Sound">
+      <section ref={root} tabIndex={-1} aria-label="Sound">
         <p role="alert">The take's sound could not be loaded. {retry}</p>
       </section>
     );
   if (!loaded || loaded.key !== key)
     return (
-      <section aria-label="Sound" aria-busy="true">
+      <section ref={root} tabIndex={-1} aria-label="Sound" aria-busy="true">
         <p role="status">Loading the take's sound…</p>
       </section>
     );
   const { sound } = loaded;
   if (sound.state !== "bound")
     return (
-      <section aria-label="Sound">
+      <section ref={root} tabIndex={-1} aria-label="Sound">
         <p role="status">{sound.message}</p>
       </section>
     );
@@ -123,7 +132,7 @@ export function TakeSoundView({
     return s.state === "ready" ? [] : [{ id: e.id, s }];
   });
   return (
-    <div data-testid="take-sound" data-take={sound.take.takeId}>
+    <div ref={root} tabIndex={-1} role="group" aria-label="Sound of this take" data-testid="take-sound" data-take={sound.take.takeId}>
       <p>
         {!listenOnly &&
           `Take ${sound.take.takeId}, revision ${sound.take.sceneRevision}. `}
