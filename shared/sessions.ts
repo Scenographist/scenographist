@@ -71,8 +71,11 @@ export const sessionEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("applied"), proposalId: z.string().uuid(), commandId: id }).strict(),
   z.object({ kind: z.literal("undone"), commandId: id }).strict(),
   z.object({ kind: z.literal("scene-changed"), sceneId: id, revision: count }).strict(),
+  /** Read from the scene at this revision. `seat` is the one that sees least, by its seating object. */
+  z.object({ kind: z.literal("answer"), sceneId: id, revision: count, seat: z.object({ objectId, row: z.string().max(10), number: count }).strict().optional() }).strict(),
 ]);
 export type SessionEvent = z.infer<typeof sessionEvent>;
+export type SeatAt = NonNullable<Extract<SessionEvent, { kind: "answer" }>["seat"]>;
 
 export const sessionUsage = z.object({ turns: count, inputTokens: count, outputTokens: count, credits: z.number().nonnegative(), bytes: count }).strict();
 export type SessionUsage = z.infer<typeof sessionUsage>;

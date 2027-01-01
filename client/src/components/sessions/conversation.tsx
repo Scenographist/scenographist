@@ -1,12 +1,14 @@
 /** The conversation of the session on screen (#1368): what was asked, what came of it, and Undo on what was applied. */
-import { forwardRef, useLayoutEffect, useRef, type ReactNode } from "react";
+import { forwardRef, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Link } from "wouter";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ReturnNotice } from "@/components/studio/return-notice";
+import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { apiRequest } from "@/lib/queryClient";
-import { messagesKey, type DeskState, type SessionDesk } from "@/lib/session-desk";
+import { viewFrom } from "@/lib/seat-view";
+import { deskOf, messagesKey, SHOW_WORST, type DeskState, type SessionDesk } from "@/lib/session-desk";
 import { sessionReason } from "@/lib/sessions";
 import { cn } from "@/lib/utils";
 import type { MessageList } from "@shared/session-api";
@@ -14,7 +16,21 @@ import type { SessionMessage } from "@shared/sessions";
 
 const OUTCOME = { applied: "applied", rejected: "rejected", "set-aside": "set aside" };
 const who = ({ role, event }: SessionMessage) => role === "user" ? "You asked"
-  : event?.kind === "question" ? "Asked back" : event?.kind === "proposal" ? "Proposed change" : event ? "The scene" : "Answer";
+  : event?.kind === "question" ? "Asked back" : event?.kind === "proposal" ? "Proposed change" : event && event.kind !== "answer" ? "The scene" : "Answer";
+
+const NEVER = () => () => {};
+/** What an answer was read from, whether that still stands, and the seat it is about. */
+function ReadFrom({ message: { id, event }, desk }: { message: SessionMessage; desk: SessionDesk | undefined }) {
+  const seated = useSyncExternalStore(desk?.subscribe ?? NEVER, () => desk?.state.seated ?? null) === id;
+  if (event?.kind !== "answer") return null;
+  const { revision, seat } = event, scene = desk?.scene;
+  return (<>
+    <p className="text-muted-foreground">Read from revision {revision}.{scene && scene.revision > revision && ` The scene is at revision ${scene.revision} now, so this may be out of date.`}</p>
+    {seat && desk && (viewFrom(desk.scene, seat)
+      ? <Button size="sm" type="button" variant="outline" className="mt-1 min-h-11" onClick={() => seated ? viewportBridge.get().view?.leave?.() : desk.sit(seat, id)}>{seated ? "Back to your view" : SHOW_WORST}</Button>
+      : <p className="text-muted-foreground">Its seat is not in the scene any more.</p>)}
+  </>);
+}
 
 /** The messages, the newest page first and older ones on request. */
 export function Conversation({ desk, sessionId, undone, undoing, onUndo }: {
@@ -26,6 +42,7 @@ export function Conversation({ desk, sessionId, undone, undoing, onUndo }: {
   undoing: boolean;
   onUndo: (commandId: string) => void;
 }) {
+  const client = useQueryClient(), open = deskOf(client, desk);
   const box = useRef<HTMLDivElement>(null), list = useRef<HTMLOListElement>(null), before = useRef({ first: 0, last: 0, height: 0 });
   const read = useInfiniteQuery({
     queryKey: [...messagesKey(sessionId ?? ""), desk],
@@ -62,6 +79,7 @@ export function Conversation({ desk, sessionId, undone, undoing, onUndo }: {
               <li key={m.seq} className={cn("border-l-2 pl-2.5", m.role === "user" ? "border-primary" : "border-border")}>
                 <p className="text-[11px] text-muted-foreground">{who(m)} · <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time></p>
                 <p className="whitespace-pre-line [overflow-wrap:anywhere]">{m.text}</p>
+                <ReadFrom message={m} desk={open} />
                 {event?.kind === "proposal" && <p className={event.outcome ? "text-muted-foreground" : "text-primary"}>{event.outcome ? OUTCOME[event.outcome] : "waiting for you"}</p>}
                 {applied && (taken.has(applied) ? <p className="text-muted-foreground">undone</p>
                   : <Button size="sm" type="button" variant="outline" className="mt-1 min-h-11" aria-label={`Undo ${m.text}`} aria-disabled={undoing || undefined}

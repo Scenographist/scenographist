@@ -57,7 +57,8 @@ export function ObjectBar({ object, name, fields, note, noteId, applied, finishe
       </div>
       {/* As wide as the bar, and no reason for it to grow. Always there: a live region added with its text is often not read. */}
       <p role="status" id={noteId} data-testid="guided-size-note" className={note ? "w-0 min-w-full pb-1 pt-1 text-center" : "sr-only"}>{note}</p>
-      {finished && <div className="w-0 min-w-full border-t pt-1">{finished}</div>}
+      {/* What it is given may have nothing to show: then no line and no room for it. */}
+      {finished && <div className="w-0 min-w-full border-t pt-1 empty:hidden">{finished}</div>}
       {!note && applied && <div className="w-0 min-w-full pb-1 pt-1 text-center">{applied}</div>}
     </div>
   );

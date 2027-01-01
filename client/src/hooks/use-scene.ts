@@ -150,6 +150,8 @@ export function useScene(id: string | undefined) {
     redo,
     canUndo: !!history?.past.length,
     canRedo: !!history?.future.length,
+    /** This page made the shown revision, also when that left no step to undo, as an accepted size does. */
+    own: !!history,
     /** Saving now, or held for another account: controls wait. */
     pending: edits.saving || edits.held === "account",
     /** Why edits on screen are not saved yet; null when they are. */

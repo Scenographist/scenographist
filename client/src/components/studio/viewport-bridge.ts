@@ -20,6 +20,10 @@ export interface ViewOverride extends Pose {
   label?: string;
   /** Go back to the camera from before this view when it ends (walking, #5). */
   restore?: boolean;
+  /** With it the view opens over Plan and Front too, with a button back to what was there. */
+  leave?: () => void;
+  /** What a panel had set before that view, and gets back after it. */
+  before?: ViewOverride | null;
 }
 export interface SunLight {
   /** Unit vector towards the sun in scene coordinates. */
