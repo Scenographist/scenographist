@@ -16,6 +16,13 @@ resolved on the server; the browser receives an authenticated relative URL.
 | `GET /api/projects/:id/resources` | One paged list of files, brief images, generated results, packages and publications (`shared/project-resources.ts`) |
 | `DELETE /api/assets/{key}` | Removes a reference image its owner uploaded. 409 while something uses it |
 
+A sound is added through its own route, because it also needs versions and a
+record of rights: [Sounds of a project](spatial-sound.md#sounds-of-a-project-1113).
+Sound versions are included in the file-use warning, including withdrawn versions
+whose historical metadata still names the bytes. Confirming deletion removes
+the file, not its version record.
+Its WAV is then listed here like any other file.
+
 All routes check project ownership before accessing assets. Another user's project
 or file returns 404. File IDs are lowercase SHA-256 hex, scoped to the owner and
 project. Renaming the same bytes during a retry does not create another asset;

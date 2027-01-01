@@ -266,7 +266,8 @@ describe("unused reference images", () => {
   it("searches every table that could name a file", async () => {
     // A new table goes here only if it cannot hold a file ID or an image key.
     // Checks and receipts of packages (#1488, #1491) note digests of what was sent; they use no project file.
-    const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|api_tokens$|auth_events$|build_dimension_checks$|build_parts$|connector_|credit_|export_dispatches$|export_files$|export_repairs$|export_validation|live_link_|notifications$|oauth_|package_|password_resets$|project_chats$|project_estimate_archives$|project_media_versions$|project_versions$|publication_acknowledgements$|request_|review_|scene_commands$|scene_links$|scheduled_runs$|service_|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
+    // Dead-letter receipts are job/package IDs only; alert state is section, reason and time.
+    const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|alert_state$|dead_letters$|api_tokens$|auth_events$|build_dimension_checks$|build_parts$|connector_|credit_|export_dispatches$|export_files$|export_repairs$|export_validation|live_link_|notifications$|oauth_|package_|password_resets$|project_chats$|project_estimate_archives$|project_media_versions$|project_versions$|publication_acknowledgements$|request_|review_|scene_commands$|scene_links$|scheduled_runs$|service_|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>();
     const searched = new Set(SEARCHES.map((s) => s.table));
     expect(results.map((t) => t.name).filter((name) => !searched.has(name) && !CANNOT.test(name))).toEqual([]);

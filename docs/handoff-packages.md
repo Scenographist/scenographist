@@ -218,9 +218,8 @@ back needs no schema change; the previous Worker ignores both tables.
   open record. That covers messages that went to the dead-letter queue (for
   example the whole database was down, so no repair row could be written) or
   were lost: the stall rule above then sends the files again, roughly 30 to
-  90 minutes after the outage, or fails the package after the budget. Nothing
-  consumes the dead-letter queue itself, and nothing needs replaying from it;
-  inspect or purge it in the Cloudflare dashboard (Queues), and to act sooner
+  90 minutes after the outage, or fails the package after the budget. The
+  Worker only records such a message (#1325), and nothing needs replaying; to act sooner
   than the sweep, cancel the package and export again.
 - **Finalising** is repeatable: settling only changes a package that is still
   queued or running, so a duplicate final message leaves status, error and

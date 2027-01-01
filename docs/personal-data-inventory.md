@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (151)
+## Columns that can hold personal data (157)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -63,8 +63,11 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `export_packages` | `r2_prefix` | reference to a stored or uploaded file | retention to be decided |
 | `export_repairs` | `reason` | free text typed by a person | retention to be decided |
 | `export_repairs` | `detail` | error or detail text that can repeat what a person typed | retention to be decided |
+| `fleet_enrollment_grants` | `device_class` | browser or device details | retention to be decided |
+| `fleet_fixture_attempts` | `uploads` | reference to a stored or uploaded file | retention to be decided |
 | `fleet_fixture_jobs` | `device_class` | browser or device details | retention to be decided |
 | `fleet_nodes` | `display_name` | a person's name | retention to be decided |
+| `fleet_nodes` | `device_class` | browser or device details | retention to be decided |
 | `fleet_sweep_events` | `reason` | free text typed by a person | retention to be decided |
 | `generation_jobs` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `generation_jobs` | `prompt` | free text typed by a person | retention to be decided |
@@ -138,6 +141,9 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `sessions` | `id` | sign-in secret or token (or its hash) | retention to be decided |
 | `sessions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sessions` | `auth_subject` | account identifier at an outside service | retention to be decided |
+| `sound_stem_versions` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `sound_stem_versions` | `name` | free text typed by a person | retention to be decided |
+| `sound_stem_versions` | `rights` | structured data that can contain text a person typed | retention to be decided |
 | `sprints` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sprints` | `name` | free text typed by a person | retention to be decided |
 | `sprints` | `goal` | free text typed by a person | retention to be decided |
@@ -167,12 +173,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (67)
+## Every table (70)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
+| `alert_state` | `migrations/0079_dead_letters_and_alert_state.sql` | 0 | `section`, `kind`, `told_at` |
 | `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |
 | `auth_events` | `migrations/0013_admin.sql` | 0 | `minute`, `kind`, `count` |
 | `breakdowns` | `migrations/0003_breakdowns.sql` | 7 | `id`, `project_id`, `scene_id`, `discipline`, `fixed_dimensions`, `header`, `status`, `model_id`, `duration_ms`, `quoted_credits`, `created_at`, `updated_at`, `request_id`, `plan_id`, `plan_operation_id` |
@@ -185,15 +192,16 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `credit_ledger` | `migrations/0073_credit_ledger.sql` | 3 | `seq`, `kind`, `microcredits`, `source_id`, `lot_id`, `job_id`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
 | `credit_lots` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `origin`, `granted_microcredits`, `remaining_microcredits`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
 | `credit_postings` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `ledger_seq`, `lot_id`, `microcredits` |
+| `dead_letters` | `migrations/0079_dead_letters_and_alert_state.sql` | 0 | `message_id`, `kind`, `target_id`, `recorded_at` |
 | `export_dispatches` | `migrations/0025_export_dispatch.sql` | 2 | `package_id`, `request_id`, `state`, `total`, `sent`, `attempts`, `created_at`, `updated_at` |
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source` |
 | `export_repairs` | `migrations/0026_export_take_source_cleanup.sql` | 2 | `id`, `package_id`, `target`, `attempts`, `progress`, `waiting_since`, `created_at`, `updated_at`, `resolved_at` |
-| `fleet_enrollment_grants` | `migrations/0031_fleet_registry.sql` | 0 | `digest`, `environment`, `pool_id`, `expires_ms` |
-| `fleet_fixture_attempts` | `migrations/0032_fleet_fixture_leases.sql` | 0 | `id`, `job_id`, `number`, `node_id`, `slot_id`, `started_ms`, `finished_ms`, `outcome`, `failure`, `progress_sequence`, `progress_phase`, `receipt` |
-| `fleet_fixture_jobs` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `environment`, `tenant_id`, `pool_id`, `request_id`, `manifest_digest`, `recipe_digest`, `runtime_digest`, `minimum_vram`, `slots_required`, `queued_ms`, `max_attempts`, `attempt_number`, `attempt_id`, `status`, `node_id`, `slot_id`, `deadline_ms`, `leased_ms`, `finished_ms`, `result_digest`, `attempt_limit_ms`, `not_before_ms`, `attempt_base` |
+| `fleet_enrollment_grants` | `migrations/0031_fleet_registry.sql` | 1 | `digest`, `environment`, `pool_id`, `expires_ms` |
+| `fleet_fixture_attempts` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `job_id`, `number`, `node_id`, `slot_id`, `started_ms`, `finished_ms`, `outcome`, `failure`, `progress_sequence`, `progress_phase`, `receipt` |
+| `fleet_fixture_jobs` | `migrations/0032_fleet_fixture_leases.sql` | 1 | `id`, `environment`, `tenant_id`, `pool_id`, `request_id`, `manifest_digest`, `recipe_digest`, `runtime_digest`, `minimum_vram`, `slots_required`, `queued_ms`, `max_attempts`, `attempt_number`, `attempt_id`, `status`, `node_id`, `slot_id`, `deadline_ms`, `leased_ms`, `finished_ms`, `result_digest`, `attempt_limit_ms`, `not_before_ms`, `attempt_base`, `has_assignment` |
 | `fleet_fixture_quotas` | `migrations/0032_fleet_fixture_leases.sql` | 0 | `environment`, `tenant_id`, `pending_cap`, `compute_cap_ms` |
-| `fleet_nodes` | `migrations/0031_fleet_registry.sql` | 1 | `id`, `environment`, `pool_id`, `enrollment_digest`, `credential_digest`, `credential_version`, `credential_expires_ms`, `desired_state`, `heartbeat_sequence`, `last_seen_ms`, `agent_build`, `slots`, `tenant_id`, `health_reset_ms`, `receipt_key`, `release_digest`, `replacement_due_ms` |
+| `fleet_nodes` | `migrations/0031_fleet_registry.sql` | 2 | `id`, `environment`, `pool_id`, `enrollment_digest`, `credential_digest`, `credential_version`, `credential_expires_ms`, `desired_state`, `heartbeat_sequence`, `last_seen_ms`, `agent_build`, `slots`, `tenant_id`, `health_reset_ms`, `receipt_key`, `release_digest`, `replacement_due_ms` |
 | `fleet_pools` | `migrations/0031_fleet_registry.sql` | 0 | `environment`, `id`, `site_class`, `dispatch_enabled` |
 | `fleet_release_signatures` | `migrations/0046_fleet_keys_and_shares.sql` | 0 | `environment`, `digest`, `key_id` |
 | `fleet_releases` | `migrations/0044_fleet_control.sql` | 0 | `environment`, `digest`, `state` |
@@ -228,6 +236,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `service_notices` | `migrations/0074_service_operations.sql` | 3 | `id`, `severity`, `area`, `starts_at`, `ends_at`, `created_at`, `ended_at` |
 | `service_switches` | `migrations/0075_service_switches.sql` | 3 | `scope`, `paused`, `changed_at` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
+| `sound_stem_versions` | `migrations/0080_sound_stem_versions.sql` | 3 | `project_id`, `asset_id`, `version`, `sha256`, `byte_length`, `sample_rate`, `channels`, `frames`, `bits_per_sample`, `created_at`, `released_at`, `withdrawn_at` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
 | `stripe_events` | `migrations/0018_stripe_event_ledger.sql` | 0 | `id`, `type`, `created`, `processed_at`, `claim` |
 | `stripe_pending_events` | `migrations/0024_stripe_pending_events.sql` | 2 | `seq`, `event_id`, `created`, `tier`, `status`, `received_at` |
