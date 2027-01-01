@@ -100,6 +100,17 @@ name the use.
 A citation's `state` is `current`, `superseded`, `corrected`, `not-confirmed`, `missing` or `withdrawn`. Show a
 statement as fact only when it is `current`.
 
+## For a session
+
+`knowledgeReader(env, { use, chatId })` (`worker/services/knowledge-reader.ts`) gives a turn up to 20 confirmed statements for its
+question, those with most of its words first. It has the shape that the session context takes as `evidence`
+(#1377). **Nothing calls it yet:** which use a conversation has is not decided, and no model is connected.
+
+- The use has no default. Without an approval for exactly that purpose, audience and venue, nothing comes back.
+- A size has its number, the number and scale of the drawing, and its source, version and place. The text says that it is a person's reading and no measurement.
+- A size that another statement contradicts says so, also when the other is only a suggestion. What the other one says is not given.
+- It reads the rights as they are at that moment. Whoever keeps the texts for longer has to ask again before using them.
+
 ## Limits
 
 200 sources and 1,000 statements a project, 20 pins a conversation, 20 results a search. Search compares words exactly;
