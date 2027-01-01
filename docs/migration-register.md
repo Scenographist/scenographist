@@ -54,10 +54,10 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0048 | #943, reservation time | No credit can be reserved, settled or returned; the hourly credit sweep, the admin recovery report and Held credits fail; Settings shows no credits for an account with a balance | Safe |
 | 0073 | #1465, credit ledger | Credit balance, history, adjustments and every reservation fail | Safe for the schema; stop paid work first ([credit-lifecycle.md](credit-lifecycle.md)) |
 | 0074 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
-| 0083 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
-| 0084 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
-| 0085 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
-| 0090 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
+| 0101 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
+| 0102 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
+| 0103 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
+| 0104 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged. None of them was used, and they stay empty. 0075
