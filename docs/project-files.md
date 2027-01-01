@@ -1,16 +1,27 @@
 # Project files and reusable uploads
 
 Files uses the authenticated, owner-scoped project asset API introduced in #173
-for #152. No database migration is required: metadata and original bytes live in
-R2 under `users/{userId}/projects/{projectId}/files/{sha256}`. These keys are
+for #152. Original bytes and their metadata live in R2 under `users/{userId}/projects/{projectId}/files/{sha256}`. These keys are
 resolved on the server; the browser receives an authenticated relative URL.
 
 | Request | Result |
 | --- | --- |
-| `GET /api/projects/:id/files` | Saved `ProjectFile[]`, including an empty array for a new project |
+| `GET /api/projects/:id/files` | Saved `ProjectFile[]`, newest first. `?limit=` (1 to 200), `?cursor=` and `?origin=` are optional; `X-Next-Cursor` names the next page |
 | `POST /api/projects/:id/files` | Raw bytes, `Content-Type`, percent-encoded `X-Filename`; 201 for a new asset, 200 for identical bytes already in this project |
 | `GET /api/projects/:id/files/:fileId` | Original bytes; `?download=1` requests an attachment |
-| `DELETE /api/projects/:id/files/:fileId` | 204 after removal |
+| `GET /api/projects/:id/files/:fileId?variant=thumb` | The small picture, or 404 when there is none |
+| `PUT /api/projects/:id/files/:fileId/thumbnail` | Saves a small picture of an image: PNG, JPEG or WebP, at most 64 KB |
+| `GET /api/projects/:id/files/:fileId/uses` | `{ usedBy: FileReference[] }`, what would lose the file |
+| `DELETE /api/projects/:id/files/:fileId` | 204 after removal. 409 with `details.reason: "file_in_use"` and `details.usedBy` while something uses it, unless `?confirm=used` is given |
+| `GET /api/projects/:id/resources` | One paged list of files, brief images, generated results, packages and publications (`shared/project-resources.ts`) |
+| `DELETE /api/assets/{key}` | Removes a reference image its owner uploaded. 409 while something uses it |
+
+A sound is added through its own route, because it also needs versions and a
+record of rights: [Sounds of a project](spatial-sound.md#sounds-of-a-project-1113).
+Sound versions are included in the file-use warning, including withdrawn versions
+whose historical metadata still names the bytes. Confirming deletion removes
+the file, not its version record.
+Its WAV is then listed here like any other file.
 
 All routes check project ownership before accessing assets. Another user's project
 or file returns 404. File IDs are lowercase SHA-256 hex, scoped to the owner and
@@ -20,11 +31,47 @@ Downloads use `Cache-Control: private, no-store` so an account change in the sam
 browser cannot reuse an earlier authenticated response and bypass that check.
 
 The project file limit is 25 MiB per asset. The current picker accepts PNG, JPEG,
-WebP, GIF, PDF, STL and GLB. Empty bodies, unsupported declared content types,
+WebP, GIF, PDF, STL, GLB, DXF, DWG, OBJ and STEP. The last four are stored as
+plain bytes and are not previewed. Empty bodies, unsupported declared content types,
 invalid declared lengths, length mismatches and oversized streams are refused
 before hashing or writing R2. Unknown-length bodies are read only up to the byte
 limit, then cancelled. Accepted content types are not a claim that the file has
 been fully decoded or validated for every downstream consumer.
+
+## The list, origins and small pictures
+
+The `project_files` table is the list; R2 stays the truth. A project's first
+listing, and an hourly recheck once a list is a week old, compare the two: they add files
+stored before the table existed and drop rows whose file is gone. So an upload
+or a deletion that stopped half-way is repaired by trying again or by the recheck.
+
+`X-Origin` on an upload may say `markup`, `sketch` or `chat-attachment`; anything
+else is an `upload`. `import` and `generated` are set by the server only.
+`X-Source-File` names the file of the same project a markup was made from.
+
+The browser that uploads an image also makes its small picture (256 pixels at
+most). Lists show that picture or an icon, never the original. A file uploaded
+before this, or by a browser that cannot make one, keeps its icon. A small
+picture that arrives after its file was deleted is removed again.
+
+A chat message may only attach files of its own project. The server keeps the
+stored name, type and size, not what the message says.
+
+## Unused reference images
+
+`POST /api/assets` images that no brief, scene or saved record names can be
+removed by their owner, and Remove in the New scene sheet and on Home does so.
+Images somebody uploaded and then abandoned stay until
+`ASSET_RETENTION_DAYS` is set to a whole number of days; it is not set, because
+how long to keep them is the owner's decision. `worker/services/file-references.ts`
+lists every place that can name a file. A new table must be added there or to the
+exempt list in `worker/test/file-lifecycle.test.ts`, whose test fails otherwise.
+
+## Not included
+
+Approved uses are not stored yet (#546): `approvedUses` is always empty and
+grants nothing. Scenes hold no audio files or background images of their own
+today, so uploaded ones appear as project files.
 
 ## Client integration, including #134
 

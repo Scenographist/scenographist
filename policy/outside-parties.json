@@ -158,6 +158,19 @@
       "location": null,
       "agreement": null,
       "approved": null
+    },
+    {
+      "id": "operator-alerts",
+      "name": "The service that takes operator alerts (the owner chooses it)",
+      "purpose": "Tells operators when a part of the service has trouble",
+      "data": "Names of console sections, their state and counts. Never an account, a prompt or an id",
+      "sentWhen": "Never yet: only once the owner sets an address, and then when a state changes",
+      "hosts": [],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
     }
   ],
   "notContacted": {
@@ -254,6 +267,12 @@
       "ifLeaked": "Set a new one. It shows states only"
     },
     {
+      "name": "ALERT_WEBHOOK_URL",
+      "purpose": "Address that operator alerts are sent to. Whoever has it can post there",
+      "rotate": "Make a new address at that service, set it here, then delete the old one",
+      "ifLeaked": "Delete the old address first; no alert is sent until the new one is set"
+    },
+    {
       "name": "MAINTENANCE_TOKEN_SHA256",
       "purpose": "Digest of the token that opens the maintenance Worker during a restore",
       "rotate": "New token for every restore; delete the digest afterwards",
@@ -274,6 +293,6 @@
     "TELEMETRY",
     "WITHDRAWAL_RECORD",
     "AI_GATEWAY_ID",
-    "RESTORE_READS", "RESTORE_RAISES", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS"
+    "RESTORE_READS", "RESTORE_RAISES", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS", "ASSET_RETENTION_DAYS"
   ]
 }

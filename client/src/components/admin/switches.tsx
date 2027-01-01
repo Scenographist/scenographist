@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { queryClient } from "@/lib/queryClient";
+import { readAgain } from "@/lib/queryClient";
 import { PLAN_IDS } from "@shared/plans";
 import { EVERYONE_ONLY, SWITCHES, SWITCH_REASON_MAX, type ServiceSwitch, type SwitchName } from "@shared/service-switch";
 import { AdminActionError, adminGet, adminPost, isDenied, safeText } from "./api";
@@ -30,10 +30,10 @@ function useSetSwitch(onDenied: () => void, done?: () => void) {
     mutationFn: (change: Change) => adminPost<{ switches: ServiceSwitch[] }>("/api/admin/switches", change),
     onSuccess: done,
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: KEY });
-      void queryClient.invalidateQueries({ queryKey: ["/api/notices"] });
-      void queryClient.invalidateQueries({ queryKey: ["/api/capabilities"] });
-      void queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/admin/audit") });
+      void readAgain({ queryKey: KEY });
+      void readAgain({ queryKey: ["/api/notices"] });
+      void readAgain({ queryKey: ["/api/capabilities"] });
+      void readAgain({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/admin/audit") });
     },
     onError: (error) => {
       if (error instanceof AdminActionError && error.status === 401) onDenied();

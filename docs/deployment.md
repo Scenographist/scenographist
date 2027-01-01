@@ -123,7 +123,7 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 ### Deep readiness check
 
-`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job has worked in the last 2 hours 10 minutes. Each check has a 2 second limit. One deleted item that cannot be removed makes every deletion sweep count as failed, so after that time the endpoint reports a failure until the item is fixed, although the app itself works.
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job except the operator alerts has worked in the last 2 hours 10 minutes. Each check has a 2 second limit. One deleted item that cannot be removed makes every deletion sweep count as failed, so after that time the endpoint reports a failure until the item is fixed, although the app itself works.
 
 - It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
 - The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
@@ -277,6 +277,10 @@ npx wrangler queues pause-delivery OWNER_REVIEWED_QUEUE --env production --confi
 # Owner diagnoses/reconciles each affected job/provider outcome here.
 npx wrangler queues resume-delivery OWNER_REVIEWED_QUEUE --env production --config wrangler.toml
 ```
+
+**What a dead letter is here (#1325).** The Worker also reads the dead-letter queue. A message gets there when even its failure could not be written, usually because the database was down. The Worker records the message's id and job or package id in `dead_letters`, and does nothing else: a queued job's Durable Object sends it again every minute for about four hours, not counting time without a database, and the hourly sweep repairs exports. The operations console counts dead letters of the last 24 hours and marks the queue section degraded. While the database stays away it tries up to 100 times, at most an hour apart, which is almost three days; after that Cloudflare drops the message. The queue's name must end in `-dlq`, which is how the Worker knows it.
+
+**Before going back to a Worker without this reader,** remove its consumer, or that Worker will treat the dead letters as new work: `npx wrangler queues consumer remove DEAD_LETTER_QUEUE WORKER_NAME`.
 
 Pause/resume are owner write operations, not audit commands. They do not cancel accepted provider tasks. DLQ messages expire; use the current account retention policy and alerts rather than treating a DLQ as a backup. Inspect messages through an owner-authorized dashboard/pull consumer without publishing prompts, signed URLs or assets. Do not bulk replay or purge. Cancelled, deleted, stale, completed and unknown-paid-outcome jobs must not be re-submitted. After the relevant security changes are integrated, use the application's owner-scoped retry path for a reconciled failed job; queue at-least-once delivery still does not establish provider exactly-once billing. Record the cause, outcome and intentional retry separately.
 

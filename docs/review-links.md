@@ -106,7 +106,7 @@ says that the light and sound do not change on it.
   shows the same. Cues that do not play are listed with the reason. A cue without a name
   shows only its place among the cues that play, and "One cue" in that list.
 - **Older links show less.** Pages before this one showed clients no stop notes, and cue
-  names only in the cue comment form. `review_links.full_captions` (migration 0082) is 1 on
+  names only in the cue comment form. `review_links.full_captions` (migration 0099) is 1 on
   links made since, and 0 on every link from before or from an earlier Worker. For a 0 the
   server leaves out the route's `beats`, which hold the notes, and the cue names that page
   did not show: all of them on a view link, those after the end of the score on a comment
@@ -151,6 +151,7 @@ take, the owner's own views and exports are not changed.
 | Native parts | geometry, placing and colours. No names. |
 | Experience plan | venue, rooms (name and outline), routes, stops and what was written for each stop. No room notes, points of interest, equipment, sequence or assumed speed. |
 | Playback score | frame rate, length, and cues with their names and times. No tracks, levels, loop or what a cue changes. |
+| Sound | where each sound plays, its name, loudness and distance, and which file version it uses. Not the file's name or its rights; the audio only while that version is released. |
 | Any other setting | nothing |
 
 A new setting or field is therefore not sent until it is added there, with its

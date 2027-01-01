@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { queryClient } from "@/lib/queryClient";
+import { readAgain } from "@/lib/queryClient";
 import { NOTICE_AREA_MAX, NOTICE_BODY_MAX, NOTICE_SEVERITIES, type AdminNotice, type NoticeSeverity } from "@shared/service-notice";
 import { AdminActionError, adminGet, adminPost, isDenied, safeText } from "./api";
 import { ActionFailed } from "./grants";
@@ -21,9 +21,9 @@ const SEVERITY_LABEL: Record<NoticeSeverity, string> = {
 };
 
 function refreshAfterChange() {
-  void queryClient.invalidateQueries({ queryKey: KEY });
-  void queryClient.invalidateQueries({ queryKey: ["/api/notices"] });
-  void queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/admin/audit") });
+  void readAgain({ queryKey: KEY });
+  void readAgain({ queryKey: ["/api/notices"] });
+  void readAgain({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/admin/audit") });
 }
 
 /** The two date fields are read as UTC, as every other time in the console. */
