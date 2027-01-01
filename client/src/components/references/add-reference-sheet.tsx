@@ -197,7 +197,7 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, earl
       >
         <DialogHeader className="space-y-2 pr-8 text-left">
           <DialogTitle className="break-words font-serif text-3xl font-normal sm:text-4xl">Add to {projectName}</DialogTitle>
-          <DialogDescription>A plan, a photo or a model this project refers to. It is kept for you to open: nothing reads the file.</DialogDescription>
+          <DialogDescription>A plan, a photo or a model this project refers to. It is kept for you to open: nothing reads the file on its own.</DialogDescription>
         </DialogHeader>
 
         {step.at !== "done" && <fieldset disabled={busy} className="min-w-0 space-y-4 disabled:opacity-60">

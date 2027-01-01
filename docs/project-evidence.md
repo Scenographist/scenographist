@@ -15,6 +15,10 @@ One source has its own page, at `/projects/:id/references/:sourceId` (`client/sr
   The PDF library loads only when a PDF opens. A statement of an earlier version opens that version's file.
 - **A new statement** is marked by dragging or by typing four percentages and a page. It is saved as a suggestion.
   What the server would refuse is said first: a photo or a size without a written unit cannot be confirmed.
+- **Sizes in the text** lists, when asked, the lines of the shown PDF page that may hold a size (`page-sizes.ts`). The
+  browser reads the page's own text with the PDF library that is already open: no model, no request, no cost. Picking a
+  size fills in the new statement: its place, words, number and unit, and leaves empty what the line does not say. A
+  number that can be read in two ways, such as 1,250, stays empty too. Only the form saves it. The list can miss a size.
 - **Confirm, Correct and Dismiss**, each with a reason. A correction is saved as confirmed.
 - **Uses, versions side by side, and two deletions**: the source, or the file of the version in use.
 - **What is typed** stays in this tab under the account that wrote it (`source-draft.ts`), with the operation ID of a

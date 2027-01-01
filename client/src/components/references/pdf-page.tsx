@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Button } from "@/components/ui/button";
-import { Sheet, sheetSize, type Region } from "./sheet";
+import { MAX_LINES, readSizes, type FoundSize, type SizeLine } from "./page-sizes";
+import { inWords, Sheet, sheetSize, type Region } from "./sheet";
 
 /** Most pixels one page is drawn with: 20 MB, which a phone can hold. */
 export const MAX_PIXELS = 5_000_000;
@@ -39,8 +40,12 @@ async function openPdf(url: string) {
   });
 }
 
+/** A size somebody picked from the page's own text, with the line it stands on. */
+export interface TakenSize extends FoundSize { page: number; text: string; region: Region }
+const counted = (lines: number) => `${lines} ${lines === 1 ? "line" : "lines"}`;
+
 /** One page of a PDF at a time, drawn as a flat picture: no scripts, form fields or links (#551). */
-export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: {
+export function PdfPage({ url, page, region, onPage, onPages, onMark, onTake, onFail }: {
   url: string;
   /** The page to open at: the marked one, when there is a mark. */
   page: number;
@@ -51,10 +56,12 @@ export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: 
   onPages?: (count: number) => void;
   /** Takes a place marked by dragging, and its page. */
   onMark?: (region: Region, page: number) => void;
+  /** Takes a size from the page's own text. Without it the page offers none. */
+  onTake?: (taken: TakenSize) => void;
   /** The file could not be read, for a reason that may pass. */
   onFail?: () => void;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), id = useId();
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [number, setNumber] = useState(page);
   const [near, setNear] = useState(false);
@@ -62,13 +69,17 @@ export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: 
   const [drawn, setDrawn] = useState<{ number: number; note: string } | null>(null);
   const [unopened, setUnopened] = useState<string | null>(null);
   const [undrawn, setUndrawn] = useState<number | null>(null);
+  /** The page whose sizes were asked for, and what its text says. */
+  const [asked, setAsked] = useState<number | null>(null);
+  const [read, setRead] = useState<{ lines: SizeLine[] | null } | "failed" | null>(null);
   const told = useRef({ onPages, onFail });
   told.current = { onPages, onFail };
   const failed = unopened ?? (pdf && number > pdf.numPages ? `This PDF has ${pdf.numPages} ${pdf.numPages === 1 ? "page" : "pages"}, so page ${number} is not in it.`
     : undrawn === number ? `Page ${number} could not be drawn whole, so it is not shown.` : null);
 
   // Another place in the same file turns to its page, without reading the file again.
-  useEffect(() => setNumber(page), [page, region]);
+  // It also closes the list of sizes, so that the page is in view with the place marked.
+  useEffect(() => { setNumber(page); setAsked(null); }, [page, region]);
 
   useEffect(() => {
     let live = true, task: Awaited<ReturnType<typeof openPdf>> | undefined;
@@ -122,8 +133,16 @@ export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: 
     return () => { live = false; stop(); };
   }, [pdf, number, near]);
 
+  useEffect(() => {
+    if (!pdf || asked === null) return;
+    let live = true;
+    void pdf.getPage(asked).then(readSizes).then(lines => { if (live) setRead({ lines }); }, () => { if (live) setRead("failed"); });
+    return () => { live = false; };
+  }, [pdf, asked]);
+
   const shown = drawn?.number === number && !failed;
-  const go = (next: number) => { setUndrawn(null); setNumber(next); onPage?.(next); };
+  const listing = !!onTake && shown && asked === number, lines = listing && read && read !== "failed" ? read.lines : undefined;
+  const go = (next: number) => { setUndrawn(null); setAsked(null); setNumber(next); onPage?.(next); };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -131,6 +150,7 @@ export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: 
           <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === 1} onClick={() => { if (number > 1) go(Math.min(number - 1, pdf.numPages)); }}>Previous page</Button>
           <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number >= pdf.numPages} onClick={() => { if (number < pdf.numPages) go(number + 1); }}>Next page</Button>
           {!failed && <Button type="button" size="sm" variant="outline" className="max-sm:min-h-11" onClick={() => setNear(on => !on)}>{near ? "Fit the page" : "Enlarge"}</Button>}
+          {shown && onTake && <Button type="button" size="sm" variant="outline" className="max-sm:min-h-11" aria-expanded={listing} onClick={() => { setRead(null); setAsked(listing ? null : number); }}>Sizes in the text</Button>}
         </>}
         <a className="underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center" href={`${url}#page=${number}`} target="_blank" rel="noreferrer">Open page {number}</a>
       </div>
@@ -138,6 +158,24 @@ export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: 
         {failed ? "" : !pdf ? "Opening the PDF…" : !shown ? `Drawing page ${number} of ${pdf.numPages}…`
           : `Page ${number} of ${pdf.numPages}${drawn.note}.${!region || number === page ? "" : ` The marked place is on page ${page}.`}`}
       </p>
+      {onTake && <p role="status" className={listing ? undefined : "sr-only"}>
+        {!listing ? "" : !read ? `Reading the text of page ${number}…`
+          : read === "failed" ? `The text of page ${number} could not be read. Mark it by hand.`
+          : !lines ? "No text on this page. Mark it by hand."
+          : !lines.length ? `No size was found in the text of page ${number}. Mark it by hand.`
+          : `${counted(lines.length)} on page ${number} may hold a size. ${lines.length > MAX_LINES ? `Only the first ${MAX_LINES} are listed: mark the others by hand. ` : ""}Pick one to start a statement from it. Picking saves nothing.`}
+      </p>}
+      {!!lines?.length && (
+        <ul aria-label={`Sizes in the text of page ${number}`} className="max-h-[30dvh] divide-y overflow-y-auto rounded-md border">
+          {lines.slice(0, MAX_LINES).map(({ text, region, sizes }, n) => <li key={n} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+            <p className="min-w-0 flex-1 basis-48 break-words">“{text}” <span id={`${id}-${n}`} className="block text-xs text-muted-foreground">{inWords(region)}</span></p>
+            <div className="flex flex-wrap gap-2">
+              {sizes.map(size => <Button key={size.written} type="button" size="sm" variant="outline" className="max-w-full whitespace-normal max-sm:min-h-11" aria-describedby={`${id}-${n}`}
+                aria-label={size.written === text ? undefined : `Use ${size.written} from “${text}”`} onClick={() => onTake!({ ...size, page: number, text, region })}>Use {size.written}</Button>)}
+            </div>
+          </li>)}
+        </ul>
+      )}
       {failed ? <p role="alert">{failed}</p> : pdf && (
         <Sheet label="The page" near={near} region={shown && number === page ? region : undefined} drawn={drawn}
           onMark={shown && onMark ? made => onMark(made, number) : undefined}>

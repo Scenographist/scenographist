@@ -155,3 +155,76 @@ it("asks to look again only when reading failed for a reason that may pass", asy
     cleanup();
   }
 });
+
+/** A page of A4 whose text the test gives, as the library hands it over. */
+const withText = (numPages: number, text: (page: number) => Promise<string[]>) => {
+  const file = pdf(numPages);
+  return { ...file, getPage: async (page: number) => ({
+    ...await file.getPage(page),
+    getViewport: ({ scale }: { scale: number }) => ({ width: 595 * scale, height: 842 * scale, convertToViewportPoint: (x: number, y: number) => [x * scale, (842 - y) * scale] }),
+    getTextContent: async () => ({ items: (await text(page)).map((str, n) => ({ str, transform: [10, 0, 0, 10, 50, 800 - n * 12], width: 60, height: 10 })) }),
+  }) };
+};
+const offer = (numPages: number, text: (page: number) => Promise<string[]>, onTake = vi.fn()) => {
+  library.getDocument.mockReturnValue({ promise: Promise.resolve(withText(numPages, text)), destroy });
+  render(<PdfPage url="/f" page={1} onTake={onTake} />);
+  return onTake;
+};
+const sizes = () => screen.findByRole("button", { name: "Sizes in the text" });
+
+it("lists the lines with sizes only when asked, and hands over the one picked", async () => {
+  const onTake = offer(1, async () => ["Scale 1:50", "Opening 2,00 m x 2,10 m", "2000"]);
+  fireEvent.click(await sizes());
+  await screen.findByText("2 lines on page 1 may hold a size. Pick one to start a statement from it. Picking saves nothing.");
+  expect(onTake).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Use 2000" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Use 2,10 m from “Opening 2,00 m x 2,10 m”" }));
+  expect(onTake).toHaveBeenCalledExactlyOnceWith({ page: 1, text: "Opening 2,00 m x 2,10 m", written: "2,10 m", size: "2.10", unit: "m", region: { left: 0.084, top: 0.052, right: 0.185, bottom: 0.068 } });
+  fireEvent.click(await sizes());
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+it("says so when a page has no text, no size, or cannot be read", async () => {
+  for (const [text, words] of [[async () => [], "No text on this page. Mark it by hand."], [async () => ["Section A"], "No size was found in the text of page 1. Mark it by hand."]] as const) {
+    offer(1, text as never);
+    fireEvent.click(await sizes());
+    await screen.findByText(words);
+    cleanup();
+  }
+  let calls = 0;
+  offer(1, async () => { if (calls++) throw new Error("broken"); return ["2.00"]; });
+  fireEvent.click(await sizes());
+  await screen.findByText("The text of page 1 could not be read. Mark it by hand.");
+});
+
+it("cuts a long list and says so", async () => {
+  offer(1, async () => Array.from({ length: 60 }, (_, n) => `Beam ${n} 2.00 m`));
+  fireEvent.click(await sizes());
+  await screen.findByText(/^60 lines on page 1 may hold a size\. Only the first 50 are listed: mark the others by hand\./);
+  expect(screen.getAllByRole("listitem")).toHaveLength(50);
+});
+
+it("never shows one page's sizes on another", async () => {
+  let answer = (_: string[]) => {}, calls = 0;
+  offer(2, page => page === 1 && calls++ ? new Promise(give => { answer = give; }) : Promise.resolve([`${page}.00 m`]));
+  fireEvent.click(await sizes());
+  await screen.findByText("Reading the text of page 1…");
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  answer(["1.00 m"]);
+  await screen.findByText("Page 2 of 2.");
+  expect(screen.queryByRole("list")).toBeNull();
+  fireEvent.click(await sizes());
+  await screen.findByRole("button", { name: "Use 2.00 m" });
+  expect(screen.queryByRole("button", { name: "Use 1.00 m" })).toBeNull();
+});
+
+it("offers no sizes where nothing can take them, or while no page is shown", async () => {
+  show(Promise.resolve(pdf(1)));
+  await screen.findByText("Page 1 of 1.");
+  expect(screen.queryByRole("button", { name: "Sizes in the text" })).toBeNull();
+  cleanup();
+  library.getDocument.mockReturnValue({ promise: named("PasswordException")(), destroy });
+  render(<PdfPage url="/f" page={1} onTake={vi.fn()} />);
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Sizes in the text" })).toBeNull();
+});

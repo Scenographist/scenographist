@@ -167,7 +167,7 @@ function Library({ projectId, project, projects }: { projectId: string; project?
       ) : sources.length === 0 ? (
         <section aria-labelledby={`${id}-none`} data-testid="references-empty" className="space-y-3.5 rounded-md border border-dashed p-6 sm:p-8">
           <h2 id={`${id}-none`} className="font-serif text-[1.75rem] leading-tight">Nothing here yet</h2>
-          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">Add a plan, a photo or a model, and everything this project refers to is in one place, with its versions. Nothing reads the files: you open them here and check them yourself.</p>
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">Add a plan, a photo or a model, and everything this project refers to is in one place, with its versions. No file is read on its own: you open them here and check them yourself.</p>
           <Button type="button" className="min-h-11 px-5" onClick={() => openAdd()}>+ Add a reference</Button>
         </section>
       ) : rows.length > 0 && <div className="overflow-hidden rounded-md border bg-card">

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { degrees, PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { readFileSync } from "node:fs";
 import type { EvidenceSource, EvidenceSourceDetail } from "../../shared/project-evidence";
 import { fixtureOwner } from "./fixture-auth";
@@ -222,6 +222,84 @@ for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`a st
   await expect(page.getByTestId("references-empty")).toBeVisible();
   expect(await (await context.request.get(`${api}/files`)).json()).toHaveLength(2);
   expect(outside).toEqual([]);
+});
+
+for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`a size is picked from a PDF's own text at ${width}px`, async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width, height });
+  // The plan, with what is not a size written on it; a page turned and cropped, with one size in three pieces; and a page with a picture only.
+  const doc = await PDFDocument.load(await plan(2, 1)), font = await doc.embedFont(StandardFonts.Helvetica), [first] = doc.getPages();
+  for (const [text, x, y] of [["Scale 1:50", 410, 40], ["12.03.2026", 500, 40], ["Bench 1,250 mm long", 110, 180]] as const) first.drawText(text, { x, y, size: 12, font });
+  const turned = doc.addPage([600, 400]);
+  turned.setCropBox(100, 50, 500, 300);
+  turned.setRotation(degrees(90));
+  for (const [text, x] of [["2.4", 300], ["0", 319], ["m", 334]] as const) turned.drawText(text, { x, y: 200, size: 14, font });
+  doc.addPage([400, 400]).drawImage(await doc.embedPng(readFileSync("client/public/favicon.png")), { x: 100, y: 100, width: 200, height: 200 });
+  const { path, detail } = await setUp(context, `reference-sizes-${width}`, Buffer.from(await doc.save()));
+  await page.goto(path);
+  const original = page.getByTestId("original"), form = page.getByTestId("statement-form"), ask = original.getByRole("button", { name: "Sizes in the text" });
+  await expect(original.getByText("Page 1 of 3, landscape.")).toBeVisible();
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await ask.press("Enter");
+  await expect(original.getByText("3 lines on page 1 may hold a size.", { exact: false })).toBeVisible();
+  await expect(ask).toBeFocused();
+  await expect(original.getByRole("listitem").getByRole("button")).toHaveText(["Use 12.00", "Use 2.00", "Use 1,250 mm"]);
+  // Read in the browser: nothing is asked of any address.
+  expect(asked).toEqual([]);
+  expect(await violations(page)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  if (width === 390) expect(await small(page)).toEqual([]);
+  await page.screenshot({ path: info.outputPath(`pdf-sizes-${width}.png`), animations: "disabled" });
+
+  // By keyboard into the form. Nothing is saved, and what the line leaves open is left open.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  if (await original.getByRole("button", { name: "Use 12.00" }).evaluate((node) => node === document.activeElement)) await page.keyboard.press("Tab");
+  await expect(original.getByRole("button", { name: "Use 2.00", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("The line from page 1 is in the form. It writes no unit with this size, so choose one.", { exact: false })).toBeFocused();
+  await expect(form.getByLabel("What it says")).toHaveValue("2.00");
+  await expect(form.getByLabel("Size as written")).toHaveValue("2.00");
+  await expect(form.getByLabel("Unit written on the drawing")).toHaveValue("");
+  await expect(form.getByLabel("Which size")).toHaveValue("");
+  const mark = (await original.getByTestId("source-mark").boundingBox())!, sheet = (await original.getByRole("img", { name: "Page 1 of the reference PDF" }).boundingBox())!;
+  // The plan writes it 302 to 338 from the left, on a line 214 from the top.
+  const near = (value: number, wanted: number) => expect(Math.abs(value - wanted)).toBeLessThan(.02);
+  near((mark.x - sheet.x) / sheet.width, 302 / 640); near((mark.x + mark.width - sheet.x) / sheet.width, 338 / 640); near((mark.y + mark.height - sheet.y) / sheet.height, 217 / 560);
+
+  // The turned page: picked in place of what is there only after a yes.
+  await original.getByRole("button", { name: "Next page" }).press("Enter");
+  await expect(original.getByText("Page 2 of 3, turned 90° as the file asks", { exact: false })).toBeVisible();
+  await ask.press("Enter");
+  await original.getByRole("button", { name: "Use 2.40 m" }).press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("The new statement is not empty.");
+  await expect(dialog).toHaveCSS("opacity", "1");
+  expect(await violations(page, '[role="alertdialog"]')).toEqual([]);
+  await dialog.getByRole("button", { name: "Keep what is there" }).press("Enter");
+  await expect(original.getByRole("button", { name: "Use 2.40 m" })).toBeFocused();
+  await expect(form.getByLabel("What it says")).toHaveValue("2.00");
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Replace it" }).press("Enter");
+  await expect(page.getByText("The line from page 2 is in the form.", { exact: false })).toBeFocused();
+  await expect(form.getByLabel("Page")).toHaveValue("2");
+  await expect(form.getByLabel("Unit written on the drawing")).toHaveValue("m");
+  // Seen turned to the right, 300 wide and 500 high: the text runs down, from 200 to 246, and its line is 150 from the left.
+  for (const [side, wanted] of [["Left, %", 48.8], ["Right, %", 54.7], ["Top, %", 40], ["Bottom, %", 49.2]] as const) near(Number(await form.getByLabel(side).inputValue()) / 100, wanted / 100);
+  expect((await detail()).items).toEqual([]);
+  await page.screenshot({ path: info.outputPath(`pdf-sizes-form-${width}.png`), animations: "disabled" });
+
+  await form.getByLabel("Which size").selectOption("height");
+  await form.getByLabel("What it is about").fill("door");
+  await form.getByRole("button", { name: "Save as a suggestion" }).press("Enter");
+  await expect(page.getByText("Saved as a suggestion. It is not confirmed yet.")).toBeFocused();
+  expect((await detail()).items.map((item) => [item.text, item.status, item.decision.intent])).toEqual([["2.40 m", "suggested", { role: "dimension", axis: "height", metres: 2.4, metresPerUnit: 1 }]]);
+
+  await original.getByRole("button", { name: "Next page" }).press("Enter");
+  await expect(original.getByText("Page 3 of 3. It holds no text", { exact: false })).toBeVisible();
+  await ask.press("Enter");
+  await expect(original.getByText("No text on this page. Mark it by hand.")).toBeVisible();
 });
 
 test("a photo cannot confirm a size, and says so before saving", async ({ page, context }) => {
