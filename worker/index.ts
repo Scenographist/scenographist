@@ -42,6 +42,8 @@ import { sendAlerts } from "./services/admin/alerts";
 import { sweepCredits } from "./services/credit-ledger";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
+import { sweepUnusedAssets } from "./services/unused-assets";
+import { sweepProjectFileIndex } from "./services/project-file-index";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
@@ -321,6 +323,13 @@ export default {
     ctx.waitUntil(watched(env,"sweepQuarantine",async () => {
       if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);
     }).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
+    // Reference images nothing uses, once a retention is set, and the file index.
+    ctx.waitUntil((async () => {
+      if (!pausedBy(await readSwitches(env), "changes")) await sweepUnusedAssets(env,controller.scheduledTime);
+    })().catch(cronFailure("Unused image sweep failed","sweepUnusedAssets",run)));
+    ctx.waitUntil((async () => {
+      if (!pausedBy(await readSwitches(env), "changes")) await sweepProjectFileIndex(env,controller.scheduledTime);
+    })().catch(cronFailure("File index sweep failed","sweepProjectFileIndex",run)));
     ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
     ctx.waitUntil(watched(env,"sendAlerts",() => sendAlerts(env,controller.scheduledTime)).catch(cronFailure("Operator alert failed","sendAlerts",run)));
   },

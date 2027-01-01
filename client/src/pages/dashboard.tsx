@@ -28,6 +28,7 @@ import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-sc
 import { categoryFor } from "@/lib/project-category";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { CreationNotice } from "@/components/new-scene/creation-notice";
+import { discardReference } from "@/lib/project-thumbnail";
 import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
 import { serverReason } from "@/lib/request-reason";
 import { SamplePlan } from "@/components/dashboard/sample-plan";
@@ -339,7 +340,7 @@ function BriefBox({ projects: newest, briefRef, open, first, toggle }: {
               {scopedReferences.map((r) => (
                 <li key={JSON.stringify(r.ref)} className="border rounded px-2 py-0.5 flex items-center gap-1">
                   {r.name}
-                  <button aria-label={`Remove ${r.name}`} className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center" onClick={() => setReferences((x) => x.filter(y => y !== r))}>
+                  <button aria-label={`Remove ${r.name}`} className="min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center" onClick={() => { setReferences((x) => x.filter(y => y !== r)); if (r.ref.kind === "asset") discardReference(r.ref.key); }}>
                     <X className="h-3 w-3" />
                   </button>
                 </li>

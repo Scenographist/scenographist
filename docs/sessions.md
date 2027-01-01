@@ -27,7 +27,7 @@ and its earlier use is not guessed.
 
 In code this is a **work session**: `sessions` and `X-Session-Id` already mean the sign-in.
 
-- **A row in `project_chats`** (migration `0081_work_sessions.sql`) with the names, dates, state, scene and whether a
+- **A row in `project_chats`** (migration `0086_work_sessions.sql`) with the names, dates, state, scene and whether a
   proposal waits. It is only the list. An old chat has origin `chat` there; it is not a work session yet and stays where it is.
 - **One Durable Object per session** (`WorkSession`), named by owner and session id, with everything else. It decides
   when the two differ. The row is put right the next time the session is opened.

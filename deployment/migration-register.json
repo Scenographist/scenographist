@@ -112,8 +112,16 @@
       "workerRollback": "Safe. The older Worker does not read the table; the sound files stay listed in Files."
     },
     {
-      "number": 81,
-      "name": "0081_work_sessions.sql",
+      "number": 85,
+      "name": "0085_project_files.sql",
+      "pr": 1481,
+      "summary": "Adds project_files, the paged list of each project's files, and projects.files_indexed_at.",
+      "workerFirst": "Listing, saving and deleting project files fails.",
+      "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
+    },
+    {
+      "number": 86,
+      "name": "0086_work_sessions.sql",
       "pr": 1555,
       "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands.",
       "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",

@@ -198,7 +198,11 @@
       "sha256": "f894a7ea00e7d7432a160e61aa44275e2fc3ab86be1a520383500489e950677e"
     },
     {
-      "name": "0081_work_sessions.sql",
+      "name": "0085_project_files.sql",
+      "sha256": "22b8d5d9d8651937f88ee2cb2150847436f53009eb368bd0dc84b9fd2b2577d7"
+    },
+    {
+      "name": "0086_work_sessions.sql",
       "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
     }
   ],

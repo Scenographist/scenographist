@@ -48,7 +48,10 @@ import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
 import { measuredBytes } from "@/lib/file-totals";
-import type { ProjectFile } from "@shared/files";
+import type { ProjectFile, FileReference } from "@shared/files";
+import { fileReferenceSchema } from "@shared/files";
+import { z } from "zod";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { uploadProjectFile, ProjectFileUploadError, PROJECT_FILE_PICKER_ACCEPT } from "@/lib/project-file-upload";
 export { uploadContentType } from "@/lib/project-file-upload";
 import { readLastProject, writeLastProject } from "@/lib/last-project";
@@ -110,6 +113,12 @@ function SortCommand({ sort, run }: { sort: (typeof FILE_SORTS)[number]; run: (v
   useShortcut({ id: `files-sort-${sort.value}`, key: "", label: `Sort files: ${sort.hint}`, group: "Files", run: useCallback(() => run(sort.value), [run, sort.value]) });
   return null;
 }
+
+const PAGE = 60;
+const USE_NAMES: Record<FileReference["kind"], string> = {
+  scene: "Scene", take: "Saved take", publication: "Published take", package: "Export package", breakdown: "Brief breakdown",
+  message: "Project message", draft: "Saved brief", file: "File made from it", job: "Generation job", plan: "Saved plan", sound: "Sound version", other: "Project details",
+};
 
 export default function FilesPage() {
   const resultsId = useId();
@@ -219,6 +228,10 @@ export default function FilesPage() {
     () => sortFiles(filterKind ? searched.filter((file) => kindOf(file.contentType) === filterKind) : searched, sort),
     [searched, filterKind, sort],
   );
+  // Draw long lists in steps; the totals still count every file.
+  const [shown, setShown] = useState(PAGE);
+  useEffect(() => setShown(PAGE), [projectId, filterType, searchQuery, sort]);
+  const shownFiles = filteredFiles.slice(0, shown);
   const filterLabel = FILTERS.find((f) => f.value === filterType)?.label ?? "All";
   const narrowed = filterType !== "all" || searchQuery.trim() !== "";
   // #355: a total is shown only when it was measured. Loading, a failed first
@@ -287,9 +300,17 @@ export default function FilesPage() {
   const retry = (upload: PendingUpload) => start(upload);
   const dismiss = (key: string) => setUploads((list) => list.filter((u) => u.key !== key));
 
+  // What still uses the file somebody asked to delete. Deleting it is their second, informed choice.
+  const [inUse, setInUse] = useState<{ file: ProjectFile; usedBy: FileReference[] } | null>(null);
   const remove = async (file: ProjectFile) => {
-    if (!window.confirm(`Delete ${file.name}? This can't be undone.`)) return;
-    const res = await fetch(file.url, { method: "DELETE", credentials: "include" });
+    const confirmed = inUse?.file.id === file.id;
+    if (!confirmed && !window.confirm(`Delete ${file.name}? This can't be undone.`)) return;
+    const res = await fetch(`${file.url}${confirmed ? "?confirm=used" : ""}`, { method: "DELETE", credentials: "include" });
+    if (res.status === 409) {
+      const usedBy = z.array(fileReferenceSchema).safeParse((await res.json().catch(() => null))?.details?.usedBy);
+      if (usedBy.success && usedBy.data.length) return setInUse({ file, usedBy: usedBy.data });
+    }
+    setInUse(null);
     if (res.ok || res.status === 404) {
       void refreshFiles(file.projectId);
       toast({ title: "File deleted", description: file.name });
@@ -664,14 +685,14 @@ export default function FilesPage() {
               </div>
             ) : viewMode === "grid" ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                {filteredFiles.map((file) => {
+                {shownFiles.map((file) => {
                   const Icon = kindIcons[kindOf(file.contentType)];
                   return (
                     <div key={file.id} className="relative border rounded-2xl p-3 sm:p-4" data-testid={`file-card-${file.id}`}>
                       <div className="absolute top-1 right-1">{actions(file)}</div>
                       <div className="flex flex-col items-center text-center space-y-3">
-                        {kindOf(file.contentType) === "image" ? (
-                          <img src={file.url} alt="" loading="lazy" className="w-16 h-16 rounded-xl object-cover bg-muted" />
+                        {file.thumbnailUrl ? (
+                          <img src={file.thumbnailUrl} alt="" loading="lazy" className="w-16 h-16 rounded-xl object-cover bg-muted" />
                         ) : (
                           <div className="w-12 h-12 rounded-xl bg-muted flex items-center justify-center text-muted-foreground">
                             <Icon className="h-6 w-6" />
@@ -707,7 +728,7 @@ export default function FilesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredFiles.map((file) => {
+                  {shownFiles.map((file) => {
                     const kind = kindOf(file.contentType);
                     const Icon = kindIcons[kind];
                     return (
@@ -737,7 +758,30 @@ export default function FilesPage() {
                 </tbody>
               </table>
             )}
+            {shownFiles.length < filteredFiles.length && (
+              <div className="pt-4 text-center space-y-2">
+                <p className="text-xs text-muted-foreground" role="status">Showing {shownFiles.length} of {filteredFiles.length}</p>
+                <Button variant="outline" className="min-h-11 sm:min-h-9 rounded-full" onClick={() => setShown((n) => n + PAGE)}>Show more</Button>
+              </div>
+            )}
             </div>
+            <AlertDialog open={!!inUse} onOpenChange={(open) => { if (!open) setInUse(null); }}>
+              <AlertDialogContent data-testid="file-in-use">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{inUse?.file.name} is still used</AlertDialogTitle>
+                  <AlertDialogDescription>These places will be left without it. Deleting can't be undone.</AlertDialogDescription>
+                </AlertDialogHeader>
+                <ul className="max-h-60 overflow-y-auto text-sm space-y-1">
+                  {inUse?.usedBy.map((use) => (
+                    <li key={`${use.kind}:${use.id}`}>{USE_NAMES[use.kind]}{use.name ? `: ${use.name}` : ""}{use.deleted ? " (recently deleted)" : ""}</li>
+                  ))}
+                </ul>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep the file</AlertDialogCancel>
+                  <AlertDialogAction onClick={(event) => { event.preventDefault(); if (inUse) void remove(inUse.file); }}>Delete anyway</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </>
         )}
       </div>
