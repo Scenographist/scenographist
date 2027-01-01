@@ -9,13 +9,17 @@
  * has yet would be lost by a reload, so the browser asks first.
  */
 import { useEffect, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Applied, Asked, ProposeBody, RailMemory, RailOutcome, RailRow } from "@/components/studio/command-rail";
+import { viewportBridge, type ViewOverride } from "@/components/studio/viewport-bridge";
 import { lockedOperationTypes, type Scene, type SceneOp } from "@shared/scene";
 import type { MessageList, OpenSession } from "@shared/session-api";
-import type { Session, SessionDraft, SessionMessage, SessionProposal } from "@shared/sessions";
+import type { SeatAt, Session, SessionDraft, SessionMessage, SessionProposal } from "@shared/sessions";
 import { apiRequest } from "./queryClient";
 import { errorStatus } from "./request-reason";
+import { nothingFocused } from "./return-focus";
+import { viewFrom } from "./seat-view";
 import { sessionReason } from "./sessions";
 import { uuid } from "./uuid";
 
@@ -37,6 +41,8 @@ export interface DeskState {
   /** Why the proposal could not be checked on the scene as it is now. */
   unchecked: string | null;
   outcome: RailOutcome | null;
+  /** The answer whose seat the scene is seen from now. */
+  seated: string | null;
 }
 /** The parts of the server's answers that a screen reads. */
 interface Checked { proposal: SessionProposal; check: { answer: Asked["verdict"]; revision: number; message: string | null; rows: RailRow[] } }
@@ -51,6 +57,8 @@ export const applicable = (rows: RailRow[]) => new Set(rows.flatMap((r) => (r.ki
 /** The refusals of a session have a code beside their sentence. */
 const refusal = (e: unknown) => /"problem":"([\w-]+)"/.exec((e as Error).message)?.[1];
 const named = (question: string) => (question.charAt(0).toUpperCase() + question.slice(1)).slice(0, TITLE);
+export const SHOW_WORST = "Show the worst seat";
+const MOVED = " The scene has changed since then.";
 export const messagesKey = (sessionId: string) => [`/api/sessions/${sessionId}/messages`];
 
 export class SessionDesk {
@@ -79,10 +87,12 @@ export class SessionDesk {
   private byHand = new Map<string, number>();
   /** The proposal that one of them set aside, and the name of the object. */
   private aside: { proposal: SessionProposal; name: string } | null = null;
+  /** The last answer that was read from the scene, as it is said here, and the revision it was read from. */
+  private told: { text: string; revision: number } | null = null;
 
   constructor(private client: QueryClient, public scene: Scene, asked: string | null, private moveTo: (sessionId: string) => void) {
     this.asked = asked;
-    this.state = { sessionId: asked, title: null, problem: null, conflict: null, unsaved: null, unchecked: null, outcome: null };
+    this.state = { sessionId: asked, title: null, problem: null, conflict: null, unsaved: null, unchecked: null, outcome: null, seated: null };
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
   get = () => this.state;
@@ -90,7 +100,12 @@ export class SessionDesk {
     this.state = { ...this.state, ...change };
     this.listeners.forEach((listener) => listener());
   }
-  tell = (outcome: RailOutcome | null) => { if (outcome !== this.state.outcome) this.set({ outcome }); };
+  tell = (outcome: RailOutcome | null) => {
+    if (outcome === this.state.outcome) return;
+    this.set({ outcome });
+    // Its way back went with what was said before.
+    this.getUp();
+  };
   dismiss = () => this.set({ problem: null });
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -160,7 +175,11 @@ export class SessionDesk {
           this.own.add(waiting.proposal.id);
           return this.proposed(waiting);
         }
-        if (answer) return await this.beside(this.answered(answer, body), id);
+        if (answer) {
+          const said = await this.beside(this.answered(answer, body), id), seat = answer.event?.kind === "answer" && answer.event.seat;
+          if (seat && !waitingId(this.memory.current)) this.offer(seat, answer.id);
+          return said;
+        }
         // Another request still reads it, such as one whose answer was lost.
         if (tries === 5) throw new Error("Your question is saved, and its answer is not there yet. Ask again to see it.");
         await new Promise((resolve) => setTimeout(resolve, SAVE_EVERY));
@@ -316,15 +335,86 @@ export class SessionDesk {
       const object = this.scene.objects.find((o) => o.id === ref.id);
       return object ? [{ id: object.id, name: object.name }] : [];
     });
-    const settled = event?.kind === "proposal" && event.outcome;
+    const settled = event?.kind === "proposal" && event.outcome, read = event?.kind === "answer" ? event : null;
+    const message = settled ? `${text}: this was ${settled.replace("-", " ")} already.` : lines.filter((line) => !example(line)).join(" ") + (read ? ` Read from revision ${read.revision}.${this.scene.revision > read.revision ? MOVED : ""}` : "");
+    if (read) this.told = { text: message, revision: read.revision };
     return {
       revision: this.scene.revision, discarded: 0, request, objects: this.scene.objects,
       rows: candidates.length ? [{ kind: "choice", phrase: request.instruction, question: text, candidates }] : [],
-      message: settled ? `${text}: this was ${settled.replace("-", " ")} already.` : lines.filter((line) => !example(line)).join(" "),
-      settled: !!settled,
+      message,
+      // What changed is said in it, so that nothing has would be wrong beside it.
+      settled: !!settled || !!read,
       examples: lines.flatMap((line) => example(line) ?? []),
     };
   }
+
+  /* ------------------------------------------------- answers about seats */
+
+  /** Its button goes where the simple Studio has those of an outcome. The full workspace keeps the answer on a card, and the conversation has the button. */
+  private offer(seat: SeatAt, id: string, tries = 40) {
+    setTimeout(() => {
+      // The rail shows it a moment after it is answered.
+      const text = this.told?.text;
+      if (!text || this.memory.current?.proposal?.message !== text) { if (tries) this.offer(seat, id, tries - 1); return; }
+      if (!document.querySelector('[data-testid="ask-bar"]')) return;
+      // At once, or the same words would be read out twice.
+      flushSync(() => {
+        this.tell({ text, actions: [{ label: SHOW_WORST, run: () => this.sit(seat, id) }] });
+        this.change({ proposal: null, asked: null });
+      });
+    }, 25);
+  }
+  /** Shows the scene from a seat, until the person goes back, asks for something else, or the scene changes. */
+  sit = (seat: SeatAt, id: string) => {
+    const view = viewFrom(this.scene, seat), focused = document.activeElement;
+    if (!view) return this.tell({ text: "That seat is not in the scene any more." });
+    const over: ViewOverride & { leave: () => void } = { ...view, restore: true, leave: () => this.stand(seat, id, over) };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || document.querySelector('[role$="dialog"][data-state="open"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      over.leave();
+    };
+    const outcome: RailOutcome = { text: `You see the scene from ${view.label!.replace("Row", "row")}.`, actions: [{ label: "Back to your view", run: over.leave }] };
+    // This leaves another seat first, so what is there now is the person's own, or a seat they took in the Sightlines panel.
+    this.tell(outcome);
+    over.before = viewportBridge.get().view;
+    viewportBridge.setView(over);
+    window.addEventListener("keydown", escape, true);
+    // A walk or a panel can take the view as well.
+    const watch = viewportBridge.subscribe(() => {
+      if (viewportBridge.get().view === over) return;
+      watch();
+      window.removeEventListener("keydown", escape, true);
+      this.set({ seated: null, ...(this.state.outcome === outcome && { outcome: null }) });
+    });
+    this.set({ seated: id });
+    this.refocus(focused);
+  };
+  private stand(seat: SeatAt, id: string, over: ViewOverride) {
+    if (viewportBridge.get().view !== over) return;
+    const focused = document.activeElement;
+    viewportBridge.setView(over.before ?? null);
+    this.tell({ text: "Back to the view you had.", actions: [{ label: SHOW_WORST, run: () => this.sit(seat, id) }] });
+    this.refocus(focused);
+  }
+  /** Out of the seat, with nothing said: something else is. */
+  getUp = () => { if (this.state.seated) viewportBridge.setView(viewportBridge.get().view?.before ?? null); };
+  /** The button that was pressed gives way to another one in its place. */
+  private refocus(pressed: Element | null) {
+    const beside = pressed?.parentElement;
+    requestAnimationFrame(() => { if (nothingFocused()) (beside?.isConnected ? beside : document.querySelector('[data-testid="ask-bar"]'))?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); });
+  }
+  /** After each saved change: what was read before it says so, and nobody stays in a seat that may have moved. */
+  sceneMoved = () => {
+    const { told } = this, shown = this.memory.current?.proposal;
+    this.getUp();
+    if (!told || this.scene.revision <= told.revision || told.text.endsWith(MOVED)) return;
+    const text = told.text + MOVED;
+    this.told = { ...told, text };
+    if (shown?.message === told.text) this.change({ proposal: { ...shown, message: text } });
+    if (this.state.outcome?.text === told.text) this.set({ outcome: { ...this.state.outcome, text } });
+  };
 
   /* --------------------------------------------------------- the session */
 
@@ -511,6 +601,9 @@ export function sessionDesk(client: QueryClient, account: string, scene: Scene, 
   return desk;
 }
 
+/** The one with this key, for what the page shows of it elsewhere. */
+export const deskOf = (client: QueryClient, key: string | undefined) => Array.from(desks.get(client)?.values() ?? []).find((desk) => desk.key === key);
+
 const NEVER = () => () => {};
 /** The conversation on screen. It is read when it opens, and when the person comes back to this window. */
 export function useSessionDesk(account: string | undefined, scene: Scene | undefined, asked: string | null) {
@@ -528,8 +621,10 @@ export function useSessionDesk(account: string | undefined, scene: Scene | undef
       window.removeEventListener("focus", look);
       window.removeEventListener("online", look);
       document.removeEventListener("visibilitychange", look);
+      desk.getUp();
       void desk.save();
     };
   }, [desk]);
+  useEffect(() => desk?.sceneMoved(), [desk, scene?.revision]);
   return { desk, session: state };
 }
