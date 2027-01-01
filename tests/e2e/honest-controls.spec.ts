@@ -50,7 +50,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // The list of deliveries opens, also while nothing has been delivered.
     await page.getByRole('menuitem', { name: 'Who received what' }).click();
     await expect(page.getByRole('heading', { name: 'Who received what', level: 1 })).toBeVisible();
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     await expect(options).toBeVisible();
 
     for (const title of ['First ideas', 'Ring truss']) expect((await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).status()).toBe(201);
