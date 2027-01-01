@@ -69,3 +69,12 @@ it("counts the command's own take as part of it, and no other revision", () => {
   expect(at([{ revision: 4, currentTakeId: "take_1" }, { revision: 6, currentTakeId: "take_2" }])).toBe(false);
   expect(at([{ revision: 4, currentTakeId: "take_1" }, { revision: 5, currentTakeId: "take_1" }])).toBe(false);
 });
+
+it("counts a size accepted here, which leaves no step to undo, as our own revision", () => {
+  const edits = (own: boolean) => ({ canUndo: false, canRedo: false, own, pending: false, unsaved: null, undo: async () => {} });
+  const { result, rerender } = renderHook((p: { own: boolean; revision: number }) => useUndoSource(edits(p.own), { revision: p.revision, currentTakeId: null }, command, false, async () => {}), { initialProps: { own: false, revision: 4 } });
+  rerender({ own: true, revision: 5 });
+  expect(result.current.canUndo).toBe(true);
+  rerender({ own: false, revision: 6 });
+  expect(result.current.canUndo).toBe(false);
+});

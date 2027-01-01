@@ -8,6 +8,7 @@ import App from "@/App";
 import { CommandPalette } from "@/components/command-palette";
 import { registerCommandSource } from "@/lib/command-sources";
 import { registerShortcut } from "@/lib/shortcuts";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -17,13 +18,14 @@ globalThis.ResizeObserver ??= class {
 Element.prototype.scrollIntoView ??= () => {};
 
 const user = { id: "user-shell", email: "shell@example.test", firstName: "Sam", lastName: "Fixture", subscriptionTier: "concept" };
-function serve(me: object) {
+function serve(me: object, scenes: object[] = []) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://shell.test");
     if (url.pathname === "/api/auth/user") return Response.json(me);
     if (url.pathname === "/api/stripe/products") return Response.json({ data: [] });
+    if (url.pathname === "/api/dashboard/scene-titles") return Response.json(scenes);
     if (url.pathname === "/api/usage/scenes") return Response.json({ scenes: [] });
-    return Response.json([]);
+    return answerPaged(String(input), () => Response.json([]));
   }));
 }
 const open = (path: string) => {
@@ -49,23 +51,247 @@ afterEach(() => {
 });
 
 describe("rail", () => {
-  it("keeps only Scenes and the returning user's last workspace", async () => {
+  const names = (rail: HTMLElement) => within(rail).getAllByRole("link").filter((a) => a.getAttribute("data-testid") !== "link-logo")
+    .map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")]);
+
+  it("has Search, the pages, the returning user's last scene, sessions and the foot, in that order", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
-    serve(user);
+    // Its name is not known while the list of scenes cannot be read.
+    answer({ "/api/dashboard/scene-titles": () => new Response("{}", { status: 503 }) });
     open("/files");
     const rail = await screen.findByRole("navigation", { name: "Primary" });
-    const links = within(rail).getAllByRole("link").filter((a) => a.getAttribute("data-testid") !== "link-logo");
-    expect(links.map((a) => a.textContent?.replace(/S$/, ""))).toEqual(["Scenes", "Studio"]);
-    expect(within(rail).getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio/scene-7");
-    expect(rail.textContent).toContain("Apps, Jobs, Files and Account are in More");
-    for (const gone of ["link-draw", "link-voice", "link-apps", "link-render-queue", "button-user-menu"]) expect(within(rail).queryByTestId(gone)).toBeNull();
+    expect(names(rail)).toEqual([
+      ["Studio", "/dashboard"], ["New scene", "/projects/new"], ["Renders", "/queue"], ["Last open scene", "/studio/scene-7"], ["Files", "/files"],
+      ["+ New session", "/sessions/new"], ["All sessions", "/sessions"], ["Help", "/help"], ["Settings", "/settings"],
+    ]);
+    expect(within(rail).getByRole("link", { name: "Files" }).getAttribute("aria-current")).toBe("page");
+    expect(rail.querySelectorAll("[aria-current]")).toHaveLength(1);
+    for (const gone of ["link-draw", "link-voice", "link-apps", "link-render-queue", "button-user-menu", "link-operations"]) expect(within(rail).queryByTestId(gone)).toBeNull();
+    // No entry for a page that is not here yet.
+    expect(rail.textContent).not.toContain("Knowledge");
+    fireEvent.click(within(rail).getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("dialog", { name: "Commands" })).toBeTruthy();
+  });
+
+  /** Answers by path; everything else is an empty list. */
+  const answer = (answers: Record<string, () => Response | Promise<Response>>, me: object = user) => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      asked.push(path);
+      return path === "/api/auth/user" ? Response.json(me) : answers[path]?.() ?? answerPaged(String(input), () => Response.json([]));
+    }));
+    return asked;
+  };
+  const jobs = (count: number, running: number) => () => Response.json(Array.from({ length: count }, (_, i) => ({ status: i < running ? "running" : "queued" })));
+
+  it("names the last scene from the list Scenes shows, and asks for no list with no scene", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "review", href: "/studio/scene-7?review=1" }));
+    const asked = answer({ "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-7", title: "Harbour light" }]) });
+    open("/tasks");
+    const row = await screen.findByTestId("link-active-workspace");
+    await waitFor(() => expect(row.textContent).toBe("Harbour lightLast open scene · Review"));
+    expect(row.getAttribute("href")).toBe("/studio/scene-7?review=1");
+    expect(row.hasAttribute("aria-current")).toBe(false);
+    // What the Studio read has its name too, but not after the scene was renamed from a list.
+    act(() => void queryClient.setQueryData(["/api/scenes", "scene-7"], { title: "Old name" }));
+    expect(row.textContent).toContain("Old name");
+    act(() => void queryClient.invalidateQueries({ queryKey: ["/api/scenes", "scene-7"] }));
+    await waitFor(() => expect(row.textContent).toContain("Harbour light"));
+    cleanup();
+    queryClient.clear();
+    window.localStorage.clear();
+    asked.length = 0;
+    open("/tasks");
+    await screen.findByTestId("rail-jobs");
+    expect(screen.queryByTestId("link-active-workspace")).toBeNull();
+    expect(asked).not.toContain("/api/dashboard/scene-titles");
+  });
+
+  it("drops the last scene once the list of scenes no longer has it, but not while the list loads or fails", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    let list = () => Promise.resolve(Response.json([{ id: "scene-7", title: "Harbour light" }]));
+    answer({ "/api/dashboard/scene-titles": () => list() });
+    open("/tasks");
+    const row = () => screen.queryByTestId("link-active-workspace");
+    const read = () => queryClient.invalidateQueries({ queryKey: ["/api/dashboard/scene-titles"] });
+    await waitFor(() => expect(row()?.textContent).toContain("Harbour light"));
+    // A list that is being read, or could not be, does not say that the scene is gone.
+    let answered = (_: Response) => {};
+    list = () => new Promise((done) => { answered = done; });
+    const reading = read();
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["/api/dashboard/scene-titles"] })).toBe(1));
+    expect(row()).toBeTruthy();
+    answered(new Response("{}", { status: 503 }));
+    await reading;
+    expect(queryClient.getQueryState(["/api/dashboard/scene-titles"])?.status).toBe("error");
+    expect(row()).toBeTruthy();
+    // Deleted here: the list is read again while the rail stays. The scene is forgotten, so the next read does not bring its row back.
+    list = () => Promise.resolve(Response.json([]));
+    await read();
+    await waitFor(() => expect(row()).toBeNull());
+    expect(window.localStorage.getItem("scenographist.shell.workspace")).toBeNull();
+    list = () => new Promise(() => {});
+    void read();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(row()).toBeNull();
+    cleanup();
+    queryClient.clear();
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    // Deleted on another device: a new page load finds the remembered scene missing from the list.
+    list = () => Promise.resolve(Response.json([{ id: "scene-8", title: "Other" }]));
+    open("/files");
+    await screen.findByTestId("rail-files");
+    await waitFor(() => expect(queryClient.getQueryState(["/api/dashboard/scene-titles"])?.status).toBe("success"));
+    await waitFor(() => expect(row()).toBeNull());
+  });
+
+  it("on the Studio home takes the last scene's name from the page of scenes there, and asks for the titles only without it", async () => {
+    let items = [{ id: "scene-7", title: "Harbour light", updatedAt: "2026-12-01T10:00:00.000Z" }];
+    const asked = answer({
+      "/api/dashboard/scenes": () => Response.json({ items: items.map((s) => ({ ...s, projectId: "p", discipline: "stage", stage: "blockout", footprint: { width: 4, depth: 3, height: 2 }, objectCount: 0, latestTake: null, latestReview: null, handoffFormats: [] })), next: null, total: items.length, formats: [] }),
+      "/api/projects": () => Response.json({ items: [], next: null, total: 0 }),
+      "/api/dashboard/needs-you": () => Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } }),
+      "/api/usage/scenes": () => Response.json({ available: false, unit: null, rows: [] }),
+      "/api/sessions": () => Response.json({ items: [], counts: { active: 0, archived: 0 }, next: null }),
+      "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-7", title: "Harbour light" }]),
+    });
+    for (const [elsewhere, titles] of [[false, 0], [true, 1]] as const) {
+      window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+      if (elsewhere) items = [{ ...items[0], id: "scene-8", title: "Other" }];
+      open("/dashboard");
+      await screen.findByTestId("resume", {}, { timeout: 15_000 });
+      await waitFor(() => expect(screen.getByTestId("link-active-workspace").textContent).toContain("Harbour light"));
+      expect(asked.filter((path) => path === "/api/dashboard/scene-titles")).toHaveLength(titles);
+      cleanup();
+      queryClient.clear();
+    }
+  }, 30_000);
+
+  it("does not go on saying that a job runs when Renders shows it finished", async () => {
+    let status = "running";
+    const group = () => ({ sceneId: "s1", title: "Lobby", summary: { objectsDone: 0, objectsTotal: 1, credits: null, elapsedMs: 0, progress: 0 }, jobs: [{ id: "job-1", kind: "object", objectId: "o", objectName: "Sofa", provider: "meshy", quality: "draft", status, progress: null, durationMs: null, cost: null, charge: { state: "none", credits: null, reason: null }, retryCost: null, superseded: false, supersededBy: null, error: null, createdAt: "2026-12-04T12:00:00Z", triangleCount: null }] });
+    answer({
+      "/api/generate/jobs": () => Response.json([{ status }]),
+      "/api/jobs/tree": () => Response.json({ available: true, scenes: [group()], nextCursor: null, active: status === "running" }),
+    });
+    open("/queue");
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders1 running"));
+    // All job details stays closed, as a person finds it.
+    await screen.findByText(/Sofa/, {}, { timeout: 15_000 });
+    status = "succeeded";
+    // The page's own timer, not one of the rail, finds out.
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders"), { timeout: 8_000 });
+  }, 30_000);
+
+  it("goes on with this tab's scene when Operations was the last workspace", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "operations", href: "/admin" }));
+    window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
+    serve(user, [{ id: "scene-7", title: "Harbour light" }]);
+    open("/tasks");
+    expect((await screen.findByTestId("link-active-workspace")).getAttribute("href")).toBe("/studio/scene-7");
+  });
+
+  it("drops a scene deleted on another device also when an earlier search on the Studio home still has it", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    const row = (id: string, title: string) => ({ id, title, updatedAt: "2026-12-01T10:00:00.000Z", projectId: "p", discipline: "stage", stage: "blockout", footprint: { width: 4, depth: 3, height: 2 }, objectCount: 0, latestTake: null, latestReview: null, handoffFormats: [] });
+    let items = [row("scene-7", "Harbour light"), row("scene-8", "Other")];
+    const asked = answer({
+      "/api/dashboard/scenes": () => Response.json({ items, next: null, total: items.length, formats: [] }),
+      "/api/projects": () => Response.json({ items: [], next: null, total: 0 }),
+      "/api/dashboard/needs-you": () => Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } }),
+      "/api/usage/scenes": () => Response.json({ available: false, unit: null, rows: [] }),
+      "/api/sessions": () => Response.json({ items: [], counts: { active: 0, archived: 0 }, next: null }),
+      "/api/dashboard/scene-titles": () => Response.json(items.map(({ id, title }) => ({ id, title }))),
+    });
+    open("/dashboard");
+    await screen.findByTestId("resume", {}, { timeout: 15_000 });
+    const search = screen.getByLabelText("Search scenes by name");
+    fireEvent.change(search, { target: { value: "harbour" } });
+    await waitFor(() => expect(asked.filter((path) => path === "/api/dashboard/scenes")).toHaveLength(2));
+    fireEvent.change(search, { target: { value: "" } });
+    items = [items[1]];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["/api/dashboard/scenes"] }));
+    await waitFor(() => expect(screen.getByTestId("scenes-status").textContent).toMatch(/^1 scene /));
+    await waitFor(() => expect(screen.queryByTestId("link-active-workspace")).toBeNull());
+  });
+
+  it.each([[4, 2, "Renders2 running"], [50, 50, "Renders50+ running"], [3, 0, "Renders"]])("says what runs beside Renders: %i jobs, %i running", async (count, running, text) => {
+    const asked = answer({ "/api/generate/jobs": jobs(count, running) });
+    open("/tasks");
+    await waitFor(() => expect(asked).toContain("/api/generate/jobs"));
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe(text));
+  });
+
+  it("never says none run when the count could not be read, and reads it again when the tab is shown again", async () => {
+    let fail = true;
+    answer({ "/api/generate/jobs": () => fail ? new Response("{}", { status: 503 }) : jobs(2, 1)() });
+    open("/tasks");
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("RendersCount unavailable"));
+    fail = false;
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders1 running"));
+  });
+
+  it("asks nothing while it is closed", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    const asked = answer({});
+    open("/tasks");
+    fireEvent.click(await screen.findByTestId("button-sidebar-toggle-desktop"));
+    await waitFor(() => expect(asked).toContain("/api/generate/jobs"));
+    asked.length = 0;
+    queryClient.removeQueries({ queryKey: ["/api/generate/jobs"] });
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    fireEvent.click(screen.getByTestId("link-logo"));
+    await waitFor(() => expect(window.location.pathname).toBe("/dashboard"));
+    expect(asked).not.toContain("/api/generate/jobs");
+  });
+
+  it("shows nothing another account read when the account changes in place", async () => {
+    let running = 2, title = "Private session", hold = Promise.resolve();
+    answer({
+      "/api/generate/jobs": () => jobs(3, running)(),
+      "/api/sessions": async () => { await hold; return Response.json({ items: [{ id: "s", title, origin: "session", projectId: "p", sceneId: "x", sceneTitle: "Private room", waiting: false }], total: 1 }); },
+    });
+    open("/tasks");
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders2 running"));
+    await screen.findByText("Private session");
+    running = 0; title = "Own session"; hold = new Promise(() => {});
+    act(() => void queryClient.setQueryData(["/api/auth/user"], { ...user, id: "user-other", email: "other@example.test" }));
+    await waitFor(() => expect(screen.queryByText("Private session")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("rail-jobs").textContent).toBe("Renders"));
+  });
+
+  it("on a phone is not there, and More holds the same rows in the same order", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    const asked = answer({
+      "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-7", title: "Harbour light" }]),
+      "/api/sessions": () => Response.json({ items: [{ id: "s", title: "The reveal", origin: "session", projectId: "p", sceneId: "scene-7", sceneTitle: "Harbour light", waiting: true }], total: 1 }),
+    }, { ...user, isSuperAdmin: true });
+    open("/tasks");
+    const more = await screen.findByRole("button", { name: /^More: / });
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull());
+    for (const path of ["/api/generate/jobs", "/api/dashboard/scene-titles"]) expect(asked).not.toContain(path);
+    fireEvent.click(more);
+    const panel = await screen.findByTestId("more-menu");
+    await within(panel).findByText("The reveal");
+    await within(panel).findByText("Harbour light");
+    const rows = Array.from(panel.querySelectorAll("li")).map((row) => row.querySelector("a, button")?.querySelector("span")?.textContent);
+    expect(rows).toEqual(["Search", "Studio", "New scene", "Renders", "Harbour light", "Files", "Knowledge", "+ New session", "The reveal", "All sessions", "Apps", "Tasks", "Notices", "Help", "Settings", "Operations", "Sign out"]);
+    // The first row has the focus, and Search opens Commands and gives the focus back to More.
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("menu-commands"));
+    fireEvent.click(within(panel).getByTestId("menu-commands"));
+    expect(await screen.findByRole("dialog", { name: "Commands" })).toBeTruthy();
   });
 
   it("does not link to a scene another account had open", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: "user-other", id: "studio", href: "/studio/scene-9" }));
     serve(user);
     open("/tasks");
-    expect((await screen.findByTestId("link-active-workspace")).getAttribute("href")).toBe("/studio");
+    const rail = await screen.findByRole("navigation", { name: "Primary" });
+    expect(within(rail).queryByTestId("link-active-workspace")).toBeNull();
+    expect(rail.innerHTML).not.toContain("scene-9");
   });
 
   it.each([404, 403])("forgets the last scene once Studio is told %i for it", async (status) => {
@@ -75,7 +301,8 @@ describe("rail", () => {
       const path = new URL(String(input), "http://shell.test").pathname;
       if (path === "/api/auth/user") return Response.json(user);
       if (path.startsWith("/api/scenes/scene-7")) return Response.json({ error: "Not here" }, { status });
-      return Response.json([]);
+      if (path === "/api/dashboard/scene-titles") return Response.json([{ id: "scene-7", title: "Harbour light" }]);
+      return answerPaged(String(input), () => Response.json([]));
     }));
     open("/tasks");
     fireEvent.click(await screen.findByTestId("link-active-workspace"));
@@ -85,7 +312,8 @@ describe("rail", () => {
     expect(window.sessionStorage.getItem("scenographist.shell.open-scene")).toBeNull();
     act(() => { fireEvent.keyDown(window, { key: "g" }); fireEvent.keyDown(window, { key: "c" }); });
     await waitFor(() => expect(window.location.pathname).toBe("/apps"));
-    expect(screen.getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio");
+    expect(screen.queryByTestId("link-active-workspace")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Primary" }).innerHTML).not.toContain("scene-7");
   }, 20_000);
 
   it("keeps the last scene when it only could not be read this time", async () => {
@@ -93,7 +321,7 @@ describe("rail", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://shell.test").pathname;
       if (path === "/api/auth/user") return Response.json(user);
-      return path.startsWith("/api/scenes/scene-7") ? new Response("{}", { status: 503 }) : Response.json([]);
+      return path.startsWith("/api/scenes/scene-7") ? new Response("{}", { status: 503 }) : answerPaged(String(input), () => Response.json([]));
     }));
     open("/studio/scene-7");
     await waitFor(() => expect(queryClient.getQueryState(["/api/scenes", "scene-7"])?.error).toBeTruthy(), { timeout: 15_000 });
@@ -110,7 +338,7 @@ describe("workspace chooser", () => {
     fireEvent.click(trigger);
     const list = await screen.findByRole("navigation", { name: "Workspaces" });
     expect(within(list).getByRole("link", { name: /First project/ }).getAttribute("href")).toBe("/projects/new");
-    expect(within(list).getByRole("link", { name: /Experience Studio/ }).getAttribute("href")).toBe("/studio");
+    expect(within(list).getByRole("link", { name: /Experience Studio/ }).getAttribute("href")).toBe("/dashboard");
     expect(within(list).getByRole("link", { name: /Connect/ }).textContent).toContain("G C");
     const review = within(list).getByRole("button", { name: /Review and installation/ });
     expect(review.getAttribute("aria-disabled")).toBe("true");
@@ -166,7 +394,7 @@ describe("Connect", () => {
   it("is the current workspace, keeps the open scene for S and the chooser, and leaves the rail as the way back", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
-    serve(user);
+    serve(user, [{ id: "scene-7", title: "Harbour light" }]);
     open("/apps");
     const trigger = await screen.findByRole("button", { name: "Workspace: Connect. Switch workspace" });
     expect(screen.getByTestId("link-active-workspace").getAttribute("href")).toBe("/studio/scene-7");
@@ -186,18 +414,18 @@ describe("Connect", () => {
     open("/apps");
     fireEvent.click(await screen.findByRole("button", { name: /Switch workspace/ }));
     const list = await screen.findByRole("navigation", { name: "Workspaces" });
-    expect(within(list).getByTestId("link-workspace-studio").getAttribute("href")).toBe("/studio");
+    expect(within(list).getByTestId("link-workspace-studio").getAttribute("href")).toBe("/dashboard");
   });
 });
 
 describe("Projects", () => {
   it("has its own name in the breadcrumb, a way back and a command, and no new rail or More item", async () => {
     serve(user);
-    open("/projects");
+    open("/projects/project-1");
     expect((await screen.findByRole("button", { name: /Switch workspace/ })).textContent).toBe("Projects");
     expect(screen.getByRole("link", { name: "Back to Scenes" }).getAttribute("href")).toBe("/dashboard");
     expect(screen.getByTestId("link-scenes").hasAttribute("aria-current")).toBe(false);
-    expect(document.querySelector('a[href="/projects"]')).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).queryByRole("link", { name: /Projects/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     expect(within(await screen.findByRole("dialog", { name: "Commands" })).getByText("Go to Projects")).toBeTruthy();
   });
@@ -211,13 +439,13 @@ describe("scenes in Commands", () => {
       const path = new URL(String(input), "http://shell.test").pathname;
       asked.push(path);
       if (path === "/api/auth/user") return Response.json(user);
-      if (path === "/api/dashboard/scenes") return fail ? new Response("{}", { status: 503 }) : Response.json([{ id: "scene-3", title: "Mirror pavilion" }, { id: "scene-4", title: "Orbital Opera" }]);
-      return Response.json([]);
+      if (path === "/api/dashboard/scene-titles") return fail ? new Response("{}", { status: 503 }) : Response.json([{ id: "scene-3", title: "Mirror pavilion" }, { id: "scene-4", title: "Orbital Opera" }]);
+      return answerPaged(String(input), () => Response.json([]));
     }));
     open("/tasks");
     fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
     let input = await screen.findByPlaceholderText("Find a command");
-    expect(asked).not.toContain("/api/dashboard/scenes");
+    expect(asked).not.toContain("/api/dashboard/scene-titles");
     fireEvent.change(input, { target: { value: "mirror" } });
     // The found row is chosen, so Enter opens it.
     await waitFor(() => expect(screen.getByRole("option", { name: /Mirror pavilion/ }).getAttribute("aria-selected")).toBe("true"));
@@ -225,12 +453,38 @@ describe("scenes in Commands", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-3"));
 
     fail = true;
-    queryClient.removeQueries({ queryKey: ["/api/dashboard/scenes"] });
+    queryClient.removeQueries({ queryKey: ["/api/dashboard/scene-titles"] });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Commands" })).toBeNull());
     fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
     input = await screen.findByPlaceholderText("Find a command");
     fireEvent.change(input, { target: { value: "mirror" } });
     expect(await screen.findByText(/^Scenes could not be loaded to search/)).toBeTruthy();
+  });
+});
+
+describe("Studio home commands", () => {
+  it.each([["Go to Scenes", ""], ["Go to Studio", ""], ["Go to Projects", "?show=projects"]])("%s opens its part of the home", async (words, search) => {
+    serve(user);
+    open("/files");
+    fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
+    fireEvent.change(await screen.findByPlaceholderText("Find a command"), { target: { value: words } });
+    fireEvent.keyDown(screen.getByPlaceholderText("Find a command"), { key: "Enter" });
+    await waitFor(() => expect([window.location.pathname, window.location.search]).toEqual(["/dashboard", search]));
+  });
+
+  it.each([["/projects?checkout=cancelled&from=mail", "?from=mail&show=projects"], ["/studio?from=mail", "?from=mail"]])("%s leads there with its query, in its own place in the history", async (old, search) => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-3" }));
+    // The list never answers, so nothing else can forget that scene.
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      return path === "/api/dashboard/scene-titles" ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(path === "/api/auth/user" ? user : []));
+    }));
+    const before = window.history.length;
+    open(old);
+    await waitFor(() => expect([window.location.pathname, window.location.search]).toEqual(["/dashboard", search]));
+    expect(window.history.length).toBe(before);
+    // The old address is no workspace: the last scene is still remembered.
+    expect(JSON.parse(window.localStorage.getItem("scenographist.shell.workspace")!).href).toBe("/studio/scene-3");
   });
 });
 
@@ -243,8 +497,8 @@ describe("Enter in Commands", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://shell.test").pathname;
       if (path === "/api/auth/user") return Response.json(user);
-      if (path === "/api/dashboard/scenes") { await gate; return Response.json(scenes); }
-      return Response.json([]);
+      if (path === "/api/dashboard/scene-titles") { await gate; return Response.json(scenes); }
+      return answerPaged(String(input), () => Response.json([]));
     }));
     window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
     open("/apps");
@@ -364,11 +618,12 @@ describe("More, live", () => {
       const path = new URL(String(input), "http://shell.test").pathname;
       asked.push(path);
       if (path === "/api/auth/user") return Response.json(user);
-      return answers[path]?.() ?? Response.json([]);
+      return answers[path]?.() ?? answerPaged(String(input), () => Response.json([]));
     }));
     return asked;
   };
   const token = { id: "t", access: "write", revokedAt: null, expiresAt: null };
+  // The rail reads the running count itself, so only what More alone shows waits for it.
   it("counts running jobs and connections and shows the balance, asking only when it opens", async () => {
     const asked = live({
       "/api/generate/jobs": () => Response.json([{ status: "running" }, { status: "queued" }, { status: "queued" }, { status: "failed" }]),
@@ -377,7 +632,7 @@ describe("More, live", () => {
     });
     open("/tasks");
     const more = await screen.findByRole("button", { name: /^More: / });
-    for (const path of ["/api/generate/jobs", "/api/tokens", "/api/billing/credits"]) expect(asked).not.toContain(path);
+    for (const path of ["/api/tokens", "/api/billing/credits"]) expect(asked).not.toContain(path);
     fireEvent.click(more);
     await waitFor(() => expect(screen.getByTestId("more-note-jobs").textContent).toBe("1 running · 2 queued"));
     await waitFor(() => expect(screen.getByTestId("more-note-apps").textContent).toBe("1 connection"));
@@ -391,7 +646,7 @@ describe("More, live", () => {
   });
   it("offline, says what is unavailable in More and in Commands instead of waiting", async () => {
     live({
-      "/api/dashboard/scenes": () => Response.json([{ id: "scene-3", title: "Mirror pavilion" }]),
+      "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-3", title: "Mirror pavilion" }]),
       "/api/billing/credits": () => Response.json({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null }),
     });
     open("/tasks");
@@ -437,16 +692,16 @@ describe("session", () => {
 });
 
 describe("More", () => {
-  it("holds Apps, Jobs, Files and the account in one disclosure, also reachable from Commands", async () => {
+  it("holds Renders, Files, Apps and the account in one disclosure, also reachable from Commands", async () => {
     serve(user);
     open("/dashboard");
-    const more = await screen.findByRole("button", { name: /^More: new scene,\s*apps, jobs, files, account$/ });
-    // Phones only, like the row it names: from md up the name starts at apps.
+    const more = await screen.findByRole("button", { name: /^More: new scene,\s*renders, files, apps, account$/ });
+    // Phones only, like the row it names: from md up the name starts at renders.
     expect(within(more).getByText("new scene,").className).toBe("md:hidden");
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
-      ["New scene", "/projects/new"], ["Apps", "/apps"], ["Jobs", "/queue"], ["Files", "/files"], ["Knowledge", "/references"], ["Tasks", "/tasks"], ["Notices", "/dashboard?notices=1"],
+      ["New scene", "/projects/new"], ["Renders", "/queue"], ["Files", "/files"], ["Knowledge", "/references"], ["All sessions", "/sessions"], ["Apps", "/apps"], ["Tasks", "/tasks"], ["Notices", "/dashboard?notices=1"],
     ]);
     const account = screen.getByRole("region", { name: "Account" });
     expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");
@@ -458,7 +713,7 @@ describe("More", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     const palette = await screen.findByRole("dialog", { name: "Commands" });
-    for (const label of ["Go to Scenes", "Open Apps", "Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)", "Open Jobs (render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: apps, jobs, files, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
+    for (const label of ["Go to Studio (Scenes and Projects)", "Go to Projects", "Open Apps", "Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)", "Open Renders (jobs, render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: renders, files, apps, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
       expect(within(palette).getByText(label)).toBeTruthy();
     expect(within(palette).getByText("Workspace: Connect").parentElement?.textContent).toContain("g then c");
   });

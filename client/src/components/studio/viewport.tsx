@@ -97,6 +97,8 @@ interface Props {
   markers?: ViewportMarker[];
   /** #23 part view: render only this object and its parts. */
   isolatedId?: string | null;
+  /** Only these are drawn, on this screen alone: the scene's own hide and show are saved edits. Part view comes first. */
+  focusIds?: string[];
   /** #23: highlight this object or part. */
   hoveredId?: string | null;
   /** #23: 0 to 1, moves an isolated object's parts away from its centre. */
@@ -118,8 +120,9 @@ interface Props {
   noticeSide?: "left" | "right";
   onEdit?: (ops: SceneOp[]) => void;
   disabled?: boolean;
-  /** "plan" is a top-down orthographic view with plan overlays (#7). */
-  view?: "perspective" | "plan";
+  /** "plan" is a top-down orthographic view with plan overlays (#7). "front" is the same from the front, only to
+   * look and select: no overlays, no handles, and its camera is never reported as the 3D one. */
+  view?: "perspective" | "plan" | "front";
   /** Blockout tool: dragging in plan draws this kind's footprint. */
   drawKind?: string | null;
   onDraw?: (draw: PlanDraw) => void;
@@ -183,6 +186,8 @@ interface Props {
   /** Filled with the drawn scene, for a headset session to draw it too (#384). */
   xrStage?: MutableRefObject<XrStage | null>;
 }
+/** The scale and the selection's sizes lie on the drawing in Front, so they have the ground the canvas names have. */
+const ON_DRAWING = "w-fit bg-[#0b0f0e]/80 px-1";
 export function Viewport({
   scene,
   assetUrl,
@@ -194,7 +199,7 @@ export function Viewport({
   noticeSide,
   onEdit,
   disabled,
-  view = "perspective",
+  view: opened = "perspective",
   drawKind = null,
   onDraw,
   onPlanPoint,
@@ -216,6 +221,7 @@ export function Viewport({
   onCamera,
   markers,
   isolatedId = null,
+  focusIds,
   hoveredId = null,
   explode = 0,
   onDoubleSelect,
@@ -232,6 +238,11 @@ export function Viewport({
   xrStage,
 }: Props) {
   useDisplayUnits();
+  const bridge = useViewportBridge(), frame = viewOverride === undefined ? bridge.view : viewOverride;
+  // A view that can be left is looked at in 3D, whatever the person has open. That comes back with it.
+  const view = frame?.leave && !isolatedPreview && !cameraPose ? "perspective" : opened;
+  // Another view was picked, or this one is gone: nobody is in the seat any more.
+  useEffect(() => { if (!isolatedPreview && !cameraPose) return () => { const look = viewportBridge.get().view; if (look?.leave) viewportBridge.setView(look.before ?? null); }; }, [opened]);
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),
@@ -247,7 +258,7 @@ export function Viewport({
     baseFov = useRef(45),
     latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera: opened === "front" || view !== opened ? undefined : onCamera, onDoubleSelect, viewOverride };
   markerRef.current = markers ?? [];
   nameRef.current = names;
   const [error, setError] = useState(""),
@@ -272,8 +283,10 @@ export function Viewport({
     [rendererGeneration, setRendererGeneration] = useState(0),
     // The camera survives a renderer rebuild after a context loss; only a new
     // scene or view starts from the default pose (#137).
-    cameraKey = useRef("");
-  const plan = view === "plan";
+    cameraKey = useRef(""),
+    // Where Plan or Front was while a view that can be left lies over it.
+    underneath = useRef<{ key: string; state: typeof cameraState.current }>();
+  const plan = view === "plan", front = view === "front", flat = plan || front;
   // The first measure pick (#156). It outlives a rebuild of this view, but
   // not the geometry it was taken on: that would give a wrong distance.
   const measureStart = useRef<{ key: string; point: MeasuredEnd }>(), measureMark = useRef<THREE.Points>();
@@ -318,8 +331,10 @@ export function Viewport({
     rendererRef.current = renderer;
     const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);
     if (cameraKey.current !== `${scene.id}|${view}`) {
+      const before = { key: cameraKey.current, state: cameraState.current };
       cameraKey.current = `${scene.id}|${view}`;
-      cameraState.current = undefined;
+      cameraState.current = underneath.current?.key === cameraKey.current ? underneath.current.state : undefined;
+      underneath.current = view === opened ? undefined : before;
       baseFov.current = 45;
     }
     const cache = createModelCache(createStudioGLTFLoader(renderer));
@@ -351,7 +366,7 @@ export function Viewport({
     const world = new THREE.Scene();
     world.background = new THREE.Color(0x111615);
     const span = Math.max(scene.bounds.width, scene.bounds.depth) * 0.65;
-    const camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = plan
+    const camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = flat
       ? new THREE.OrthographicCamera(-span, span, span, -span, 0.1, 100000)
       : new THREE.PerspectiveCamera(45, 1, 0.01, 200000);
     const savedPose = cameraPose
@@ -374,7 +389,10 @@ export function Viewport({
         scene.bounds.height + 1000,
         savedPose?.target.z ?? 0,
       );
-    } else
+    } else if (front)
+      // From the audience's side: +x right, +y up.
+      camera.position.set(cameraState.current?.target.x ?? 0, cameraState.current?.target.y ?? scene.bounds.height / 2, scene.bounds.depth / 2 + 1000);
+    else
       camera.position.copy(
         savedPose?.position ??
           new THREE.Vector3(
@@ -383,12 +401,13 @@ export function Viewport({
             scene.bounds.depth,
           ),
       );
-    if (!plan && cameraPose?.up) camera.up.set(...cameraPose.up);
+    if (!flat && cameraPose?.up) camera.up.set(...cameraPose.up);
     const orbit = new OrbitControls(camera, renderer.domElement);
-    if (plan) {
+    if (flat) {
       orbit.enableRotate = false;
       orbit.screenSpacePanning = true;
-      orbit.target.set(camera.position.x, 0, camera.position.z);
+      if (front) orbit.target.set(camera.position.x, camera.position.y, 0);
+      else orbit.target.set(camera.position.x, 0, camera.position.z);
       if (cameraState.current && (camera as THREE.OrthographicCamera).isOrthographicCamera)
         camera.zoom = (cameraState.current as { zoom?: number }).zoom ?? 1;
     } else
@@ -401,9 +420,11 @@ export function Viewport({
       orbit.target.set(kept.x, 0, kept.z);
       camera.zoom = kept.zoom;
     }
-    if (plan && planZoom) {
+    if (front || (plan && planZoom)) {
       orbit.minZoom = MIN_PLAN_ZOOM;
       orbit.maxZoom = MAX_PLAN_ZOOM;
+    }
+    if (plan && planZoom) {
       orbit.addEventListener("change", () => planViews.set(scene.id, { zoom: camera.zoom, x: orbit.target.x, z: orbit.target.z }));
     }
     if (cameraPose) orbit.enabled = false;
@@ -458,7 +479,7 @@ export function Viewport({
       position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
       target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
     });
-    const unregisterOrbit = plan || isolatedPreview ? undefined : viewportBridge.registerOrbit(orbitPose);
+    const unregisterOrbit = flat || isolatedPreview ? undefined : viewportBridge.registerOrbit(orbitPose);
     let lastPose = 0;
     // This view's own: by its teardown the props are the next view's, and Plan's
     // camera, 1 km up, must not become the 3D one.
@@ -481,7 +502,8 @@ export function Viewport({
     };
     const abort = new AbortController();
     const worldDisposers: (() => void)[] = [];
-    const native = isolatedId ? undefined : nativeCompositionMeshes(scene);
+    const only = isolatedId || !focusIds ? undefined : new Set(focusIds);
+    const native = isolatedId || only ? undefined : nativeCompositionMeshes(scene);
     if (native) world.add(native);
     if (!isolatedId) sceneOverlays.forEach((draw) => { const overlay = draw(scene); if (overlay) world.add(overlay); });
     const ownedPartMaterials = new Set<THREE.Material>();
@@ -500,6 +522,7 @@ export function Viewport({
         !(part && partParent?.id === isolatedId)
       )
         continue;
+      if (only && !only.has(object.id) && !(part && partParent && only.has(partParent.id))) continue;
       if (part && !partVisible(scene.objects, object)) continue;
       // Referenced parts render as their own editable mesh roots in every view.
       // Manual/unmatched boxes are only shown while isolated.
@@ -563,7 +586,7 @@ export function Viewport({
       roots.set(object.id, root);
       if (object.kind === "world") {
         // Splat layer (#12); not pickable, so it never covers the set.
-        if (!plan)
+        if (!flat)
           worldDisposers.push(
             mountWorld(root, object, {
               world,
@@ -712,6 +735,7 @@ export function Viewport({
       !readOnly &&
       !disabled &&
       !transformLocked &&
+      !front &&
       !drawKind &&
       chosen.length &&
       !chosen.some((o) => o.locked) &&
@@ -1052,15 +1076,18 @@ export function Viewport({
     renderer.domElement.addEventListener("pointermove", onMove);
     const resize = () => {
       const width = container.clientWidth,
-        height = Math.max(container.clientHeight, 200);
+        // Drawn at the height it shows, or a low view loses its middle; 200 only while it has none.
+        height = container.clientHeight || 200;
       renderer.setSize(width, height);
       if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
         const ortho = camera as THREE.OrthographicCamera,
-          aspect = width / height;
-        ortho.left = -span * aspect;
-        ortho.right = span * aspect;
-        ortho.top = span;
-        ortho.bottom = -span;
+          aspect = width / height,
+          // The front fills the view it has, whichever way that is longer, with the scale figure beside it.
+          half = front ? Math.max(scene.bounds.height * 0.65, (scene.bounds.width / 2 + 1.5) / aspect) : span;
+        ortho.left = -half * aspect;
+        ortho.right = half * aspect;
+        ortho.top = half;
+        ortho.bottom = -half;
       } else (camera as THREE.PerspectiveCamera).aspect = width / height;
       camera.updateProjectionMatrix();
     };
@@ -1192,7 +1219,7 @@ export function Viewport({
             ? `${Math.round((frames * 1000) / (now - last))} fps · plan`
             : `${Math.round((frames * 1000) / (now - last))} fps · ${renderer.info.render.triangles.toLocaleString()} tris · orbit ${angle.toFixed(0)}°`,
         );
-        if (plan) {
+        if (flat) {
           const ortho = camera as THREE.OrthographicCamera;
           setMetrePixels(
             renderer.domElement.clientHeight /
@@ -1236,7 +1263,8 @@ export function Viewport({
       for (const axis of ["width", "depth", "height"] as const) {
         const element = layer.querySelector<HTMLElement>(`[data-dimension="${axis}"]`);
         if (!element) continue;
-        if (!box || box.isEmpty()) { element.style.display = "none"; continue; }
+        // Seen from the front, the depth has no length to stand beside.
+        if (!box || box.isEmpty() || (front && axis === "depth")) { element.style.display = "none"; continue; }
         const { min, max } = box;
         projected.set(
           axis === "width" ? (min.x + max.x) / 2 : max.x,
@@ -1332,7 +1360,7 @@ export function Viewport({
       const rects = sides.map((el): Rect => { const r = el.getBoundingClientRect(); return { x: r.x - origin.x, y: r.y - origin.y, w: r.width, h: r.height }; });
       const seen = rects.filter(inView), clash = seen.some((r, i) => [...taken, ...seen.slice(i + 1)].some((other) => overlaps(r, other)));
       let joined = false;
-      if (clash && chosen.length === 1 && selected.length === 1 && sides.length === 3) {
+      if (clash && chosen.length === 1 && selected.length === 1 && sides.length === (front ? 2 : 3)) {
         const name = chosen[0], el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, nameAndSize(name.text, sides.map((side) => side.textContent).join(" × "))))], width, height, held)[0];
         if (place) { show(el, place); taken.splice(0, taken.length, ...held, place); joined = true; }
         else measure(el, shortName(name.text));
@@ -1357,11 +1385,11 @@ export function Viewport({
       unregisterOrbit?.();
       if (before) camera.position.copy(before.position);
       // A lens view override is temporary; keep the orbit the user left.
-      if (before || isolatedPreview || !activeView()) {
+      if (before || flat || isolatedPreview || !activeView()) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
-          ...(plan ? { zoom: camera.zoom } : {}),
+          ...(flat ? { zoom: camera.zoom } : {}),
         } as typeof cameraState.current;
         // The throttled reports can miss the last orbit step; a layout switch
         // (Guided and Advanced, #5) restores the camera from this final pose.
@@ -1404,6 +1432,7 @@ export function Viewport({
     isolatedPreview,
     worldLayout,
     isolatedId,
+    focusIds?.join(","),
     hoveredId,
     explode,
   ]);
@@ -1434,8 +1463,6 @@ export function Viewport({
   const settings = blockoutSettings(scene);
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
-  const bridge = useViewportBridge();
-  const frame = viewOverride === undefined ? bridge.view : viewOverride;
   useEffect(() => onNotice?.(unavailable || restored), [unavailable, restored, onNotice]);
   return (
     <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1} data-render-stats={stats || undefined}>
@@ -1489,7 +1516,13 @@ export function Viewport({
         </div>
       )}
       {!isolatedPreview && frame?.aspect && <FrameGuides aspect={frame.aspect} label={frame.label} />}
-      {!isolatedPreview && frame && !frame.aspect && frame.label && (
+      {!isolatedPreview && frame?.leave && (
+        <div className="absolute bottom-3 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 border bg-background/95 px-2 py-1 font-mono text-xs" data-testid="seat-look">
+          <p>{frame.label}</p>
+          <Button size="sm" type="button" variant="outline" className="touch:min-h-11" onClick={frame.leave}>Back to your view</Button>
+        </div>
+      )}
+      {!isolatedPreview && frame && !frame.aspect && !frame.leave && frame.label && (
         <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{frame.label}</p>
       )}
       {error && (
@@ -1544,10 +1577,10 @@ export function Viewport({
             ? "Plan · 1 m grid, 5 m majors"
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
         </p>}
-        {plan && bar > 0 && !unavailable && (
+        {flat && bar > 0 && !unavailable && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
-          <div role="group" aria-label="Scale bar">
+          <div role="group" aria-label="Scale bar" className={front ? ON_DRAWING : undefined}>
             <div
               className="h-1.5 border border-gray-300 border-t-0"
               style={{ width: bar * metrePixels }}
@@ -1556,8 +1589,9 @@ export function Viewport({
           </div>
         )}
         {box && minimalReadouts !== "scale" && (
-          // At large text it would cover a phone's scene; the size panel says the same.
-          <p className="large-text:max-md:hidden">
+          // At large text it would cover a phone's scene; the size panel says the same. Front, on a screen this low, has
+          // its objects there, with their sizes written on them.
+          <p className={`large-text:max-md:hidden ${front ? `${ON_DRAWING} [@media(max-height:500px)]:hidden` : ""}`}>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
             {formatLength(box.max.z - box.min.z)} · H{" "}
             {formatLength(box.max.y - box.min.y)}
@@ -1607,8 +1641,8 @@ export function Viewport({
           </span>
         </div>
       )}
-      {!plan && <WorldGeneratingStatus objects={scene.objects} />}
-      {scene.objects.some((o) => o.kind === "world" && o.visible) && !plan && (
+      {!flat && <WorldGeneratingStatus objects={scene.objects} />}
+      {scene.objects.some((o) => o.kind === "world" && o.visible) && !flat && (
         <div
           role="group"
           aria-label="Viewport legend"

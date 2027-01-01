@@ -21,6 +21,9 @@ export interface PriceRow {
   reference?: true;
 }
 
+/** Kept on every reservation. Change it whenever a row below changes. */
+export const PRICE_LIST_VERSION = "2026-12-provisional-1";
+
 export const priceTable: PriceRow[] = [
   // Meshy: draft = preview task (20 Meshy credits); final = preview + refine (30).
   { kind: "object", provider: "meshy", quality: "draft", credits: 20, minutes: 2 },

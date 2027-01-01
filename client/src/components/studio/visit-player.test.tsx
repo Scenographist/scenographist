@@ -109,6 +109,16 @@ it("waits at a manual cue until Go, and passes the ones it is moved beyond", () 
   expect([v.time(), screen.getByRole("status").textContent]).toEqual(["00:05", "Waiting at Bell. Go starts it."]);
 });
 
+it("calls a cue without a name by its place among the cues that play", () => {
+  const bare = (c: Score["cues"][number]) => ({ ...c, label: undefined });
+  const v = show(scene([bare(cue("room", 0, { trigger: { type: "zone-entry", zoneId: "z", after: 0, rearm: "once" } } as never)), bare(cue("one", 1)), bare(go("two", 2))]));
+  expect(v.text()).toEqual(["Before the first cue · Cue 1 at 00:01"]);
+  press("Play visit"); v.run(3);
+  expect([v.text(), screen.getByRole("status").textContent]).toEqual([["Cue 1 of 2"], "Waiting at Cue 2. Go starts it."]);
+  press("Go");
+  expect([v.text(), v.said]).toEqual([["Cue 2 of 2"], ["Cue 1 of 2: Bench.", "Cue 2 of 2: Bench."]]);
+});
+
 it("pauses instead of jumping when the page was away, and says so until it moves", () => {
   const v = show(scene(three()));
   press("Play visit"); v.run(1); v.jump(60_000);
@@ -164,7 +174,28 @@ it("reads the caption from the stop the visitor is at, for each of its cues", ()
   const waiting = scene([cue("one", 0), cue("room", 4, { trigger: { type: "zone-entry", zoneId: "A", after: 0, rearm: "once" } } as never)]);
   waiting.settings[EXPERIENCE_KEY] = plan;
   show(waiting);
-  expect(screen.getByTestId("guided-visit-skipped").textContent).toContain("room: it waits for a visitor to enter a room");
+  expect(screen.getByTestId("guided-visit-skipped").textContent).toContain("room: it waits for a visitor to enter a room; walk the scene to play it");
+});
+
+it("names the stop of each cue it reaches, also one it comes back to after the page moved on", () => {
+  const plan = { ...newExperience({ bounds: { width: 20, depth: 10, height: 4 } }, "exhibition-event"),
+    zones: ["A", "B"].map((name, i) => ({ id: name, name, kind: "experience", objectIds: [], notes: "", outline: [{ x: i * 4, z: 0 }, { x: i * 4 + 3, z: 0 }, { x: i * 4 + 3, z: 3 }] })),
+    routes: [{ id: "r", name: "Route", points: [{ x: 0, z: 0 }, { x: 5, z: 0 }], targetWidthM: 1, assumedSpeedMps: null, waypointIds: ["w1", "w2"], segmentIds: ["g"], zoneIds: ["A", "B"], stopIds: ["sa", "sb"] }] };
+  const s = scene([cue("one", 0, { stopId: "sa" }), cue("two", 3, { stopId: "sb" }), cue("three", 6, { stopId: "sa" })]);
+  s.settings[EXPERIENCE_KEY] = plan;
+  const time = hands(), changes: string[] = [], handle = createRef<VisitHandle>();
+  function Host() {
+    const [at, setAt] = useState("sa");
+    // As the review page does: a stop already shown is not chosen again. It needs the newest `at`.
+    return <VisitPlayer ref={handle} scene={s} captions={cueCaptions(s)} announce={() => {}} onStop={(id) => { if (id !== at) { changes.push(id); setAt(id); } }} mobile={false} clock={time.clock} />;
+  }
+  render(<Host />);
+  act(() => handle.current!.pause("Not playing"));
+  expect(screen.queryByRole("status")).toBeNull();
+  press("Play visit"); time.run(4); time.run(3);
+  expect(changes).toEqual(["sb", "sa"]);
+  act(() => handle.current!.pause("Because"));
+  expect(screen.getByRole("status").textContent).toBe("Because");
 });
 
 it("writes a time as minutes and seconds", () => {

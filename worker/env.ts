@@ -21,6 +21,8 @@ export interface Env {
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
   /** Live progress, one object per account (#1144). Absent until its release; pages then only poll. */
   USER_FEED?: DurableObjectNamespace<import("./durable/UserFeed").UserFeed>;
+  /** The private part of each work session, and one object per account for the ids of deleted ones (#1405). */
+  WORK_SESSION: DurableObjectNamespace<import("./durable/WorkSession").WorkSession>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
@@ -69,6 +71,8 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET?: string;
   /** "on" only after the owner approves real payments. A live key does nothing without it. */
   STRIPE_LIVE?: string;
+  /** The billing portal configuration to use (bpc_...), so its rules cannot change by accident. Not a secret. */
+  STRIPE_PORTAL_CONFIGURATION?: string;
 
   /** Third-party text/image-to-3D provider (Meshy). */
   MESHY_API_KEY?: string;

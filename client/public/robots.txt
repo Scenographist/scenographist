@@ -14,6 +14,7 @@ Disallow: /dashboard
 Disallow: /projects
 Disallow: /recently-deleted
 Disallow: /queue
+Disallow: /sessions
 Disallow: /studio
 Disallow: /apps
 Disallow: /files

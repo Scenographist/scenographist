@@ -3,8 +3,9 @@ import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { LoadFailed } from "@/components/no-access";
 import { ConnectDirectory } from "@/components/connect/directory";
+import { ProjectSessions } from "@/components/sessions/project-sessions";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useRoute, Link } from "wouter";
+import { useRoute, useSearch, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Settings,
@@ -146,6 +147,7 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useSpeechNote } from "@/components/speech-note";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
 const MAX_ATTACHMENTS = 10;
@@ -179,6 +181,8 @@ export default function ProjectDetail() {
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
+  // All sessions opens one chat by its address.
+  const linkedChat = new URLSearchParams(useSearch()).get("chat");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [pendingMessage, setPendingMessage] = useState<OutgoingMessage | null>(null);
@@ -247,10 +251,15 @@ export default function ProjectDetail() {
     enabled: !!projectId,
   });
 
-  const { data: projectChats = [], isLoading: chatsLoading } = useQuery<ProjectChat[]>({
+  const { data: projectChats = [], isLoading: chatsLoading, isError: chatsFailed, isFetching: chatsFetching, isFetchedAfterMount: chatsRead, refetch: readChats } = useQuery<ProjectChat[]>({
     queryKey: ["/api/projects", projectId, "chats"],
     enabled: !!projectId,
+    // The linked chat can be newer than an earlier list.
+    refetchOnMount: linkedChat ? "always" : true,
   });
+  /** The chat in the address is not in the list. No other one opens for it, or a message would go to the wrong chat. */
+  const chatMissing = !!linkedChat && !selectedChatId && !projectChats.some((chat) => chat.id === linkedChat);
+  const findingChat = chatMissing && (!chatsRead || chatsFetching);
 
   const { data: messages = [], isLoading: messagesLoading } = useQuery<ChatMessageType[]>({
     queryKey: ["/api/chats", selectedChatId, "messages"],
@@ -330,11 +339,10 @@ export default function ProjectDetail() {
   }, [!project, asked]);
 
   useEffect(() => {
-    if (projectChats.length > 0 && !selectedChatId) {
-      // The one its link names, unless it is gone.
-      setSelectedChatId((projectChats.find((chat) => chat.id === asked.get("chat")) ?? projectChats[0]).id);
+    if (projectChats.length > 0 && !selectedChatId && !chatMissing) {
+      setSelectedChatId((projectChats.find((chat) => chat.id === linkedChat) ?? projectChats[0]).id);
     }
-  }, [projectChats, selectedChatId]);
+  }, [projectChats, selectedChatId, linkedChat, chatMissing]);
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
@@ -602,7 +610,7 @@ export default function ProjectDetail() {
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
-  const canSend = gate.ok && !!message.trim() && !sending && attaching === 0;
+  const canSend = gate.ok && !!message.trim() && !sending && !findingChat && attaching === 0;
   // The button and Enter share this guard; nothing is sent before the confirmation.
   const handleSubmit = () => {
     if (canSend) setConfirmPrice(gate.credits);
@@ -767,7 +775,7 @@ export default function ProjectDetail() {
         thing="project"
         error={projectError}
         onRetry={() => void readProject()}
-        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+        others={<Link href={PROJECTS_HREF} className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
       />
     );
   }
@@ -829,6 +837,7 @@ export default function ProjectDetail() {
           
           <ScrollArea className="flex-1">
             {resourcesTab === "conversations" ? (
+              <>
               <div className="p-2 space-y-1">
                 {chatsLoading ? (
                   <div className="space-y-2 p-2">
@@ -857,6 +866,8 @@ export default function ProjectDetail() {
                   ))
                 )}
               </div>
+              {projectId && <ProjectSessions projectId={projectId} />}
+              </>
             ) : (
               <div className="p-4 space-y-4">
                 <div className="space-y-2">
@@ -942,6 +953,20 @@ export default function ProjectDetail() {
       <div className="flex-1 flex flex-col overflow-hidden">
         <Link href={`/projects/${project.id}`} className="inline-flex min-h-11 shrink-0 items-center self-start px-4 text-sm underline underline-offset-4">Back to project</Link>
         <div className="flex-1 flex flex-col overflow-hidden">
+          {chatMissing && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm" data-testid="linked-chat">
+              <p role="status" className="min-w-0 flex-1 basis-64">
+                {findingChat ? "Opening your project chat…"
+                  : `${chatsFailed ? "This project’s chats could not be read, so the one you asked for is not open." : "The chat you asked for is not in this project any more. It was deleted."} What you send now starts a new chat.`}
+              </p>
+              {!findingChat && chatsFailed && (
+                <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => { void readChats(); textareaRef.current?.focus(); }}>Try again</Button>
+              )}
+              {!findingChat && projectChats.length > 0 && (
+                <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => { setSelectedChatId(projectChats[0].id); textareaRef.current?.focus(); }}>Open the newest chat</Button>
+              )}
+            </div>
+          )}
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
               <div className="space-y-6 max-w-3xl mx-auto">

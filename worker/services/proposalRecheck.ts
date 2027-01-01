@@ -74,8 +74,10 @@ const touched = (op: SceneOp) =>
 
 /** `renamed`: whether an object may have been given another name since the proposal. */
 function recheckRules(scene: Scene, input: WaitingProposal, renamed: (id: string) => boolean): Verdict {
-  // The rules propose one change at most.
+  // A recheck must not silently narrow a multi-edit request to its first row.
+  if (input.calls.length !== 1) return askAgain(NO_FIT);
   const { rows, message } = proposeByRules(scene, input);
+  if (rows.length > 1) return askAgain(NO_FIT);
   const [row] = rows;
   if (!row) return askAgain(message ?? NO_FIT);
   if (row.kind === "choice") return askAgain(WHICH);

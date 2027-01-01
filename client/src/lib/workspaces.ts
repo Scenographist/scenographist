@@ -36,8 +36,8 @@ export function sceneIdOf(location: string): string | undefined {
 
 /** Which workspace the current route is, or null for Scenes and other pages. */
 export function currentWorkspace(location: string, search = ""): WorkspaceId | null {
-  if (location === "/studio" || location.startsWith("/studio/")) {
-    return sceneIdOf(location) && new URLSearchParams(search).get("review") === "1" ? "review" : "studio";
+  if (sceneIdOf(location)) {
+    return new URLSearchParams(search).get("review") === "1" ? "review" : "studio";
   }
   if (location === "/apps") return "connect";
   if (location === "/admin" || location.startsWith("/admin/")) return "operations";
@@ -53,7 +53,7 @@ export function workspaceHref(id: WorkspaceId, sceneId?: string): string | null 
     case "first-project":
       return "/projects/new";
     case "studio":
-      return sceneId ? `/studio/${encodeURIComponent(sceneId)}` : "/studio";
+      return sceneId ? `/studio/${encodeURIComponent(sceneId)}` : "/dashboard";
     case "review":
       return sceneId ? `/studio/${encodeURIComponent(sceneId)}?review=1` : null;
     case "connect":
@@ -68,9 +68,10 @@ const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Scenes",
   projects: "Projects",
   "recently-deleted": "Recently deleted",
-  queue: "Jobs",
+  queue: "Renders",
   files: "Files",
   references: "Knowledge",
+  sessions: "Sessions",
   tasks: "Tasks",
   draw: "Draw",
   settings: "Settings",
@@ -84,6 +85,9 @@ export function locationLabel(location: string, search = ""): string {
   const parts = location.split("/");
   return ROUTE_LABELS[parts[3] === "references" ? parts[3] : parts[1]] ?? "Workspace";
 }
+
+/** The Studio home on all projects, or on all scenes. */
+export const PROJECTS_HREF = "/dashboard?show=projects", SCENES_HREF = "/dashboard?show=scenes";
 
 export function onScenes(location: string): boolean {
   return location === "/dashboard";

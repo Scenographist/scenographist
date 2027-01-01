@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiResponseError, apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
@@ -28,6 +28,7 @@ import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ReviewSummary } from "./review-summary";
+import { showsStopNotes } from "./visit";
 import { newKey } from "./submission-key";
 
 export interface ReviewLinkSummary {
@@ -167,8 +168,10 @@ export function ShareSheet({
   const leftOut = !!shared && compared.state === "changed" && (working.state === "changed" || shared.number < (working.current?.number ?? 0));
   const commentTake = useQuery<Take>({
     queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
-    enabled: open && !!commentObjectId && !!pickedTake,
+    enabled: open && !!pickedTake,
   });
+  const sharedSnapshot = now ? scene : commentTake.data?.snapshot;
+  const stopNotes = useMemo(() => !!sharedSnapshot && showsStopNotes(sharedSnapshot), [sharedSnapshot]);
   // Which take is current is known only once this opening has read the list.
   const currentUnknown = !found && !now && takes.isFetching;
   const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
@@ -397,6 +400,7 @@ export function ShareSheet({
               {takes.data && takeList.length === 0 && (
                 <p className="text-xs text-muted-foreground">{commentObjectId ? "No takes yet. Close this sheet and save a take with T before commenting." : "No takes yet. Creating a link saves one from the scene as it is now."}</p>
               )}
+              {(stopNotes || (pickedTake && (commentTake.isPending || commentTake.error) && !commentObjectId)) && <p className="text-xs text-muted-foreground" data-testid="share-stop-notes">{commentTake.error ? "Could not check this take for stop notes. Clients will see any it has." : stopNotes ? "Clients will see the notes written for the stops in this take." : "Checking this take for stop notes. Clients will see any it has."}</p>}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">

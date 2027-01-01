@@ -3,6 +3,7 @@
  * Visit, Hand off. A is the take the open scene came from; B is the scene as
  * it is open, kept as a take or not yet. Pure: nothing here reads or writes.
  */
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import type { Scene, SceneObject } from "@shared/scene";
 import { EXPERIENCE_KEY, experienceOf } from "@shared/lens/experience/saved";
 import { openingType } from "@shared/lens/geometry";
@@ -12,6 +13,8 @@ import { takesSettings, workingSceneDiffers, type Take } from "@shared/takes";
 export const PATH_STEPS = ["resume", "change", "compare", "visit", "handoff"] as const;
 export type PathStep = (typeof PATH_STEPS)[number];
 type Content = Pick<Scene, "objects" | "settings" | "bounds">;
+/** Who accepted a size changes nothing a visitor sees, so it is no other version of the scene. */
+const seen = (scene: Content): Content => { const { [ASSUMED_SIZES_KEY]: _marks, ...settings } = scene.settings; return { objects: scene.objects, bounds: scene.bounds, settings }; };
 
 const experience = (scene: Pick<Scene, "settings">) => { try { return experienceOf(scene as Scene); } catch { return null; } };
 export const hasRoute = (scene: Pick<Scene, "settings">) => !!experience(scene)?.routes.some((r) => r.points.length > 1);
@@ -26,7 +29,7 @@ export function baseTake(scene: Pick<Scene, "settings" | "bounds">, takes: Take[
  */
 export function versionsOf(scene: Content, takes: Take[], base: Take | null): { a: Take; b: Take | null } | null {
   if (!base?.snapshot) return null;
-  if (workingSceneDiffers(base.snapshot, scene)) return { a: base, b: null };
+  if (workingSceneDiffers(seen(base.snapshot), seen(scene))) return { a: base, b: null };
   const before = takes.find((t) => t.id === base.parentTakeId) ?? takes.filter((t) => t.number < base.number).sort((a, b) => b.number - a.number)[0];
   return before ? { a: before, b: base } : null;
 }
@@ -93,7 +96,7 @@ export const visitUnchanged = (a: Pick<Scene, "settings">, b: Pick<Scene, "setti
 
 /** What else is not as it was, beside objects, the route and the cues. */
 export function otherChanges(a: Content, b: Content) {
-  const rest = (s: Content) => { const { takes: _t, [EXPERIENCE_KEY]: _e, [PLAYBACK_SETTINGS_KEY]: _p, ...settings } = s.settings; return Object.entries(settings).filter(([, v]) => v != null).sort(([x], [y]) => (x < y ? -1 : 1)); };
+  const rest = (s: Content) => { const { takes: _t, [EXPERIENCE_KEY]: _e, [PLAYBACK_SETTINGS_KEY]: _p, ...settings } = seen(s).settings; return Object.entries(settings).filter(([, v]) => v != null).sort(([x], [y]) => (x < y ? -1 : 1)); };
   const plan = (s: Content) => { const e = experience(s); return e && { ...e, routes: null }; };
   return { size: differs(a.bounds, b.bounds), rooms: !same(plan(a), plan(b)), settings: !same(rest(a), rest(b)) };
 }
@@ -101,7 +104,7 @@ export function otherChanges(a: Content, b: Content) {
 /** What was gone through, for this content only: an edit makes a new B to compare, visit and hand off. */
 export interface PathMemory { content: string; done: PathStep[]; last: PathStep }
 export function contentKey(scene: Content): string {
-  const { takes: _takes, ...settings } = scene.settings;
+  const { takes: _takes, ...settings } = seen(scene).settings;
   const text = JSON.stringify([scene.objects, scene.bounds, settings]);
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;

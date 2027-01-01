@@ -6,6 +6,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { errorStatus, serverReason } from "@/lib/request-reason";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 
 /** Only these two answers mean deleted or another account's. No answer at all does not. */
 export const noAccess = (error: Error | null) => [403, 404].includes(errorStatus(error) ?? 0);
@@ -51,7 +52,7 @@ export function LoadFailed({ thing, error, onRetry, retrying = false, kept, othe
           <p className="max-w-prose text-muted-foreground">It was deleted, or it belongs to another account.</p>
           {kept}
           <div className="flex flex-wrap items-center gap-3">
-            <Button asChild className="touch:min-h-11"><Link href="/projects">All projects</Link></Button>
+            <Button asChild className="touch:min-h-11"><Link href={PROJECTS_HREF}>All projects</Link></Button>
             <Button asChild variant="outline" className="touch:min-h-11"><Link href="/recently-deleted">Recently deleted</Link></Button>
             {retry}
           </div>

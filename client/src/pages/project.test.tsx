@@ -27,6 +27,7 @@ function open(path: string, over: Record<string, unknown> = {}) {
     "/api/auth/user": { id: "u1", email: "project@example.test", firstName: "Sam", lastName: "Fixture", subscriptionTier: "concept" },
     "/api/projects": [{ id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status: "draft", updatedAt: at(1) }],
     "/api/projects/p1": { id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept" },
+    "/api/sessions": { items: [], next: null, counts: { active: 0, archived: 0 } },
     ...over,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -48,6 +49,13 @@ afterEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
+});
+
+it("lists the project's open sessions, each opening on its scene", async () => {
+  open("/projects/p1", { "/api/sessions": { items: [{ id: "s1", title: "The reveal", projectId: "p1", sceneId: "sc1", sceneTitle: "Gallery A", origin: "session", state: "active", waiting: 0, updatedAt: at(3) }], next: null, counts: { active: 1, archived: 0 } } });
+  const part = within(await screen.findByRole("region", { name: "Sessions · 1" }));
+  expect(part.getByRole("heading", { name: "Sessions · 1", level: 2 })).toBeTruthy();
+  expect(href(/^The reveal/, part)).toMatch(/^\/studio\/sc1\?session=s1/);
 });
 
 it("lists the project's own scenes, newest first, each with a way into the Studio", async () => {
@@ -80,7 +88,7 @@ it("says a project has no scenes only once the list is read, and where the other
   const empty = within(await screen.findByTestId("project-empty"));
   expect(empty.getByText("Your 2 scenes are in other projects.")).toBeTruthy();
   expect(empty.getByRole("button", { name: "+ New scene here" })).toBeTruthy();
-  expect(href("All projects", empty)).toBe("/projects");
+  expect(href("All projects", empty)).toBe("/dashboard?show=projects");
   expect(href("Resume Scene b", empty)).toBe("/studio/b");
 });
 
@@ -194,7 +202,7 @@ it("Instructions opens on the newest text, sends only what changed, and opens on
 
 it.each([
   ["the one its link names", "?chat=c1", "First ideas"],
-  ["the newest when that one is gone", "?chat=gone", "Ring truss"],
+  ["the newest without a link", "", "Ring truss"],
 ])("conversations open %s", async (_, search, title) => {
   const says = (text: string) => [{ id: `m-${text}`, projectId: "p1", chatId: "c", role: "user", content: `Said in ${text}`, createdAt: at(1) }];
   open(`/projects/p1/conversations${search}`, {
@@ -204,6 +212,17 @@ it.each([
   });
   expect(await screen.findByText(`Said in ${title}`)).toBeTruthy();
   expect(href("Back to project")).toBe("/projects/p1");
+});
+
+it("conversations say when the linked one is gone, and open another only when asked", async () => {
+  open("/projects/p1/conversations?chat=gone", {
+    "/api/projects/p1/chats": [chat("c2", "Ring truss", 9)],
+    "/api/chats/c2/messages": [{ id: "m", projectId: "p1", chatId: "c2", role: "user", content: "Said in Ring truss", createdAt: at(1) }],
+  });
+  expect(await screen.findByText(/not in this project any more/)).toBeTruthy();
+  expect(screen.queryByText("Said in Ring truss")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open the newest chat" }));
+  expect(await screen.findByText("Said in Ring truss")).toBeTruthy();
 });
 
 it("tasks opened from a project show only its tasks, and a project that is gone narrows nothing", async () => {
@@ -219,4 +238,48 @@ it("tasks opened from a project show only its tasks, and a project that is gone 
   act(() => window.history.pushState(null, "", "/tasks?project=gone"));
   await waitFor(() => expect(screen.getByText("Task loose")).toBeTruthy());
   expect(screen.queryByText(/^Only tasks of/)).toBeNull();
+});
+
+it("marks the project completed and active again, and shows the old status until that is saved", async () => {
+  const sent: unknown[] = [];
+  let status = "active", fail = true;
+  open("/projects/p1", { "/api/dashboard/scenes": [scene("one", "p1", 2)], "/api/projects/p1": () => Response.json({ id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status }) });
+  const read = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return read(input, init);
+    if (fail) return down();
+    sent.push(JSON.parse(String(init.body)));
+    ({ status } = JSON.parse(String(init.body)));
+    return Response.json({});
+  }));
+  await screen.findByRole("heading", { level: 1, name: "Gallery study" });
+  const press = async (name: string) => {
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Project options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
+  };
+  await press("Mark completed");
+  expect(await screen.findByText("The status was not changed")).toBeTruthy();
+  expect(screen.queryByText("· Completed")).toBeNull();
+  fail = false;
+  await press("Mark completed");
+  expect(await screen.findByText("· Completed")).toBeTruthy();
+  await press("Mark active");
+  await waitFor(() => expect(screen.queryByText("· Completed")).toBeNull());
+  expect(sent).toEqual([{ status: "completed" }, { status: "active" }]);
+});
+
+it("a completed project with nothing in it goes back to draft", async () => {
+  const sent: unknown[] = [];
+  open("/projects/p1", { "/api/dashboard/scenes": [], "/api/projects/p1": { id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status: "completed" } });
+  const read = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return read(input, init);
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  }));
+  await screen.findByText("· Completed");
+  await waitFor(() => expect(queryClient.getQueryData(["/api/dashboard/scenes"])).toEqual([]));
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Project options" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Mark draft" }));
+  await waitFor(() => expect(sent).toEqual([{ status: "draft" }]));
 });
