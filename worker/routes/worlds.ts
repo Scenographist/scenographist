@@ -14,7 +14,9 @@ import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
+import { filesNamed, requireUsableFiles } from "../services/file-scan";
 import { requireAdapter, updateWorldNode } from "../services/adapters";
+import { assertProviderOpen } from "../services/providers";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
 import type { GenerationRequest } from "../queue";
@@ -122,6 +124,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     throw badRequest(`A ${input.source} world needs an uploaded image`);
   if (input.referenceKey && !ownsKey(userId, input.referenceKey))
     throw badRequest("The image must be one of your uploads");
+  assertProviderOpen(PROVIDER, "world");
   // The key first, so a missing key reads "not configured" whatever else is set.
   requireAdapter(c.env, "world", PROVIDER);
   if (input.worldId) {
@@ -147,6 +150,8 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     request: { source: input.source, textPrompt, name },
   };
   quoteJob(c.env, request as GenerationRequest);
+  // Before the scene is changed: a refusal must not leave a world in it.
+  await requireUsableFiles(c.env, userId, filesNamed(request));
   const generationTag = crypto.randomUUID();
   const node = await putWorld(c.env, userId, scene, input.worldId, name, {
     source: input.source,

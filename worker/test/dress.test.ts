@@ -1,4 +1,5 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { drawingDocument, withDrawing } from "../../shared/drawing/document";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
@@ -77,6 +78,7 @@ afterEach(() => {
   delete (env as { TRIPO_API_KEY?: string }).TRIPO_API_KEY;
 });
 
+const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQkAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
 const dressOne = (objectId: string, body: Record<string, unknown> = {}) =>
   requestAs(user, `/api/scenes/${scene.id}/dress`, json("POST", { objectId, quality: "draft", provider: "tripo", ...body }));
 const jobRows = async () =>
@@ -188,6 +190,14 @@ describe("one job per object per run", () => {
 });
 
 describe("job lifecycle through the fake adapter", () => {
+  it("sends a drawing as its picture, without its strokes (#1231)", async () => {
+    const referenceKey = `users/${user.id}/ref/sketch.png`, start = vi.spyOn(fake, "start");
+    await env.BUCKET.put(referenceKey, withDrawing(PIXEL, drawingDocument([], null))!, { httpMetadata: { contentType: "image/png" } });
+    expect((await dressOne("deck", { referenceKey })).ok).toBe(true);
+    await run(sent[0]);
+    expect(start.mock.calls[0][1].imageUrl).toBe(`data:image/png;base64,${btoa(String.fromCharCode(...PIXEL))}`);
+  });
+
   it("runs with MESHY_API_KEY unset, stores every variant and keeps the box when chosen", async () => {
     const job = (await (await dressOne("deck")).json()) as GenerationJob;
     expect(await run(sent[0])).toEqual(["ack"]);

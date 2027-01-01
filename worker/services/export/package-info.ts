@@ -13,7 +13,7 @@ import { fileStem } from "./paths";
 import { registerFileContributor, type ExportContext } from "./registry";
 
 /** Writer stamps kept in a package's stored options, never shown as something the person chose. */
-export const WRITER_PROFILES = { engineWriterProfile: "engine", ifcWriterProfile: "ifc", openingWriterProfile: "openings", timingWriterProfile: "timing", packageInfoProfile: "packageInfo" } as const;
+export const WRITER_PROFILES = { engineWriterProfile: "engine", ifcWriterProfile: "ifc", openingWriterProfile: "openings", timingWriterProfile: "timing", shotListWriterProfile: "shotList", packageInfoProfile: "packageInfo" } as const;
 export function splitOptions(stored: Record<string, unknown>) {
   const settings: Record<string, unknown> = {}, profiles: Record<string, number> = {};
   for (const [key, value] of Object.entries(stored)) {

@@ -1,6 +1,6 @@
 # Headset and AR operator packet (#384, #385)
 
-**No headset or AR device has been recorded.** The headset run can start from a frozen review link: open **Headset review**, then **Enter VR** (tested only with an emulated headset). The AR run can't start yet: its view exists in code (`client/src/components/xr/`), but no page opens it. Mount it on a frozen review first.
+**No headset or AR device has been recorded.** The headset run can start from a frozen review link: open **Headset review**, then **Enter VR** (tested only with an emulated headset). The AR run starts from the same link: open **AR on site** (also tested only with an emulated device).
 
 The phone and desktop run is in the [device packet](operator-packet.md). Listening is in the [listening sheet](../sound/listening-sheet.md), and the doorway comparison is in [two-room review](../sound/two-room-review.md).
 
@@ -26,13 +26,16 @@ The take needs landmarks at (0,0,0), (0,0,−2) and (3,0,−2) m, so the two dis
 ## AR run (#385)
 You need a named AR phone or tablet, two surveyed floor references, and a third surveyed checkpoint that is **not** used for alignment. Have someone watch for trip hazards.
 
-1. Record how each reference was surveyed and how accurate it is.
+1. Open **AR on site** and type the survey: three marks, each with its position in the take and on site, the unit, the method and the accuracy. Add how closely you can hold the ring on a mark. Check the numbers, then tick the box. A survey that doesn't fit the take is refused when you calibrate, with both numbers. That means a typing error, or marks that aren't where the take puts them.
+   In an emulator the AR controls lay over the survey form. Nobody knows whether they do on a device: note it, with a photo of the screen if you can. If you can't reach a field, record that and stop.
+   The site sends `Permissions-Policy: camera=()`. AR is a different permission, so it should still open, but only a device can show that. If **Open AR** always falls back to the plan after you allow the camera, record that and stop: it is a finding, not a failed run.
 2. Declare the use and checkpoint tolerance in the panel, and the drift and heading limits in the run file.
 3. Refuse the camera once. The 2D plan should still work. Then allow it.
-4. Align to the two references and measure the checkpoint.
-5. Walk the route, return, and measure the checkpoint and the baseline heading again.
-6. Cover the camera to lose tracking. The old alignment should show as stale. Realign.
-7. Record the receipt and the take digest again.
+4. Pick the two references, point at the floor, press **Calibrate**, then **Use this alignment**. Hold the ring on each of the two marks and mark it. The take appears only then. Check the third mark. Changing the intended use clears the placement and its checks.
+5. Walk the route, return, and check the third mark again. Then press **Check heading** and mark both references again.
+6. Enter the device model and your role, and press **Download record**. Losing tracking clears these checks, so do this first.
+7. Cover the camera to lose tracking. The take should disappear and the old alignment should show as stale. Realign, mark both references, check the third mark, and download a second record.
+8. Record the take digest again.
 
 ## Check the record
 ```bash

@@ -26,6 +26,9 @@ import { provenanceMark } from "./drawing";
 import { csv } from "../lens/experience/packs";
 import { v5 as uuidV5 } from "uuid";
 import { mvrMatrix, mvrTransform } from "./mvr-transform";
+import { boxGlb } from "./box-glb";
+import { isTypedEquipment } from "../equipment/kinds";
+import { equipmentText, readEquipment } from "../equipment/record";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -204,6 +207,9 @@ export type MvrHierarchy = (typeof MVR_HIERARCHIES)[number];
 export function flatRigScene(scene: Scene): Scene {
   return { ...scene, objects: scene.objects.map((o) => (o.parentId === null ? o : { ...o, parentId: null })) };
 }
+/** Equipment that stands in the rig as a box. Cables have no body, and people are not rig. */
+const rigEquipment = (o: SceneObject) => o.visible && isTypedEquipment(o.kind) && o.kind !== "cable" && o.kind !== "standing_area";
+const boxName = ({ width, height, depth }: SceneObject["size"]) => `scenographist-box-${[width, height, depth].map((v) => Number((v * 1000).toFixed(3))).join("x")}.glb`;
 export class MvrValidationError extends Error {}
 
 export interface PatchProblem {
@@ -307,6 +313,7 @@ export function inspectRig(scene: Scene) {
       addresses.add(address);
     }
   }
+  if (fixtures.length) for (const o of scene.objects) if (rigEquipment(o)) include(o.id);
   // Finite world positions may still overflow when separated and rotated into
   // a parent's frame, then converted to millimetres. Reject that local result.
   for (const key of Array.from(needed)) {
@@ -323,6 +330,7 @@ export function mvrWarnings(scene: Scene) {
     "MVR uses generic visual-only GDTF bodies and synthetic dimmer/pan/tilt modes, not manufacturer-verified profiles or hardware patch definitions.",
     "MVR preserves mounting rotation and a separate focus target; importer focus/fixture replacement behaviour needs application verification.",
     "MVR rig export omits scenery, truss geometry, photometric calibration, cues, protocols and rigging certification. Source provenance in UserData may be discarded by other applications.",
+    ...(scene.objects.some(rigEquipment) ? ["Other equipment is written as plain boxes at its real size and place. Its type and settings are Scenographist UserData only."] : []),
     ...(scene.objects.some((o) => o.kind === "fixture" && !o.visible) ? ["Hidden fixtures are omitted from the MVR rig."] : []),
   ];
 }
@@ -341,6 +349,7 @@ export function generalSceneDescription(scene: Scene, uuid?: () => string) {
     const childList = children ? `<ChildList>${children}</ChildList>` : "";
     // MVR prose permits omission; the published XSD requires ChildList. An
     // explicit empty list preserves reference-only positions in both contracts.
+    if (rigEquipment(o)) return `<SceneObject name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">${transform}<Geometries><Geometry3D fileName="${boxName(o.size)}"/></Geometries>${childList}</SceneObject>`;
     if (!exported.has(o.id)) return `<GroupObject name="${esc(o.name)}" uuid="${id(`object/${o.id}`)}">${transform}${childList || '<ChildList/>'}</GroupObject>`;
     const p = o.params as FixtureParams;
     const alignment = beamAlignment(o, p.positionId ? objects.get(p.positionId) : undefined);
@@ -356,7 +365,7 @@ export function generalSceneDescription(scene: Scene, uuid?: () => string) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <GeneralSceneDescription verMajor="1" verMinor="6" provider="Scenographist" providerVersion="1.1">
   <UserData><Data provider="Scenographist" ver="1.1"><Scene id="${esc(scene.id)}" provenance="visual only" sourceProvenance="${mark}"/>
-    ${Array.from(needed).map((key) => { const o = objects.get(key)!; return `<SourceObject uuid="${id(`object/${key}`)}" id="${esc(key)}" kind="${esc(o.kind)}" provenance="${esc(o.provenance)}"/>`; }).join("\n")}
+    ${Array.from(needed).map((key) => { const o = objects.get(key)!; return `<SourceObject uuid="${id(`object/${key}`)}" id="${esc(key)}" kind="${esc(o.kind)}" provenance="${esc(o.provenance)}"${equipmentText(o) ? ` equipment="${esc(equipmentText(o)!)}"` : ""}/>`; }).join("\n")}
     ${fixtures.filter((f) => typeInfo[(f.params as FixtureParams).type].moving).map((f) => {
       const p = f.params as FixtureParams, bar = p.positionId ? objects.get(p.positionId) : undefined;
       const aim = panTilt(f.position, p.focus, bar?.rotation.y ?? f.rotation.y);
@@ -385,6 +394,7 @@ export function rigMvr(scene: Scene, options: MvrOptions = {}) {
     const modes = Array.from(new Set(fixtures.filter((o) => fixtureProfileName(o.params as FixtureParams) === name).map((o) => (o.params as FixtureParams).mode))).sort();
     files[name] = gdtfFile(p.type, modes, p.beamAngle, stableId(`${name}/${JSON.stringify(modes)}`), p.authoredDmx);
   }
+  for (const o of scene.objects) if (rigEquipment(o)) files[boxName(o.size)] ??= boxGlb(o.size);
   return zipSync(files, { level: 6, mtime: ARCHIVE_DATE });
 }
 /** "{u}{v}{w}{o}" → four triples, or null. */
@@ -415,5 +425,10 @@ export function readMvr(data: Uint8Array) {
     matrix: parseMatrix(/<Matrix>([^<]+)</.exec(m[0])?.[1] ?? ""),
     alignment: /<Alignment[^>]+direction="([^"]+)"/.exec(m[0])?.[1].split(",").map(Number) ?? null,
   }));
-  return { xml, fixtures, files: Object.keys(files) };
+  const plain = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const source = new Map(Array.from(xml.matchAll(/<SourceObject uuid="([^"]*)" id="([^"]*)"[^>]*? equipment="([^"]*)"\/>/g)).map((m) => [m[1], { id: plain(m[2]), record: readEquipment(plain(m[3])) }]));
+  const equipment = Array.from(xml.matchAll(/<SceneObject name="([^"]*)" uuid="([^"]*)"><Matrix>([^<]+)<\/Matrix><Geometries><Geometry3D fileName="([^"]*)"/g)).map((m) => ({
+    name: plain(m[1]), id: source.get(m[2])?.id ?? "", record: source.get(m[2])?.record ?? null, matrix: parseMatrix(m[3]), body: files[m[4]] ? m[4] : null,
+  }));
+  return { xml, fixtures, equipment, files: Object.keys(files) };
 }
