@@ -9,7 +9,7 @@
  * Checking also accepts the previous secret while one is configured, so a
  * rotation does not strand a GPU job that is already running.
  */
-import { sameBytes, secretList, type VerifySecrets } from "./signingSecrets";
+import { signValue, verifyValue, type VerifySecrets } from "./signingSecrets";
 import { userRoot } from "./storage-keys";
 
 const PURPOSE = "host-files:v1:";
@@ -20,37 +20,7 @@ export type HostGrant =
   | { m: "GET"; k: string; e: number; u: string; j: string }
   | { m: "PUT"; p: string; e: number; u: string; j: string };
 
-const enc = new TextEncoder();
-const b64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-const fromB64url = (s: string) => {
-  const b = atob(
-    s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4),
-  );
-  return Uint8Array.from(b, (c) => c.charCodeAt(0));
-};
-
-async function mac(secret: string, payload: string) {
-  if(typeof secret!=="string" || !secret.length)throw new Error("Host signing is not configured");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(PURPOSE + secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  return new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, enc.encode(payload)),
-  );
-}
-
-export async function signHostGrant(secret: string, grant: HostGrant) {
-  const payload = b64url(enc.encode(JSON.stringify(grant)));
-  return `${payload}.${b64url(await mac(secret, payload))}`;
-}
+export const signHostGrant = (secret: string, grant: HostGrant) => signValue(PURPOSE, secret, grant);
 
 /** The grant, or null when the token is malformed, forged or expired. */
 export async function verifyHostGrant(
@@ -58,27 +28,9 @@ export async function verifyHostGrant(
   token: string,
   now = Date.now(),
 ): Promise<HostGrant | null> {
-  const accepted = secretList(secrets);
-  if(!accepted.length || accepted.some((secret)=>typeof secret!=="string" || !secret.length))return null;
-  if (token.length > 4096) return null;
-  const [payload, signature, extra] = token.split(".");
-  if (!payload || !signature || extra !== undefined) return null;
-  let given: Uint8Array;
+  const grant = (await verifyValue(PURPOSE, secrets, token)) as HostGrant | null;
+  if (!grant) return null;
   try {
-    given = fromB64url(signature);
-  } catch {
-    return null;
-  }
-  // Every accepted secret is checked in full, with no early exit, so timing
-  // does not show which one matched.
-  let ok = 0;
-  for (const secret of accepted)
-    ok |= sameBytes(given, await mac(secret, payload)) ? 1 : 0;
-  if (!ok) return null;
-  try {
-    const grant = JSON.parse(
-      new TextDecoder().decode(fromB64url(payload)),
-    ) as HostGrant;
     if (
       !Number.isSafeInteger(grant.e) ||
       grant.e <= now ||

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { expireDeleted, json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
+import { assumedSizes } from '../../shared/assumed-sizes';
 import { sceneSchema, type Scene } from '../../shared/scene';
 import { NO_BRIEF_TEXT, sampleContent, sceneCreationSchema, SHOWN_ACCOUNT_HEADER } from '../../shared/scene-creation';
 let user: TestUser;
@@ -289,4 +290,30 @@ it('keeps the scene when its brief cannot be removed, so that deleting again rem
   await expireDeleted();
   expect(await count('scenes')).toBe(0);
   expect((await env.DB.prepare('SELECT request FROM scene_creations').first<{ request: string }>())!.request).not.toContain('Last words');
+});
+const DEFAULTS = {width: 24, depth: 18, height: 12};
+it('marks only the sizes the request names that are the default, the same after a lost answer and in Take 1', async () => {
+  const body = {...input(), bounds: {...DEFAULTS, width: 9}, assumedBounds: ['width', 'height']};
+  const scene = await (await create(body)).json() as Scene;
+  const marks = {version: 1, room: {assumed: {height: 12}}, parts: []};
+  // 9 m is nobody's default, and the 18 m depth was not named: a person may have typed it.
+  expect(assumedSizes(scene)).toEqual(marks);
+  const again = await (await create(body)).json() as Scene;
+  expect(again).toEqual(scene);
+  expect(await count('scenes')).toBe(1);
+  const take = await env.DB.prepare('SELECT snapshot FROM takes WHERE scene_id=?').bind(scene.id).first<{snapshot: string}>();
+  expect(assumedSizes(JSON.parse(take!.snapshot) as Scene)).toEqual(marks);
+  // The list belongs to the request: another list is another request.
+  expect((await create({...body, assumedBounds: ['height']})).status).toBe(409);
+});
+it('marks nothing on a request that names no size, on a size of the project, or on a sample', async () => {
+  const unnamed = await (await create({...input(), bounds: DEFAULTS})).json() as Scene;
+  expect(assumedSizes(unnamed)).toBeNull();
+  const venue = await requestAs(user, `/api/projects/${unnamed.projectId}`, json('PATCH', {spatialConstraints: {width: 24}}));
+  expect(venue.status).toBe(200);
+  const named = {project: {kind: 'existing', id: unnamed.projectId}, bounds: DEFAULTS, assumedBounds: ['width', 'depth', 'height']};
+  const hall = await (await create({...input(), ...named})).json() as Scene;
+  expect(assumedSizes(hall)!.room).toEqual({assumed: {depth: 18, height: 12}});
+  const sample = await (await create({...input(), ...named, sample: 'harbour-light'})).json() as Scene;
+  expect(assumedSizes(sample)).toBeNull();
 });

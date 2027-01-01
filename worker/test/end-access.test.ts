@@ -4,7 +4,7 @@ import worker from "../index";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endUserAccess } from "../services/admin/grants";
 import { reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
-import { adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 
 let admin: TestUser, leaver: TestUser, other: TestUser;
 beforeEach(async () => {
@@ -59,12 +59,12 @@ it("does nothing for an admin whose access was revoked after the request was let
 });
 
 /** Send a request whose body arrives only after `between` has run: the gate has let it in by then. */
-async function whileHeld(who: TestUser, path: string, body: object, between: () => Promise<unknown>) {
+async function whileHeld(who: TestUser, path: string, body: object, between: () => Promise<unknown>, extra: Record<string, string> = {}) {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter(), text = new TextEncoder().encode(JSON.stringify(body));
   const ctx = createExecutionContext();
   const answer = worker.fetch(new Request(`https://example.com${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.com", Cookie: who.cookie }, body: readable,
+    method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.com", Cookie: who.cookie, ...extra }, body: readable,
   }), env, ctx);
   await writer.write(text.slice(0, 1));
   await between();
@@ -98,7 +98,7 @@ describe("a request let in just before the person's access ended", () => {
     const ended = await second(), jobId = "image:synthetic-operation";
     await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 10)").bind(other.id).run();
     expect(await reserveWorkspaceCredits(env.DB, other.id, jobId, { id: "generation.image", version: "3:x", capMicrocredits: 5 })).toBe("reserved");
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 3600").run();
+    await ageReservations(3600);
     const body = { userId: other.id, jobId, outcome: "delivered", evidence: "Checked the provider log" };
     expect(await whileHeld(ended, "/api/admin/credits/settle", body, () => end(admin, ended.id))).toBe(403);
     expect(await workspaceCreditBalance(env.DB, other.id)).toEqual({ available: 5, reserved: 5, spent: 0 });
@@ -137,6 +137,15 @@ describe("a request let in just before the person's access ended", () => {
     const path = `/api/scenes/${scene.id}/review-links`;
     expect(await whileHeld(leaver, path, { access: "view" }, async () => {})).toBe(201);
     expect(await whileHeld(leaver, path, { access: "view" }, () => end(admin, leaver.id))).toBe(401);
+    expect(await rows("SELECT count(*) AS n FROM review_links")).toEqual([{ n: 1 }]);
+  });
+
+  it("cannot make a review link with a request that can be repeated", async () => {
+    const project = (await (await requestAs(leaver, "/api/projects", json("POST", { title: "P", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+    const scene = (await (await requestAs(leaver, `/api/projects/${project.id}/scenes`, json("POST", { title: "S" }))).json()) as { id: string };
+    const path = `/api/scenes/${scene.id}/review-links`;
+    expect(await whileHeld(leaver, path, { access: "view" }, async () => {}, { "Idempotency-Key": "first-request" })).toBe(201);
+    expect(await whileHeld(leaver, path, { access: "view" }, () => end(admin, leaver.id), { "Idempotency-Key": "second-request" })).toBe(401);
     expect(await rows("SELECT count(*) AS n FROM review_links")).toEqual([{ n: 1 }]);
   });
 });

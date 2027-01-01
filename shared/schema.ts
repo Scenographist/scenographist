@@ -1,29 +1,16 @@
 import { z } from "zod";
+import { PROJECT_MODES, planInfo, type ProjectMode } from "./plans";
 import type { ProjectParameters } from "./project-parameters";
 
 export * from "./models/auth";
 
-export type ChatType = "concept" | "studio" | "production";
+/** How a project is set up, not what the account subscribes to (plans.ts). */
+export type ChatType = ProjectMode;
 export type ProjectCategory = "set-design" | "stage-design" | "film-scenography" | "interior-design" | "architecture-concept";
 export type ProjectStatus = "draft" | "active" | "completed";
 
-export const chatTypeInfo: Record<ChatType, { name: string; description: string; features: string[] }> = {
-  concept: {
-    name: "Concept",
-    description: "Manual scene editing and limited CAD",
-    features: ["Manual scene editing", "Generation subject to workspace availability", "Limited CAD import"],
-  },
-  studio: {
-    name: "Studio",
-    description: "High-fidelity images, SD video and full CAD",
-    features: ["High-fidelity images", "SD video where available", "Full CAD import/export"],
-  },
-  production: {
-    name: "Production",
-    description: "Team collaboration, rendering and custom features",
-    features: ["Rendering where available", "Team collaboration", "Custom features", "Priority support"],
-  },
-};
+/** Only the name: what a plan includes is in plans.ts. */
+export const chatTypeInfo = Object.fromEntries(PROJECT_MODES.map((mode) => [mode, { name: planInfo[mode].name }])) as Record<ChatType, { name: string }>;
 
 export const categoryInfo: Record<ProjectCategory, { name: string; icon: string }> = {
   "set-design": { name: "Set Design", icon: "Clapperboard" },
@@ -213,7 +200,7 @@ export interface ProjectVersion {
 export const insertProjectSchema = z.object({
   title: z.string().min(1, "Title is required"),
   category: z.enum(["set-design", "stage-design", "film-scenography", "interior-design", "architecture-concept"]),
-  chatType: z.enum(["concept", "studio", "production"]),
+  chatType: z.enum(PROJECT_MODES),
   designIntent: z.object({
     styles: z.array(z.string()).default([]),
     mood: z.string().default(""),
@@ -375,7 +362,7 @@ export interface SceneReviewStatus {
   /** Open pins whose object changed in the latest take. */
   outOfDatePins: number;
 }
-export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision";
+export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision" | "proposal";
 /** Where an item's action leads: Open queue, Open review or Open in Studio. */
 export type NeedsYouTarget = "queue" | "review" | "studio";
 export interface NeedsYouItem {
@@ -410,6 +397,8 @@ export interface NeedsYou {
    * Absent from older servers.
    */
   decisions?: NeedsYouCount | null;
+  /** Paid changes a connected app proposed, waiting for approval (#1094). Absent from older servers. */
+  proposals?: NeedsYouCount | null;
   /**
    * One entry per counted thing, newest first (#163), at most itemLimit per
    * kind. Absent from older servers.
@@ -417,6 +406,36 @@ export interface NeedsYou {
   items?: NeedsYouItem[];
   /** Most items returned per kind (50). Absent from older servers. */
   itemLimit?: number;
+  /** The account's unread notices (#1093). Null means "not available yet"; absent from older servers. */
+  unreadNotices?: number | null;
+}
+export type NoticeKind = "review_comment" | "review_decision" | "job_succeeded" | "job_failed" | "invoice.payment_failed";
+/** One stored notice for the signed-in account (#1093). */
+export interface Notice {
+  id: string;
+  /** Grows with each notice; pass the largest seen as `since` to read the ones after it. */
+  seq: number;
+  kind: NoticeKind;
+  text: string;
+  sceneId: string | null;
+  sceneTitle: string | null;
+  /** ISO 8601. */
+  at: string;
+  href: string;
+  read: boolean;
+}
+/** How much waits for the account, sent with GET /api/auth/user. */
+export interface Waiting {
+  /** Unread notices. */
+  notices: number;
+  /** Proposals from connected apps, in every scene. */
+  proposals: number;
+}
+export interface NoticeList {
+  notifications: Notice[];
+  /** Every unread notice, on this page or not. */
+  unread: number;
+  cursor: number;
 }
 export interface SceneUsage {
   sceneId: string;
@@ -443,6 +462,18 @@ export interface UsageResponse {
   unit: string | null;
   rows: SceneUsage[];
 }
+/**
+ * The customer's credits for one job (#1080), from the reservation and not from
+ * the estimate. Provider money is a separate matter and is not shown here.
+ */
+export interface JobCharge {
+  /** none: this job was never charged for. released: it was reserved, and nothing was charged. */
+  state: "none" | "reserved" | "settled" | "released";
+  /** Reserved or charged credits; 0 when released; null when there was never a charge. */
+  credits: number | null;
+  /** Why it is still reserved or was released. */
+  reason: string | null;
+}
 export interface JobChild {
   id: string;
   kind: string;
@@ -457,6 +488,7 @@ export interface JobChild {
   progress: number | null;
   durationMs: number | null;
   cost: number | null;
+  charge: JobCharge;
   retryCost: number | null;
   superseded: boolean;
   supersededBy: string | null;
@@ -485,6 +517,7 @@ export interface JobTree {
 }
 export interface JobDetail {
   id: string;
+  charge: JobCharge;
   reconciliationRequired?: true;
   request: unknown;
   timeline: { label: string; at: string | null; detail?: string | null }[];

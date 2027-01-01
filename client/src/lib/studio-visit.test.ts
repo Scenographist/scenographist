@@ -12,6 +12,11 @@ it("goes on once with the selection and the pose reported last", () => {
   expect(returnToStudio("user-a", "s-1")).toBeNull();
 });
 
+it("comes back to Front with the pose of 3D, which Front never changes", () => {
+  leaveStudio({ ...visit(), view: "front", camera: { current: pose } });
+  expect(returnToStudio("user-a", "s-1")).toMatchObject({ view: "front", pose });
+});
+
 it("is for the same account and scene only, and leaves out objects deleted meanwhile", () => {
   leaveStudio(visit());
   expect(returnToStudio("user-b", "s-1")).toBeNull();

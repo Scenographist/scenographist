@@ -23,7 +23,8 @@ import {
 import { toZUp } from "../services/export/geometry";
 import {
   MAX_IMPORT_OPS,
-  SPECKLE_IMPORT_ENABLED,
+  speckleHosts,
+  speckleImportEnabled,
   applySpeckleImport,
   previewSpeckleImport,
   refusalReceipt,
@@ -211,8 +212,11 @@ describe("preview and apply", () => {
 });
 
 describe("refusals", () => {
-  it("is off in this build: the default flag is false and no client means no read", async () => {
-    expect(SPECKLE_IMPORT_ENABLED).toBe(false);
+  it("is off unless switched on, approves no host by itself, and no client means no read", async () => {
+    for (const value of [undefined, "", "true", "1", "ON"]) expect(speckleImportEnabled({ SPECKLE_IMPORT_ENABLED: value })).toBe(false);
+    expect(speckleImportEnabled({ SPECKLE_IMPORT_ENABLED: "on" })).toBe(true);
+    expect(speckleHosts({})).toEqual([]);
+    expect(speckleHosts({ SPECKLE_ALLOWED_HOSTS: "speckle.example.test, *.example.test 127.0.0.1 a.example.test:8443 https://b.example.test" })).toEqual(["speckle.example.test"]);
     const { client, calls } = fakeClient([V1]);
     expect(await previewSpeckleImport(select(V1.info.id), ctx(emptyScene(), client, { enabled: undefined }))).toMatchObject({ status: 503, reason: "connector_disabled" });
     expect(await previewSpeckleImport(select(V1.info.id), ctx(emptyScene(), null))).toMatchObject({ status: 503, reason: "connector_disabled" });

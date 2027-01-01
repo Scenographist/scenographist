@@ -3,13 +3,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import { VersionedConnections } from "./versioned-connections";
 import { CLIENT_LABELS, type ApiToken } from "@/components/live-link/api-tokens-panel";
+import { applicationStatus, isAssistant } from "@shared/connector-applications";
+import { EXTRA_SCOPES } from "@shared/connector-scopes";
+import { ConnectorAddress } from "./connector-address";
 import {
-  AVAILABILITY_LABELS,
   CONNECTORS,
   DIRECTION_LABELS,
   GROUPS,
   MODE_LABELS,
+  availabilityOf,
+  availabilityText,
   type Connector,
 } from "./catalogue";
 
@@ -45,12 +50,55 @@ const STATE_TEXT: Record<ConnectionState, string> = {
   "never used": "Never used",
 };
 
-/** Client kinds with no verified bridge inside the application (the dcc-bridges catalogue entry). */
-const UNVERIFIED_RECEIVERS = new Set<TokenConnection["clientKind"]>(["blender", "unreal", "unity"]);
+/** Applications we have no add-on for: a token for one works only through an MCP client. */
+const UNVERIFIED_RECEIVERS = new Set<TokenConnection["clientKind"]>(["blender", "unreal", "unity", "godot"]);
 
 type ConnectProject = { id: string; title: string };
 
+const longDate = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** What a named application's card adds: what was tried and when, what is lost, how to start (#1283). */
+function ApplicationDetails({ connector }: { connector: Connector }) {
+  const application = connector.application!;
+  const { record, checked, state } = applicationStatus(application, Date.now());
+  return (
+    <>
+      {connector.lost && <p className="text-sm text-muted-foreground">{connector.lost}</p>}
+      <p className="text-xs text-muted-foreground" data-testid={`evidence-${connector.id}`}>
+        {record
+          ? <>Tested with {record.version.startsWith(connector.name) ? record.version : `${connector.name} ${record.version}`} on <time dateTime={record.date}>{longDate(record.date)}</time>. {record.finding}</>
+          : isAssistant(application)
+            ? `Nobody has tried this with ${connector.name} yet.`
+            : `Nobody has opened a Scenographist file in ${connector.name} yet.`}
+        {state === "stale" && checked && (
+          <> {checked.result === "failed" ? "The weekly check failed on" : "The last weekly check we recorded was on"} <time dateTime={checked.date}>{longDate(checked.date)}</time>, so this may no longer be true.</>
+        )}
+      </p>
+      {isAssistant(application) && (
+        <div className="space-y-2 pt-1">
+          <ConnectorAddress name={connector.name} />
+          <div className="text-xs text-muted-foreground">
+            <p>You choose what it may do:</p>
+            <ul className="list-disc pl-4">
+              <li>Read your scenes, or read and edit them</li>
+              {EXTRA_SCOPES.map((s) => <li key={s.id}>{s.label}</li>)}
+            </ul>
+          </div>
+          <p className="text-xs">An assistant that signs in cannot spend your credits. Paid work waits until you approve it.</p>
+        </div>
+      )}
+      {connector.setup && (
+        <ol className="list-decimal pl-4 text-xs text-muted-foreground" aria-label={`Set up ${connector.name}`}>
+          {connector.setup.map((step) => <li key={step}>{step}</li>)}
+        </ol>
+      )}
+    </>
+  );
+}
+
 function ConnectorCard({ connector, showLink }: { connector: Connector; showLink: boolean }) {
+  const availability = availabilityOf(connector);
   return (
     <li className="rounded-md border p-3 space-y-1" data-testid={`connector-${connector.id}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -58,20 +106,22 @@ function ConnectorCard({ connector, showLink }: { connector: Connector; showLink
         <Badge variant="outline" data-testid={`mode-${connector.id}`}>
           {MODE_LABELS[connector.mode]}
         </Badge>
-        <Badge variant={connector.availability === "available" ? "secondary" : "outline"}>
-          {AVAILABILITY_LABELS[connector.availability]}
+        <Badge variant={availability === "available" ? "secondary" : "outline"} data-testid={`state-of-${connector.id}`}>
+          {availabilityText(connector)}
         </Badge>
+        {connector.plan && <Badge variant="outline" data-testid={`plan-${connector.id}`}>{connector.plan}</Badge>}
       </div>
       <p className="text-sm text-muted-foreground">
         {DIRECTION_LABELS[connector.direction]} · {connector.data}
       </p>
       {connector.note && <p className="text-xs text-muted-foreground">{connector.note}</p>}
-      {showLink && connector.availability === "available" && connector.href && (
+      {connector.application && <ApplicationDetails connector={connector} />}
+      {showLink && (availability === "available" || connector.application) && connector.href && (
         <Link href={connector.href} className="text-xs underline">
           Open
         </Link>
       )}
-      {connector.issue && connector.availability !== "available" && (
+      {connector.issue && availability !== "available" && (
         <p className="text-xs text-muted-foreground">Tracked in issue #{connector.issue}.</p>
       )}
     </li>
@@ -145,6 +195,10 @@ export function ConnectDirectory({ project, connectors = CONNECTORS }: { project
                 ))}
               </ul>
             </>
+          )}
+          {/* Its routes answer 503 until the connector is switched on, so nothing is asked before then (#1124). */}
+          {group.id === "venue" && connectors.some((c) => c.id === "speckle" && c.availability === "available") && (
+            <VersionedConnections project={project} />
           )}
           {group.id === "automation" && (
             <div className="space-y-2" data-testid="connections">

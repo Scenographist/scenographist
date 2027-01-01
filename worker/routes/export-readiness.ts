@@ -13,19 +13,13 @@ import { exportScene, optionWarnings } from "../services/export/options";
 import { requestedOptions } from "./exports";
 import { CANCELLED_FILE } from "../services/export/handler";
 import { packageReadiness } from "../services/export/readiness";
+import { packageExpiry } from "../services/export/lifetime";
+import { packageValidation } from "../services/export/validation";
+import type { PackageRow as StoredPackage } from "../services/export/receipts";
 import { parseTakeSource, type PackKind } from "../services/export/registry";
 
-type PackageRow = {
-  id: string;
-  user_id: string;
-  scene_id: string;
-  kind: string;
-  options: string;
-  snapshot: string;
-  status: string;
+type PackageRow = StoredPackage & {
   error: string | null;
-  cancelled_at: string | null;
-  take_source?: string | null;
   created_at: string;
 };
 type FileRow = {
@@ -76,9 +70,9 @@ app.get("/api/exports/:id/readiness", async (c) => {
     captured?.id === takeId && takeId
       ? { id: captured.id, number: captured.number, name: captured.name, scene_revision: captured.revision, available: !!row }
       : row;
-  const stored = new Set<string>();
+  const stored = new Set<string>(), expiry = await packageExpiry(c.env, pkg);
   for (const f of files)
-    if (f.status === "succeeded" && (await c.env.BUCKET.head(f.r2_key)))
+    if (!expiry.expired && f.status === "succeeded" && (await c.env.BUCKET.head(f.r2_key)))
       stored.add(f.path);
   const cancelled = new Set(
     pkg.cancelled_at
@@ -102,6 +96,8 @@ app.get("/api/exports/:id/readiness", async (c) => {
     packageReadiness({
       pkg: {
         ...pkg,
+        expiry,
+        validation: (await packageValidation(c.env, pkg)).summary,
         options: requestedOptions(pkg.options),
         status: pkg.cancelled_at ? "cancelled" : pkg.status,
       },

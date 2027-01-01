@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { ID } from './config';
 import type { Assignment, FinalResult, NodeIdentity, ProgressEvent } from './protocol';
 
 /** The assignment is stored so a confirmed-current attempt can resume; preflight guarantees it holds no secret (no query strings or userinfo in URLs). */
@@ -28,15 +29,15 @@ export async function readState(file: string): Promise<RestartState> {
   try {
     const raw = JSON.parse(await readFile(file, 'utf8'));
     if (raw?.version !== 1 || !Array.isArray(raw.active)) return empty();
-    return { version: 1, nodeId: typeof raw.nodeId === 'string' ? raw.nodeId : null, active: raw.active.filter((a: ActiveAttempt) => typeof a?.jobId === 'string' && typeof a?.attemptId === 'string' && Number.isInteger(a?.sequence) && a?.assignment?.attemptId === a.attemptId) };
+    return { version: 1, nodeId: typeof raw.nodeId === 'string' ? raw.nodeId : null, active: raw.active.filter((a: ActiveAttempt) => ID.test(String(a?.jobId)) && ID.test(String(a?.attemptId)) && Number.isInteger(a?.sequence) && a?.assignment?.attemptId === a.attemptId) };
   } catch { return empty(); }
 }
 
-/** Only whitelisted fields are written, whatever the caller passes. */
+/** Only whitelisted fields are written, whatever the caller passes. A final's reason is left out: it can quote what a recipe printed. */
 export async function writeState(file: string, state: RestartState) {
   const clean: RestartState = { version: 1, nodeId: state.nodeId, active: state.active.map(({ jobId, attemptId, sequence, phase, assignment, final }) => ({
     jobId, attemptId, sequence, phase, assignment,
-    ...(final ? { final: { jobId: final.jobId, attemptId: final.attemptId, status: final.status, outputs: final.outputs.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })), ...(final.binding ? { binding: { assignmentSha256: final.binding.assignmentSha256, runtimeSha256: final.binding.runtimeSha256 } } : {}), ...(final.failure ? { failure: final.failure } : {}), ...(final.reason ? { reason: final.reason } : {}) } } : {}),
+    ...(final ? { final: { jobId: final.jobId, attemptId: final.attemptId, status: final.status, outputs: final.outputs.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })), ...(final.binding ? { binding: { assignmentSha256: final.binding.assignmentSha256, runtimeSha256: final.binding.runtimeSha256 } } : {}), ...(final.failure ? { failure: final.failure } : {}) } } : {}),
   })) };
   await atomicWrite(file, JSON.stringify(clean, null, 2), 0o600);
 }

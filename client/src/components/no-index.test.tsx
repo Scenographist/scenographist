@@ -34,13 +34,13 @@ describe("robots.txt", () => {
   });
 
   it("keeps review links, the API and the signed-in app away from crawlers", () => {
-    for (const url of ["/review/some-token", "/api/review/some-token", "/api/exports/1/download", "/api/takes/1/publication/archive",
+    for (const url of ["/package/some-token", "/review/some-token", "/api/review/some-token", "/api/exports/1/download", "/api/takes/1/publication/archive",
       "/dashboard", "/projects/12", "/projects/12/estimates", "/studio/12", "/files", "/references", "/projects/12/references", "/settings", "/queue", "/tasks", "/admin/users"])
       expect(blocked(url), url).toBe(true);
   });
 
-  it("leaves the landing page, guides and legal pages open", () => {
-    for (const url of ["/", "/guides", "/guides/visitor-reveal", "/about.html", "/support.html", "/tos.html",
+  it("leaves the landing page, Help and legal pages open", () => {
+    for (const url of ["/", "/guides", "/guides/visitor-reveal", "/knowledge", "/knowledge/exhibition/visitor-reveal", "/about.html", "/support.html", "/tos.html",
       "/privacy-policy.html", "/cookie-policy.html", "/favicon.png", "/landing/hero.webp", "/assets/index.js"])
       expect(blocked(url), url).toBe(false);
   });

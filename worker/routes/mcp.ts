@@ -5,14 +5,21 @@
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
-import { rateLimit } from "../middleware/rateLimit";
+import { accountPlan, choiceRefusal } from "../services/entitlements";
+import { countRequest, rateLimit } from "../middleware/rateLimit";
 import { unauthorized, correlateRpcError } from "../lib/errors";
-import { handleRpc, OAuthWriteScopeRequired, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
-import { audit, bearerChallenge, scopeFor, serverOrigin } from "../services/oauth";
+import { handleRpc, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
+import { OAuthScopeRequired } from "../services/mcp/access";
+import { audit, bearerChallenge, serverOrigin } from "../services/oauth";
 
 const mcp = new Hono<AppEnv>();
 mcp.use("/api/mcp", rateLimit("RL_MCP"));
 mcp.use("/api/mcp", async (c, next) => {
+  // A web page on another site must not reach this endpoint (2025-11-25
+  // transport). Assistants call it from a server or a program, without Origin.
+  const from = c.req.header("Origin");
+  if (from !== undefined && from !== serverOrigin(c.env, c.req.url) && from !== new URL(c.req.url).origin)
+    return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403);
   // The stateless 2025 transport accepts headerless legacy clients, but an
   // explicit unsupported revision must fail before parsing or dispatching RPC.
   const version = c.req.header("MCP-Protocol-Version");
@@ -36,15 +43,23 @@ mcp.post("/api/mcp", async (c) => {
       400,
     );
   const userId = c.get("userId");
+  // On every call, so a change of plan applies to the next one (#1277).
+  const refusal = choiceRefusal(await accountPlan(c.env.DB, userId), "connector.kinds", token.oauthClientId ? "assistant" : token.clientKind);
+  if (refusal) {
+    const id = (message as { id?: unknown } | null)?.id;
+    if (id === undefined) return c.body(null, 202);
+    const error = { code: -32001, message: refusal.message, data: refusal.details };
+    return c.json({ jsonrpc: "2.0", id, error: correlateRpcError(error, c.get("correlationId") ?? "") });
+  }
   try {
-    const response = await handleRpc({ env: c.env, userId, token }, message);
+    const response = await handleRpc({ env: c.env, userId, token, origin: serverOrigin(c.env, c.req.url), admit: () => countRequest(c, "RL_GENERATION") }, message);
     if (!response) return c.body(null, 202);
     const correlationId = c.get("correlationId");
     if (response.error && correlationId)
       return c.json({ ...response, error: correlateRpcError(response.error, correlationId) });
     return c.json(response);
   } catch (error) {
-    if (!(error instanceof OAuthWriteScopeRequired)) throw error;
+    if (!(error instanceof OAuthScopeRequired)) throw error;
     await audit(c.env, {
       event: "access",
       outcome: "refused",
@@ -59,8 +74,8 @@ mcp.post("/api/mcp", async (c) => {
       {
         "WWW-Authenticate": bearerChallenge(serverOrigin(c.env, c.req.url), {
           error: "insufficient_scope",
-          scope: scopeFor("write"),
-          description: "Editing scenes needs the scenes:write scope",
+          scope: error.scope,
+          description: error.message,
         }),
       },
     );

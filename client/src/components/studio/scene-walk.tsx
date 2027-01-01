@@ -266,7 +266,7 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     try {
       // The server replaces the whole list, and refuses when it is no longer the one read here.
       const { viewpoints: before, revision } = (await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[]; revision?: string };
-      if (before.length >= MOST_VIEWS) return fail(`A scene keeps at most ${MOST_VIEWS} saved views. Remove one under Viewpoints in Advanced, then save again.`);
+      if (before.length >= MOST_VIEWS) return fail(`A scene keeps at most ${MOST_VIEWS} saved views. Remove one under Viewpoints in the full workspace, then save again.`);
       sent = true;
       await apiRequest("PUT", url, { revision, viewpoints: [
         ...before.map(({ id, name, position, target, fov }) => ({ id, name, position, target, fov })),

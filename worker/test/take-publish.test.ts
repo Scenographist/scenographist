@@ -5,10 +5,13 @@
 import { env } from "cloudflare:test";
 import { unzipSync, strFromU8 } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { z } from "zod";
+import { exchangeReceiptSchema } from "../../shared/connect-contract";
+import { toolList } from "../services/mcp/tools";
+import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { handleExportMessage } from "../services/export/handler";
-import { sha256Hex } from "../../shared/export/take-publication";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 
 type View = {
   status?: string;
@@ -305,5 +308,95 @@ describe("GET /api/takes/:id/publication/preview", () => {
     const takeId = await freeze("Private");
     const other = await registerUser("peek@example.test");
     expect((await preview(takeId, other)).status).toBe(404);
+  });
+});
+
+describe("connector tools (#1127)", () => {
+  let rpcId = 0;
+  const makeToken = async (user = owner, extra: Record<string, unknown> = {}) => {
+    const res = await requestAs(user, "/api/tokens", json("POST", { label: "Synthetic editor", clientKind: "unreal", scopes: ["export"], ...extra }));
+    expect(res.status).toBe(201);
+    return (await res.json()) as { id: string; token: string };
+  };
+  const shapes = new Map(toolList().map((t) => [t.name, z.fromJSONSchema(t.outputSchema as never)]));
+  const call = async (token: string, name: string, args: Record<string, unknown> = {}) => {
+    const res = await requestWithBearer(token, "/api/mcp", json("POST", { jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }));
+    const { result } = (await res.json()) as any;
+    shapes.get(name)!.parse(result.structuredContent);
+    return { status: result.isError ? result.structuredContent.details?.status : 200, out: result.structuredContent };
+  };
+  const published = async () => {
+    const takeId = await freeze("Publish me");
+    await exportTake(takeId);
+    return (await (await publish(takeId)).json()) as View;
+  };
+  const acks = () => env.DB.prepare("SELECT COUNT(*) AS n FROM publication_acknowledgements").first<number>("n");
+
+  it("lists and reads a publication, and its link gives the app's own drop", async () => {
+    const pub = await published();
+    const { token } = await makeToken();
+    expect((await call(token, "list_publications")).out.publications).toMatchObject([
+      { takeId: pub.takeId, publicationId: pub.publicationId, digest: pub.digest, takeName: "Publish me" },
+    ]);
+    const { out } = await call(token, "get_publication", { takeId: pub.takeId });
+    expect(out.manifest).toEqual(pub.manifest);
+    // The stated digest is the one a receiver works out from the manifest.
+    expect(await sha256Hex(canonicalJson(out.manifest))).toBe(out.digest);
+    expect(JSON.stringify(out)).not.toContain(owner.id);
+    const linked = await request(new URL(out.download.url).pathname);
+    expect(linked.status).toBe(200);
+    expect(await bytesOf(linked)).toEqual(await bytesOf(await requestAs(owner, pub.archiveUrl)));
+  });
+
+  it("a connection without the export permission cannot list, read or confirm", async () => {
+    const pub = await published();
+    const { token } = await makeToken(owner, { scopes: [] });
+    expect((await call(token, "list_publications")).status).toBe(403);
+    expect((await call(token, "get_publication", { takeId: pub.takeId })).status).toBe(403);
+    expect((await call(token, "acknowledge_publication", { takeId: pub.takeId, publicationId: pub.publicationId, digest: pub.digest })).status).toBe(403);
+    expect(await acks()).toBe(0);
+  });
+
+  it("another account, another scene's connection and a deleted scene see nothing", async () => {
+    const pub = await published();
+    const args = { takeId: pub.takeId, publicationId: pub.publicationId, digest: pub.digest };
+    const other = await registerUser("publish-tools-other@example.test");
+    const elsewhere = await createScene(owner, { title: "Elsewhere" });
+    const mine = await makeToken();
+    const { download } = (await call(mine.token, "get_publication", { takeId: pub.takeId })).out;
+    for (const { token } of [await makeToken(other), await makeToken(owner, { sceneId: elsewhere.id }), await makeToken(owner, { projectId: (elsewhere as any).projectId })]) {
+      expect((await call(token, "list_publications")).out.publications).toEqual([]);
+      expect((await call(token, "list_publications", { sceneId })).status).toBe(404);
+      expect((await call(token, "get_publication", { takeId: pub.takeId })).status).toBe(404);
+      expect((await call(token, "acknowledge_publication", args)).status).toBe(404);
+    }
+    expect((await requestAs(owner, `/api/scenes/${sceneId}`, { method: "DELETE" })).ok).toBe(true);
+    expect((await call(mine.token, "list_publications")).out.publications).toEqual([]);
+    expect((await call(mine.token, "acknowledge_publication", args)).status).toBe(404);
+    expect((await request(new URL(download.url).pathname)).status).toBe(404);
+    expect(await acks()).toBe(0);
+  });
+
+  it("an import is recorded only with the right digest, once per connection, and names no application", async () => {
+    const pub = await published();
+    const { id, token } = await makeToken();
+    const args = { takeId: pub.takeId, publicationId: pub.publicationId, digest: pub.digest };
+    expect((await call(token, "acknowledge_publication", { ...args, digest: "0".repeat(64) })).status).toBe(409);
+    expect((await call(token, "acknowledge_publication", { ...args, publicationId: "pub_other" })).status).toBe(409);
+    expect(await acks()).toBe(0);
+
+    const first = await call(token, "acknowledge_publication", args);
+    expect(first.out).toMatchObject({ status: "applied", digest: pub.digest, target: null });
+    const again = await call(token, "acknowledge_publication", args);
+    expect(again.out).toMatchObject({ status: "unchanged", receiptId: first.out.receiptId });
+    expect(await acks()).toBe(1);
+
+    // The owner sees who confirmed it, as a Connect receipt with no target.
+    const view = (await (await requestAs(owner, `/api/takes/${pub.takeId}/publication`)).json()) as any;
+    expect(view.acknowledgements).toMatchObject([{ connection: "Synthetic editor", digest: pub.digest, publicationId: pub.publicationId }]);
+    const receipt = exchangeReceiptSchema.parse(view.acknowledgements[0].receipt);
+    expect(receipt).toMatchObject({ connectionId: id, direction: "out", status: "applied", target: null, source: { versionId: pub.takeId } });
+    // The publication's own receipt is unchanged.
+    expect(view.receipt).toEqual(pub.receipt);
   });
 });

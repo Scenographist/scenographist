@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { applyOps, operationSchema, type Scene, type SceneLog, type SceneOp } from "@shared/scene";
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import { carryMounted } from "@shared/lens/stage/mounting";
 import { apiRequest } from "./queryClient";
 import { errorStatus, serverReason } from "./request-reason";
@@ -54,6 +55,8 @@ interface Item {
   /** The edit as asked for, worked out again if it has to go onto a newer scene. */
   asked: SceneOp[];
   owner: string | null;
+  /** Told which revision the edit became. */
+  saved?: Saved;
   /** History before this edit, put back if it is refused. */
   history: SceneHistory | null;
 }
@@ -67,6 +70,7 @@ export interface Unseen {
   reason: string;
   dismiss: () => void;
 }
+type Saved = (revision: number) => void;
 type Report = (message: string, failed?: boolean) => void;
 
 const AUTH = ["/api/auth/user"];
@@ -88,13 +92,15 @@ export function holdReason(error: unknown): HoldReason | null {
 
 export class SceneOutbox {
   private items: Item[] = [];
+  /** Undo and redo steps among them. */
+  private steps = new WeakSet<Item>();
   /** The last scene the server confirmed; set while items wait. */
   private confirmed: Scene | null = null;
   private held: HoldReason | null = null;
   private holdMessage: string | null = null;
   /** Check account and revision before sending, as after any interruption. */
   private verify = false;
-  private conflict: (EditConflict & { owner: string | null }) | null = null;
+  private conflict: (EditConflict & { owner: string | null; saved: (Saved | undefined)[] }) | null = null;
   private refused: RefusedEdit | null = null;
   private history: SceneHistory | null = null;
   private running: Promise<void> | null = null;
@@ -172,7 +178,7 @@ export class SceneOutbox {
   }
   dismissRefused = () => { this.refused = null; this.emit(); };
 
-  edit(ops: SceneOp[]) { return this.admit(() => ops, "edit", carryMounted); }
+  edit(ops: SceneOp[], saved?: Saved) { return this.admit(() => ops, "edit", carryMounted, saved); }
   /** Send a batch worked out from one exact revision, or refuse it if the scene has moved on or has unsaved edits. */
   editAt(revision: number, ops: SceneOp[]) {
     return this.admit((scene) => {
@@ -187,7 +193,7 @@ export class SceneOutbox {
     }, direction);
   }
 
-  private async admit(make: (scene: Scene) => SceneOp[], direction: "edit" | "undo" | "redo", complete = (_: Scene, ops: SceneOp[]) => ops) {
+  private async admit(make: (scene: Scene) => SceneOp[], direction: "edit" | "undo" | "redo", complete = (_: Scene, ops: SceneOp[]) => ops, saved?: Saved) {
     // A redo is worked out from the scene its undo leaves, whether or not that
     // undo has been saved yet.
     await this.inOrder(async () => {
@@ -207,9 +213,10 @@ export class SceneOutbox {
         if (this.items.length && unchanged && JSON.stringify(next.settings) === JSON.stringify(scene.settings)) return;
         if (!this.items.length) this.confirmed = scene;
         this.title = scene.title;
-        this.items.push({ ops, asked, owner: this.account, history: this.history });
+        this.items.push({ ops, asked, owner: this.account, saved, history: this.history });
         this.record(scene, ops, direction, unchanged);
         this.client.setQueryData(this.key, next);
+        if (direction !== "edit") this.steps.add(this.items[this.items.length - 1]);
       } catch (error) {
         const message = serverReason(error instanceof Error ? error.message : "Edit refused");
         this.refused = { ops, message, time: new Date().toISOString() };
@@ -226,7 +233,8 @@ export class SceneOutbox {
     return done;
   }
   private record(scene: Scene, ops: SceneOp[], direction: "edit" | "undo" | "redo", unchanged: boolean) {
-    if (ops.some((op) => op.type === "set scene setting")) { this.history = null; return; }
+    // Accepting a size leaves every object as it was, so the steps before it still fit.
+    if (ops.some((op) => op.type === "set scene setting" && op.key !== ASSUMED_SIZES_KEY)) { this.history = null; return; }
     const valid = this.history?.revision === scene.revision ? this.history : null;
     const past = [...(valid?.past ?? [])], future = [...(valid?.future ?? [])];
     if (direction === "undo") { past.pop(); future.push(objectSnapshot(scene.objects)); }
@@ -266,10 +274,10 @@ export class SceneOutbox {
       try {
         // Whatever the other revision hung on a bar follows it too.
         let next = scene;
-        const items = conflict.batches.map((asked): Item => {
+        const items = conflict.batches.map((asked, i): Item => {
           const ops = carryMounted(next, asked);
           next = applyOps(next, ops);
-          return { ops, asked, owner: conflict.owner, history: null };
+          return { ops, asked, owner: conflict.owner, saved: conflict.saved[i], history: null };
         });
         this.confirmed = scene;
         this.items = items;
@@ -324,9 +332,13 @@ export class SceneOutbox {
         return reason !== "signin" && !checking && (await this.reconcile(item)) === "settled";
       }
       // The revision moved between the check and the send: that may be this
-      // very edit, sent earlier and slow to arrive.
-      if (checking && errorStatus(error) === 409) {
+      // very edit, sent earlier and slow to arrive. Without a check somebody
+      // else's came first, and the edit waits for a choice (#552). An undo
+      // does not: its values are from before theirs.
+      if (errorStatus(error) === 409 && (checking || !this.items.some((waiting) => this.steps.has(waiting)))) {
         const outcome = await this.reconcile(item);
+        // The same edit, but theirs: not for this person to undo.
+        if (!checking && outcome === "settled") this.history = null;
         if (outcome !== "send") return outcome === "settled";
       }
       this.refuse(message);
@@ -353,7 +365,7 @@ export class SceneOutbox {
       const ours = logged(log, base + 1, item.ops);
       if (ours && (latest.revision === base + 1 || this.items.length === 1)) this.accept(latest);
       else {
-        if (ours) this.items.shift();
+        if (ours) this.items.shift()!.saved?.(base + 1);
         this.meet(latest);
       }
       return "settled";
@@ -373,6 +385,7 @@ export class SceneOutbox {
   }
   private accept(scene: Scene) {
     const item = this.items.shift()!;
+    item.saved?.(this.confirmed!.revision + 1);
     // Undo steps are whole objects from before this edit. If somebody else's
     // revision is in here too, stepping back would undo theirs as well.
     if (scene.revision !== this.confirmed!.revision + 1) {
@@ -399,7 +412,8 @@ export class SceneOutbox {
     this.report(message, true);
   }
   private meet(latest: Scene) {
-    this.conflict = { batches: [...(this.conflict?.batches ?? []), ...this.items.map((item) => item.asked)], owner: this.items[0].owner };
+    this.conflict = { batches: [...(this.conflict?.batches ?? []), ...this.items.map((item) => item.asked)], owner: this.items[0].owner,
+      saved: [...(this.conflict?.saved ?? []), ...this.items.map((item) => item.saved)] };
     this.items = [];
     this.confirmed = null;
     this.history = null;

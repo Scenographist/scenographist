@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, openTools, toAdvanced, toSimple } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #156 (production QA, 23 December 2026): the full Studio must keep a scene
@@ -141,9 +142,8 @@ test('the dock starts collapsed, remembers the person, and not what the app open
   await expect(contents).toHaveCount(0);
 
   // The app opens it for a Rehearsal request; a reload is back at the default.
-  await page.getByRole('button', { name: 'Guided', exact: true }).click();
-  await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-  await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Rehearse', exact: true }).click();
+  await toSimple(page);
+  await (await openTools(page)).getByRole('button', { name: 'Rehearsal', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Rehearsal dock contents' })).toBeFocused();
   await page.reload();
   await expect(expand).toBeVisible({ timeout: 30_000 });
@@ -180,20 +180,20 @@ test('the dock key does nothing where no dock is drawn', async ({ page }) => {
   const { scene } = await open(page, { group: 'visible-canvas-dock-key' });
   const stored = () => page.evaluate(() => localStorage.getItem('scenographist-studio-dock'));
   const expand = page.getByRole('button', { name: /^Expand dock/ });
-  await page.getByRole('button', { name: 'Guided', exact: true }).click();
-  await expect(page.getByTestId('guided-object-list')).toBeVisible();
+  await toSimple(page);
+  await openObjects(page);
   await page.keyboard.press('`');
   expect(await stored(), 'Guided').toBeNull();
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await toAdvanced(page);
   await expect(expand).toBeVisible();
   await page.getByRole('button', { name: 'Field mode', exact: true }).click();
   await expect(expand).toHaveCount(0);
   await page.keyboard.press('`');
   expect(await stored(), 'Field').toBeNull();
-  await page.goto('/studio');
+  await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Four blocks' })).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press('`');
-  expect(await stored(), 'scene list').toBeNull();
+  expect(await stored(), 'Studio home').toBeNull();
   await page.goto(`/studio/${scene.id}`);
   await expect(expand).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press('`');
@@ -299,7 +299,7 @@ test('a phone switches Plan and 3D, keeps selection and camera, and draws and ed
   await page.setViewportSize({ width: 390, height: 844 });
   const paid: string[] = [];
   page.on('request', r => { if (r.method() === 'POST' && /\/(generate|dress|breakdown|image-layout)/.test(r.url())) paid.push(r.url()); });
-  const { api, scene } = await open(page);
+  const { api, scene } = await open(page, { group: 'visible-canvas-phone' });
   const read = async () => await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
   const view = page.getByRole('group', { name: 'Scene view' });
   await expect(view.getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
@@ -363,11 +363,13 @@ test('a stop is added from a 3D camera, and the plan says why it cannot', async 
 
 test('Guided keeps a usable scene and a reachable object list at every size', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Guided', exact: true }).click();
-  await expect(page.getByTestId('guided-object-list')).toBeVisible();
+  await toSimple(page);
+  await openObjects(page);
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     const at = `${width}×${height}`;
+    // A wide window has the list in Precision, beside the scene.
+    await openObjects(page);
     await expect(async () => {
       const views = await canvases(page);
       expect(views, at).toHaveLength(1);
@@ -383,8 +385,10 @@ test('Guided keeps a usable scene and a reachable object list at every size', as
 
 test('a scene opened after another one keeps its own camera', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { api, scene } = await open(page);
-  const other = await (await api.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Second scene', bounds: { width: 24, depth: 18, height: 12 } } })).json() as Scene;
+  const { api, scene } = await open(page, { group: 'visible-canvas-two-scenes' });
+  const made = await api.post(`/api/projects/${scene.projectId}/scenes`, { data: { title: 'Second scene', bounds: { width: 24, depth: 18, height: 12 } } });
+  expect(made.ok()).toBe(true);
+  const other = await made.json() as Scene;
   const readout = page.getByText(/tris · orbit/).last();
   const angle = async () => /orbit (-?\d+)/.exec((await readout.textContent()) ?? '')?.[1];
   await expect.poll(angle).toBeTruthy();

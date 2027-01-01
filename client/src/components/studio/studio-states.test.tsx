@@ -46,7 +46,7 @@ it("explains a failed scene load with Retry, All scenes and New empty scene", ()
   expect(screen.getByText("Storage unavailable")).toBeTruthy();
   expect(screen.queryByText(/502/)).toBeNull();
   expect(screen.getByText("Nothing was changed. Retrying usually works.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All scenes" }).getAttribute("href")).toBe("/studio");
+  expect(screen.getByRole("link", { name: "All scenes" }).getAttribute("href")).toBe("/dashboard?show=scenes");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   fireEvent.click(screen.getByRole("button", { name: "New empty scene" }));
   expect(onRetry).toHaveBeenCalledTimes(1);
@@ -57,7 +57,7 @@ it.each([403, 404])("says the scene cannot be opened after a %i and disables Ret
   render(<SceneLoadFailed error={new Error(`${status}: Not found`)} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
   expect(screen.getByRole("heading", { name: "You cannot open this scene" })).toBeTruthy();
   expect(screen.getByText("It was deleted, or it belongs to another account.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/recently-deleted");
   expect(screen.queryByText(/not saved yet/)).toBeNull();
   expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
@@ -125,6 +125,9 @@ it("shows a rolled-back edit over the viewport with the server reason", () => {
   expect(onConsole).toHaveBeenCalled();
   expect(onDismiss).toHaveBeenCalled();
   expect(describeOp(s, { type: "set scene setting", key: "blockout", value: {} })).toBe("Change scene setting blockout");
+  // The scene keeps degrees.
+  expect(describeOp(s, { type: "rotate", id: "box", rotation: { x: 0, y: 90, z: 0 } })).toBe("Rotate Platform to 90°");
+  expect(describeOp(s, { type: "set scene setting", key: "assumed-sizes", value: {} })).toBe("Update assumed sizes");
   expect(serverReason('422: {"error":"Object lies outside the footprint"}')).toBe("Object lies outside the footprint");
   expect(serverReason("503: Store unavailable")).toBe("Store unavailable");
 });

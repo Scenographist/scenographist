@@ -1,49 +1,36 @@
 {
-  "$comment": "#391 pinned CPU reference: seed 7, engine pinned-reference. Historical compressed digests remain pinned to Node 22.23.5 / linux x64. Portable decoded RGB pins and darwin digests were read from unchanged main b0e4b448 using Node 22.23.4 and checked again on the parity branch.",
+  "$comment": "#391 pinned CPU reference: the compiled fixture take A, camera cam-1, seed 7, engine pinned-reference. The decoded RGB is pinned everywhere, and the compressed bytes on the runtime below.",
   "engineDigest": "pinned-reference",
   "seed": 7,
-  "takeDigest": "443d7966f6cc5cc4f21ba7d8004dd7fed368b954bbe8d4f968829cc7e4daa4fb",
+  "takeDigest": "19fe4bd96f7cc6935aa339220f6bc23aae974cf5349c4e6c41a4c4fc42544119",
   "preview": {
-    "sha256": "fd596e88f5f2928eae00f635c3189b23b76aee321eb59143586f4d634a3fe02b",
-    "bytes": 10376,
+    "sha256": "e0be41a9fd1d89070105db0ae680c52362029e0ca1bd9319c23bd22e33dc5152",
+    "bytes": 10320,
     "width": 320,
     "height": 180,
     "samples": 4,
     "camera": {
       "id": "cam-1",
-      "revision": 3
+      "revision": 7
     },
-    "rgbSha256": "90c69007ee1768536a9f7bb54d118adda52eb89d53dcee97ba917d58a1796639",
-    "observedDarwin": {
-      "sha256": "4b12b6220ce547f4dab898ce0d11e4cf7fef47437c99847c6fc6abb5614911d1",
-      "bytes": 9943
-    }
+    "rgbSha256": "c9b37a0ca968b2e2a3bab22c375b7456aa1970473e009d7360b832eb632f52f9"
   },
   "final": {
-    "sha256": "5e9d9a68f874736afa7001bd147da3fc929fe5512ca0c2f11cff3d8ad5787be1",
-    "bytes": 44033,
+    "sha256": "e5b6881d2f2ff7b0ddd2f8006dc0ea92cf446c6ce6ebdfceef2314b188df5eeb",
+    "bytes": 43761,
     "width": 1280,
     "height": 720,
     "samples": 16,
     "camera": {
       "id": "cam-1",
-      "revision": 3
+      "revision": 7
     },
-    "rgbSha256": "5cfba157ce42bd33701e1b93eb8917952b79321e5d679b08fb8b35cb9b7dff2d",
-    "observedDarwin": {
-      "sha256": "5dce9c529122652498b52e7002d324bb6018106f8b10d2c77b31d0b9c90b0e90",
-      "bytes": 43147
-    }
+    "rgbSha256": "dc8b313968244b8eec7c807a9faaf7b3ab15a0bf6f5dfa9ae787aa7abc21c073"
   },
-  "historicalRuntime": {
+  "runtime": {
     "node": "22.23.5",
     "platform": "linux",
-    "arch": "x64"
-  },
-  "darwinRuntime": {
-    "node": "22.23.4",
-    "platform": "darwin",
-    "arch": "arm64",
-    "zlib": "1.2.12"
+    "arch": "x64",
+    "zlib": "1.3.1-e00f703"
   }
 }

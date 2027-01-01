@@ -1,118 +1,36 @@
 /**
  * Package receipts (#559). Each is written once beside the package's files, at
  * the next free number, so two issued in the same instant still have an order.
- * Owner only (404 otherwise). Reading one hashes the stored files again.
+ * Owner only (404 otherwise). Reading one compares it with the stored files as
+ * they are now; a file is only hashed again when it was replaced.
  */
-import { unzipSync } from "fflate";
 import { Hono } from "hono";
-import type { AppEnv, Env } from "../env";
+import type { AppEnv } from "../env";
 import type { Scene } from "../../shared/scene";
 import {
-  claimExpiry, claimRequestSchema, rightsChanged, packageClaimSchema, packageReceiptSchema, PACKAGE_RECEIPT_FORMAT,
-  receiptContent, receiptDigest, receiptRequestSchema, statedFormat, type PackageClaim, type PackageReceipt,
+  claimExpiry, claimRequestSchema, rightsChanged, packageReceiptSchema, PACKAGE_RECEIPT_FORMAT,
+  receiptContent, receiptDigest, receiptRequestSchema, type PackageClaim, type PackageReceipt,
 } from "../../shared/export/package-receipt";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { displayUnitsFor } from "../../shared/units";
-import { fileUnits } from "../../shared/export/file-units";
 import { ApiError, badRequest, notFound } from "../lib/errors";
 import { rateLimit } from "../middleware/rateLimit";
-import { WRITER_RELEASE } from "../services/export/handler";
+import { packageExpiry } from "../services/export/lifetime";
+import { currentDigests } from "../services/export/digests";
+import { recorded } from "../services/export/receipt-index";
 import { limitationsKey, packageLimitationsSchema } from "../services/export/limitations";
+import {
+  addClaim, append, claims, folder, held, inventory, laterReceipt, loadPackage as load, MAX_FILES, MAX_RECEIPT_BYTES, numbered, readReceipt, receiptProblems, revocation, sequences,
+} from "../services/export/receipts";
 import { parseTakeSource } from "../services/export/registry";
 import { parseBody } from "./projects";
 
-/** Hashing reads every stored byte; larger packages have to be split. */
-export const MAX_RECEIPT_BYTES = 256 * 1024 * 1024;
-const MAX_FILES = 512, MAX_RECEIPTS = 200, READ_WHOLE = 16 * 1024 * 1024;
 const root = "/api/exports/:id/receipts";
 const now = () => new Date().toISOString();
-
-type PackageRow = { id: string; scene_id: string; kind: string; options: string; snapshot: string; status: string; cancelled_at: string | null; take_source?: string | null; r2_prefix: string };
-type FileRow = { path: string; writer: string; fidelity: string; status: string; size_bytes: number | null; r2_key: string };
-
-async function load(env: Env, userId: string, id: string) {
-  const pkg = await env.DB.prepare("SELECT * FROM export_packages WHERE id = ? AND user_id = ?").bind(id, userId).first<PackageRow>();
-  if (!pkg) throw notFound("Package not found");
-  const { results: files } = await env.DB.prepare(
-    "SELECT path, writer, fidelity, status, size_bytes, r2_key FROM export_files WHERE package_id = ? ORDER BY path LIMIT ?",
-  ).bind(pkg.id, MAX_FILES + 1).all<FileRow>();
-  return { pkg, files };
-}
-const folder = (pkg: PackageRow) => `${pkg.r2_prefix}receipts/`;
-const numbered = (n: number) => String(n).padStart(6, "0");
-const held = (reason: string) => new ApiError(409, `No receipt: ${reason}`);
-
-async function hash(body: ReadableStream) {
-  const stream = new crypto.DigestStream("SHA-256");
-  await body.pipeTo(stream);
-  return Array.from(new Uint8Array(await stream.digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Read every stored file once: its real length, digest, stated format and the release that wrote it. */
-async function inventory(env: Env, files: FileRow[], display: ReturnType<typeof displayUnitsFor>) {
-  const out: PackageReceipt["files"] = [], releases = new Set<string | null>();
-  for (const f of files) {
-    const object = await env.BUCKET.get(f.r2_key);
-    if (!object) throw held(`${f.path} is no longer stored. Export again.`);
-    releases.add(object.customMetadata?.[WRITER_RELEASE] ?? null);
-    let sha256: string, format: string;
-    if (object.size <= READ_WHOLE) {
-      const bytes = new Uint8Array(await object.arrayBuffer());
-      sha256 = await sha256Hex(bytes);
-      format = statedFormat(f.path, bytes, (name) => {
-        try { return unzipSync(bytes, { filter: (m) => m.name === name && m.originalSize <= READ_WHOLE })[name]; } catch { return undefined; }
-      });
-    } else {
-      sha256 = await hash(object.body);
-      const head = await env.BUCKET.get(f.r2_key, { range: { offset: 0, length: 65536 } });
-      format = statedFormat(f.path, new Uint8Array(await head!.arrayBuffer()));
-    }
-    if (object.size !== f.size_bytes) throw held(`${f.path} is not the size that was written. Export again.`);
-    out.push({ path: f.path, writer: f.writer, bytes: object.size, sha256, format, units: fileUnits(f.writer, f.path, display), fidelity: f.fidelity === "exact" ? "exact" : "visual_only" });
-  }
-  return { files: out, releases };
-}
-
-async function readReceipt(env: Env, pkg: PackageRow, sequence: number) {
-  const object = await env.BUCKET.get(`${folder(pkg)}${numbered(sequence)}.json`);
-  if (!object) return null;
-  const receipt = packageReceiptSchema.parse(await object.json());
-  return { receipt, digest: await receiptDigest(receipt) };
-}
-async function sequences(env: Env, pkg: PackageRow) {
-  const listing = await env.BUCKET.list({ prefix: folder(pkg), delimiter: "/", limit: 1000 });
-  return listing.objects.flatMap((o) => /\/(\d{6})\.json$/.exec(o.key)?.[1] ?? []).map(Number).sort((a, b) => a - b);
-}
-/** The newest receipt of this package, still standing, that told the same recipient something later for the same purpose. */
-async function laterReceipt(env: Env, pkg: PackageRow, receipt: PackageReceipt) {
-  for (const n of (await sequences(env, pkg)).filter((x) => x > receipt.sequence).reverse()) {
-    const next = (await readReceipt(env, pkg, n))?.receipt;
-    if (next && next.recipient === receipt.recipient && next.purpose === receipt.purpose && !(await revocation(env, pkg, n))) return next;
-  }
-  return null;
-}
-async function revocation(env: Env, pkg: PackageRow, sequence: number) {
-  const object = await env.BUCKET.get(`${folder(pkg)}${numbered(sequence)}/revoked.json`);
-  return object ? (await object.json()) as { at: string; reason: string } : null;
-}
-async function claims(env: Env, pkg: PackageRow, sequence: number) {
-  const { objects } = await env.BUCKET.list({ prefix: `${folder(pkg)}${numbered(sequence)}/claims/`, limit: MAX_RECEIPTS });
-  const read = await Promise.all(objects.map((o) => env.BUCKET.get(o.key)));
-  return (await Promise.all(read.flatMap((o) => (o ? [o.json()] : [])))).map((c) => packageClaimSchema.parse(c));
-}
 const sequenceOf = (value: string) => {
   if (!/^[1-9]\d{0,5}$/.test(value)) throw notFound("Receipt not found");
   return Number(value);
 };
-/** Written once at the first free number; a lost race takes the next. */
-async function append<T>(env: Env, key: (n: number) => string, first: number, make: (n: number) => T): Promise<T> {
-  for (let n = first; n <= MAX_RECEIPTS; n++) {
-    const value = make(n);
-    if (await env.BUCKET.put(key(n), JSON.stringify(value), { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } })) return value;
-  }
-  throw new ApiError(409, `This package already has ${MAX_RECEIPTS} records`);
-}
-
 const app = new Hono<AppEnv>();
 app.use(root, async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
 app.use(`${root}/*`, async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
@@ -122,6 +40,7 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
   const { pkg, files } = await load(c.env, userId, c.req.param("id"));
   const options = JSON.parse(pkg.options) as Record<string, unknown>, take = parseTakeSource(pkg.take_source);
   if (pkg.cancelled_at || pkg.status !== "succeeded" || !files.length) throw held("the package has not finished writing every file.");
+  if ((await packageExpiry(c.env, pkg)).expired) throw held("it has expired. Export again.");
   if (!take) throw held(options.takeId ? "this older package did not record its take. Export that take again."
     : "it was exported from the live scene. Save a take and export that.");
   if (files.length > MAX_FILES) throw new ApiError(413, `A receipt covers at most ${MAX_FILES} files`);
@@ -163,8 +82,8 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
     if (earlier && receiptContent(earlier.receipt) === content && !(await revocation(c.env, pkg, n)))
       return c.json({ ...earlier, reprint: true });
   }
-  const receipt = await append(c.env, (n) => `${folder(pkg)}${numbered(n)}.json`, (issued.at(-1) ?? 0) + 1,
-    (sequence) => packageReceiptSchema.parse({ ...body, sequence, issuedAt: now() }));
+  const receipt = await recorded(c.env, pkg, () => append(c.env, (n) => `${folder(pkg)}${numbered(n)}.json`, (issued.at(-1) ?? 0) + 1,
+    (sequence) => packageReceiptSchema.parse({ ...body, sequence, issuedAt: now() })));
   return c.json({ receipt, digest: await receiptDigest(receipt), reprint: false }, 201);
 });
 
@@ -182,12 +101,7 @@ app.get(`${root}/:sequence`, async (c) => {
   const userId = c.get("userId"), sequence = sequenceOf(c.req.param("sequence"));
   const { pkg, files } = await load(c.env, userId, c.req.param("id")), read = await readReceipt(c.env, pkg, sequence);
   if (!read) throw notFound("Receipt not found");
-  const rows = new Map(files.map((f) => [f.path, f])), problems: string[] = [];
-  for (const f of read.receipt.files) {
-    const row = rows.get(f.path), object = row && (await c.env.BUCKET.get(row.r2_key));
-    if (!object) problems.push(`${f.path}: no longer stored`);
-    else if (object.size !== f.bytes || (await hash(object.body)) !== f.sha256) problems.push(`${f.path}: contents differ from the receipt`);
-  }
+  const stored = await currentDigests(c.env, pkg, files), problems = receiptProblems(read.receipt, stored);
   let made: { claim: PackageClaim; on: PackageReceipt }[] = (await claims(c.env, pkg, sequence)).map((claim) => ({ claim, on: read.receipt }));
   const from = c.req.query("claimsFrom");
   if (from) {
@@ -216,15 +130,7 @@ app.post(`${root}/:sequence/claims`, rateLimit("RL_GENERATION"), async (c) => {
   const { pkg } = await load(c.env, c.get("userId"), c.req.param("id")), read = await readReceipt(c.env, pkg, sequence);
   if (!read) throw notFound("Receipt not found");
   if (await revocation(c.env, pkg, sequence)) throw new ApiError(409, "This receipt was revoked");
-  const digests = new Map(read.receipt.files.map((f) => [f.path, f.sha256]));
-  const unknown = request.files.filter((p) => !digests.has(p));
-  if (unknown.length) throw badRequest(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not on this receipt`);
-  const claim = packageClaimSchema.parse({
-    request, recordedAt: now(),
-    basis: { receipt: read.digest, files: Object.fromEntries(request.files.map((p) => [p, digests.get(p)!])), settingsSha256: read.receipt.writer.settingsSha256, profile: read.receipt.writer.profile },
-  });
-  await append(c.env, (n) => `${folder(pkg)}${numbered(sequence)}/claims/${numbered(n)}.json`, 1, () => claim);
-  return c.json(claim, 201);
+  return c.json(await recorded(c.env, pkg, () => addClaim(c.env, pkg, read, request)), 201);
 });
 
 app.post(`${root}/:sequence/revoke`, async (c) => {
@@ -234,7 +140,7 @@ app.post(`${root}/:sequence/revoke`, async (c) => {
   const { pkg } = await load(c.env, c.get("userId"), c.req.param("id"));
   if (!(await readReceipt(c.env, pkg, sequence))) throw notFound("Receipt not found");
   // The first reason stands; a repeat answers with it.
-  await c.env.BUCKET.put(`${folder(pkg)}${numbered(sequence)}/revoked.json`, JSON.stringify({ at: now(), reason }), { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } });
+  await recorded(c.env, pkg, () => c.env.BUCKET.put(`${folder(pkg)}${numbered(sequence)}/revoked.json`, JSON.stringify({ at: now(), reason }), { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } }));
   return c.json({ sequence, revoked: await revocation(c.env, pkg, sequence) });
 });
 

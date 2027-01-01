@@ -32,6 +32,10 @@ const NEEDS: Record<string, Row> = {
   request_errors: { route: "/api/scenes", status: 500, job_id: "job", export_id: "export" },
   auth_events: { kind: "signin.success.password" },
   telemetry_control: { name: "TELEMETRY" },
+  usage_events: { unit: "gpu-millisecond", outcome: "completed", reported_by: "worker", started_ms: 1, ended_ms: 2 },
+  account_deletions: { stage: "deleted", finished_at: "2026-01-01T00:00:00.000Z" },
+  sign_in_failures: { account_hash: "a".repeat(64) },
+  plan_overrides: { plan: "studio", created_at: 1, expires_at: 2 },
 };
 
 const open = () => { const db = new DatabaseSync(":memory:"); db.exec("PRAGMA foreign_keys = ON"); return db; };
@@ -39,6 +43,14 @@ function apply(db: Database, file: string) {
   db.exec("BEGIN");
   try { db.exec(sql.get(file)!); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
+/** A row that a migration adds on purpose to a table that may already hold some. */
+const ADDED: Record<string, { by: string; column: string; value: string }[]> = {
+  scheduled_runs: [
+    { by: "0079_", column: "task", value: "sendAlerts" },
+    { by: "0103_", column: "task", value: "sweepAccountDeletions" },
+    { by: "0105_", column: "task", value: "pruneSignInFailures" },
+  ],
+};
 const tables = (db: Database) => db.prepare(
   "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
 const rows = (db: Database, table: string) => db.prepare(`SELECT * FROM "${table}"`).all();
@@ -52,6 +64,7 @@ function seed(db: Database, tag: string) {
   for (let moved = true; moved && left.length;) {
     const before = left.length;
     left = left.filter(({ name, sql: definition }) => {
+      if (rows(db, name).length) return false; // A trigger on an earlier table filled it.
       const parents = db.prepare(`PRAGMA foreign_key_list("${name}")`).all();
       const row: Row = {};
       for (const c of db.prepare(`PRAGMA table_xinfo("${name}")`).all()) {
@@ -95,7 +108,9 @@ test("every earlier version upgrades to the same schema and keeps every row", ()
     for (const { name, rows: old } of saved) {
       const cleared = CLEARED[name] && files.slice(from).some(f => f.startsWith(CLEARED[name].by)) ? CLEARED[name].columns : [];
       const now = rows(db, name);
-      assert.equal(now.length, old.length, `${at}: rows of ${name}`);
+      const added = (ADDED[name] ?? []).filter(a => files.slice(from).some(f => f.startsWith(a.by)));
+      assert.equal(now.length, old.length + added.length, `${at}: rows of ${name}`);
+      assert.deepEqual(now.slice(old.length).map((row, i) => row[added[i].column]), added.map(a => a.value), `${at}: added to ${name}`);
       old.forEach((row, i) => {
         for (const [column, value] of Object.entries(row))
           assert.deepEqual(now[i][column], cleared.includes(column) ? null : value, `${at}: ${name}.${column}`);
@@ -119,4 +134,14 @@ test("a migration that stops part way leaves the previous version, and then appl
     apply(db, file);
     db.close();
   }
+});
+
+test("an hourly job that a later version adds is watched from then, so it is not late before its first run", () => {
+  const list = /SCHEDULED_TASKS = \[([^\]]+)\]/.exec(readFileSync("worker/services/schedule.ts", "utf8"))![1];
+  const jobs = [...list.matchAll(/"(\w+)"/g)].map(m => m[1]);
+  // These came with the watch itself, and count from its start.
+  const first = ["sweepDeleted", "pruneTelemetry", "recoverExports", "sweepJobCredits", "sweepCredits", "sweepQuarantine", "sweepRevocations"];
+  assert.deepEqual(jobs.slice(0, first.length), first);
+  const start = new Map(rows(fresh, "scheduled_runs").map(r => [r.task, Date.parse(r.watched_since)]));
+  for (const job of jobs.slice(first.length)) assert.ok(Date.now() - start.get(job)! < 60_000, `${job} has no start in a migration`);
 });
