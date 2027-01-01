@@ -13,7 +13,7 @@
         "BUCKET",
         "GENERATION_QUEUE",
         "SCENE_GRAPH",
-        "USER_FEED",
+        "USER_FEED", "WORK_SESSION",
         "GENERATION_JOB",
         "WITHDRAWAL_LOG",
         "ASSETS",

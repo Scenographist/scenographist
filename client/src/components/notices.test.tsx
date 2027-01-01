@@ -25,6 +25,7 @@ beforeEach(() => {
     if (url === "/api/auth/user") return answer({ id: "u1", email: "u@example.test", waiting });
     return answer(url === "/api/notifications" ? { notifications: rows, unread: rows.filter((n) => !n.read).length, cursor: Math.max(0, ...rows.map((n) => n.seq)) } : []);
   }));
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   window.history.replaceState(null, "", "/dashboard");
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); queryClient.clear(); focusManager.setFocused(undefined); onlineManager.setOnline(true); });

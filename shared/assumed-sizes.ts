@@ -108,6 +108,12 @@ function acceptWhere(scene: Marked, chosen: (part: OpenPart["part"]) => boolean)
 /** The setting once a person keeps this part's open sizes; null when the scene has no marks. */
 export const accept = (scene: Marked, part: OpenPart["part"]) => acceptWhere(scene, (p) => p === part);
 export const acceptAll = (scene: Marked) => acceptWhere(scene, () => true);
+/** The setting once a person takes back what they accepted: undo covers objects only. */
+export function assumeAgain(scene: Pick<Scene, "settings">, part: OpenPart["part"]): AssumedSizes | null {
+  const marks = assumedSizes(scene);
+  if (marks) delete (part === "room" ? marks.room : marks.parts[part])?.accepted;
+  return marks;
+}
 
 /** The setting for objects laid out from these rows, or null when nothing is assumed.
  * `ids`: the objects in the order layoutBreakdown places them, row by row. */

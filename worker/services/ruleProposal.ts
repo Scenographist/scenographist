@@ -9,7 +9,9 @@ import type { Scene } from "../../shared/scene";
 import { ASKED, bare, plain, readRequest, type RequestQuestion, type RequestReading } from "./requestGrammar";
 import type { Ambiguity, PlanRow } from "./sceneCommands";
 
-const NOT_READ = "I can't read that yet. I can change the width, depth, position, turn or material of an object you name.";
+/** What can be asked for: said when a request is not read, and when somebody asks. */
+export const CHANGES = "I can change the width, depth, position, turn or material of an object you name.";
+const NOT_READ = `I can't read that yet. ${CHANGES}`;
 const SAME_NAME = "Several objects share that name, so this cannot tell which one is meant. Rename one, or change it in the inspector.";
 const CAD_SIZE = "That is a CAD part. Change its size with the CAD tools in the inspector.";
 

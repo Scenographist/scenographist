@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (174)
+## Columns that can hold personal data (175)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -142,6 +142,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `review_viewpoints` | `name` | free text typed by a person | retention to be decided |
 | `scene_commands` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `scene_commands` | `instruction` | free text typed by a person | retention to be decided |
+| `scene_commands` | `session_id` | links the row to a work session | retention to be decided |
 | `scene_creations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `scene_creations` | `request` | structured data that can contain text a person typed | retention to be decided |
 | `scene_links` | `user_id` | links the row to an account or names a person | retention to be decided |
@@ -245,7 +246,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `package_receipts` | `migrations/0111_package_shares.sql` | 0 | `package_id`, `sequence`, `digest`, `recipient`, `purpose`, `issued_at`, `file_digests`, `revoked_at` |
 | `package_share_grants` | `migrations/0111_package_shares.sql` | 3 | `id`, `package_id`, `receipt`, `receipt_digest`, `recipient`, `expires_at`, `revoked_at`, `download_count`, `last_download_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
-| `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
+| `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at`, `scene_id`, `origin`, `state`, `parent_id`, `waiting` |
 | `project_estimate_archives` | `migrations/0111_package_shares.sql` | 0 | `project_id`, `estimate_id`, `archived_at` |
 | `project_files` | `migrations/0085_project_files.sql` | 2 | `project_id`, `id`, `content_type`, `size`, `origin`, `source_file_id`, `thumbnail`, `created_at` |
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
@@ -255,10 +256,10 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `request_rollups` | `migrations/0013_admin.sql` | 0 | `minute`, `route`, `status_class`, `count`, `total_ms`, `max_ms` |
 | `review_comments` | `migrations/0007_review.sql` | 4 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |
 | `review_decisions` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `decision`, `created_at` |
-| `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at` |
+| `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at`, `full_captions` |
 | `review_take_comments` | `migrations/0108_review_replies_and_notices.sql` | 4 | `id`, `scene_id`, `take_id`, `parent_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `stop_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den`, `operation_id`, `resolved_at`, `created_at` |
 | `review_viewpoints` | `migrations/0007_review.sql` | 2 | `id`, `scene_id`, `take_id`, `position_x`, `position_y`, `position_z`, `target_x`, `target_y`, `target_z`, `fov`, `sort_order`, `created_at` |
-| `scene_commands` | `migrations/0006_scene_commands.sql` | 2 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
+| `scene_commands` | `migrations/0006_scene_commands.sql` | 3 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
 | `scene_creations` | `migrations/0027_scene_creations.sql` | 2 | `request_id`, `project_id`, `scene_id`, `take_id`, `completed`, `created_at` |
 | `scene_links` | `migrations/0009_mcp.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `last_seen_at`, `last_revision`, `conflicts` |
 | `scene_operations` | `migrations/0002_scenes.sql` | 1 | `scene_id`, `revision` |

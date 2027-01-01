@@ -124,7 +124,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   };
   /** Why it was refused and, when a typed brief kept its place, where the refused one is. */
   const refusedText = (request: SceneCreation, reason: string) => holds(request.requestId) || !request.brief ? reason
-    : `${reason} The brief you typed stays here. The refused scene's own brief stays with its notice on Scenes.`;
+    : `${reason} The brief you typed stays here. The refused scene's own brief stays with its notice in Studio.`;
   // The request this sheet shows can also be settled from outside it.
   useEffect(() => {
     if (pendingCreation) { shownRequest.current = pendingCreation.requestId; return; }

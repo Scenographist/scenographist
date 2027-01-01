@@ -129,6 +129,10 @@ class_name = "WithdrawalLog"
 name = "USER_FEED"
 class_name = "UserFeed"
 
+[[durable_objects.bindings]]
+name = "WORK_SESSION"
+class_name = "WorkSession"
+
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["SceneGraph"]
@@ -140,6 +144,11 @@ new_sqlite_classes = ["WithdrawalLog"]
 [[migrations]]
 tag = "v4"
 new_sqlite_classes = ["UserFeed"]
+
+# Work sessions (docs/sessions.md).
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["WorkSession"]
 
 [vars]
 ENVIRONMENT = "development"
@@ -218,6 +227,10 @@ class_name = "WithdrawalLog"
 [[env.preview.durable_objects.bindings]]
 name = "USER_FEED"
 class_name = "UserFeed"
+
+[[env.preview.durable_objects.bindings]]
+name = "WORK_SESSION"
+class_name = "WorkSession"
 
 [[env.preview.unsafe.bindings]]
 name = "RL_AUTH"
@@ -324,6 +337,10 @@ class_name = "WithdrawalLog"
 [[env.production.durable_objects.bindings]]
 name = "USER_FEED"
 class_name = "UserFeed"
+
+[[env.production.durable_objects.bindings]]
+name = "WORK_SESSION"
+class_name = "WorkSession"
 
 [[env.production.unsafe.bindings]]
 name = "RL_AUTH"

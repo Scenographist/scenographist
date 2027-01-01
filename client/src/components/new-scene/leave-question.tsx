@@ -43,7 +43,7 @@ export function useLeaveQuestion(askFirst: MutableRefObject<AskFirst>, { form, s
         count && `${count === 1 ? "The picture" : `${count} pictures`} you added. No scene and no draft on this device holds ${count === 1 ? "it" : "them"}.`,
         uploading && "What is still uploading.",
       ].filter((one): one is string => !!one);
-      if (leaves && !refused) toast({ title: "Your brief is kept as a draft on this device", description: "Find it on Scenes, under From brief." });
+      if (leaves && !refused) toast({ title: "Your brief is kept as a draft on this device", description: "Find it in Studio, where you describe a new scene." });
       if (!lost.length) return false;
       dictation.stop();
       setAsked({ way, go, lost, open: true });

@@ -18,6 +18,11 @@ import {
   type TestUser,
 } from "./helpers";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
+import { hashToken } from "../auth/session";
+import { EXPERIENCE_KEY, experienceOf, experienceOp } from "../../shared/lens/experience/saved";
+import { PLAYBACK_SETTINGS_KEY, scoreOf, type Score } from "../../shared/playback/score";
+import { seconds } from "../../shared/playback/ticks";
+import { savedPreset } from "../../tests/fixtures/experience/saved-preset";
 
 const object = (id: string, x = 0, z = 0, asset: string | null = null): SceneObjectInput => ({
   id,
@@ -427,6 +432,73 @@ describe("anonymous access", () => {
     const { token } = await link({ access: "view" });
     const body = (await (await request(`/api/review/${token}`)).json()) as { scene: Scene };
     expect(body.scene.objects[0].provenance).toBe("visual only");
+  });
+});
+
+describe("stop notes and cue names", () => {
+  const stops = ["stop-arrival", "stop-immersive", "stop-return"];
+  const words = ["Eyes settle in low light", "Facing Opening A", "Ramp on the left"];
+  /** Three cues that play, the second tied to its stop by its note only, and one after the end. */
+  async function visitTake() {
+    const plan = savedPreset(scene);
+    plan.routes[0].beats = stops.map((stopId, i) => ({ stopId, intent: `${words[0]} ${i}`, viewpoint: `${words[1]} ${i}`, reveal: "hold", durationTicks: null,
+      cueId: `cue-${i}`, skipToStopId: null, stepFreeAlternative: words[2] }));
+    const score: Score = { version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(8), loop: null, tracks: [],
+      cues: [0, 3, 6, 9].map((at, i) => ({ id: `cue-${i}`, label: `Named cue ${i}`, order: i, ...(i === 0 || i === 2 ? { stopId: stops[i] } : {}), trigger: { type: "time", at: seconds(at) }, changes: [] })) };
+    return edit([experienceOp(plan), { type: "set scene setting", key: PLAYBACK_SETTINGS_KEY, value: score }]);
+  }
+  /** A link as the previous Worker stores it: it does not name the new column. */
+  async function oldLink(access: "view" | "comment", takeId: string) {
+    const token = `old-${access}-token`;
+    await env.DB.prepare(
+      `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
+         token_hash, access, expires_at, password_hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      // Later than any link made here: the date does not decide.
+    ).bind(`rvw-old-${access}`, owner.id, scene.id, takeId, "Take", 1, await hashToken(token), access, null, null, "2099-01-01T00:00:00.000Z").run();
+    return token;
+  }
+  const open = async (token: string) => {
+    const res = await request(`/api/review/${token}`);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    return { text, scene: (JSON.parse(text) as { scene: Scene }).scene };
+  };
+  const cuesOf = (shown: Scene) => {
+    const read = scoreOf(shown);
+    if (read.status !== "ok") throw new Error(read.status);
+    return read.score.cues;
+  };
+
+  it.each(["view", "comment"] as const)("a new %s link sends them as the take has them", async (access) => {
+    const take = await visitTake();
+    const { token } = await link({ access, takeId: take.id });
+    const { text, scene: shown } = await open(token);
+    for (const word of words) expect(text).toContain(word);
+    expect(cuesOf(shown).map((cue) => cue.label)).toEqual([0, 1, 2, 3].map((i) => `Named cue ${i}`));
+  });
+
+  it.each([["view", []], ["comment", [0, 1, 2]]] as const)("an old %s link does not, and its visit still plays and follows its stops", async (access, named) => {
+    const take = await visitTake();
+    const { text, scene: shown } = await open(await oldLink(access, take.id));
+    for (const word of words) expect(text).not.toContain(word);
+    // A comment link always named the cues it offers to comment on.
+    expect(cuesOf(shown).flatMap((cue) => cue.label ?? [])).toEqual(named.map((i) => `Named cue ${i}`));
+    expect(cuesOf(shown).map((cue) => [cue.stopId, cue.trigger])).toEqual([0, 3, 6, 9].map((at, i) => [stops[i], { type: "time", at: seconds(at) }]));
+    expect(experienceOf(shown)?.routes[0]).toMatchObject({ stopIds: stops });
+    // The stored take keeps every word, for its owner and for a new link.
+    const { token } = await link({ access, takeId: take.id });
+    expect((await open(token)).text).toContain(words[0]);
+  });
+
+  it("an old link still opens a take without a journey or cues, or with ones this version cannot read", async () => {
+    const plain = await takeNow();
+    const token = await oldLink("view", plain.id);
+    expect((await open(token)).scene.settings).not.toHaveProperty(EXPERIENCE_KEY);
+    const snapshot = { ...scene, settings: { [EXPERIENCE_KEY]: { version: 9, note: words[0] }, [PLAYBACK_SETTINGS_KEY]: { version: 9, note: words[1] } } };
+    await env.DB.prepare("UPDATE takes SET snapshot = ? WHERE id = ?").bind(JSON.stringify(snapshot), plain.id).run();
+    const { text } = await open(token);
+    for (const word of words) expect(text).not.toContain(word);
   });
 });
 

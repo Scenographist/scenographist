@@ -144,6 +144,27 @@ it('undo and redo send validated inverse object operations, retain IDs/settings 
  expect(calls).toContainEqual({baseRevision:2,ops:[{type:'remove',id:'box'}]});
  client.clear();
 });
+it('accepting an assumed size keeps the steps before it, and any other setting still ends them',async()=>{
+ const {applyOps}=await import('@shared/scene');const {client,wrapper}=setup();let stored:Scene={...scene('marks'),objects:[historyBox]};
+ const assumed=(accepted:boolean)=>({type:'set scene setting' as const,key:'assumed-sizes',value:{version:1,parts:[{ids:['box'],assumed:{width:1},...(accepted?{accepted:['width']}:{})}]}});
+ client.setQueryData(['/api/scenes','marks'],stored);
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==='POST')stored={...applyOps(stored,JSON.parse(String(init.body)).ops),revision:stored.revision+1};
+  return Response.json(stored);
+ }));
+ const {result}=renderHook(()=>useScene('marks'),{wrapper});
+ await act(async()=>{await result.current.edit([assumed(true)]);});
+ // Ours, with nothing to undo in it.
+ expect([result.current.canUndo,result.current.own]).toEqual([false,true]);
+ await act(async()=>{await result.current.edit([{type:'resize',id:'box',size:{width:2,depth:1,height:1}},assumed(false)]);});
+ await act(async()=>{await result.current.edit([assumed(true)]);});
+ expect(result.current.canUndo).toBe(true);
+ await act(async()=>{await result.current.undo();});
+ expect(stored.objects[0].size.width).toBe(1);expect(stored.settings['assumed-sizes']).toMatchObject({parts:[{accepted:['width']}]});
+ await act(async()=>{await result.current.edit([{type:'set scene setting',key:'blockout',value:{structureLocked:false,centreLine:1,settingLine:0,northAngle:0}}]);});
+ expect([result.current.canUndo,result.current.canRedo,result.current.own]).toEqual([false,false,false]);
+ client.clear();
+});
 it('a refused undo preserves its history, and a foreign revision or scene switch cannot overwrite newer work',async()=>{
  const {applyOps}=await import('@shared/scene');const {client,wrapper}=setup();let stored={...scene('a'),objects:[historyBox]},refuse=false,posts=0;
  client.setQueryData(['/api/scenes','a'],stored);client.setQueryData(['/api/scenes','b'],scene('b'));
