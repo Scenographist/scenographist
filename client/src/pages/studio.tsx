@@ -4,7 +4,7 @@ import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
 import { useLowWindow } from "@/hooks/use-screen-keyboard";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Link, useLocation, useRoute, useSearch } from "wouter";
+import { useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -47,7 +47,6 @@ import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength, setDisplayUnits, useDisplayUnits } from "@/lib/units";
 import { archSettings } from "@shared/lens/arch/schema";
-import { displayUnitsFor } from '@shared/units';
 import { registerFromImagePanel } from "@/components/studio/from-image";
 import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
@@ -472,11 +471,6 @@ export default function Studio() {
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id);
   }, [projects.data, projectId]);
-  const scenes = useQuery<Scene[]>({
-    queryKey: ["/api/projects", projectId, "scenes"],
-    enabled: !!projectId && !id,
-    staleTime: 0,
-  });
   const jobs = useQuery<OutputRow[]>({
     queryKey: ["/api/generate/jobs"],
     enabled: dockOpen && dock === "Outputs",
@@ -602,7 +596,7 @@ export default function Studio() {
         label: "Toggle Studio dock",
         key: "`",
         run: () => setDockOpen((v) => !v),
-        // Guided, Field and the scene list draw no dock to toggle.
+        // Guided and Field draw no dock to toggle.
         enabled: () => !!dockBar.current,
       }),
     ];
@@ -680,61 +674,6 @@ export default function Studio() {
       </div>
     </header>
   );
-  if (!id)
-    return (
-      <div className="flex-1 overflow-auto">
-        {header}
-        <div className="p-6 space-y-5">
-          <label className="text-xs font-mono">
-            Project
-            <select
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="border bg-background p-2 ml-3"
-            >
-              {projects.data?.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          {projects.isLoading || scenes.isLoading ? (
-            <p role="status">Loading scenes…</p>
-          ) : projects.error || scenes.error ? (
-            <p role="alert">
-              {serverReason((projects.error ?? scenes.error)!.message)}
-            </p>
-          ) : scenes.data?.length ? (
-            <div className="grid md:grid-cols-3 gap-4">
-              {scenes.data.map((s) => (
-                <Link href={`/studio/${s.id}`} key={s.id}>
-                  <article className="border p-5 hover:border-primary">
-                    <h2 className="font-serif text-xl mb-3">{s.title}</h2>
-                    <p className="text-xs font-mono text-muted-foreground">
-                      {s.discipline} · {s.objects.length} objects ·{" "}
-                      {formatLength(s.bounds.width, displayUnitsFor(s))} ×{" "}
-                      {formatLength(s.bounds.depth, displayUnitsFor(s))}
-                    </p>
-                  </article>
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <div className="border p-10 text-center space-y-3">
-              <h2 className="font-serif text-2xl">No scenes yet</h2>
-              <p className="text-muted-foreground text-sm">
-                Create an empty scene or break down a brief into measured
-                objects.
-              </p>
-              {!projects.data?.length && (
-                <Button onClick={() => openNewScene()}>Create project and scene · 0 credits</Button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    );
   if (query.isLoading && !loadError)
     return (
       <div className="p-8" role="status">

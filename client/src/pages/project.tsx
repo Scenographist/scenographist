@@ -4,18 +4,20 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Link, useRoute } from "wouter";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { MoreHorizontal, Share } from "lucide-react";
 import { useAppContext } from "@/App";
 import { LoadFailed, noAccess } from "@/components/no-access";
-import { openDelete, openRename } from "@/components/lists/item-dialogs";
+import { nextStatus, openDelete, openRename, setProjectStatus } from "@/components/lists/item-dialogs";
 import { lastUsed } from "@/components/project/delete-conversation";
+import { ProjectSessions } from "@/components/sessions/project-sessions";
 import { NewSceneHere, PartState, ProjectScenes, ResumeScene, partCard, partTitle } from "@/components/project/project-scenes";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { sortFiles } from "@/lib/file-sort";
 import { relativeTime } from "@/lib/relative-time";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { bySavedTime } from "@/pages/dashboard";
 import { formatBytes } from "@/lib/format-bytes";
 import type { ProjectFile } from "@shared/files";
@@ -34,6 +36,7 @@ const unsure = (query: UseQueryResult<unknown[]>) => query.data?.length === 0 &&
 
 function ProjectPage({ id }: { id: string }) {
   const { setHeaderActions } = useAppContext();
+  const client = useQueryClient();
   const project = useQuery<Project>({ queryKey: ["/api/projects", id], staleTime: 0 });
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
   const files = useQuery<ProjectFile[]>({ queryKey: ["/api/projects", id, "files"], staleTime: 0 });
@@ -45,9 +48,10 @@ function ProjectPage({ id }: { id: string }) {
   const all = bySavedTime(scenes.data ?? []);
   const here = scenes.data && all.filter((scene) => scene.projectId === id);
   const count = here?.length;
-  const title = project.data?.title;
+  const title = project.data?.title, status = project.data?.status, nothingIn = count === 0 && !project.data?.lastMessage;
   useEffect(() => {
     if (title === undefined) return;
+    const next = status && nextStatus({ status, empty: nothingIn });
     const item = { kind: "project", id, title, scenes: count } as const;
     setHeaderActions({
       title,
@@ -59,6 +63,7 @@ function ProjectPage({ id }: { id: string }) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => openRename(item)}>Rename project…</DropdownMenuItem>
+              {next && <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => void setProjectStatus(client, item, next.status)}>{next.label}</DropdownMenuItem>}
               <DropdownMenuItem className="min-h-11 cursor-pointer text-destructive sm:min-h-0" onSelect={() => openDelete(item)}>Delete project…</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -68,7 +73,7 @@ function ProjectPage({ id }: { id: string }) {
       ),
     });
     return () => setHeaderActions({});
-  }, [id, title, count, setHeaderActions, share]);
+  }, [id, title, status, count, nothingIn, client, setHeaderActions, share]);
 
   if (project.isLoading) return <p role="status" className="p-8">Opening project…</p>;
   if (!project.data || noAccess(project.error))
@@ -77,7 +82,7 @@ function ProjectPage({ id }: { id: string }) {
         thing="project"
         error={project.error}
         onRetry={() => void project.refetch()}
-        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+        others={<Link href={PROJECTS_HREF} className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
       />
     );
 
@@ -89,7 +94,8 @@ function ProjectPage({ id }: { id: string }) {
       <div className="space-y-6 px-4 pb-8 pt-2 text-sm sm:px-8 lg:px-11">
         <header className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-80">
-            <Link href="/projects" className={`${link} text-xs text-muted-foreground`}>Projects</Link>
+            <Link href={PROJECTS_HREF} className={`${link} text-xs text-muted-foreground`}>Projects</Link>
+            {status === "completed" && <span className="text-xs text-muted-foreground"> · Completed</span>}
             <h1 tabIndex={-1} className="font-serif text-4xl leading-none focus:outline-none sm:text-[2.75rem] [overflow-wrap:anywhere]">{project.data.title}</h1>
           </div>
           {/* An empty project offers these where its scenes would be. */}
@@ -152,6 +158,7 @@ function ProjectPage({ id }: { id: string }) {
                 <p className={note}>Messages, outputs, parameters, saved versions and connectors are there.</p>
               </div>
             </section>
+            <ProjectSessions projectId={id} part />
             <nav aria-labelledby="project-more" className="space-y-1">
               <h2 id="project-more" className={partTitle}>Also in this project</h2>
               <ul className="flex flex-wrap gap-x-5">

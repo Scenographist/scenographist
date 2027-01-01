@@ -63,7 +63,7 @@ function useOwnReads(account: string | undefined) {
   const client = useQueryClient(), seen = useRef(account);
   useEffect(() => {
     if (seen.current && account && seen.current !== account)
-      for (const queryKey of [["/api/generate/jobs"], ["/api/dashboard/scenes"], recentSessions.queryKey]) void client.resetQueries({ queryKey });
+      for (const queryKey of [["/api/generate/jobs"], ["/api/dashboard/scenes"], ["/api/dashboard/scene-titles"], recentSessions.queryKey]) void client.resetQueries({ queryKey });
     seen.current = account ?? seen.current;
   }, [account, client]);
 }
@@ -91,7 +91,7 @@ export function AppSidebar() {
   return (
     <Sidebar role="navigation" aria-label="Primary">
       <SidebarHeader className="px-4 pb-1 pt-3">
-        <Link href="/dashboard" data-testid="link-logo" aria-label="Scenographist, Scenes" className="flex min-h-11 items-center rounded-sm font-serif text-2xl text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+        <Link href="/dashboard" data-testid="link-logo" aria-label="Scenographist, Studio" className="flex min-h-11 items-center rounded-sm font-serif text-2xl text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
           Scenographist
         </Link>
       </SidebarHeader>
@@ -107,8 +107,7 @@ export function AppSidebar() {
                   <span>Search</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
-              {/* The page it opens is still headed Scenes, so the row says so too. */}
-              <RailLink href="/dashboard" testId="link-scenes" label="Studio" note="Scenes" current={onScenes(location)} />
+              <RailLink href="/dashboard" testId="link-scenes" label="Studio" current={onScenes(location)} />
               <RailLink href="/projects/new" testId="rail-new-scene" label="New scene" />
               {page(renders, <RunningNote key={location} on={on} />)}
               {scene && (

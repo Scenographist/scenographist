@@ -21,9 +21,11 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
   test('Draw keeps reachable targets at '+width+'x'+height, async ({page,context}) => {
     await page.setViewportSize({width,height});
     await page.route('**/api/**', route => {
-      const p=new URL(route.request().url()).pathname;
+      const {pathname:p,searchParams}=new URL(route.request().url());
       if(route.request().method()!=='GET') throw new Error('No API writes in Draw target fixture');
-      return route.fulfill({json:p==='/api/auth/user'?{id:'draw-target',firstName:'Fixture',email:'fixture@example.test'}:[]});
+      return route.fulfill({json:p==='/api/auth/user'?{id:'draw-target',firstName:'Fixture',email:'fixture@example.test'}
+        // A list asked for by the page answers with an empty page, as the server does.
+        :searchParams.has('limit')?{items:[],next:null,total:0,formats:[]}:[]});
     });
     // The board is part of New scene now (#155): the old address opens it there, over the brief.
     await page.goto('/draw');

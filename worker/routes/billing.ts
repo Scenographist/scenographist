@@ -266,8 +266,8 @@ billing.post("/api/stripe/checkout", rateLimit("RL_GENERATION"), async (c) => {
   const origin = new URL(c.req.url).origin;
   const url = await startBillingCheckout(c.env.BUCKET, secret, {
     priceId: body.priceId,
-    successUrl: `${origin}/projects?checkout=success`,
-    cancelUrl: `${origin}/projects?checkout=cancelled`,
+    successUrl: `${origin}/dashboard?checkout=success`,
+    cancelUrl: `${origin}/dashboard?checkout=cancelled`,
     customerId: user.stripeCustomerId ?? null,
     email: user.email ?? null,
     userId: user.id,
@@ -303,7 +303,7 @@ billing.post("/api/stripe/portal", async (c) => {
   }
 
   const origin = new URL(c.req.url).origin;
-  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/projects`);
+  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/dashboard`);
   return c.json({ url: session.url });
 });
 
