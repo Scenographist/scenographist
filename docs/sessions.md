@@ -141,7 +141,7 @@ was cancelled first is never read and two requests never do the same work. It en
 - **New session** (`/sessions/new?scene=:id`): one scene and a name. A session without one is called "Session on" and its scene.
   When the scene has a take, the page also links to its newest one in Takes, where Branch is.
 - **A project's page** lists its five newest open sessions under its chats.
-- **The rail** has the three newest, New session and All sessions. On a phone, Sessions is in More.
+- **The rail** has the three newest, New session and All sessions. On a phone, More has the same rows.
 - A session opens its scene at `/studio/:sceneId?session=:id`, where it goes on ([below](#in-the-studio)).
 - A session whose scene is in Recently deleted opens that page; one without a scene opens its project. On that project's page
   it is not a link.

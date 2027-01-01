@@ -2,21 +2,19 @@ import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { useShellLocation } from "@/components/app-shell-nav";
-import { newSessionHref, sessionHref, sessionsKey } from "@/lib/sessions";
+import { newSessionHref, recentNote, recentSessions, sessionHref } from "@/lib/sessions";
 import { cn } from "@/lib/utils";
 import type { SessionList } from "@shared/session-api";
-
-const RECENT = sessionsKey({ limit: "3" });
 
 /** The rail's sessions (#1368): the three newest, a new one and all of them. */
 export function RailSessions() {
   const { location, search, sceneId } = useShellLocation(), { open } = useSidebar();
   const current = location.startsWith("/studio/") ? new URLSearchParams(search).get("session") : null;
-  // A folded rail reads nothing. Another tab or device may have changed the list meanwhile.
-  const list = useQuery<SessionList>({ queryKey: RECENT, enabled: open, staleTime: 30_000, refetchOnWindowFocus: true });
+  // A folded rail reads nothing.
+  const list = useQuery<SessionList>({ ...recentSessions, enabled: open });
   const link = (href: string, page: string, label: string, className?: string) => (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={location === page} className={className}>
+      <SidebarMenuButton asChild isActive={location === page} className={cn("h-11", className)}>
         <Link href={href} aria-current={location === page ? "page" : undefined}><span>{label}</span></Link>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -34,7 +32,7 @@ export function RailSessions() {
                   <span className="grid min-w-0 leading-tight">
                     <span className="truncate">{s.title}</span>
                     <span className={cn("truncate text-[11px]", s.waiting ? "text-primary" : "text-muted-foreground")}>
-                      {s.sceneDeleted ? "Scene deleted" : s.waiting ? "1 proposal waiting" : s.sceneTitle ?? "No scene"}
+                      {recentNote(s)}
                     </span>
                   </span>
                 </Link>

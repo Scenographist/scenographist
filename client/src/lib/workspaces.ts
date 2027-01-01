@@ -68,7 +68,7 @@ const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Scenes",
   projects: "Projects",
   "recently-deleted": "Recently deleted",
-  queue: "Jobs",
+  queue: "Renders",
   files: "Files",
   sessions: "Sessions",
   tasks: "Tasks",
