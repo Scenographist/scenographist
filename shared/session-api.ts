@@ -1,6 +1,6 @@
 /** What the session routes take and answer (#1368, #1389). docs/sessions.md lists the routes. */
 import { z } from "zod";
-import { objectIds, proposalOutcome, sessionRef, sessionSchema, type Session, type SessionMessage, type SessionProposal, type SessionSummary, type Turn } from "./sessions";
+import { objectIds, proposalOutcome, sessionPin, sessionRef, sessionSchema, type Session, type SessionMessage, type SessionProposal, type SessionSummary, type Turn } from "./sessions";
 
 const id = z.string().min(1).max(100);
 const title = z.string().trim().min(1, "A session needs a name").max(200);
@@ -33,6 +33,8 @@ export const createSessionInput = z.object({ operationId: z.string().uuid(), pro
 /** One change at a time, so none is half done. */
 export const changeSessionInput = z.union([z.object({ title }).strict(), z.object({ state: sessionSchema.shape.state }).strict()]);
 export const listMessagesQuery = z.object({ limit, cursor: z.coerce.number().int().min(1).optional() });
+/** `id` is new for each pin, and the same when it is sent again. */
+export const pinInput = z.union([z.object({ id: z.string().uuid(), text: sessionPin.shape.text }).strict(), z.object({ id: z.string().uuid(), messageId: id }).strict()]);
 /** Longer than a question may be, so that nothing typed is lost. */
 export const saveDraftInput = z.object({ version: count, text: z.string().max(10_000), refs: z.array(sessionRef).max(50) }).strict();
 /** `operationId` is new for each question, and the same when it is sent again. */

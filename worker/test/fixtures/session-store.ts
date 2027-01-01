@@ -4,12 +4,13 @@
  * two parts: `rows`, the list in the database, and `objects`, each session's
  * private storage. A call needs both, and both must name the same owner.
  */
-import { REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type Session, type SessionDraft, type SessionMessage, type SessionProposal, type SessionStore, type Turn } from "../../../shared/sessions";
+import { FORKED, ledgerEntry, usableApproval, type LedgerEntry } from "../../../shared/session-ledger";
+import { PIN_LIMITS, REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type Session, type SessionDraft, type SessionMessage, type SessionPin, type SessionProposal, type SessionStore, type Turn } from "../../../shared/sessions";
 
 export interface Row { owner: string; projectId: string }
 /** `started` is this storage's own time: what a caller calls the start is not trusted. */
 interface Operation { state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; started: number; kept: Pick<Turn, "runs" | "endedAt" | "error" | "usage"> }
-interface Private { owner: string; asked: unknown; session: Session; messages: SessionMessage[]; draft: SessionDraft; proposal: SessionProposal | null; operations: Map<string, Operation> }
+interface Private { owner: string; asked: unknown; session: Session; messages: SessionMessage[]; draft: SessionDraft; proposal: SessionProposal | null; operations: Map<string, Operation>; pins: SessionPin[]; ledger: string[] }
 /** What a deleted session leaves: its mark, and the files still to be removed. */
 interface Deleted { owner: string; files: string[] }
 
@@ -47,7 +48,7 @@ export class MemorySessions implements SessionStore {
     operation.state = state;
     Object.assign(operation.kept, { endedAt: this.now() }, more);
   }
-  private put(owner: string, session: Session, messages: SessionMessage[] = []): Session {
+  private put(owner: string, session: Session, messages: SessionMessage[] = [], carried: Pick<Private, "pins" | "ledger"> = { pins: [], ledger: [] }): Session {
     if (!this.owns(owner, session.projectId, null)) throw new SessionError("not-found");
     const made = this.live(session.id);
     // A repeat after a lost answer.
@@ -57,7 +58,7 @@ export class MemorySessions implements SessionStore {
     // Also for an id that was deleted, or that is someone else's.
     if (this.rows.has(session.id) || this.objects.has(session.id)) throw new SessionError("conflict");
     this.rows.set(session.id, { owner, projectId: session.projectId });
-    this.objects.set(session.id, { owner, asked: asked(session), session, messages, draft: { version: 0, text: "", refs: [] }, proposal: null, operations: new Map() });
+    this.objects.set(session.id, { owner, asked: asked(session), session, messages, draft: { version: 0, text: "", refs: [] }, proposal: null, operations: new Map(), ...structuredClone(carried) });
     return structuredClone(session);
   }
   private touch(p: Private, change: Partial<Session> = {}): Session {
@@ -180,6 +181,35 @@ export class MemorySessions implements SessionStore {
     if (message) this.add(p, { ...message, operationId: null, files: [] });
     return this.touch(p);
   }
+  async pins(owner: string, id: string) { return structuredClone(this.open(owner, id).pins); }
+  async pin(owner: string, id: string, pin: Parameters<SessionStore["pin"]>[2]) {
+    const p = this.open(owner, id, true), message = "messageId" in pin ? p.messages.find((m) => m.id === pin.messageId) : null;
+    if (message === undefined) throw new SessionError("not-found");
+    const made = { id: pin.id, text: "text" in pin ? pin.text : message!.text, message: message && { id: message.id, seq: message.seq } }, before = p.pins.find((x) => x.id === pin.id);
+    if (before) {
+      if (!same({ ...before, createdAt: undefined }, made)) throw new SessionError("conflict");
+      return structuredClone(before);
+    }
+    const all = [...p.pins, { ...made, createdAt: this.now() }];
+    if (made.text.length > 2000 || all.length > PIN_LIMITS.entries || Buffer.byteLength(all.map((x) => x.text).join("")) > PIN_LIMITS.bytes) throw new SessionError("full");
+    p.pins = all;
+    return structuredClone(all.at(-1)!);
+  }
+  async unpin(owner: string, id: string, pinId: string) { const p = this.open(owner, id, true); p.pins = p.pins.filter((x) => x.id !== pinId); }
+  async ledger(owner: string, id: string) { return [...this.open(owner, id).ledger]; }
+  async record(owner: string, id: string, entry: LedgerEntry) {
+    const { ledger } = this.open(owner, id), value = JSON.stringify(ledgerEntry.parse(entry)), before = ledger.find((x) => (JSON.parse(x) as LedgerEntry).id === entry.id);
+    if (before && before !== value) throw new SessionError("conflict");
+    if (!before) ledger.push(value);
+  }
+  async useApproval(owner: string, id: string, use: Parameters<SessionStore["useApproval"]>[2]) {
+    const p = this.open(owner, id, true), entries = p.ledger.map((x): LedgerEntry => JSON.parse(x));
+    const before = entries.find((e) => e.kind === "used" && e.approvalId === use.approvalId);
+    if (before?.kind === "used") return before.operationId === use.operationId;
+    if (!usableApproval(entries, use, this.clock)) return false;
+    await this.record(owner, id, { kind: "used", id: `used-${use.approvalId}`, at: this.now(), approvalId: use.approvalId, operationId: use.operationId });
+    return true;
+  }
   async draft(owner: string, id: string) { return structuredClone(this.open(owner, id).draft); }
   async saveDraft(owner: string, id: string, draft: SessionDraft) {
     const p = this.open(owner, id, true);
@@ -200,14 +230,15 @@ export class MemorySessions implements SessionStore {
     return this.touch(p, { generation: p.session.generation + 1, clearedThrough: p.messages.length });
   }
   async fork(owner: string, id: string, input: { id: string; through: number }) {
-    const { session, messages } = this.open(owner, id), at = this.now();
+    const { session, messages, pins, ledger } = this.open(owner, id), at = this.now();
     // Files stay with the parent; the copy keeps the text and what it refers to.
     // A proposal waits in one session only, so in the copy it is set aside.
     const copy = messages.filter((m) => m.seq <= input.through).map((m) => ({ ...structuredClone(m), files: [], operationId: null,
       event: m.event?.kind === "proposal" ? { ...m.event, outcome: m.event.outcome ?? "set-aside" as const } : m.event }));
     return this.put(owner, { ...structuredClone(session), id: input.id, origin: "fork", state: "active", createdAt: at, lastActiveAt: at, running: [], waiting: false,
       clearedThrough: Math.min(session.clearedThrough, copy.length), parent: { sessionId: id, through: copy.length },
-      usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } }, copy);
+      usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } }, copy,
+      { pins: pins.filter((x) => !x.message || x.message.seq <= input.through), ledger: ledger.filter((x) => FORKED.has((JSON.parse(x) as LedgerEntry).kind)) });
   }
   async remove(owner: string, id: string) {
     const found = this.objects.get(id);

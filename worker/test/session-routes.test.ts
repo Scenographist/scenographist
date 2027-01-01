@@ -273,6 +273,24 @@ describe("clear, fork and delete", () => {
     expect((await call("POST", `/${id}/clear`, {})).status).toBe(400);
   });
 
+  it("pins a message or a fact, says when there is no room, and shows only what still holds in the ledger", async () => {
+    await ask(MARK);
+    const [{ id: messageId }] = await conversation(), pin = { id: crypto.randomUUID(), messageId };
+    for (let i = 0; i < 2; i++) await made("POST", `/${id}/pins`, pin, 201);
+    expect(await made("GET", `/${id}/pins`)).toMatchObject({ pins: [{ text: MARK }], limits: { entries: 20 } });
+    expect((await call("POST", `/${id}/pins`, { id: crypto.randomUUID(), text: " " })).status).toBe(400);
+    for (let i = 0; i < 3; i++) await made("POST", `/${id}/pins`, { id: crypto.randomUUID(), text: "x".repeat(2000) }, 201);
+    expect(await call("POST", `/${id}/pins`, { id: crypto.randomUUID(), text: "x".repeat(2000) })).toMatchObject({ status: 409, body: { details: { problem: "full" } } });
+    expect((await requestAs(user, `/api/sessions/${id}/pins/${pin.id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await made<{ pins: unknown[] }>("GET", `/${id}/pins`)).pins).toHaveLength(3);
+
+    const store = new WorkSessions(env), at = new Date().toISOString(), quote = { kind: "quote" as const, at, digest: "a".repeat(64), credits: 4, sceneId: scene.id, revision: scene.revision };
+    await store.record(user.id, id, { ...quote, id: "q-1", expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    await store.record(user.id, id, { ...quote, id: "q-2", expiresAt: at });
+    expect(await made("GET", `/${id}/ledger`)).toMatchObject({ live: [{ id: "q-1" }] });
+    expect((await call("POST", `/${id}/ledger`, { ...quote, id: "q-3" })).status).toBe(404);
+  });
+
   it("copies up to a message once, shows where the copy is from, and the copy outlives the first", async () => {
     await ask(widen);
     await ask(MARK);
@@ -466,6 +484,7 @@ it("answers another person 404 on every route, and lets their session reach noth
   const { body: { session: own } } = await call<{ session: Session }>("POST", "", { operationId: crypto.randomUUID(), projectId: theirs.projectId, sceneId: theirs.id, title: "Own" }, other);
   const calls = (session: string): [string, string, unknown?][] => [
     ["POST", `/${session}/clear`, { generation: 0 }], ["POST", `/${session}/fork`, { operationId: crypto.randomUUID(), through: 1 }], ["DELETE", `/${session}`],
+    ["GET", `/${session}/ledger`], ["GET", `/${session}/pins`], ["POST", `/${session}/pins`, { id: crypto.randomUUID(), text: "x" }], ["DELETE", `/${session}/pins/x`],
     ["GET", `/${session}/turns/${operation}`], ["POST", `/${session}/turns/${operation}/cancel`, {}],
     ["GET", `/${session}`], ["PATCH", `/${session}`, { title: "x" }], ["PATCH", `/${session}`, { state: "archived" }], ["GET", `/${session}/messages`], ["GET", `/${session}/draft`],
     ["PUT", `/${session}/draft`, { version: 0, text: "x", refs: [] }], ["POST", `/${session}/ask`, question(widen)], ["POST", `/${session}/proposal/recheck`, { proposalId }],

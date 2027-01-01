@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { toolCallSchema } from "./scene-tools";
+import type { LedgerEntry } from "./session-ledger";
 
 const id = z.string().min(1).max(100).regex(/^[\w-]+$/);
 const time = z.string().datetime();
@@ -114,6 +115,12 @@ export type SessionMessage = z.infer<typeof sessionMessage>;
 /** The store itself marks the message of a proposal. */
 export type NewMessage = Pick<SessionMessage, "id" | "role" | "text" | "refs"> & { event?: Exclude<SessionEvent, { kind: "proposal" }> };
 
+/** Something the person wants kept in view (#1383): a message, copied as it was, or a fact in their own words. */
+export const sessionPin = z.object({ id, text: z.string().trim().min(1).max(2000), message: z.object({ id, seq: count.min(1) }).strict().nullable(), createdAt: time }).strict();
+export type SessionPin = z.infer<typeof sessionPin>;
+/** Until limits per plan are decided (#1411). */
+export const PIN_LIMITS = { entries: 20, bytes: 8000 };
+
 /** Text not sent yet, for another device (#1389). */
 export interface SessionDraft { version: number; text: string; refs: SessionRef[] }
 
@@ -124,6 +131,8 @@ export type SessionProblem =
   | "archived"
   /** The draft changed, the proposal was settled another way, or the id was used for something else. */
   | "conflict"
+  /** No room for another pin, or this one is too long. */
+  | "full"
   /** Something is still running. */
   | "busy";
 export class SessionError extends Error { constructor(readonly problem: SessionProblem) { super(problem); } }
@@ -187,6 +196,19 @@ export interface SessionStore {
    * "rejected": the scene did change, whatever arrived here in between.
    */
   settleProposal(ownerId: string, sessionId: string, proposalId: string, outcome: ProposalOutcome, message?: NewMessage): Promise<Session>;
+  /**
+   * The person's pins, oldest first. Only they add or remove one. Clear leaves them, and a copy of the session gets those
+   * up to its last message. Pinning again under the same id changes nothing.
+   */
+  pins(ownerId: string, sessionId: string): Promise<SessionPin[]>;
+  pin(ownerId: string, sessionId: string, pin: { id: string; text: string } | { id: string; messageId: string }): Promise<SessionPin>;
+  unpin(ownerId: string, sessionId: string, pinId: string): Promise<void>;
+  /** Everything in the ledger, oldest first, as the exact text it was saved as. For the server only: no request can add to it. */
+  ledger(ownerId: string, sessionId: string): Promise<string[]>;
+  /** Adding the same entry again changes nothing; another one under its id is refused. */
+  record(ownerId: string, sessionId: string, entry: LedgerEntry): Promise<void>;
+  /** Uses an approval, once. True again for the same operation, after a lost answer. False when it is unknown, used, expired or for something else. */
+  useApproval(ownerId: string, sessionId: string, use: { approvalId: string; operationId: string; digest: string; revision: number }): Promise<boolean>;
   draft(ownerId: string, sessionId: string): Promise<SessionDraft>;
   saveDraft(ownerId: string, sessionId: string, draft: SessionDraft): Promise<SessionDraft>;
   /** Hidden from the list and read-only. Nothing is removed, and it can be opened again. */

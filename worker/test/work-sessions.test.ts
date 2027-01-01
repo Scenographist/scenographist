@@ -202,6 +202,8 @@ describe("the two parts of a work session", () => {
     for (const step of ["object", "files", "row"] as const) {
       const id = await make(), file = `users/${user.id}/sessions/${id}/a.png`;
       await withFile(id, file);
+      await store.pin(user.id, id, { id: "pin", text: MARK });
+      await store.record(user.id, id, { kind: "refusal", id: "refused", at, code: "ledger-marker", operationId: null });
       const removeFiles = (files: string[]) => (step === "files" ? Promise.reject(new Error("stopped")) : env.BUCKET.delete(files));
       const prepare = env.DB.prepare.bind(env.DB);
       const DB = { prepare: (query: string) => { if (step === "row" && query.startsWith("DELETE FROM project_chats")) throw new Error("stopped"); return prepare(query); } } as D1Database;
@@ -217,7 +219,7 @@ describe("the two parts of a work session", () => {
       await sweepDeleted(env, Date.now());
       expect([await rows(), await env.BUCKET.head(file)], step).toEqual([[], null]);
       expect(await held(id), step).not.toContain(MARK);
-      expect(await held(id), step).not.toContain("runs"); // nor what is known of its turns
+      expect(await held(id), step).not.toMatch(/runs|ledger-marker/); // nor its turns and ledger
     }
   });
 
