@@ -66,8 +66,9 @@ camera of 3D, which is as it was on the way back. On a phone it is in Scene tool
 header while it is open. Field has no Front and shows 3D meanwhile.
 
 **From a seat** is in the switch only when the scene has seats or a standing area; on a phone
-it is called Seat. It shows the scene from a place in that seating and names it, with the eye
-height the Sightlines panel gives. Arrow keys or the buttons go to the next seat or row. It
+it is called Seat. It shows the scene from a place in that seating and names it, with the height
+of the eye above the scene floor, the number the Sightlines panel gives. The buttons, or arrow keys
+also from the scene and the switch, go to the next seat or row. It
 is a camera only: nothing is edited or saved. Leave seat, Esc or another view ends it, with
 the camera and the selection as they were. It also ends, with a message, when the seating
 changes. Sightlines opens the whole panel, where the scene has one. It shows the design and
@@ -280,7 +281,8 @@ scene's edit log, in the reader's clock, with the day when it was not today. A l
 edit brings its time; on opening, the last one is read once. A scene that was never
 edited says Saved, as before. Phones have the time, and the take in the full wording;
 Guided leaves the time out under 380 px and Field under 480 px, where the scene's
-name and the selection need the width. None of it shows while a change is being
+name and the selection need the width. With three views in the switch, as with seats in the
+scene or in Front, Guided shows no time under 560 px unless the text is large; a screen reader has it. None of it shows while a change is being
 saved, waits for a choice or waits for the connection, and a screen reader is told
 only that everything is saved, not each new time.
 

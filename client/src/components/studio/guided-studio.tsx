@@ -123,7 +123,9 @@ export const walkedScenes = new Set<string>();
 /** Scenes whose line about assumed sizes was put away with "Not now", until the page is loaded again. */
 export const quietScenes = new Set<string>();
 
-export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean }) {
+export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false, tight = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean;
+  /** Three views are beside it: on a narrow phone the time is then only for a screen reader. */
+  tight?: boolean }) {
   useToday();
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
@@ -142,7 +144,7 @@ export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt
   // it also changes when nobody here did anything.
   const detail = intent ? { full: "", brief: "" } : savedDetail(savedAt, take), said = title ?? [full, detail.full].filter(Boolean).join(" ");
   // The scene's name and the selection need a phone's width more than the time does.
-  const when = detail.brief && <span aria-hidden={inline || undefined} className={inline ? "max-[379px]:hidden" : "max-[479px]:hidden"}>{" "}{detail.brief}</span>;
+  const when = detail.brief && <span aria-hidden={inline || undefined} className={inline ? tight ? "max-[559px]:hidden" : "max-[379px]:hidden" : "max-[479px]:hidden"}>{" "}{detail.brief}</span>;
   return (
     <StatusLabel className={inline ? "relative shrink-0 border-0 bg-transparent p-0" : undefined} intent={intent} data-testid="guided-save-state">
       <span aria-hidden>{mark}</span>
@@ -709,7 +711,13 @@ export function GuidedStudio({
   const leaveSeat = (to = view) => { setSeated(false); announce(`Left the seat. ${VIEW_NAMES[to]} is ${to === view ? "as you left it" : "open"}.`); };
   const liveSit = useRef(sit);
   liveSit.current = sit;
-  useEffect(() => { setSeated(false); }, [view, lost, scene.id]);
+  // Shift+X changes the view without leaveSeat, which has said it already.
+  const seatedNow = useRef(false);
+  seatedNow.current = seated;
+  useEffect(() => {
+    if (seatedNow.current) announce(lost ? "Left the seat: the 3D view was lost." : `Left the seat. ${VIEW_NAMES[view]} is open.`);
+    setSeated(false);
+  }, [view, lost, scene.id]);
   // A copy is selected once it is in the scene. If it is refused, or undone while selected, the original is again.
   const copied = useRef<{ id: string; of: string; there: boolean } | null>(null);
   const duplicable = useMemo(() => !!object && canDuplicate(scene, object), [scene, object]);
@@ -986,8 +994,8 @@ export function GuidedStudio({
             <h1 className={cn("font-serif text-lg leading-6", enlarged ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}{talk?.name && ` · session ${talk.name}`}</span>
             <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
-              {/* Three views leave the selection no room beside the time. */}
-              <GuidedSaveState inline savedAt={view === "front" || seats.length ? undefined : savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
+              {/* Three views leave the selection no room beside the time. With large text they have a row of their own. */}
+              <GuidedSaveState inline tight={!large && (view === "front" || seats.length > 0)} savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && !keyboard.up && "hidden")}>
                 {!enlarged && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>

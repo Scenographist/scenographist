@@ -27,6 +27,9 @@ function rowsOf(seats: Seat[]) {
 const middle = <T,>(list: T[]) => list[Math.floor((list.length - 1) / 2)];
 const apart = (a: Seat, b: Seat) => Math.hypot(a.eye.x - b.eye.x, a.eye.z - b.eye.z);
 
+/** The view switch of the Studio. */
+const SWITCH = '[role="group"][aria-label="View"]';
+
 /** Goes to the Sightlines tab once its row is there. A tab opens when it takes the focus. */
 export function showSightlines(tries = 30) {
   requestAnimationFrame(() => {
@@ -69,38 +72,57 @@ export function SeatLook({ scene, seats, mobile, below, hidden, back, onLeave, o
     { key: "ArrowUp", glyph: "↑", label: "Previous row", to: nearest(rows[row - 1]) },
     { key: "ArrowDown", glyph: "↓", label: "Next row", to: nearest(rows[row + 1]) },
   ];
-  const place = (s: Seat) => `Section ${s.section}, ${seatName(s)} · eye height ${formatLength(s.eye.y, undefined, 2)}`;
+  // The number of the Sightlines panel: from the scene's floor, so a raised row counts in it.
+  const place = (s: Seat) => `Section ${s.section}, ${seatName(s)} · eye ${formatLength(s.eye.y, undefined, 2)} above the scene floor`;
   const go = (to?: Seat) => {
     if (!to) return;
     setSeat(to);
     announce(`${place(to)}.`);
   };
-  const live = useRef({ onLeave, onEnd });
-  live.current = { onLeave, onEnd };
+  const onArrow = (event: globalThis.KeyboardEvent) => {
+    const way = ways.find((w) => w.key === event.key), at = event.target as Element, root = panel.current;
+    if (!way || hidden || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!nothingFocused() && !root?.contains(at) && !at.matches?.(`[aria-label="Scene viewport"], ${SWITCH} *`)) return;
+    event.preventDefault();
+    go(way.to);
+  };
+  const live = useRef({ onLeave, onEnd, onArrow });
+  live.current = { onLeave, onEnd, onArrow };
   // What a panel had set before, under a seat shown from Ask too.
-  const [before] = useState<ViewOverride | null>(() => { const view = viewportBridge.get().view; return view?.leave ? view.before ?? null : view; });
-  const mine = useRef<ViewOverride | null>(null), leaveButton = useRef<HTMLButtonElement>(null);
+  const [found] = useState<ViewOverride | null>(() => { const view = viewportBridge.get().view; return view?.leave ? view.before ?? null : view; }), before = useRef(found);
+  const mine = useRef<ViewOverride | null>(null), panel = useRef<HTMLDivElement>(null), leaveButton = useRef<HTMLButtonElement>(null);
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
 
   useEffect(() => {
     // The panel here has its name, so the scene does not write it a second time.
-    mine.current = { ...seatView(seat, centre), label: undefined, restore: true, leave: () => live.current.onLeave(), before };
+    mine.current = { ...seatView(seat, centre), label: undefined, restore: true, leave: () => live.current.onLeave(), before: before.current };
     viewportBridge.setView(mine.current);
   }, [seat, centre.x, centre.y, centre.z]);
   useEffect(() => {
     const stop = viewportBridge.subscribe(() => {
       const now = viewportBridge.get().view;
       if (now === mine.current) return;
+      if (!now) {
+        // The panel only let go of its own view, as Sightlines does at every edit: that view is gone, this one stays.
+        before.current = null;
+        mine.current = { ...mine.current!, before: null };
+        return viewportBridge.setView(mine.current);
+      }
       // Something else has the camera. If that was to come back here, it goes back to what was before.
-      if (now?.before && now.before === mine.current) now.before = before;
+      if (now.before && now.before === mine.current) now.before = before.current;
+      announce("Left the seat.");
       live.current.onEnd();
     });
     announce(`From a seat: ${place(seat)}. A view of the design, not a measurement on site. Arrow keys change the seat, Escape leaves.`);
-    const views = document.querySelector('[role="group"][aria-label="View"]'), waiting = onceFocusReturned(() => leaveButton.current?.focus({ preventScroll: true }));
+    const views = document.querySelector(SWITCH), waiting = onceFocusReturned(() => leaveButton.current?.focus({ preventScroll: true }));
+    // Also from the scene and the switch, where a click or a press leaves the focus. A field or another panel keeps its arrows.
+    const arrows = (event: globalThis.KeyboardEvent) => live.current.onArrow(event);
+    window.addEventListener("keydown", arrows);
     return () => {
       stop();
+      window.removeEventListener("keydown", arrows);
       waiting();
-      if (viewportBridge.get().view === mine.current) viewportBridge.setView(before);
+      if (viewportBridge.get().view === mine.current) viewportBridge.setView(before.current);
       requestAnimationFrame(() => { if (nothingFocused()) focusFirstOf([opener, views?.querySelector<HTMLElement>('[aria-pressed="true"]')]); });
     };
   }, []);
@@ -112,16 +134,15 @@ export function SeatLook({ scene, seats, mobile, below, hidden, back, onLeave, o
   }, [changed]);
 
   return (
-    <div role="group" aria-label="View from a seat" data-testid="seat-panel" hidden={hidden}
+    <div ref={panel} role="group" aria-label="View from a seat" data-testid="seat-panel" hidden={hidden}
       className={cn("flex-wrap items-center gap-1 bg-background/95", !hidden && "flex",
         // Low enough on a small phone that the middle of the view, which is the stage, stays in sight.
         mobile ? "gap-y-0.5 p-1.5 text-[11px] leading-4" : "p-2 text-xs", below ? "border-t" : "absolute inset-x-2 bottom-2 z-20 mx-auto max-h-[calc(100%-1rem)] w-fit max-w-2xl overflow-y-auto rounded-md border")}
       onKeyDown={(event: KeyboardEvent) => {
-        const way = ways.find((w) => w.key === event.key);
-        if (!way && event.key !== "Escape") return;
+        if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
-        if (way) go(way.to); else onLeave();
+        onLeave();
       }}>
       <p data-testid="seat-place" className="basis-full">{place(seat)}</p>
       {ways.map(({ key, glyph, label, to }) => (

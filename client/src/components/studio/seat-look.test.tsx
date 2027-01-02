@@ -8,6 +8,7 @@ import { allSeats, stageCentre } from "@shared/lens/stage/sightlines";
 import { Guided, guidedTools } from "./guided-studio.fixture";
 import type { GuidedView } from "./guided-studio";
 import { registerModePanel } from "./mode-panels";
+import { savedClock } from "./saved-time";
 import { viewportBridge, type ViewOverride } from "./viewport-bridge";
 
 const viewports: Record<string, unknown>[] = [];
@@ -55,12 +56,12 @@ it("sits in a real seat with the camera of the Sightlines panel, names it, and e
   const { onEdit, setSelected, views } = open([object("Bench"), seating()], { selected: ["Bench"] });
   seat().focus();
   fireEvent.click(seat());
-  expect(place()).toBe("Section Stalls, row A, seat 2 · eye height 1.20 m");
+  expect(place()).toBe("Section Stalls, row A, seat 2 · eye 1.20 m above the scene floor");
   const real = allSeats([seating()]).find((s) => s.row === "A" && s.number === 2)!, { label: _, ...camera } = seatView(real, stageCentre(stageSettings(scene([]))));
   expect(viewportBridge.get().view).toMatchObject({ ...camera, restore: true });
   expect(viewportBridge.get().view?.label).toBeUndefined();
   expect(screen.getByText("A view of the design, not a measurement on site.")).toBeTruthy();
-  expect(said()).toMatch(/^From a seat: Section Stalls, row A, seat 2 · eye height 1\.20 m\. A view of the design/);
+  expect(said()).toMatch(/^From a seat: Section Stalls, row A, seat 2 · eye 1\.20 m above the scene floor\. A view of the design/);
   expect(seat().getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "3D" }).getAttribute("aria-pressed")).toBe("false");
   // It only looks: nothing to drag or to pick, and no bar of the object over the view.
@@ -84,13 +85,13 @@ it("moves along a row, between rows and into the next section, by button and by 
   const at = () => /Section (\w+), row (\w), seat (\d)/.exec(place()!)!.slice(1).join("");
   press("Next seat");
   expect(at()).toBe("StallsA3");
-  expect(said()).toBe("Section Stalls, row A, seat 3 · eye height 1.20 m.");
+  expect(said()).toBe("Section Stalls, row A, seat 3 · eye 1.20 m above the scene floor.");
   expect(viewportBridge.get().view?.position).toMatchObject({ x: 0.5 });
   expect(screen.getByRole("button", { name: "Next seat" }).getAttribute("aria-disabled")).toBe("true");
   press("Next seat");
   expect(at()).toBe("StallsA3");
   fireEvent.keyDown(group, { key: "ArrowDown" });
-  expect(place()).toBe("Section Stalls, row B, seat 3 · eye height 1.50 m");
+  expect(place()).toBe("Section Stalls, row B, seat 3 · eye 1.50 m above the scene floor");
   fireEvent.keyDown(group, { key: "ArrowLeft" });
   expect(at()).toBe("StallsB2");
   press("Next row");
@@ -103,7 +104,7 @@ it("moves along a row, between rows and into the next section, by button and by 
 it("calls a place in a standing area a person, as the Sightlines panel does", () => {
   open([standing]);
   fireEvent.click(seat());
-  expect(place()).toMatch(/^Section Floor, row [A-Z], person \d+ · eye height 1\.60 m$/);
+  expect(place()).toMatch(/^Section Floor, row [A-Z], person \d+ · eye 1\.60 m above the scene floor$/);
   expect(screen.getByRole("button", { name: "Next person" })).toBeTruthy();
 });
 
@@ -186,4 +187,74 @@ it("has room for three views on a phone, and a sheet hides the controls without 
   press("Leave seat");
   redraw({ view: "front" });
   expect(screen.getByRole("group", { name: "View" }).textContent).toBe("Plan3DFront");
+});
+
+it("keeps the seat when a panel under it lets go of its own view, and says so when another view takes the camera", () => {
+  const shot: ViewOverride = { position: { x: 1, y: 1, z: 1 }, rotation: { x: 0, y: 0, z: 0 }, fov: 30 };
+  viewportBridge.setView(shot);
+  open([seating()]);
+  fireEvent.click(seat());
+  const camera = viewportBridge.get().view!.position;
+  // As Sightlines does with a seat chosen there, at every edit of the scene.
+  act(() => viewportBridge.setView(null));
+  expect(panel()).toBeTruthy();
+  expect(viewportBridge.get().view).toMatchObject({ position: camera, before: null });
+  press("Next seat");
+  expect(viewportBridge.get().view).toMatchObject({ position: { x: 0.5 }, before: null });
+  press("Leave seat");
+  expect(viewportBridge.get().view).toBeNull();
+  fireEvent.click(seat());
+  act(() => viewportBridge.setView(shot));
+  expect(panel()).toBeNull();
+  expect(viewportBridge.get().view).toBe(shot);
+  expect(said()).toBe("Left the seat.");
+});
+
+it("says that the seat was left when the view changes by its shortcut, or the 3D view is lost", () => {
+  const { redraw } = open([seating()]);
+  fireEvent.click(seat());
+  redraw({ view: "plan" });
+  expect(panel()).toBeNull();
+  expect(said()).toBe("Left the seat. Plan is open.");
+  fireEvent.click(seat());
+  act(() => (viewports.at(-1)!.onUnavailable as (lost: boolean) => void)(true));
+  expect(panel()).toBeNull();
+  expect(said()).toBe("Left the seat: the 3D view was lost.");
+});
+
+it("takes the arrow keys from the scene, the switch and the page, and leaves a field, a shortcut and a sheet alone", () => {
+  open([seating()], { mobile: true });
+  fireEvent.click(seat());
+  const number = () => /seat (\d)/.exec(place()!)![1];
+  const add = (html: string) => { const at = document.createElement("div"); at.innerHTML = html; document.body.append(at); const made = at.firstElementChild as HTMLElement; made.focus(); return made; };
+  const field = add("<input>"), viewport = add('<div role="group" aria-label="Scene viewport" tabindex="-1"></div>');
+  try {
+    fireEvent.keyDown(viewport, { key: "ArrowRight" });
+    expect(number()).toBe("3");
+    viewport.blur();
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    expect(number()).toBe("2");
+    seat().focus();
+    fireEvent.keyDown(seat(), { key: "ArrowLeft" });
+    expect(number()).toBe("1");
+    // Alt+arrow is the browser's own way back and forward.
+    fireEvent.keyDown(seat(), { key: "ArrowRight", altKey: true });
+    field.focus();
+    fireEvent.keyDown(field, { key: "ArrowRight" });
+    expect(number()).toBe("1");
+    press("Scene tools");
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(number()).toBe("1");
+  } finally { field.parentElement!.remove(); viewport.parentElement!.remove(); }
+});
+
+it("keeps the time of the last save on a phone with seats: out of sight only where it is narrow", () => {
+  const savedAt = new Date().toISOString(), clock = savedClock(savedAt), { redraw } = open([object("Bench")], { mobile: true });
+  const time = () => screen.getByTestId("guided-save-state").querySelector('[aria-hidden].max-\\[379px\\]\\:hidden, [aria-hidden].max-\\[559px\\]\\:hidden')!.className;
+  redraw({ savedAt });
+  expect(time()).toBe("max-[379px]:hidden");
+  redraw({ savedAt, scene: scene([seating()]) });
+  expect(time()).toBe("max-[559px]:hidden");
+  expect(screen.getByTestId("guided-save-state").querySelector("span[title] > .sr-only")!.textContent).toContain(clock);
 });

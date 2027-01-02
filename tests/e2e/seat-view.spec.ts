@@ -43,7 +43,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 568],
   const before = JSON.stringify(await scene.read());
   await shot(page, `seat-before-${width}`);
   await view('From a seat').click();
-  await expect(place).toHaveText('Section Stalls, row D, seat 8 · eye height 2.10 m');
+  await expect(place).toHaveText('Section Stalls, row D, seat 8 · eye 2.10 m above the scene floor');
   await expect(panel).toContainText('A view of the design, not a measurement on site.');
   await expect.poll(() => drawn(page)).toBe('perspective');
   await shot(page, `seat-${width}`);
@@ -64,7 +64,7 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 568],
   expect(over.height / under.height).toBeLessThan(0.5);
   await panel.getByRole('button', { name: 'Next seat' }).click();
   await panel.getByRole('button', { name: 'Previous row' }).click();
-  await expect(place).toHaveText('Section Stalls, row C, seat 9 · eye height 1.80 m');
+  await expect(place).toHaveText('Section Stalls, row C, seat 9 · eye 1.80 m above the scene floor');
   await leave.click();
   await expect(panel).toHaveCount(0);
   await expect(view('3D')).toHaveAttribute('aria-pressed', 'true');
@@ -98,6 +98,9 @@ test('3D comes back with its camera and its selection, and Plan as it was', asyn
     // A drag neither turns the view nor picks or moves anything.
     await page.mouse.move(middle.x, middle.y - 200); await page.mouse.down(); await page.mouse.move(middle.x + 150, middle.y - 150, { steps: 4 }); await page.mouse.up();
     await expect(place).toHaveText(/seat 9/);
+    // The drag left the focus on the scene, and the arrows still work there.
+    await page.keyboard.press('ArrowLeft');
+    await expect(place).toHaveText(/seat 8/);
     if (back === '3D') await view('3D').click(); else { await panel.getByRole('button', { name: 'Next seat' }).focus(); await page.keyboard.press('Escape'); }
     await expect(panel).toHaveCount(0);
     await expect(view(back)).toHaveAttribute('aria-pressed', 'true');
@@ -138,6 +141,29 @@ for (const [width, height] of [[1440, 900], [390, 844]]) test(`Sightlines opens 
   await expect(page.getByRole('tab', { name: 'Sightlines' })).toBeFocused();
   await expect(page.getByTestId('sightline-summary')).toBeVisible();
   await shot(page, `seat-sightlines-${width}`);
+});
+
+test('an edit elsewhere keeps the seat while the open Sightlines panel has one of its own, and Shift+X says what it left', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const scene = await stage(context, 'beside', seats), { view, panel, place, said } = parts(page);
+  await page.goto(scene.path);
+  await ready(page);
+  await view('From a seat').click();
+  await panel.getByRole('button', { name: 'Sightlines' }).click();
+  await expect(page.getByTestId('sightline-summary')).toBeVisible();
+  await page.getByRole('button', { name: /^Stalls A1:/ }).press('Enter');
+  await expect(page.getByTestId('seat-detail')).toBeVisible();
+  await view('From a seat').click();
+  await expect(place).toHaveText(/row D, seat 8/);
+  await scene.change({ type: 'move', id: 'door', position: { x: 1, y: 1.25, z: -2 } });
+  // The panel has let go of its seat.
+  await expect(page.getByTestId('seat-detail')).toHaveCount(0);
+  await expect(place).toHaveText(/row D, seat 8/);
+  await expect.poll(() => drawn(page)).toBe('perspective');
+  await page.keyboard.press('Shift+X');
+  await expect(panel).toHaveCount(0);
+  await expect(said).toHaveText('Left the seat. Plan is open.');
+  await expect.poll(() => drawn(page)).toBe('plan');
 });
 
 test('with text at 200% on a phone the controls are under the scene, which opens for them', async ({ page, context }) => {
