@@ -106,6 +106,47 @@ it("loads every recording of a scattered source (#1208)", async () => {
   expect(screen.getByText(/Stem unavailable/)).toBeTruthy();
 });
 
+it("scatters a sound, and adds and takes out recordings (#1208)", async () => {
+  await fetch("/api/projects/p/sounds", { method: "POST" });
+  const more = (n: number): ProjectStem => ({ ...stems[0], assetId: `stem_${n}`, name: `drop ${n}.wav`, state: "released" });
+  stems = [{ ...stems[0], state: "released" }, more(2), more(3), { ...more(4), state: "draft" }, { ...more(5), available: false }];
+  render(<Studio start={base("stage")} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Scatter rain.wav" }));
+  const source = () => { const e = emitters()[0]; if (e.kind !== "scatter") throw new Error(e.kind); return e; };
+  const names = () => source().stems.map((s) => s.assetId);
+  expect(source()).toMatchObject({ name: "rain", position: { x: 0, y: 1.6, z: 0 }, interval: { min: 3, max: 9 } });
+  const group = within(screen.getByRole("group", { name: "Recordings of rain" }));
+  expect(group.queryByRole("button", { name: /^Take / })).toBeNull();
+  // Only sounds that may be used are offered, each once.
+  const offered = () => group.getAllByRole("option").map((o) => o.textContent);
+  expect(offered()).toEqual(["drop 2.wav", "drop 3.wav"]);
+  fireEvent.change(group.getByLabelText("Another recording"), { target: { value: "stem_31" } });
+  press("Add to rain");
+  expect([names(), offered()]).toEqual([["stem_rain", "stem_3"], ["drop 2.wav"]]);
+  await waitFor(() => expect(screen.queryByText(/Stem unavailable/)).toBeNull());
+
+  const heard = fakeAudio();
+  audio.make = () => heard.ctx;
+  press("Play preview");
+  await screen.findByRole("button", { name: "Stop preview" });
+  press("Take rain.wav out of rain");
+  await screen.findByRole("button", { name: "Play preview" });
+  audio.make = null;
+  expect([names(), heard.closed]).toEqual([["stem_3"], true]);
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Recordings of rain" }));
+
+  press("New variation of rain");
+  const row = within(screen.getByTestId(`sound-emitter-${source().id}`)), set = (label: string, value: string) => fireEvent.change(row.getByLabelText(label), { target: { value } });
+  set("Width", "12"); set("Height", ""); set("Higher or lower by up to (semitones)", "2.5");
+  press("Set area and differences for rain");
+  expect(row.getByRole("alert").textContent).toBe("Give the area in metres, from 0 to 1000.");
+  expect(source().region.x).toBe(6);
+  set("Height", "0");
+  press("Set area and differences for rain");
+  expect(row.queryByRole("alert")).toBeNull();
+  expect(source()).toMatchObject({ region: { x: 12, y: 0, z: 6 }, gainVaryDb: 6, pitchVary: 2.5 });
+});
+
 const take = (): Scene => ({ ...base("stage"), settings: { sound: { ...emptySoundLayout(), emitters: [newSource(stems[0], "point", "rain")] } } });
 it("plays a take's released sound to a reviewer, who cannot move it", async () => {
   await fetch("/api/projects/p/sounds", { method: "POST" });

@@ -53,10 +53,11 @@ On 27 December 2026 four mixed signals were compared with other software. pyloud
 A third kind of source, `scatter`, plays many short calls from one editable entry, such as birds in a tree. It holds up to 16 recordings, the time between calls, a region, how much gain and pitch vary, and a seed.
 
 - **Schedule.** `shared/sound/scatter.ts` works out each call from those settings in whole numbers: time in 1/48,000 s, place in millimetres, level in hundredths of a decibel and pitch in hundredths of a semitone. The same seed gives the same calls. With two or more recordings, none plays twice in a row. The rule is named `scenographist.scatter/v1`; a different rule needs a new name, or frozen takes would change.
+- **In Studio.** *Scatter* beside a project sound makes one in the middle of the scene: one recording, a call every 3 to 9 seconds, in an area of 6 × 2 × 6 m. Its recordings, times, area and differences are edited in the sound panel. Only released sounds of the project can be added, each once. Changing the recordings stops a running preview.
 - **Region.** A box around the source's position. It follows and turns with the object the source is attached to.
 - **Preview.** Calls go on the audio clock four seconds ahead. Calls missed while the page slept are not played late. A change to the times or variation is heard when the preview is played again.
 - **Exchange.** A layout with a scatter source is written as `scenographist.sound-layout/v2`, so an older reader refuses it instead of leaving the calls out. Other layouts stay v1. The sound list in a package has one row for each recording.
-- **Not covered.** Calls start with the take and run to its end; no cue can start or stop them. `TakeScheduler` does not play them. The Studio cannot yet add one from a file, which needs stem storage ([#1113](https://github.com/Scenographist/scenographist/issues/1113)).
+- **Not covered.** Calls start with the take and run to its end; no cue can start or stop them. `TakeScheduler` does not play them.
 
 On 27 December 2026 Chromium rendered four seconds of calls. The result matched the offline renderer within 1e-8 without pitch changes and 2e-6 with them. The schedule also matches one worked out in Python from the written rule.
 

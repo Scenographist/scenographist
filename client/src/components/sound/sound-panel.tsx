@@ -14,11 +14,13 @@ import {
   soundscapeStatus,
   validateTransform,
   type Emitter,
+  type ScatterChange,
   type ScatterEmitter,
   type SoundLayout,
 } from "@shared/sound/layout";
 import { ROOM_ACOUSTICS, listenerFromCamera } from "@shared/sound/listener";
 import { toggleSolo } from "@shared/sound/mix";
+import type { StemReference } from "@shared/sound/ports";
 import type { ResolvedStem } from "@shared/sound/stems";
 import {
   MONITOR_OPTIONS,
@@ -97,28 +99,85 @@ function PositionEditor({
   );
 }
 
-/** How often a scatter source calls. "New variation" gives the same calls another order, timing and place. */
-function ScatterEditor({ emitter: e, playing, onCommit }: { emitter: ScatterEmitter; playing: boolean; onCommit: (change: Partial<Pick<ScatterEmitter, "interval" | "seed">>) => void }) {
-  const [error, setError] = useState<string | null>(null), errorId = useId();
-  const commit = (form: HTMLFormElement) => {
-    const fields = new FormData(form), min = Number(fields.get("min")), max = Number(fields.get("max"));
-    if (!(min >= 0.1 && max <= 3600 && min <= max)) return setError("Give two times from 0.1 to 3600 seconds, the shorter one first.");
+/** A recording of the project that may be used now. */
+export interface Recording { name: string; stem: StemReference }
+const sameStem = (a: StemReference, b: StemReference) => a.assetId === b.assetId && a.version === b.version && a.sha256 === b.sha256;
+const MAX_RECORDINGS = 16;
+const AREA = [["x", "Width"], ["y", "Height"], ["z", "Depth"]] as const;
+type Commit = (change: Partial<ScatterChange>) => void;
+
+/** The recordings a scatter source picks from. It keeps at least one. */
+function Recordings({ emitter: e, recordings, onCommit }: { emitter: ScatterEmitter; recordings: Recording[]; onCommit: Commit }) {
+  const [next, setNext] = useState(""), list = useRef<HTMLFieldSetElement>(null);
+  const free = recordings.filter((r) => !e.stems.some((s) => sameStem(s, r.stem)));
+  const chosen = free.find((r) => r.stem.assetId + r.stem.version === next) ?? free[0];
+  // The pressed button may be gone.
+  const change = (stems: StemReference[]) => { onCommit({ stems }); list.current?.focus(); };
+  return (
+    <fieldset ref={list} tabIndex={-1}>
+      <legend>Recordings of {e.name}</legend>
+      <ul>
+        {e.stems.map((s, i) => {
+          const known = recordings.find((r) => sameStem(s, r.stem)), name = known?.name ?? `recording ${i + 1}`;
+          return <li key={i}>{known ? name : `Recording ${i + 1} is not available.`} {e.stems.length > 1 && <button type="button" onClick={() => change(e.stems.filter((_, k) => k !== i))}>Take {name} out of {e.name}</button>}</li>;
+        })}
+      </ul>
+      {e.stems.length >= MAX_RECORDINGS ? <p>A source holds {MAX_RECORDINGS} recordings, and this one is full.</p>
+        : chosen ? <>
+          <label>Another recording <select className="min-h-9 max-w-full border bg-background" value={chosen.stem.assetId + chosen.stem.version} onChange={(ev) => setNext(ev.target.value)}>
+            {free.map((r) => <option key={r.stem.assetId + r.stem.version} value={r.stem.assetId + r.stem.version}>{r.name}</option>)}
+          </select></label>
+          <button type="button" onClick={() => change([...e.stems, chosen.stem])}>Add to {e.name}</button>
+        </> : <p>Upload and allow another sound to add it here. With two or more, no recording plays twice in a row.</p>}
+    </fieldset>
+  );
+}
+
+/** How often, where and how differently a scatter source calls. "New variation" gives the same calls another order, timing and place. */
+function ScatterEditor({ emitter: e, playing, recordings, onCommit }: { emitter: ScatterEmitter; playing: boolean; recordings?: Recording[]; onCommit: Commit }) {
+  const [error, setError] = useState<{ of: "times" | "area"; text: string } | null>(null), errorId = useId();
+  const number = (form: HTMLFormElement, name: string) => { const v = String(new FormData(form).get(name) ?? "").trim(); return v === "" ? NaN : Number(v); };
+  const inside = (v: number, lo: number, hi: number) => v >= lo && v <= hi;
+  const times = (form: HTMLFormElement) => {
+    const min = number(form, "min"), max = number(form, "max");
+    if (!(inside(min, 0.1, 3600) && inside(max, 0.1, 3600) && min <= max)) return setError({ of: "times", text: "Give two times from 0.1 to 3600 seconds, the shorter one first." });
     setError(null);
     onCommit({ interval: { min, max } });
   };
+  const area = (form: HTMLFormElement) => {
+    const region = { x: number(form, "x"), y: number(form, "y"), z: number(form, "z") }, gainVaryDb = number(form, "gain"), pitchVary = number(form, "pitch");
+    if (!AREA.every(([axis]) => inside(region[axis], 0, 1000))) return setError({ of: "area", text: "Give the area in metres, from 0 to 1000." });
+    if (!inside(gainVaryDb, 0, 24) || !inside(pitchVary, 0, 12)) return setError({ of: "area", text: "Give a level from 0 to 24 decibels and a pitch from 0 to 12 semitones." });
+    setError(null);
+    onCommit({ region, gainVaryDb, pitchVary });
+  };
+  const problem = (of: "times" | "area") => error?.of === of && <p id={errorId} role="alert">{error.text}</p>, described = (of: "times" | "area") => (error?.of === of ? errorId : undefined);
   return (
-    <form key={`${e.interval.min}/${e.interval.max}`} onSubmit={(ev) => { ev.preventDefault(); commit(ev.currentTarget); }}>
+    <div>
       <p>{e.stems.length} recording{e.stems.length === 1 ? "" : "s"} · about {Number((120 / (e.interval.min + e.interval.max)).toPrecision(2))} calls a minute · variation {e.seed}</p>
-      <fieldset aria-describedby={error ? errorId : undefined}>
-        <legend>Time between calls (seconds)</legend>
-        <label>Shortest<input name="min" type="number" step="any" min="0.1" max="3600" defaultValue={e.interval.min} /></label>
-        <label>Longest<input name="max" type="number" step="any" min="0.1" max="3600" defaultValue={e.interval.max} /></label>
-        <button type="submit">Set times for {e.name}</button>
-      </fieldset>
-      {error && <p id={errorId} role="alert">{error}</p>}
+      {recordings && <Recordings emitter={e} recordings={recordings} onCommit={onCommit} />}
+      <form key={`${e.interval.min}/${e.interval.max}`} noValidate onSubmit={(ev) => { ev.preventDefault(); times(ev.currentTarget); }}>
+        <fieldset aria-describedby={described("times")}>
+          <legend>Time between calls (seconds)</legend>
+          <label>Shortest<input name="min" type="number" step="any" min="0.1" max="3600" defaultValue={e.interval.min} /></label>
+          <label>Longest<input name="max" type="number" step="any" min="0.1" max="3600" defaultValue={e.interval.max} /></label>
+          <button type="submit">Set times for {e.name}</button>
+        </fieldset>
+        {problem("times")}
+      </form>
+      <form key={[e.region.x, e.region.y, e.region.z, e.gainVaryDb, e.pitchVary].join("/")} noValidate onSubmit={(ev) => { ev.preventDefault(); area(ev.currentTarget); }}>
+        <fieldset aria-describedby={described("area")}>
+          <legend>Area of the calls (metres), and how much they differ</legend>
+          {AREA.map(([axis, label]) => <label key={axis}>{label}<input name={axis} type="number" step="any" min="0" max="1000" defaultValue={e.region[axis]} /></label>)}
+          <label>Quieter by up to (decibels)<input name="gain" type="number" step="any" min="0" max="24" defaultValue={e.gainVaryDb} /></label>
+          <label>Higher or lower by up to (semitones)<input name="pitch" type="number" step="any" min="0" max="12" defaultValue={e.pitchVary} /></label>
+          <button type="submit">Set area and differences for {e.name}</button>
+        </fieldset>
+        {problem("area")}
+      </form>
       <button type="button" onClick={() => onCommit({ seed: (e.seed + 1) >>> 0 })}>New variation of {e.name}</button>
       {playing && <p>Changes to calls are heard when you play the preview again.</p>}
-    </form>
+    </div>
   );
 }
 
@@ -135,6 +194,7 @@ export function SoundPanel({
   isActivation = (event) => event.isTrusted,
   listenOnly = false,
   onRemove,
+  recordings,
   confirm,
 }: {
   layout: SoundLayout;
@@ -153,6 +213,8 @@ export function SoundPanel({
   listenOnly?: boolean;
   /** Offers to take a source out of the layout. */
   onRemove?: (emitterId: string) => void;
+  /** The project's recordings a scatter source may use. Without it, its recordings are not shown. */
+  recordings?: Recording[];
   /** Which sources may still play. Asked at every Play, and every half minute while playing. */
   confirm?: () => Promise<(emitter: Emitter) => boolean>;
 }) {
@@ -375,7 +437,7 @@ export function SoundPanel({
                   Remove {e.name}
                 </button>
               )}
-              {e.kind === "scatter" && !listenOnly && <ScatterEditor emitter={e} playing={playing} onCommit={(change) => onChange(setScatter(layout, e.id, change))} />}
+              {e.kind === "scatter" && !listenOnly && <ScatterEditor emitter={e} playing={playing} recordings={recordings} onCommit={(change) => { if (change.stems) void stop(); onChange(setScatter(layout, e.id, change)); }} />}
               {e.kind !== "ambient" && !listenOnly && (
                 <PositionEditor
                   emitter={e}

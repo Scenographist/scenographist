@@ -19,7 +19,7 @@ test('a sound placed in Studio survives a reload, stays in its take, and plays i
   const api = context.request;
   const project = await payload<{ id: string }>(await api.post('/api/projects', { data: { title: 'Rain', category: 'stage-design', chatType: 'concept' } }), 201);
   const scene = await payload<Scene>(await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Rain', discipline: 'stage', bounds: { width: 10, depth: 10, height: 6 } } }), 201);
-  const saved = async () => ((await payload<Scene>(await api.get(`/api/scenes/${scene.id}`))).settings.sound as { emitters: { id: string; position: { x: number }; stem: { assetId: string } }[] } | undefined)?.emitters ?? [];
+  const saved = async () => ((await payload<Scene>(await api.get(`/api/scenes/${scene.id}`))).settings.sound as { emitters: { id: string; kind: string; position: { x: number }; stem: { assetId: string } }[] } | undefined)?.emitters ?? [];
 
   await page.goto(`/studio/${scene.id}`);
   const sound = page.getByTestId('studio-sound');
@@ -48,6 +48,12 @@ test('a sound placed in Studio survives a reload, stays in its take, and plays i
   await sound.getByRole('button', { name: 'Play preview' }).click();
   await expect(sound.getByRole('button', { name: 'Stop preview' })).toBeVisible();
   await sound.getByRole('button', { name: 'Stop preview' }).click();
+  // One source for many calls (#1208), made and taken out again.
+  await sound.getByRole('button', { name: 'Scatter rain.wav' }).click();
+  await expect.poll(async () => (await saved()).map((e) => e.kind)).toEqual(['point', 'scatter']);
+  await expect(sound.getByText(/^1 recording · about 10 calls a minute/)).toBeVisible();
+  await sound.getByRole('button', { name: 'Remove rain' }).last().click();
+  await expect.poll(async () => (await saved()).length).toBe(1);
   await testInfo.attach('studio.png', { body: await page.screenshot({ path: testInfo.outputPath('studio.png') }), contentType: 'image/png' });
 
   const take = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Opening' } }), 201);
