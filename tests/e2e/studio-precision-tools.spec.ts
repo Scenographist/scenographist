@@ -180,6 +180,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`by keybo
   await expect(row.getByRole('button', { name: 'Aim', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect.poll(aimed).toEqual({ x: -2.5, y: 0.25, z: 1 });
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+  await expect(row.getByRole('button', { name: 'Aim', exact: true })).toBeFocused();
   await expect(row.getByTestId('light-aim')).toHaveText('The focus is at the centre of Bench 1. The light does not follow if the object moves later.');
   await expect(row.getByLabel('Focus x (m)', { exact: true })).toHaveValue('-2.5');
   await fits(page);
@@ -201,12 +203,24 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`by keybo
   await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
   await expect(field).toBeFocused();
   await field.fill('2.51');
-  await field.press('Enter');
+  await field.press('Tab');
+  await expect(row.getByLabel('Trigger')).toBeFocused();
   const kept = Math.round(2.51 * rate.num / rate.den);
   await expect(frame).toHaveValue(String(kept));
   await expect(row.getByTestId('fade-time-kept')).toContainText(`${kept} frames`);
   await fits(page);
   await axe(page, width < 768 ? '[data-testid="guided-sheet"]' : 'aside[aria-label="Precision"]');
+  // Longer than this 3 s score: taken, and said beside the buttons.
+  await row.getByRole('button', { name: '5 seconds', exact: true }).press('Enter');
+  await expect(frame).toHaveValue(String(Math.round(5 * rate.num / rate.den)));
+  await expect(row.getByTestId('fade-time-kept')).toContainText('The score is 3 s long');
+  await field.fill('-1');
+  await field.press('Enter');
+  await expect(row.getByTestId('fade-time-refused')).toBeInViewport();
+  await fits(page);
+  await field.fill('2.51');
+  await field.press('Enter');
+  await expect(frame).toHaveValue(String(kept));
   await field.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await shot(page, `fade-time-${width}`);
   await row.getByRole('button', { name: 'Save score' }).click();

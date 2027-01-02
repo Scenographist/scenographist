@@ -677,8 +677,9 @@ function AimLight({ scene, object, onEdit, disabled }: InspectorSectionProps) {
           <Choice label="Aim at" value={target?.id ?? ""} disabled={disabled} onChange={setChosen}
             options={[{ value: "", label: "Choose an object" }, ...targets.map((o) => ({ value: o.id, label: o.name }))]} />
         </div>
-        <Button size="sm" variant="outline" disabled={disabled || !target}
-          onClick={() => target && !focused(target) && onEdit([{ type: "set params", id: object.id, params: { ...p, focus: { ...target.position } } }])}>Aim</Button>
+        {/* While an edit is saved it keeps the focus (aria-disabled). */}
+        <Button size="sm" variant="outline" className="aria-disabled:opacity-50" disabled={object.locked || !target} aria-disabled={disabled || undefined}
+          onClick={() => !disabled && target && !focused(target) && onEdit([{ type: "set params", id: object.id, params: { ...p, focus: { ...target.position } } }])}>Aim</Button>
       </div>
       <p role="status" className="text-[11px] text-muted-foreground" data-testid="light-aim">
         {aimed ? `The focus is at the centre of ${aimed.name}.` : "Aim puts the focus at the object's centre."} The light does not follow if the object moves later.

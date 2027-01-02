@@ -135,6 +135,10 @@ it("aims at another object's centre in one edit, keeps the focus numbers, and sa
   expect(screen.getByTestId("light-aim").textContent).toMatch(/^Aim puts the focus/);
   scene = accept(scene, [{ type: "set locked", id: "f", locked: true }]); rerender(view());
   expect([choice().disabled, aim().disabled]).toEqual([true, true]);
-  scene = accept(scene, [{ type: "set locked", id: "f", locked: false }]); rerender(view(true));
-  expect([choice().disabled, aim().disabled]).toEqual([true, true]);
+  scene = accept(scene, [{ type: "set locked", id: "f", locked: false }]); rerender(view());
+  // While a save runs the button keeps the focus and does nothing.
+  aim().focus(); rerender(view(true));
+  expect([choice().disabled, aim().disabled, aim().getAttribute("aria-disabled"), document.activeElement]).toEqual([true, false, "true", aim()]);
+  fireEvent.click(aim());
+  expect(edits).toHaveLength(1);
 });
