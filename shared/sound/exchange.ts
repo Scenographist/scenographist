@@ -221,6 +221,10 @@ export async function buildSoundExchange(input: {
       continue;
     }
     const s = state.stem;
+    if (s.copy) {
+      reasons.push(`${key}: only the small copy for listening was read, not the released file`);
+      continue;
+    }
     stems.push({
       assetId: s.reference.assetId,
       version: s.reference.version,

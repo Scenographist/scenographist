@@ -66,6 +66,12 @@ export interface AssetAuthority {
 /** S05's byte store for released assets. Null means the bytes are not there. */
 export interface AssetBytes {
   read(assetId: string, version: number): Promise<Uint8Array | null>;
+  /**
+   * The small copy for playing (#1209) and the digest of the sound it was made
+   * from. Null when there is none to have, and then `read` decides. A store
+   * that serves an export leaves this out.
+   */
+  preview?(assetId: string, version: number): Promise<{ sha256: string; bytes: Uint8Array } | null>;
 }
 
 /** S09's time basis: integer ticks, an integer tick rate and a rational frame rate. */

@@ -26,6 +26,25 @@ export const stemRightsSchema = z
   .refine((r) => r.basis !== "licensed" || r.licence !== "", { message: "Name the licence.", path: ["licence"] });
 export type StemRights = z.infer<typeof stemRightsSchema>;
 
+/** A waveform is kept as this many pairs of lowest and highest sample. */
+export const WAVE_PARTS = 200;
+/** What was measured of a sound when its preview copy was made (#1209). */
+export const stemMeasuresSchema = z.object({
+  /** Null when it is too short or too quiet to measure. */
+  integratedLufs: z.number().nullable(),
+  truePeakDbtp: z.number().nullable(),
+  /** False when it can be heard to click or jump where its end meets its start. */
+  loops: z.boolean(),
+  /** See `packWave`. */
+  wave: z.string().max(WAVE_PARTS * 4).regex(/^([0-9a-f]{4})*$/),
+});
+export type StemMeasures = z.infer<typeof stemMeasuresSchema>;
+const byte = (v: number) => (v + 128).toString(16).padStart(2, "0");
+/** Lowest and highest sample of each part, −127 to 127, as two hex digits each. */
+export const packWave = (w: { low: number[]; high: number[] }) => w.low.map((v, i) => byte(v) + byte(w.high[i])).join("");
+export const unpackWave = (wave: string) =>
+  (wave.match(/.{4}/g) ?? []).map((p) => ({ low: parseInt(p.slice(0, 2), 16) - 128, high: parseInt(p.slice(2), 16) - 128 }));
+
 export const projectStemSchema = z.object({
   assetId: z.string().min(1).max(200),
   projectId: z.string().min(1),
@@ -47,6 +66,8 @@ export const projectStemSchema = z.object({
   releasedAt: z.string().nullable(),
   withdrawnAt: z.string().nullable(),
   url: z.string().min(1),
+  /** Null until the preview copy is made, which happens right after an upload or at the first play. */
+  measures: stemMeasuresSchema.nullable().default(null),
 });
 export type ProjectStem = z.infer<typeof projectStemSchema>;
 

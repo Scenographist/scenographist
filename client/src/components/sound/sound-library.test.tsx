@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@shared/registrations";
 import type { Scene } from "@shared/scene";
 import { DEFAULT_DISTANCE, emptySoundLayout, soundLayoutOf, stemsOf } from "@shared/sound/layout";
-import type { ProjectStem, StemRights } from "@shared/sound/project-stems";
+import { packWave, type ProjectStem, type StemRights } from "@shared/sound/project-stems";
 import { encodeWav16 } from "@shared/sound/wav";
 import { accept, base } from "@/components/lens/lens-test-utils";
 import { fakeAudio } from "@/test/sound/fake-audio";
@@ -24,7 +24,7 @@ beforeEach(async () => {
     asked.push(`${init.method ?? "GET"} ${url}`);
     const s = stems[0];
     if (url.endsWith("/sounds") && init.method === "POST") {
-      if (!stems.length) stems = [{ assetId: "stem_rain", projectId: "p", version: 1, name: "rain.wav", sha256: sha, mediaType: "audio/wav", byteLength: bytes.byteLength, sampleRate: 48_000, channels: 1, frames: 4, bitsPerSample: 16, state: "draft", available: true, rights: null, createdAt: "2026-12-27T00:00:00.000Z", releasedAt: null, withdrawnAt: null, url: "/x" }];
+      if (!stems.length) stems = [{ assetId: "stem_rain", projectId: "p", version: 1, name: "rain.wav", sha256: sha, mediaType: "audio/wav", byteLength: bytes.byteLength, sampleRate: 48_000, channels: 1, frames: 4, bitsPerSample: 16, state: "draft", available: true, rights: null, createdAt: "2026-12-27T00:00:00.000Z", releasedAt: null, withdrawnAt: null, url: "/x", measures: null }];
       return Response.json(stems[0], { status: 201 });
     }
     if (url.startsWith("/api/review/")) {
@@ -286,4 +286,16 @@ it("tells a reviewer that a sound is not available, without the owner's instruct
   expect(box.textContent).not.toMatch(/stem_rain|take-1|Next:/);
   cleanup();
   expect(render(<ReviewSound token="t" grant="" takeId="take-1" scene={base("stage")} />).container.innerHTML).toBe("");
+});
+
+it("shows the measured level, and starts each kind of source at the level for it (#1209)", async () => {
+  await fetch("/api/projects/p/sounds", { method: "POST" });
+  stems[0].state = "released";
+  stems[0].measures = { integratedLufs: -16, truePeakDbtp: -12.04, loops: false, wave: packWave({ low: [-10, 0], high: [20, 0] }) };
+  render(<Studio start={base("stage")} />);
+  await screen.findByText("Loudness −16.0 LUFS. Peak −12.0 dBTP.");
+  expect(screen.getByRole("img", { name: "Waveform of rain.wav" }).querySelector("path")!.getAttribute("d")).toBe("M0.5 -21V11M1.5 -1V1");
+  expect(screen.getByText(/you may hear a click/)).toBeTruthy();
+  expect([newSource(stems[0], "point", "a").gainDb, newSource(stems[0], "ambient", "a").gainDb, newSource(stems[0], "scatter", "a").gainDb]).toEqual([-14, -14, -4]);
+  expect(newSource({ ...stems[0], measures: null }, "point", "a").gainDb).toBe(0);
 });

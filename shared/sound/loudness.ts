@@ -6,6 +6,8 @@
  * not how loud it is in a room.
  */
 
+import { sampleSource, type SampleSource } from "./wav";
+
 export type StemClass = "bed" | "one_shot";
 /** Preview levels in LUFS. Scenographist's own starting points, not a delivery standard. */
 export const TARGET_LUFS: Record<StemClass, number> = { bed: -30, one_shot: -20 };
@@ -31,17 +33,21 @@ const mean = (list: number[]) => list.reduce((s, v) => s + v, 0) / list.length;
 
 /** Integrated loudness in LUFS, or null when it is shorter than one 400 ms block or silent after gating. Every channel counts once, as BS.1770 has it for left, right and mono. */
 export function integratedLoudness(samples: Float32Array[], rate: number): number | null {
-  const frames = samples[0]?.length ?? 0, hop = Math.round(rate / 10), hops = Math.floor(frames / hop);
+  return loudnessOf(sampleSource(samples, rate));
+}
+export function loudnessOf(source: SampleSource): number | null {
+  const hop = Math.round(source.sampleRate / 10), hops = Math.floor(source.frames / hop);
   if (hops < 4) return null;
-  const energy = new Float64Array(hops), [s, h] = kWeighting(rate);
-  for (const channel of samples) {
-    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, z1 = 0, z2 = 0;
-    for (let i = 0; i < hops * hop; i++) {
+  const energy = new Float64Array(hops), [s, h] = kWeighting(source.sampleRate), kept = Array.from({ length: source.channels }, () => [0, 0, 0, 0, 0, 0]);
+  for (let b = 0; b < hops; b++) source.read(b * hop, hop).forEach((channel, c) => {
+    let [x1, x2, y1, y2, z1, z2] = kept[c];
+    for (let i = 0; i < hop; i++) {
       const x = channel[i], y = s.b[0] * x + s.b[1] * x1 + s.b[2] * x2 - s.a[0] * y1 - s.a[1] * y2, z = y - 2 * y1 + y2 - h.a[0] * z1 - h.a[1] * z2;
       x2 = x1; x1 = x; y2 = y1; y1 = y; z2 = z1; z1 = z;
-      energy[Math.floor(i / hop)] += z * z;
+      energy[b] += z * z;
     }
-  }
+    kept[c] = [x1, x2, y1, y2, z1, z2];
+  });
   const blocks = Array.from({ length: hops - 3 }, (_, i) => (energy[i] + energy[i + 1] + energy[i + 2] + energy[i + 3]) / (4 * hop)).filter((p) => lufs(p) > -70);
   if (!blocks.length) return null;
   const gate = lufs(mean(blocks)) - 10, loud = blocks.filter((p) => lufs(p) > gate);
@@ -51,16 +57,33 @@ export function integratedLoudness(samples: Float32Array[], rate: number): numbe
 const TAPS = 12;
 /** Highest level between samples too, in dBTP; −∞ for silence. Oversampled four times below 96 kHz, twice below 192 kHz. */
 export function truePeak(samples: Float32Array[], rate: number): number {
-  const factor = rate < 96_000 ? 4 : rate < 192_000 ? 2 : 1;
+  return truePeakOf(sampleSource(samples, rate));
+}
+const PEAK_PART = 4096;
+export function truePeakOf(source: SampleSource): number {
+  const rate = source.sampleRate, factor = rate < 96_000 ? 4 : rate < 192_000 ? 2 : 1;
   // Windowed sinc, one short filter for each place between two samples.
   const phases = Array.from({ length: factor - 1 }, (_, p) => {
     const at = (p + 1) / factor, raw = Array.from({ length: 2 * TAPS }, (_v, k) => { const t = k - TAPS + 1 - at; return (Math.sin(Math.PI * t) / (Math.PI * t)) * (0.5 + 0.5 * Math.cos((Math.PI * t) / TAPS)); }), sum = raw.reduce((s, v) => s + v, 0);
     return raw.map((v) => v / sum);
   });
+  // No place between two samples can pass the samples around it by more than this.
+  const most = Math.max(0, ...phases.map((f) => f.reduce((s, v) => s + Math.abs(v), 0)));
   let peak = 0;
-  for (const c of samples) for (let i = -TAPS; i < c.length; i++) {
-    if (i >= 0) peak = Math.max(peak, Math.abs(c[i]));
-    for (const f of phases) { let v = 0; for (let k = 0; k < f.length; k++) { const at = i + k - TAPS + 1; if (at >= 0 && at < c.length) v += f[k] * c[at]; } peak = Math.max(peak, Math.abs(v)); }
+  for (let from = -TAPS; from < source.frames; from += PEAK_PART) {
+    // Every place from `from` needs samples on both sides; there is silence outside the sound.
+    const start = from - TAPS + 1, lo = Math.max(0, start), hi = Math.min(source.frames, from + PEAK_PART + TAPS);
+    if (hi <= lo) continue;
+    for (const part of source.read(lo, hi - lo)) {
+      const c = new Float64Array(PEAK_PART + 2 * TAPS);
+      c.set(part, lo - start);
+      let near = 0;
+      for (let i = 0; i < c.length; i++) near = Math.max(near, Math.abs(c[i]));
+      const end = Math.min(PEAK_PART, source.frames - from);
+      for (let i = 0; i < end; i++) peak = Math.max(peak, Math.abs(c[i + TAPS - 1]));
+      if (near * most <= peak) continue;
+      for (const f of phases) for (let i = 0; i < end; i++) { let v = 0; for (let k = 0; k < 2 * TAPS; k++) v += f[k] * c[i + k]; peak = Math.max(peak, Math.abs(v)); }
+    }
   }
   return peak ? 20 * Math.log10(peak) : -Infinity;
 }
@@ -74,7 +97,11 @@ export interface StemLevel {
   limitedBy: "target" | "peak" | "unmeasured";
 }
 export function stemLevel(samples: Float32Array[], rate: number, kind: StemClass): StemLevel {
-  const loudness = integratedLoudness(samples, rate), top = truePeak(samples, rate), peak = Number.isFinite(top) ? top : null, round = (v: number) => Math.round(v * 100) / 100;
+  return levelFor(integratedLoudness(samples, rate), truePeak(samples, rate), kind);
+}
+/** The same from figures measured earlier. */
+export function levelFor(loudness: number | null, top: number | null, kind: StemClass): StemLevel {
+  const peak = top !== null && Number.isFinite(top) ? top : null, round = (v: number) => Math.round(v * 100) / 100;
   if (peak === null) return { integratedLufs: null, truePeakDbtp: null, gainDb: 0, limitedBy: "unmeasured" };
   const room = PEAK_CEILING_DBTP - peak;
   // A short one-shot has no integrated loudness, so only its peak limits it.
@@ -116,6 +143,13 @@ export function loopJoin(samples: Float32Array[], rate: number): LoopJoin {
   }
   return worst!;
 }
+/** The same for a long sound: only the parts that matter at the join are read. */
+export function loopJoinOf(source: SampleSource): LoopJoin {
+  const edge = Math.round(LEVEL_SECONDS * source.sampleRate) + 2;
+  if (source.frames <= 2 * edge) return loopJoin(source.read(0, source.frames), source.sampleRate);
+  const head = source.read(0, edge), tail = source.read(source.frames - edge, edge);
+  return loopJoin(head.map((h, c) => { const both = new Float32Array(2 * edge); both.set(h); both.set(tail[c], edge); return both; }), source.sampleRate);
+}
 /**
  * A seamless loop from a longer take: the last `fade` frames are mixed under
  * the first, so the result is `fade` frames shorter. Equal power, which holds
@@ -134,11 +168,15 @@ export function crossfadeLoop(samples: Float32Array[], fade: number): Float32Arr
 }
 
 /** Lowest and highest sample of each part of the sound, −127 to 127, over all channels: enough to draw a waveform. */
-export function peakSummary(samples: Float32Array[], parts = 400): { frames: number; low: number[]; high: number[] } {
-  const frames = samples[0]?.length ?? 0, n = Math.min(parts, frames), low: number[] = [], high: number[] = [], to = (v: number) => Math.max(-127, Math.min(127, v));
+export function peakSummary(samples: Float32Array[], parts = 400) {
+  return peakSummaryOf(sampleSource(samples, 1), parts);
+}
+export function peakSummaryOf(source: SampleSource, parts = 400): { frames: number; low: number[]; high: number[] } {
+  const frames = source.frames, n = Math.min(parts, frames), low: number[] = [], high: number[] = [], to = (v: number) => Math.max(-127, Math.min(127, v));
   for (let p = 0; p < n; p++) {
     let lo = Infinity, hi = -Infinity;
-    for (const c of samples) for (let i = Math.floor((p * frames) / n), end = Math.floor(((p + 1) * frames) / n); i < end; i++) { if (c[i] < lo) lo = c[i]; if (c[i] > hi) hi = c[i]; }
+    const from = Math.floor((p * frames) / n), end = Math.floor(((p + 1) * frames) / n);
+    for (const c of source.read(from, end - from)) for (let i = 0; i < c.length; i++) { if (c[i] < lo) lo = c[i]; if (c[i] > hi) hi = c[i]; }
     low.push(to(Math.floor(lo * 127))); high.push(to(Math.ceil(hi * 127)));
   }
   return { frames, low, high };

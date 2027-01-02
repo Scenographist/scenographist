@@ -5,7 +5,9 @@ import { ApiError, badRequest } from "../lib/errors";
 import { readProjectFileBody } from "../lib/projectFileBody";
 import { mediaResponse, readMedia } from "../lib/media-response";
 import { STEM_MEDIA_TYPE, WAV_TYPES, stemRightsSchema } from "../../shared/sound/project-stems";
-import { addStem, listStems, ownerStemKey, releaseStem, stemVersion, withdrawStem } from "../services/sound-stems";
+import { addStem, listStems, ownerStem, releaseStem, stemVersion, withdrawStem } from "../services/sound-stems";
+import { projectFilePrefix } from "../services/projectFiles";
+import { soundPreview } from "../services/sound-previews";
 import { ownedProject } from "./projects";
 
 const sounds = new Hono<AppEnv>();
@@ -18,6 +20,13 @@ async function upload(c: Context<AppEnv>, assetId?: string) {
   let name = c.req.header("x-filename") ?? "";
   try { name = decodeURIComponent(name); } catch { /* Keep the name as it was sent. */ }
   const { stem, created } = await addStem(c.env, { userId, projectId, bytes: await readProjectFileBody(c.req.raw), name, assetId });
+  // The copy for playing is made after the answer. If that fails, the first play makes it.
+  if (stem.available && !stem.measures) {
+    const making = soundPreview(c.env, userId, projectId, stem.sha256).catch((e) => console.error("Sound preview not made", e instanceof Error ? e.message : e));
+    let later: typeof c.executionCtx | undefined;
+    try { later = c.executionCtx; } catch { /* Only a direct call in a test has none. */ }
+    if (later) later.waitUntil(making); else await making;
+  }
   return c.json(stem, created ? 201 : 200);
 }
 
@@ -43,19 +52,28 @@ sounds.post("/api/projects/:id/sounds/:assetId/:version/withdraw", async (c) => 
   return c.json(await withdrawStem(c.env, userId, projectId, c.req.param("assetId"), stemVersion(c.req.param("version"))));
 });
 
-/** The bytes of a sound. Never kept by the browser, so withdrawing it ends the next play. */
-export async function stemResponse(c: Context<AppEnv>, key: string) {
+/**
+ * The bytes of a sound, or its small copy for playing. Never kept by the browser,
+ * so withdrawing it ends the next play. The caller has decided that it may be read.
+ */
+export async function stemResponse(c: Context<AppEnv>, at: { userId: string; projectId: string; sha256: string }, as: "audio" | "preview") {
+  const key = as === "audio" ? projectFilePrefix(at.userId, at.projectId) + at.sha256 : await soundPreview(c.env, at.userId, at.projectId, at.sha256);
   const media = await readMedia(c.env.BUCKET, key, c.req.raw, "Sound not found");
   if (media instanceof Response) return media;
   return mediaResponse(media.object, new Headers({
     "Content-Type": STEM_MEDIA_TYPE, etag: media.object.httpEtag, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    // Which sound this is, also when the bytes are its copy.
+    "X-Sound-Sha256": at.sha256,
   }), media.range);
 }
 
-sounds.get("/api/projects/:id/sounds/:assetId/:version/audio", async (c) => {
-  const userId = c.get("userId"), projectId = c.req.param("id");
+async function play(c: Context<AppEnv>, as: "audio" | "preview") {
+  const userId = c.get("userId"), projectId = c.req.param("id")!;
   await ownedProject(c.env.DB, projectId, userId);
-  return stemResponse(c, await ownerStemKey(c.env, userId, projectId, c.req.param("assetId"), stemVersion(c.req.param("version"))));
-});
+  const sha256 = await ownerStem(c.env, userId, projectId, c.req.param("assetId")!, stemVersion(c.req.param("version")!));
+  return stemResponse(c, { userId, projectId, sha256 }, as);
+}
+sounds.get("/api/projects/:id/sounds/:assetId/:version/audio", (c) => play(c, "audio"));
+sounds.get("/api/projects/:id/sounds/:assetId/:version/preview", (c) => play(c, "preview"));
 
 export default sounds;

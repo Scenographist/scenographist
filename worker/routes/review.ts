@@ -1,6 +1,6 @@
 import { recordRevoked } from "../services/withdrawals";
 import { stemResponse } from "./sounds";
-import { reviewStemKey, reviewStems, stemVersion } from "../services/sound-stems";
+import { reviewStem, reviewStems, stemVersion } from "../services/sound-stems";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -24,6 +24,7 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
  *   GET  /api/review/:token/sounds           the take's sounds that are released now
  *   GET  /api/review/:token/sounds/:assetId/:version/audio  a released sound of the take
+ *   GET  /api/review/:token/sounds/:assetId/:version/preview  its small copy for playing
  *   POST /api/review/:token/comments         pin or reply      (comment links;
  *                                            Idempotency-Key replays, #138)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
@@ -828,10 +829,13 @@ review.get("/api/review/:token/sounds", async (c) => {
   c.header("Cache-Control", "private, no-store");
   return c.json(await reviewStems(c.env, userId, projectId, take));
 });
-review.get("/api/review/:token/sounds/:assetId/:version/audio", async (c) => {
+async function playLinkSound(c: Context<AppEnv>, as: "audio" | "preview") {
   const { userId, projectId, take } = await linkSound(c);
-  return stemResponse(c, await reviewStemKey(c.env, userId, projectId, take, c.req.param("assetId"), stemVersion(c.req.param("version"))));
-});
+  const sha256 = await reviewStem(c.env, userId, projectId, take, c.req.param("assetId")!, stemVersion(c.req.param("version")!));
+  return stemResponse(c, { userId, projectId, sha256 }, as);
+}
+review.get("/api/review/:token/sounds/:assetId/:version/audio", (c) => playLinkSound(c, "audio"));
+review.get("/api/review/:token/sounds/:assetId/:version/preview", (c) => playLinkSound(c, "preview"));
 
 /**
  * #138: an optional `Idempotency-Key` header names one submission, so a Retry

@@ -107,20 +107,38 @@ export function readWavInfo(
   return { problem: fmt ? "no_data" : "no_format" };
 }
 
-/** Deinterleaved samples in [-1, 1]. The source bytes are not modified. */
+/** A sound that is read in parts, so a long one is never held as samples all at once. */
+export interface SampleSource {
+  channels: number;
+  frames: number;
+  sampleRate: number;
+  /** Frames `from` up to `from + count`, one array for each channel. */
+  read(from: number, count: number): Float32Array[];
+}
+export const sampleSource = (samples: Float32Array[], sampleRate: number): SampleSource => ({
+  channels: samples.length, frames: samples[0]?.length ?? 0, sampleRate, read: (from, count) => samples.map((c) => c.subarray(from, from + count)),
+});
+export const wavSource = (bytes: Uint8Array, info: WavInfo): SampleSource => ({
+  channels: info.channels, frames: info.frames, sampleRate: info.sampleRate, read: (from, count) => readWavSamples(bytes, info, from, count),
+});
+
+/** Deinterleaved samples in [-1, 1], of the whole file or a part of it. The source bytes are not modified. */
 export function readWavSamples(
   bytes: Uint8Array,
   info: WavInfo,
+  from = 0,
+  count = info.frames - from,
 ): Float32Array[] {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const out = Array.from(
     { length: info.channels },
-    () => new Float32Array(info.frames),
+    () => new Float32Array(count),
   );
   const width = info.bitsPerSample / 8;
-  for (let f = 0; f < info.frames; f++)
+  for (let f = 0; f < count; f++)
     for (let c = 0; c < info.channels; c++) {
-      const at = info.dataOffset + (f * info.channels + c) * width;
+      const at =
+        info.dataOffset + ((from + f) * info.channels + c) * width;
       let s: number;
       if (info.encoding === "pcm-float") s = v.getFloat32(at, true);
       else if (width === 2) s = v.getInt16(at, true) / 32768;

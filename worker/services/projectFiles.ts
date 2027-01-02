@@ -19,6 +19,10 @@ export const projectThumbnailKey = (userId: string, projectId: string, fileId: s
   `${projectThumbnailPrefix(userId, projectId)}${fileId}`;
 const projectThumbnailPrefix = (userId: string, projectId: string) => `${userRoot(userId)}projects/${projectId}/thumbs/`;
 
+/** The copy of a sound that browsers play (#1209), outside the Files prefix like a small picture. */
+export const soundPreviewPrefix = (userId: string, projectId: string) => `${userRoot(userId)}projects/${projectId}/previews/`;
+export const soundPreviewKey = (userId: string, projectId: string, fileId: string) => `${soundPreviewPrefix(userId, projectId)}${fileId}`;
+
 /** A project file that may be used now, or null when it is absent or its check was withdrawn (#363). */
 export async function usableProjectFile(env: Env, userId: string, projectId: string, fileId: string): Promise<R2Object | null> {
   const file = await env.BUCKET.head(projectFilePrefix(userId, projectId) + fileId);
@@ -34,7 +38,7 @@ export const nativeTakeProjectPrefix = (userId: string, projectId: string) =>
 
 /** Remove project uploads, native take files and private copies held for a scan, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {
-  for (const prefix of [projectFilePrefix(userId, projectId), projectThumbnailPrefix(userId, projectId), nativeTakeProjectPrefix(userId, projectId)]) {
+  for (const prefix of [projectFilePrefix(userId, projectId), projectThumbnailPrefix(userId, projectId), soundPreviewPrefix(userId, projectId), nativeTakeProjectPrefix(userId, projectId)]) {
     let cursor: string | undefined;
     do {
       const page = await env.BUCKET.list({ prefix, cursor });

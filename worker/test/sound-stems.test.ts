@@ -8,7 +8,10 @@ import { TEST_ORIGIN, json, registerUser, request, requestAs, resetDatabase, typ
 import { MAX_REQUEST_BYTES } from "../middleware/bodyLimit";
 import { encodeWav16 } from "../../shared/sound/wav";
 import { MAX_PROJECT_FILE_BYTES, type ProjectFile } from "../../shared/files";
-import { MAX_PROJECT_STEMS, projectStemSchema, type ProjectStem } from "../../shared/sound/project-stems";
+import { MAX_PROJECT_STEMS, WAVE_PARTS, projectStemSchema, unpackWave, type ProjectStem } from "../../shared/sound/project-stems";
+import { decodeProxy } from "../../shared/sound/proxy";
+import { deleteProjectFiles, projectFilePrefix, soundPreviewKey, soundPreviewPrefix } from "../services/projectFiles";
+import { soundPreview } from "../services/sound-previews";
 
 let owner: TestUser, other: TestUser, project: string, scene: string;
 
@@ -65,12 +68,12 @@ it("records what an uploaded WAV holds, as a draft, and lists its file in the pr
     projectId: project, version: 1, name: "wind bed.wav", byteLength: bytes.byteLength, sampleRate: 44_100, channels: 2,
     frames: 480, bitsPerSample: 16, state: "draft", available: true, rights: null,
   });
-  expect(await list()).toEqual([stem]);
+  expect(await list()).toEqual([{ ...stem, measures: expect.anything() }]);
   const files = (await (await requestAs(owner, `/api/projects/${project}/files`)).json()) as ProjectFile[];
   expect(files).toMatchObject([{ id: stem.sha256, contentType: "audio/wav", size: bytes.byteLength }]);
   // The same bytes again, as after a lost answer, are the same sound.
   const again = await post(`/api/projects/${project}/sounds`, bytes);
-  expect([again.status, await again.json()]).toEqual([200, stem]);
+  expect([again.status, await again.json()]).toEqual([200, { ...stem, measures: expect.anything() }]);
 });
 
 it("refuses the wrong format and size in plain words, and stores nothing", async () => {
@@ -113,7 +116,7 @@ it("keeps to the storage limit of the account, also for a next version", async (
   expect(await list()).toEqual([]);
   const first = await add(bytes);
   expect(await refusal(await within(`${at}/${first.assetId}`, tone(0.6), 2 * bytes.byteLength - 1))).toEqual(full);
-  expect(await list()).toEqual([first]);
+  expect(await list()).toEqual([{ ...first, measures: expect.anything() }]);
 });
 
 it("releases only with a statement of rights, which then stays as it is", async () => {
@@ -285,4 +288,65 @@ it("serves a reviewer every recording of a scattered source, and only those (#12
   expect([(await heard(token, bird)).status, (await heard(token, owl)).status, (await heard(token, crow)).status]).toEqual([200, 200, 404]);
   const listed = (await (await request(`/api/review/${token}/sounds`)).json()) as { assetId: string }[];
   expect(listed.map((s) => s.assetId).sort()).toEqual([bird.assetId, owl.assetId].sort());
+});
+
+const rain = (seconds = 1) => encodeWav16([Float32Array.from({ length: 48_000 * seconds }, (_, i) => 0.25 * Math.sin((2 * Math.PI * 200 * i) / 48_000))], 48_000);
+const previews = async () => (await env.BUCKET.list({ prefix: soundPreviewPrefix(owner.id, project) })).objects.map((o) => o.key.split("/").at(-1));
+const copyOf = (s: ProjectStem) => `/api/projects/${project}/sounds/${s.assetId}/${s.version}/preview`;
+it("makes a small copy after an upload, with its level and waveform (#1209)", async () => {
+  const bytes = rain(), stem = await add(bytes);
+  await expect.poll(previews).toEqual([stem.sha256]);
+  const [{ measures }] = await list();
+  // A full-scale sine is −3.01 LUFS in one channel near 1 kHz; this one is 12 dB lower.
+  expect(measures).toMatchObject({ truePeakDbtp: -12.04, loops: true });
+  expect(measures!.integratedLufs).toBeGreaterThan(-17);
+  expect(measures!.integratedLufs).toBeLessThan(-15);
+  expect(unpackWave(measures!.wave)).toHaveLength(WAVE_PARTS);
+  expect(unpackWave(measures!.wave)[3]).toEqual({ low: -32, high: 32 });
+
+  const res = await requestAs(owner, copyOf(stem)), copy = new Uint8Array(await res.arrayBuffer());
+  expect([res.status, res.headers.get("X-Sound-Sha256"), res.headers.get("Cache-Control")]).toEqual([200, stem.sha256, "private, no-store"]);
+  expect(copy.length).toBeLessThan(bytes.length / 7);
+  expect(decodeProxy(copy)).toMatchObject({ sampleRate: 24_000, frames: 24_000 });
+  // The copy is not one of the project's files.
+  expect(await (await requestAs(owner, `/api/projects/${project}/files`)).json()).toHaveLength(1);
+});
+
+it("makes a missing copy at the first play, for a reviewer too, and only of what they may hear", async () => {
+  const stem = await add(rain());
+  await expect.poll(previews).toEqual([stem.sha256]);
+  await env.BUCKET.delete(soundPreviewKey(owner.id, project, stem.sha256));
+  const { token } = await linkWith(stem), asked = () => request(`/api/review/${token}/sounds/${stem.assetId}/${stem.version}/preview`);
+  expect(await refusal(await asked())).toEqual({ status: 404, error: "Sound not found" });
+  expect((await requestAs(other, copyOf(stem))).status).toBe(404);
+  expect(await previews()).toEqual([]);
+  await release(stem);
+  const res = await asked();
+  expect([res.status, decodeProxy(new Uint8Array(await res.arrayBuffer()))?.frames]).toEqual([200, 24_000]);
+  expect(await previews()).toEqual([stem.sha256]);
+  await act(stem, "withdraw");
+  expect((await asked()).status).toBe(404);
+  expect((await requestAs(owner, copyOf(stem))).status).toBe(404);
+});
+
+it("removes the copy with its file, and with its project", async () => {
+  const stem = await add(rain()), kept = await add(rain(2));
+  await expect.poll(async () => (await previews()).length).toBe(2);
+  expect((await requestAs(owner, `/api/projects/${project}/files/${stem.sha256}?confirm=used`, { method: "DELETE" })).status).toBe(204);
+  expect(await previews()).toEqual([kept.sha256]);
+  expect((await requestAs(owner, copyOf(stem))).status).toBe(404);
+  await deleteProjectFiles(env, owner.id, project);
+  expect(await previews()).toEqual([]);
+});
+
+it("keeps no copy of a file that went while it was being made", async () => {
+  const stem = await add(rain());
+  await expect.poll(previews).toEqual([stem.sha256]);
+  await env.BUCKET.delete(soundPreviewKey(owner.id, project, stem.sha256));
+  const put = env.BUCKET.put.bind(env.BUCKET), bucket = new Proxy(env.BUCKET, { get: (b, k) => k === "put" ? async (...args: Parameters<typeof put>) => {
+    await b.delete(projectFilePrefix(owner.id, project) + stem.sha256);
+    return put(...args);
+  } : typeof b[k as keyof R2Bucket] === "function" ? (b[k as keyof R2Bucket] as unknown as (...a: unknown[]) => unknown).bind(b) : b[k as keyof R2Bucket] });
+  await expect(soundPreview({ ...env, BUCKET: bucket }, owner.id, project, stem.sha256)).rejects.toMatchObject({ status: 404 });
+  expect(await previews()).toEqual([]);
 });
