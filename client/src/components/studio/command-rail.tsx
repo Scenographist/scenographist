@@ -893,7 +893,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const decide = proposal && (
     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
       {selected.length > 0 && !stale && !unseen && <Button size="sm" variant="ghost" onClick={() => setOriginal(!original)}>{original ? "Show the change" : "Show original"}</Button>}
-      {proposed && visitor?.start && <Button size="sm" variant="ghost" disabled={waiting || applying || rejecting} onClick={(e) => visitor.start!(proposed, e.currentTarget)}>Show it as a visitor</Button>}
+      {proposed && visitor?.start && <Button size="sm" variant="ghost" disabled={waiting || applying || rejecting} aria-label="Show it as a visitor" onClick={(e) => visitor.start!(proposed, e.currentTarget)}>{/* Beside what changed there is less room: a longer row would push that text over the scene. */changed && !sheet ? "As a visitor" : "Show it as a visitor"}</Button>}
       {changed && stale && talk?.unchecked && <Button size="sm" variant="outline" disabled={offline} onClick={() => void session?.recheck()}>Check again</Button>}
       {(changed ? !stale && !!means && (proposal.verdict === "lost" || proposal.verdict === "ask-again") : stale || (proposal.saved && !operations.length)) && <Button size="sm" variant="outline" disabled={planning || rejecting || offline} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
       <Button size="sm" variant="outline" disabled={applying || rejecting || (!!proposal.saved && offline)} onClick={reject}>{!proposal.saved && (unanswered || !operations.length) ? "Close" : "Reject"}</Button>
