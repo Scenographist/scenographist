@@ -94,6 +94,29 @@ it("refuses a page that cannot be drawn whole, and the others still open", async
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("does not call a page shown, or mark it, while it is being drawn again", async () => {
+  let held = false;
+  const waiting = () => {
+    expect(screen.getByRole("status").textContent).toBe("Drawing page 1 of 2…");
+    expect(screen.queryByTestId("source-mark")).toBeNull();
+  };
+  const open = async () => {
+    held = false;
+    show(Promise.resolve(pdf(2, async page => { if (page === 2) throw new Error("broken"); if (held) await new Promise(() => {}); })));
+    await screen.findByText("Page 1 of 2.");
+    held = true;
+  };
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Enlarge" }));
+  waiting();
+  cleanup();
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  waiting();
+});
+
 it("does not pass off a page with an unreadable scan as an empty one", async () => {
   show(Promise.resolve(pdf(1, undefined, undefined, [{}, null])));
   expect((await screen.findByRole("alert")).textContent).toBe("Page 1 could not be drawn whole, so it is not shown.");

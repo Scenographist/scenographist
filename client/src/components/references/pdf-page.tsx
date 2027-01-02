@@ -99,14 +99,15 @@ export function PdfPage({ url, page, region }: { url: string; page: number; regi
   }, [pdf, number, near]);
 
   const shown = drawn?.number === number && !failed;
-  const go = (next: number) => { setFailed(null); setNumber(next); };
+  // A new drawing starts on an empty canvas, so no page is shown until it ends.
+  const go = (next: number) => { setFailed(null); setDrawn(null); setNumber(next); };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         {pdf && <>
           <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === 1} onClick={() => { if (number > 1) go(number - 1); }}>Previous page</Button>
           <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === pdf.numPages} onClick={() => { if (number < pdf.numPages) go(number + 1); }}>Next page</Button>
-          {!failed && <Button type="button" size="sm" variant="outline" onClick={() => setNear(on => !on)}>{near ? "Fit the page" : "Enlarge"}</Button>}
+          {!failed && <Button type="button" size="sm" variant="outline" onClick={() => { setDrawn(null); setNear(on => !on); }}>{near ? "Fit the page" : "Enlarge"}</Button>}
         </>}
         <a className="underline" href={`${url}#page=${number}`} target="_blank" rel="noreferrer">Open page {number}</a>
       </div>
