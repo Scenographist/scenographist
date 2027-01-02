@@ -1,8 +1,8 @@
 /**
  * Takes panel (#10): a version tree with branches, a contact sheet rendered
- * from one stored camera, and a compare view with a wipe and a tinted overlay
- * over a list of differences. Opened from the top bar, with t, or from the
- * command palette.
+ * from one stored camera, the scene's history, and a compare view with a plan, a
+ * wipe and a tinted overlay over a list of differences. Opened from the top bar,
+ * with t, or from the command palette.
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import { FROZEN_STEP_MAX_DEFINITIONS, FROZEN_STEP_MAX_OCCURRENCES, stepPartEligi
 import {
   describeDifference,
   diffScenes,
+  LENGTH_TOLERANCE,
   summarise,
   takesSettings,
   workingSceneDiffers,
@@ -46,6 +47,9 @@ import { ComponentChanges, useComponentDelta } from "./component-changes";
 import { PublishTake } from "./publish-take";
 import { ReviewReturn } from "./review-return";
 import { FrozenCells } from "./frozen-cells";
+import { PlanCompare } from "./plan-compare";
+import { SceneHistoryList } from "./scene-history";
+import { SeparateDesign } from "./separate-design";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
@@ -268,15 +272,48 @@ function tintExtras(diff: TakeDifference[]): ViewportExtras {
   };
 }
 
+const fine = (metres: number) => formatLength(metres, undefined, 2);
 function differenceValue(d: TakeDifference) {
   if (d.kind === "moved")
-    return `Δ ${formatLength(d.distance!)} (x ${formatLength(d.delta!.x)}, y ${formatLength(d.delta!.y)}, z ${formatLength(d.delta!.z)})${d.rotation ? `, turned ${d.rotation.y.toFixed(1)}°` : ""}`;
+    return [
+      ...(d.distance! >= LENGTH_TOLERANCE ? [`Δ ${fine(d.distance!)} (x ${fine(d.delta!.x)}, y ${fine(d.delta!.y)}, z ${fine(d.delta!.z)})`] : []),
+      ...(d.rotation ? [`turned ${(d.rotation.y || d.rotation.x || d.rotation.z).toFixed(1)}°`] : []),
+    ].join(", ");
   if (d.kind === "resized")
-    return `${formatLength(d.before!.width)} × ${formatLength(d.before!.depth)} × ${formatLength(d.before!.height)} → ${formatLength(d.after!.width)} × ${formatLength(d.after!.depth)} × ${formatLength(d.after!.height)}`;
+    return `${fine(d.before!.width)} × ${fine(d.before!.depth)} × ${fine(d.before!.height)} → ${fine(d.after!.width)} × ${fine(d.after!.depth)} × ${fine(d.after!.height)}`;
   return "";
 }
 
-/** A compact take picker for one side of Compare; the other side's take is disabled. */
+/** The working scene as one side of Compare, where the other sides are take ids. */
+const NOW = "now";
+type Side = Take | typeof NOW;
+const sideId = (side: Side) => (side === NOW ? NOW : side.id);
+const sideName = (side: Side) => (side === NOW ? "the scene as it is now" : `Take ${side.number}`);
+
+const across = ({ width, depth, height }: Scene["bounds"]) => `${fine(width)} × ${fine(depth)} × ${fine(height)}`;
+/** The scene's own size before and after, when it changed by as much as is listed. No object's difference holds it. */
+const sizeChange = (a: Scene, b: Scene): [string, string] | null =>
+  (["width", "depth", "height"] as const).some((k) => Math.abs(a.bounds[k] - b.bounds[k]) >= LENGTH_TOLERANCE) ? [across(a.bounds), across(b.bounds)] : null;
+
+/**
+ * What differs, in a sentence. "Only" and "nothing" are said when the two
+ * documents prove it: the list leaves out small changes, finishes and settings.
+ */
+export function verdict(a: Scene, b: Scene, differences: TakeDifference[]): string {
+  const names = new Map(differences.map((d) => [d.objectId, d.name]));
+  const size = sizeChange(a, b);
+  const rest = (s: Scene) => ({ ...s, ...(size ? { bounds: a.bounds } : {}), objects: s.objects.filter((o) => !names.has(o.id)) });
+  const others = workingSceneDiffers(rest(a), rest(b));
+  const small = `but something smaller or of another kind differs: a finish, a detail${size ? " or a setting" : ", a setting or the scene's size"}.`;
+  const sized = size ? `The scene's size changed from ${size[0]} to ${size[1]} (width × depth × height). ` : "";
+  if (!names.size) return size ? `${sized}${others ? `No other change of 5 cm or more, ${small}` : "Nothing else differs."}` : others ? `No change of 5 cm or more, ${small}` : "Nothing differs.";
+  const all = Array.from(names.values());
+  const who = all.length > 3 ? `${all.length} pieces` : all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0];
+  const verb = all.length === 1 ? "differs" : "differ";
+  return sized + (others ? `${who} ${verb}. No other change of 5 cm or more, ${small}` : `${size ? "Apart from that, only" : "Only"} ${who} ${verb}.`);
+}
+
+/** A compact picker for one side of Compare; the other side's choice is disabled. */
 function SidePicker({
   side,
   value,
@@ -297,13 +334,14 @@ function SidePicker({
         aria-label={`Take ${side}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-7 rounded-sm border bg-background px-1 font-mono text-xs"
+        className="min-h-11 max-w-[calc(100vw-5rem)] rounded-sm border bg-background px-1 font-mono text-xs sm:min-h-7"
       >
         {takes.map((t) => (
           <option key={t.id} value={t.id} disabled={t.id === other}>
             Take {t.number} · {t.name}
           </option>
         ))}
+        <option value={NOW} disabled={other === NOW}>The scene as it is now</option>
       </select>
     </label>
   );
@@ -316,70 +354,105 @@ export function Compare({
   takes,
   onPair,
   onShowObject,
+  start = "wipe",
+  unsaved,
+  onClose,
 }: {
-  a: Take;
-  b: Take;
+  a: Side;
+  b: Side;
   scene: Scene;
   /** With takes and onPair, Compare shows A and B pickers to change the pair in place. */
   takes?: Take[];
   onPair?: (a: string, b: string) => void;
   /** Selects a piece in the working scene. */
   onShowObject?: (objectId: string) => void;
+  /** How it is drawn first. */
+  start?: "plan" | "wipe";
+  /** Why the scene on screen is not all saved; empty when it is. */
+  unsaved?: string;
+  onClose?: () => void;
 }) {
-  const [mode, setMode] = useState<"wipe" | "overlay">("wipe"),
+  const [mode, setMode] = useState<"plan" | "wipe" | "overlay">(start),
     [split, setSplit] = useState(50);
-  const left = useTake(a.id),
-    right = useTake(b.id);
+  const idA = sideId(a), idB = sideId(b), live = a === NOW || b === NOW;
+  const left = useTake(a === NOW ? null : idA),
+    right = useTake(b === NOW ? null : idB);
+  const before = a === NOW ? scene : left.data?.snapshot,
+    after = b === NOW ? scene : right.data?.snapshot;
   const diff = useQuery<{ differences: TakeDifference[] }>({
-    queryKey: [`/api/takes/${a.id}/diff/${b.id}`],
+    queryKey: [`/api/takes/${idA}/diff/${idB}`],
+    enabled: !live,
   });
-  const components = useComponentDelta(left.data?.snapshot, right.data?.snapshot, a.id, b.id);
-  const sideA = useMemo(() => left.data?.snapshot && { id: a.id, number: a.number, snapshot: left.data.snapshot }, [left.data, a.id, a.number]),
-    sideB = useMemo(() => right.data?.snapshot && { id: b.id, number: b.number, snapshot: right.data.snapshot }, [right.data, b.id, b.number]);
+  // The server only knows takes; the same function answers here for the scene
+  // on screen, and when that request fails.
+  const local = live || !!diff.error;
+  const differences = useMemo(
+    () => (local ? before && after && diffScenes(before, after) : diff.data?.differences),
+    [local, before, after, diff.data],
+  );
+  const size = before && after && sizeChange(before, after), count = (differences?.length ?? 0) + (size ? 1 : 0);
+  const said = useMemo(() => (before && after && differences ? verdict(before, after, differences) : ""), [before, after, differences]);
+  // Components and sightlines read two frozen takes.
+  const components = useComponentDelta(live ? undefined : before, live ? undefined : after, idA, idB);
+  const sideA = useMemo(() => (a !== NOW && left.data?.snapshot ? { id: a.id, number: a.number, snapshot: left.data.snapshot } : null), [left.data, idA]),
+    sideB = useMemo(() => (b !== NOW && right.data?.snapshot ? { id: b.id, number: b.number, snapshot: right.data.snapshot } : null), [right.data, idB]);
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
-  const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
+  const extras = useMemo(() => tintExtras(differences ?? []), [differences]);
   const pickers =
     takes && onPair ? (
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <SidePicker side="A" value={a.id} other={b.id} takes={takes} onChange={(id) => onPair(id, b.id)} />
+        <SidePicker side="A" value={idA} other={idB} takes={takes} onChange={(id) => onPair(id, idB)} />
         <span aria-hidden>→</span>
-        <SidePicker side="B" value={b.id} other={a.id} takes={takes} onChange={(id) => onPair(a.id, id)} />
+        <SidePicker side="B" value={idB} other={idA} takes={takes} onChange={(id) => onPair(idA, id)} />
+        {onClose && <Button size="sm" variant="ghost" className="ml-auto min-h-11 sm:min-h-8" onClick={onClose}>Close compare</Button>}
       </div>
     ) : null;
-  if (!left.data?.snapshot || !right.data?.snapshot)
+  const unread = [left, right].filter((side) => side.error && !side.data);
+  if (!before || !after)
     return (
-      <section aria-label="Compare takes" className="space-y-2">
+      <section aria-label="Compare takes" data-compare tabIndex={-1} className="space-y-2">
         {pickers}
-        <p role="status">Loading takes…</p>
+        {unread.length ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+            <p>The takes could not be read: {serverReason(unread[0].error!)}</p>
+            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-9" disabled={unread.some((side) => side.isFetching)} onClick={() => unread.forEach((side) => void side.refetch())}>Retry</Button>
+          </div>
+        ) : (
+          <p role="status">Loading takes…</p>
+        )}
       </section>
     );
   const drag = (e: React.PointerEvent) => {
     const rect = box.current!.getBoundingClientRect();
     setSplit(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)));
   };
-  const differences = diff.data?.differences;
   return (
-    <section aria-label="Compare takes" className="space-y-2">
+    <section aria-label="Compare takes" data-compare tabIndex={-1} className="space-y-2 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring">
       {pickers}
       <div className="flex flex-wrap items-center gap-1 text-xs">
         <span className="mr-2">
-          Take {a.number} ↔ Take {b.number}
+          {sideName(a)} ↔ {sideName(b)}
         </span>
-        {(["wipe", "overlay"] as const).map((m) => (
-          <Button key={m} size="sm" variant={mode === m ? "secondary" : "ghost"} onClick={() => setMode(m)} className="capitalize">
+        {(["plan", "wipe", "overlay"] as const).map((m) => (
+          <Button key={m} size="sm" variant={mode === m ? "secondary" : "ghost"} aria-pressed={mode === m} onClick={() => setMode(m)} className="min-h-11 capitalize sm:min-h-8">
             {m}
           </Button>
         ))}
       </div>
-      <div ref={box} className="relative h-72 border select-none">
+      <p role="status" className="text-sm">{said}</p>
+      {live && unsaved && <p className="text-xs text-muted-foreground">The scene here is the one on screen: {unsaved}.</p>}
+      {mode === "plan" && differences && (
+        <PlanCompare a={before} b={after} from={sideName(a)} to={sideName(b)} differences={differences} />
+      )}
+      <div ref={box} hidden={mode === "plan"} className="relative h-72 border select-none">
         {mode === "wipe" ? (
           <>
             <div className="absolute inset-0">
-              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="left" />
+              <Viewport scene={before} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="left" />
             </div>
             <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="right" />
+              <Viewport scene={after} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="right" />
             </div>
             <div
               role="slider"
@@ -400,8 +473,8 @@ export function Compare({
               }}
             />
           </>
-        ) : (
-          <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} extras={extras} />
+        ) : mode === "overlay" && (
+          <Viewport scene={after} assetUrl={assetUrl} readOnly cameraPose={camera} extras={extras} />
         )}
       </div>
       {mode === "overlay" && (
@@ -421,25 +494,31 @@ export function Compare({
       )}
       {differences && (
         <p className="text-xs text-muted-foreground">
-          {differences.length} {differences.length === 1 ? "difference" : "differences"} from Take {a.number} to Take{" "}
-          {b.number}
+          {count} {count === 1 ? "difference" : "differences"} from {sideName(a)} to {sideName(b)}
         </p>
       )}
       <table className="w-full text-xs font-mono" aria-label="Differences">
         <tbody>
-          {differences?.length === 0 && (
+          {size && (
+            <tr>
+              <td className="py-1 pr-2">Resized</td>
+              <td className="pr-2">The scene</td>
+              <td className="pr-2" colSpan={2}>{size.join(" → ")}</td>
+            </tr>
+          )}
+          {differences && count === 0 && (
             <tr>
               <td className="text-muted-foreground">
                 {components && components.counts.preserved < components.lines.length
                   ? "Nothing here moved or changed size by 5 cm or more, or was swapped, added or removed. What changed on the pieces is under Components."
-                  : "No differences."}
+                  : "Nothing to list."}
               </td>
             </tr>
           )}
           {differences?.map((d, i) => (
             <tr key={i} className="border-t">
               <td className="py-1 pr-2 capitalize">{d.kind}</td>
-              <td className="pr-2">{d.name}</td>
+              <td className="pr-2 [overflow-wrap:anywhere]">{d.name}</td>
               <td className="pr-2">{differenceValue(d)}</td>
               <td className="text-right">
                 <ProvenanceTag value={d.provenance} />
@@ -448,8 +527,16 @@ export function Compare({
           ))}
         </tbody>
       </table>
-      <ComponentChanges a={sideA!} b={sideB!} delta={components} scene={scene} onShow={onShowObject} />
-      <SightlineReviewPanel a={left.data} b={right.data} />
+      <p className="text-xs text-muted-foreground">
+        Moves and size changes under 5 cm are not listed, nor are changes to finishes, details and settings.
+        {live && " Components and sightlines can be compared between two takes only."}
+      </p>
+      {sideA && sideB && (
+        <>
+          <ComponentChanges a={sideA} b={sideB} delta={components} scene={scene} onShow={onShowObject} />
+          <SightlineReviewPanel a={left.data!} b={right.data!} />
+        </>
+      )}
     </section>
   );
 }
@@ -507,7 +594,7 @@ export function TakesPanel({
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
   const list = useQuery<TakeList>({ queryKey: key, enabled: open, staleTime: 0 });
-  const [view, setView] = useState<"tree" | "sheet">("tree"),
+  const [view, setView] = useState<"tree" | "sheet" | "history">("tree"),
     [focus, setFocus] = useState<string | null>(initialTakeId ?? null),
     [picked, setPicked] = useState<string[]>([]),
     [comparing, setComparing] = useState<[string, string] | null>(null),
@@ -519,6 +606,9 @@ export function TakesPanel({
     [rendering, setRendering] = useState<string | null>(null),
     [publishing, setPublishing] = useState<string | null>(null),
     [reviewing, setReviewing] = useState<string | null>(null),
+    [separating, setSeparating] = useState<string | null>(null),
+    // By take, so a typed name is still there after a look at another view.
+    [separateNames, setSeparateNames] = useState<Record<string, string | undefined>>({}),
     [confirming, setConfirming] = useState<{ kind: Switch; take: Take; revision: number; from?: string; changes: string; since?: number } | null>(null),
     [moved, setMoved] = useState<{ now: string; back: string; branchedFrom?: number } | null>(null);
   useEffect(() => {
@@ -635,6 +725,7 @@ export function TakesPanel({
   const waiting = unsaved || (working === "comparing" ? "comparing the working scene with the current take" : "");
   const panel = useRef<HTMLDivElement>(null);
   const confirmed = useRef<string | null>(null);
+  const openedCompare = useRef<string | null>(null);
   const confirmSwitch = (saveFirst: boolean) => {
     if (!confirming) return;
     confirmed.current = confirming.take.id;
@@ -646,6 +737,17 @@ export function TakesPanel({
     // The scene may have changed since the refusal: show what would be lost now.
     if (take && (kind === "restore" || kind === "branch")) takeAction(kind, take);
     else send(request);
+  };
+  /** Against the current take; the current take itself against the scene as it is now. */
+  const compareFrom = (take: Take) => {
+    openedCompare.current = take.id;
+    setComparing([take.id, current && current.id !== take.id ? current.id : NOW]);
+    // Already open, or drawn once this has rendered.
+    setTimeout(() => panel.current?.querySelector<HTMLElement>("[data-compare]")?.focus());
+  };
+  const closeCompare = () => {
+    setComparing(null);
+    focusFirstOf([panel.current?.querySelector<HTMLElement>(`[data-compare-take="${openedCompare.current}"]`), panel.current]);
   };
   const startRename = (take: Take) => {
     setRenaming(take.id);
@@ -697,6 +799,7 @@ export function TakesPanel({
     const idle = () => !pending && !confirming;
     const off = [
       registerShortcut({ id: "takes-save", label: "Takes: save a take", key: "shift+t", run: save, enabled: idle }),
+      registerShortcut({ id: "takes-history", label: "Takes: history of changes", key: "", run: () => setView("history") }),
     ];
     if (view === "tree")
       off.push(
@@ -718,6 +821,8 @@ export function TakesPanel({
         ...(onExport ? [registerShortcut({ id: "takes-export", label: `Takes: export Take ${focused.number}`, key: "", run: () => exportTake(focused), enabled: idle })] : []),
         registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
         registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
+        registerShortcut({ id: "takes-compare", label: `Takes: compare Take ${focused.number}`, key: "", run: () => compareFrom(focused), enabled: idle }),
+        registerShortcut({ id: "takes-separate-design", label: `Takes: start a separate design from Take ${focused.number}`, key: "", run: () => setSeparating(focused.id), enabled: idle }),
         registerShortcut({ id: "takes-review-return", label: `Takes: review a return for Take ${focused.number}`, key: "", run: () => setReviewing(focused.id), enabled: idle }),
         registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
         registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
@@ -736,7 +841,24 @@ export function TakesPanel({
   }, [open, rendering, missing?.id]);
   const renderingTake = takes.find((t) => t.id === rendering);
   const byId = (id: string) => takes.find((t) => t.id === id);
-  const pair = comparing && byId(comparing[0]) && byId(comparing[1]) ? [byId(comparing[0])!, byId(comparing[1])!] : null;
+  const side = (id: string): Side | undefined => (id === NOW ? NOW : byId(id));
+  const pair = comparing && side(comparing[0]) && side(comparing[1]) ? [side(comparing[0])!, side(comparing[1])!] : null;
+  const comparison = pair && (
+    <Compare
+      a={pair[0]}
+      b={pair[1]}
+      scene={scene}
+      takes={takes}
+      start={view === "tree" ? "plan" : "wipe"}
+      unsaved={unsaved}
+      onShowObject={onShowObject}
+      onClose={closeCompare}
+      onPair={(a, b) => {
+        setComparing([a, b]);
+        setPicked([a, b].filter((id) => id !== NOW));
+      }}
+    />
+  );
   const compareWhy =
     picked.length === 2
       ? ""
@@ -783,11 +905,14 @@ export function TakesPanel({
           />
         )}
         <div className="flex flex-wrap gap-1 my-3">
-          <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} onClick={() => setView("tree")}>
+          <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} aria-pressed={view === "tree"} onClick={() => setView("tree")}>
             Tree
           </Button>
-          <Button size="sm" variant={view === "sheet" ? "secondary" : "ghost"} onClick={() => setView("sheet")}>
+          <Button size="sm" variant={view === "sheet" ? "secondary" : "ghost"} aria-pressed={view === "sheet"} onClick={() => setView("sheet")}>
             Contact sheet
+          </Button>
+          <Button size="sm" variant={view === "history" ? "secondary" : "ghost"} aria-pressed={view === "history"} onClick={() => setView("history")}>
+            History
           </Button>
           <Button size="sm" className="ml-auto" disabled={pending} onClick={save}>
             Save take <kbd className="ml-2">⇧T</kbd>
@@ -845,18 +970,23 @@ export function TakesPanel({
               />
             </div>
           ))}
+        {/* A list that could not be read again stays, with what is being typed in it. */}
+        {list.error && list.data && <p role="alert" className="mb-2 text-xs">The takes could not be read again, so this list may be out of date: {serverReason(list.error)}</p>}
         {list.isLoading ? (
           <p role="status">Loading takes…</p>
-        ) : list.error ? (
+        ) : list.error && !list.data ? (
           <p role="alert">{serverReason(list.error)}</p>
+        ) : view === "history" ? (
+          <SceneHistoryList scene={scene} takes={takes} />
         ) : view === "tree" ? (
           <>
+            {comparison && <div className="mb-4 border-b pb-4">{comparison}</div>}
             {takes.length === 1 && (
               <div className="border border-dashed p-4 text-xs mb-3 space-y-1">
                 <p>This scene has one take.</p>
                 <p className="text-muted-foreground">
                   Save a take before trying an option; restore or branch from any take later. Assets are stored
-                  once, so a take costs almost nothing. Compare needs two takes.
+                  once, so a take costs almost nothing. Compare… shows what has changed since.
                 </p>
               </div>
             )}
@@ -979,6 +1109,19 @@ export function TakesPanel({
                         >
                           Approve <kbd className="ml-1 text-muted-foreground">A</kbd>
                         </Button>
+                        <Button size="sm" variant="ghost" className="min-h-11 sm:min-h-9" disabled={pending} data-compare-take={take.id} onClick={() => compareFrom(take)}>
+                          Compare…
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="min-h-11 sm:min-h-9"
+                          disabled={pending}
+                          aria-expanded={separating === take.id}
+                          onClick={() => setSeparating(separating === take.id ? null : take.id)}
+                        >
+                          Separate design…
+                        </Button>
                         {onExport && (
                           <Button size="sm" variant="ghost" className="min-h-11 sm:min-h-9" disabled={pending} onClick={() => exportTake(take)}>
                             Export…
@@ -1015,6 +1158,21 @@ export function TakesPanel({
                       )}
                       {publishing === take.id && <PublishTake take={take} onClose={() => setPublishing(null)} />}
                     </div>
+                    {separating === take.id && (
+                      <div className="basis-full min-w-0">
+                        <SeparateDesign
+                          take={take}
+                          scene={scene}
+                          name={separateNames[take.id]}
+                          onName={(name) => setSeparateNames((names) => ({ ...names, [take.id]: name }))}
+                          onClose={() => {
+                            setSeparating(null);
+                            focusFirstOf([panel.current?.querySelector<HTMLElement>(`[data-take-row="${take.id}"]`), panel.current]);
+                          }}
+                          onOpenScene={() => onOpenChange(false)}
+                        />
+                      </div>
+                    )}
                     {reviewing === take.id && (
                       <div className="basis-full min-w-0">
                         <ReviewReturn take={take} scene={scene} onClose={() => setReviewing(null)} />
@@ -1071,19 +1229,7 @@ export function TakesPanel({
                 </span>
               )}
             </div>
-            {pair && (
-              <Compare
-                a={pair[0]}
-                b={pair[1]}
-                scene={scene}
-                takes={takes}
-                onShowObject={onShowObject}
-                onPair={(a, b) => {
-                  setComparing([a, b]);
-                  setPicked([a, b]);
-                }}
-              />
-            )}
+            {comparison}
           </div>
         )}
       </SheetContent>

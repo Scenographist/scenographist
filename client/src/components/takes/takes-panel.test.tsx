@@ -727,3 +727,81 @@ it("Export… on a take closes the panel, then opens the Export sheet on that ta
   await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
   expect(onExport).not.toHaveBeenCalled();
 });
+
+it("Compare… opens the take against the current one in plan, takes focus, and Close gives it back", async () => {
+  for (const t of takes) replies[`GET /api/takes/${t.id}`] = { body: { ...t, snapshot: scene } };
+  replies["GET /api/takes/t1/diff/t4"] = { body: { differences: [] } };
+  await setup();
+  const button = within(row(1)).getByRole("button", { name: "Compare…" });
+  fireEvent.click(button);
+  expect(await screen.findByText("Nothing differs.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "plan" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("plan-compare")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("region", { name: "Compare takes" })));
+  fireEvent.click(screen.getByRole("button", { name: "Close compare" }));
+  expect(screen.queryByRole("region", { name: "Compare takes" })).toBeNull();
+  expect(document.activeElement).toBe(button);
+});
+
+it("Compare… on the current take uses the scene as it is now, without asking the server", async () => {
+  const bench: Scene["objects"][number] = {
+    id: "bench", name: "Bench 1", kind: "box", parentId: null, group: "props", role: "bench", params: {}, position: { x: 0, y: 0.5, z: 0 }, size: { width: 1, height: 1, depth: 1 },
+    rotation: { x: 0, y: 0, z: 0 }, status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false, provenance: "exact",
+  };
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [bench] } } };
+  await setup(null, () => {}, { ...scene, objects: [{ ...bench, position: { ...bench.position, x: 0.9 } }] });
+  fireEvent.click(within(row(4)).getByRole("button", { name: "Compare…" }));
+  expect(await screen.findByText("Only Bench 1 differs.")).toBeTruthy();
+  expect(screen.getByText("Bench 1 · 0.90 m")).toBeTruthy();
+  expect(screen.getByText(/Components and sightlines can be compared between two takes only/)).toBeTruthy();
+  expect(calls.some((c) => c.url.includes("/diff/"))).toBe(false);
+});
+
+it("compare: a take that cannot be read says so and can be read again; a failed diff is worked out here", async () => {
+  replies["GET /api/takes/t1"] = { status: 503, body: { error: "Busy" } };
+  replies["GET /api/takes/t1/diff/t4"] = { status: 503, body: { error: "Busy" } };
+  await setup();
+  fireEvent.click(within(row(1)).getByRole("button", { name: "Compare…" }));
+  expect(await screen.findByText("The takes could not be read: Busy")).toBeTruthy();
+  replies["GET /api/takes/t1"] = { body: { ...takes[0], snapshot: scene } };
+  fireEvent.click(within(screen.getByRole("region", { name: "Compare takes" })).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Nothing differs.")).toBeTruthy();
+});
+
+it("Separate design… opens under its own take, and a failed reload of the list keeps what is typed", async () => {
+  const client = await setup();
+  fireEvent.click(within(row(2)).getByRole("button", { name: "Separate design…" }));
+  const name = within(row(2)).getByLabelText("Name of the new scene") as HTMLInputElement;
+  expect(name.value).toBe("Test scene, option B");
+  fireEvent.change(name, { target: { value: "Wider" } });
+  replies["GET /api/scenes/scene/takes"] = { status: 503, body: { error: "Busy" } };
+  await act(async () => { await client.invalidateQueries({ queryKey: ["/api/scenes/scene/takes"] }); });
+  expect(await screen.findByText(/could not be read again, so this list may be out of date: Busy/)).toBeTruthy();
+  expect((within(row(2)).getByLabelText("Name of the new scene") as HTMLInputElement).value).toBe("Wider");
+});
+
+it("Separate design…: the typed name is still there after History and after another take's form", async () => {
+  replies["GET /api/scenes/scene/ops?since=0"] = { body: [] };
+  await setup();
+  const field = (n: number) => within(row(n)).getByLabelText("Name of the new scene") as HTMLInputElement;
+  const open = (n: number) => fireEvent.click(within(row(n)).getByRole("button", { name: "Separate design…" }));
+  open(2);
+  fireEvent.change(field(2), { target: { value: "Wider" } });
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  fireEvent.click(screen.getByRole("button", { name: "Tree" }));
+  expect(field(2).value).toBe("Wider");
+  open(1);
+  expect(field(1).value).toBe("Test scene, option B");
+  open(2);
+  expect(field(2).value).toBe("Wider");
+});
+
+it("compare: a changed scene size is said, listed and counted", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, bounds: { ...scene.bounds, width: scene.bounds.width + 4 } } } };
+  await setup();
+  fireEvent.click(within(row(4)).getByRole("button", { name: "Compare…" }));
+  expect(await screen.findByText(/^The scene's size changed from .* Nothing else differs\.$/)).toBeTruthy();
+  expect(within(screen.getByRole("table", { name: "Differences" })).getByRole("row", { name: /Resized The scene .* → / })).toBeTruthy();
+  expect(screen.queryByText("Nothing to list.")).toBeNull();
+  expect(screen.getByText("1 difference from Take 4 to the scene as it is now")).toBeTruthy();
+});

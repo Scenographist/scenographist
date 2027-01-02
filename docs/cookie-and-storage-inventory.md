@@ -25,7 +25,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (38)
+## Local and session storage (39)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
@@ -66,6 +66,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist:image-layout:<sceneId>` | sessionStorage | `client/src/components/studio/from-image.tsx` | The job this tab is waiting for, so that a reload or another mode does not lose it and invite a second one. The server checks the owner on every request. | until the tab is closed |
 | `scenographist:plan-calibration:<scene.id>` | sessionStorage | `client/src/components/experience/plan-calibration.tsx` | purpose to be confirmed | until the tab is closed |
 | `scenographist:scenes:last:<accountId>` | localStorage | `client/src/pages/dashboard.tsx` | Scoped to the account, so another account on this device never sees it. | until the app or the person clears it |
+| `separate-design:<takeId>` | sessionStorage | `client/src/components/takes/separate-design.tsx` | A separate design that was asked for from a take, kept so that asking again never makes two scenes. | until the tab is closed |
 | `theme` | localStorage | `client/src/components/theme-provider.tsx` | purpose to be confirmed | until the app or the person clears it |
 
 ## IndexedDB and Cache Storage (0)
