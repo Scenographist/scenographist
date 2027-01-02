@@ -43,6 +43,8 @@ it("says where the area is in words, and says so when the picture cannot be open
 it("opens a PDF at its page, and names a model part", () => {
   show({ kind: "pdf", fileId, page: 3, region });
   expect(screen.getByRole("link", { name: "Open page 3" }).getAttribute("href")).toBe(`/api/projects/p/files/${fileId}#page=3`);
+  // The page is drawn, and its reader loaded, only once it is opened here.
+  expect(screen.getByRole("button", { name: "View page 3 here" })).toBeTruthy();
   cleanup();
   expect(show({ kind: "glb", fileId, node: 4, frame: { up: "Y", handedness: "right", unit: "m" } }).textContent).toBe("Model part 4, read in metres with Y up.");
 });

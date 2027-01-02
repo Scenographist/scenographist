@@ -1,0 +1,32 @@
+PDF reader
+
+Distributed with the application from the exact npm package pdfjs-dist@6.5.438
+("legacy" build). The npm tarball SHA-512 integrity is recorded in
+package-lock.json. The reader and its worker are emitted as hashed same-origin
+assets by Vite and load only when a PDF opens. The files it asks for by name are
+served from /assets/pdfjs-6.5.438/, never from a third-party CDN.
+
+PDF.js (Apache-2.0): https://github.com/mozilla/pdf.js
+Copyright 2024 Mozilla Foundation
+Full license: Apache-2.0.txt
+
+core-js (MIT), inside the reader and its worker: https://github.com/zloirock/core-js
+Copyright (c) 2013-2025 Denis Pushkarev (zloirock.ru),
+2025-2026 CoreJS Company (core-js.io)
+MIT terms: the same text as in meshoptimizer-MIT.txt, under the notice above
+
+The licenses below are served next to the files they cover, in the folder named:
+
+Adobe CMap resources (BSD-3-Clause)             cmaps/LICENSE
+Foxit Symbol and Dingbats fonts (BSD-3-Clause)  standard_fonts/LICENSE_FOXIT
+OpenJPEG (BSD-2-Clause)                         wasm/LICENSE_OPENJPEG, LICENSE_PDFJS_OPENJPEG
+PDFium JBIG2 decoder (BSD-3-Clause, Apache-2.0) wasm/LICENSE_JBIG2, LICENSE_PDFJS_JBIG2
+qcms (MIT)                                      wasm/LICENSE_QCMS, LICENSE_PDFJS_QCMS
+CGATS001 colour profile (CC0-1.0)               iccs/LICENSE
+
+Not distributed: Liberation Sans (GPL-2.0 with a font exception), the serif and
+typewriter fonts, the QuickJS script engine and the decoders for browsers without
+WebAssembly. vite.config.ts leaves them out.
+
+No modifications to the worker, fonts, character maps or decoder bytes. Wrapper
+integration lives in client/src/components/references/pdf-page.tsx.
