@@ -144,7 +144,12 @@ export function SeatLook({ scene, seats, mobile, below, hidden, back, onLeave, o
         event.stopPropagation();
         onLeave();
       }}>
-      <p data-testid="seat-place" className="basis-full">{place(seat)}</p>
+      {/* On a phone on its side the two run on as one text: a long name of a section then adds no line over the view. */}
+      <p className={cn("contents", mobile && "landscape:block landscape:basis-full")}>
+        <span data-testid="seat-place" className="basis-full">{place(seat)}</span>
+        {mobile && <span className="hidden landscape:inline">. </span>}
+        <span className="order-last flex-1 basis-52 text-muted-foreground">A view of the design, not a measurement on site.</span>
+      </p>
       {ways.map(({ key, glyph, label, to }) => (
         // At the end of a row the button keeps the focus.
         <Button key={key} size="sm" type="button" variant="outline" className="min-h-11 min-w-11 px-2" aria-label={label} aria-keyshortcuts={key} aria-disabled={!to || undefined} onClick={() => go(to)}>
@@ -153,7 +158,6 @@ export function SeatLook({ scene, seats, mobile, below, hidden, back, onLeave, o
       ))}
       {onSightlines && <Button size="sm" type="button" variant="ghost" className="min-h-11 px-2" onClick={onSightlines}>Sightlines</Button>}
       <Button ref={leaveButton} size="sm" type="button" className="min-h-11 px-2" aria-label="Leave seat" aria-keyshortcuts="Escape" onClick={onLeave}>{mobile ? "Leave" : "Leave seat"}</Button>
-      <p className="flex-1 basis-52 text-muted-foreground">A view of the design, not a measurement on site.</p>
     </div>
   );
 }

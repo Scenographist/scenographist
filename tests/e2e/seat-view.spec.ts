@@ -62,6 +62,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 568],
   // It aims at the stage, so the middle of the view stays in sight.
   const [over, under] = [(await panel.boundingBox())!, (await page.getByTestId('guided-scene').boundingBox())!];
   expect(over.height / under.height).toBeLessThan(0.5);
+  // Also with a longer name, or a font that runs a little wider.
+  expect(await panel.evaluate((el) => { el.style.letterSpacing = '.06em'; const { height } = el.getBoundingClientRect(); el.style.letterSpacing = ''; return height; }) / under.height).toBeLessThan(0.5);
   await panel.getByRole('button', { name: 'Next seat' }).click();
   await panel.getByRole('button', { name: 'Previous row' }).click();
   await expect(place).toHaveText('Section Stalls, row C, seat 9 · eye 1.80 m above the scene floor');
