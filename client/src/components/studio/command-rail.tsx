@@ -10,7 +10,7 @@
  * text, the question and the proposal. Without one it uses the scene's own routes,
  * which can also apply a part of a proposal and paid work (#1474).
  */
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MutableRefObject } from "react";
+import { forwardRef, useContext, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -30,6 +30,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { objectBox, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { useWhatChanged, WhatChanged, whatItMeans } from "@/components/sessions/stale-proposal";
 import { AskVoice, type AskVoiceHandle } from "./ask-voice";
+import { NoCredits } from "./no-credits";
 import type { ViewportExtras } from "./viewport";
 import { WorkspaceEditDialog } from "./workspace-edit-dialog";
 
@@ -563,7 +564,11 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   };
   const rows = proposal?.rows ?? [], conflict = talk?.conflict;
   const operations = rows.filter((r): r is Extract<RailRow, { kind: "operation" }> => r.kind === "operation");
-  const selected = operations.filter((r) => checked.has(r.index));
+  // With no credits available a row with a price is left out, and the free ones still apply. Not in an Apply that was
+  // sent: sending it again only finds out what became of it.
+  const empty = useContext(NoCredits);
+  const waits = (row: RailRow) => !!empty && !applying && !unanswered && row.kind === "operation" && row.credits > 0;
+  const selected = operations.filter((r) => checked.has(r.index) && !waits(r));
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
   // The server's words when there is nothing to choose or apply.
   const answer = (!rows.length && proposal?.message) || null;
@@ -589,7 +594,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // The buttons go off while the proposal is checked again, and with them the focus they had.
   const within = useRef(false);
   useEffect(() => { if (within.current && nothingFocused()) status.current?.focus(); }, [proposal, stale]);
-  const canApply = !!proposal && !!selected.length && !applying && !rejecting && !(!!choice && !operations.length) && !stale && !unseen && !folded && !(bar && waiting) && !offline;
+  const canApply = !!proposal && !!selected.length && !applying && !rejecting && !(!!choice && !operations.length) && !stale && !unseen && !folded && !(bar && waiting) && !offline
+    // A session applies its proposal as a whole.
+    && !(proposal.saved && operations.some(waits));
   // What was sent may be applied: another selection would be another request, and could not tell.
   const fixed = applying || unanswered || !!proposal?.saved;
   const applySelected = () => {
@@ -616,8 +623,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const draw = useRef(onGhosts);
   draw.current = onGhosts;
   useEffect(() => {
-    draw.current(proposal && !stale && !original && !folded ? railExtras(scene, operations.filter((r) => checked.has(r.index)), past.was) : undefined);
-  }, [proposal, checked, stale, original, folded, past.was]);
+    draw.current(proposal && !stale && !original && !folded ? railExtras(scene, selected, past.was) : undefined);
+  }, [proposal, checked, empty, stale, original, folded, past.was]);
   const open = proposal ? (changed && !folded ? "changed" : operations.length > 0 || "answer") : conflict ? "answer" : false;
   useEffect(() => onProposal?.(open), [onProposal, open]);
   const failure = planning || applying ? null : error ?? (outdated && proposal ? "The scene changed since this preview. Nothing was applied." : null);
@@ -668,11 +675,12 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             <input
               type="checkbox"
               aria-label={`${row.tool} ${row.objectName}`}
-              disabled={row.kind === "blocked"}
+              disabled={row.kind === "blocked" || waits(row)}
+              aria-describedby={waits(row) ? `${ids}-waits-${row.index}` : undefined}
               // Not disabled while it waits for an answer: that would drop the focus.
               aria-disabled={fixed || undefined}
               className={row.kind === "blocked" || fixed ? "opacity-60" : undefined}
-              checked={row.kind === "operation" && checked.has(row.index)}
+              checked={row.kind === "operation" && checked.has(row.index) && !waits(row)}
               onChange={(e) => {
                 if (fixed) return;
                 const next = new Set(checked);
@@ -687,6 +695,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               {row.kind === "operation"
                 ? row.changes.map((c, j) => <span key={j}> · {changeText(c)}</span>)
                 : <span className="block text-destructive">{row.reason}</span>}
+              {waits(row) && <span id={`${ids}-waits-${row.index}`} className="block">Left out. {empty!.why}</span>}
             </span>
             {row.kind === "operation" && (
               <span className={row.free ? "text-muted-foreground" : ""}>

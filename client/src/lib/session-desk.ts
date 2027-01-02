@@ -57,6 +57,8 @@ export const applicable = (rows: RailRow[]) => new Set(rows.flatMap((r) => (r.ki
 /** The refusals of a session have a code beside their sentence. */
 const refusal = (e: unknown) => /"problem":"([\w-]+)"/.exec((e as Error).message)?.[1];
 const named = (question: string) => (question.charAt(0).toUpperCase() + question.slice(1)).slice(0, TITLE);
+/** A request that no session has yet, typed before the payment page opened in this tab. */
+const LEFT_TEXT = "scenographist.left-request";
 export const SHOW_WORST = "Show the worst seat";
 const MOVED = " The scene has changed since then.";
 export const messagesKey = (sessionId: string) => [`/api/sessions/${sessionId}/messages`];
@@ -75,6 +77,8 @@ export class SessionDesk {
   /** Saves with no answer: one of them may be what the server has now. */
   private sent: Typed[] = [];
   private saving = false;
+  /** Words that this tab keeps while the payment page is open. */
+  private left = "";
   private timer?: ReturnType<typeof setTimeout>;
   private syncing: Promise<void> | null = null;
   /** Counts what this page asked, so that an older reading of the session does not undo it. */
@@ -490,10 +494,34 @@ export class SessionDesk {
   /** Words that no server has. */
   unsaved = () => {
     const now = this.now();
-    return !!now.text.trim() && !this.isSaved(now);
+    return !!now.text.trim() && now.text !== this.left && !this.isSaved(now);
   };
+  /** Before the payment page opens in this tab. Without a session no server has the words, so the tab keeps them for this account. */
+  leaveToPay = (account: string) => {
+    const { text, mentions } = this.memory.current ?? BLANK;
+    if (this.state.sessionId || !text.trim()) return void this.save();
+    try {
+      sessionStorage.setItem(LEFT_TEXT, JSON.stringify({ account, scene: this.scene.id, text, mentions }));
+      this.left = text;
+    } catch { /* Storage is off: the browser asks before it leaves. */ }
+  };
+  private forget() {
+    this.left = "";
+    try { sessionStorage.removeItem(LEFT_TEXT); } catch { /* Storage is off. */ }
+  }
+  /** Back from it: only the words, and nothing is sent. */
+  back(account: string) {
+    try {
+      const left = JSON.parse(sessionStorage.getItem(LEFT_TEXT) ?? "null") as { account: string; scene: string; text: string; mentions: { id: string; name: string }[] } | null;
+      if (left?.account !== account || left.scene !== this.scene.id) return;
+      this.forget();
+      this.change({ text: left.text, mentions: left.mentions });
+    } catch { /* The same. */ }
+  }
   /** After each change of the field. */
   typed = () => {
+    // Back on this same page, and other words since: what the tab kept is old.
+    if (this.left && this.left !== this.now().text) this.forget();
     if (!this.state.sessionId || this.timer || this.isSaved()) return;
     this.later(SAVE_EVERY);
   };
@@ -594,6 +622,7 @@ export function sessionDesk(client: QueryClient, account: string, scene: Scene, 
     // Under its new name too, until the address has it: the rail and its field stay as they are.
     desk = new SessionDesk(client, scene, asked, (id) => known.set(key(id), desk!));
     known.set(key(asked), desk);
+    if (!asked) desk.back(account);
   } else if (asked && asked === desk.state.sessionId) {
     known.forEach((other, name) => { if (other === desk && name !== key(asked)) known.delete(name); });
   }

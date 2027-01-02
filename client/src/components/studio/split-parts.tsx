@@ -3,7 +3,7 @@
  * run, then the run's progress with Cancel, a failure with Retry, and the
  * visual-only notice. The parts arrive through the scene like any other edit.
  */
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useContext, useEffect, useState, useRef } from "react";
 import { serverReason } from "@/lib/request-reason";
 import { paidRequest, priceChanged } from "@/lib/paid-request";
 import { apiRequest } from "@/lib/queryClient";
@@ -12,6 +12,7 @@ import type { SceneObject } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { NoCredits, NoCreditsNote } from "./no-credits";
 
 type Granularity = "simple" | "balanced" | "detailed";
 export interface SplitEstimate {
@@ -173,6 +174,7 @@ export function SplitParts({
     };
   }, [base, refresh, loadEstimate]);
 
+  const empty = useContext(NoCredits);
   const active = job && (job.status === "queued" || job.status === "running");
   useEffect(() => {
     if (!active) return;
@@ -242,6 +244,8 @@ export function SplitParts({
     (estimate.hasModel
       ? null
       : "Dress this object with a model before splitting it.");
+  // Another reason is said instead. A missing price is not a free one.
+  const waits = !!empty && !blocked && estimate.price?.credits !== 0;
   return (
     <section
       aria-label="Split into parts"
@@ -300,8 +304,8 @@ export function SplitParts({
       ) : (
         <Button
           size="sm"
-          disabled={disabled || busy || !!blocked}
-          aria-describedby={blocked ? "split-blocked" : undefined}
+          disabled={disabled || busy || !!blocked || waits}
+          aria-describedby={blocked ? "split-blocked" : waits ? "split-no-credits" : undefined}
           onClick={() => void call(base, { granularity }, true)}
         >
           Split into parts
@@ -312,6 +316,7 @@ export function SplitParts({
           {blocked}
         </p>
       )}
+      {waits && !active && <NoCreditsNote id="split-no-credits" />}
       {job?.status === "failed" && (
         <div data-testid="split-failed" className="space-y-1">
           <p role="alert" className="text-destructive">
@@ -321,7 +326,8 @@ export function SplitParts({
             <Button
               size="sm"
               variant="outline"
-              disabled={busy || !!blocked}
+              disabled={busy || !!blocked || waits}
+              aria-describedby={waits ? "split-no-credits" : undefined}
               onClick={() => void call(`/api/jobs/${job.id}/retry`, {}, true)}
             >
               Retry split
