@@ -140,6 +140,8 @@ for (const [width, height, deviceScaleFactor] of [[1440, 900, 1], [390, 844, 3]]
 
       await dialog.getByRole("button", { name: "Enlarge" }).press("Enter");
       await expect(dialog.getByRole("button", { name: "Fit the page" })).toBeVisible();
+      // The outline comes back, and the view moves to it, only once the larger page is drawn.
+      await expect(status).toHaveText("Page 3 of 7, turned 90° as the file asks.");
       await covers();
       const frame = (await dialog.getByRole("region", { name: "The page" }).boundingBox())!, near = (await dialog.getByTestId("source-mark").boundingBox())!;
       const [x, y] = [near.x + near.width / 2, near.y + near.height / 2];
