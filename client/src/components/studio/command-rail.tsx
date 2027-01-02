@@ -147,6 +147,8 @@ export interface ProposedScene {
 export const ProposalVisit = createContext<{
   /** Told of every change, also during the walk; null when nothing can be shown. */
   onProposed: (proposed: ProposedScene | null) => void;
+  /** A request was sent: what was said about an earlier walk is over. */
+  onRequest: () => void;
   /** Null without the 3D view. The button that was pressed has the focus again afterwards. */
   start: ((proposed: ProposedScene, button: HTMLElement) => void) | null;
 } | null>(null);
@@ -521,6 +523,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     }
     setError(null);
     onOutcome?.(null);
+    visitor?.onRequest();
     // An answer to an earlier request with nothing to choose or apply says nothing about this one, however it ends.
     setProposal((now) => (now?.rows.length || now?.saved ? now : answeredOver(now)));
     setAsked(body);

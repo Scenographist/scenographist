@@ -177,7 +177,7 @@ export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
   project, precision, onPrecision, talk, panels, parts, onMenu, moved,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras, onProposalWalk,
 }: {
   scene: Scene;
   selected: string[];
@@ -246,6 +246,8 @@ export function GuidedStudio({
   askFailed?: string | null;
   /** The open proposal's outlines. */
   extras?: ViewportExtras;
+  /** Told while a proposal is walked: what saves or edits outside this layout is off then. */
+  onProposalWalk?: (walking: boolean) => void;
 }) {
   const units = useDisplayUnits();
   const ids = useId();
@@ -685,7 +687,7 @@ export function GuidedStudio({
     setVisiting(proposed);
     enter();
   };
-  const visitor = useMemo(() => ({ onProposed: setProposed, start: lost ? null : (proposed: ProposedScene, button: HTMLElement) => visitProposal.current(proposed, button) }), [lost]);
+  const visitor = useMemo(() => ({ onProposed: setProposed, onRequest: () => setVisitEnded(""), start: lost ? null : (proposed: ProposedScene, button: HTMLElement) => visitProposal.current(proposed, button) }), [lost]);
   const startedWalking = () => {
     walkedScenes.add(scene.id);
     setWalked(true);
@@ -708,12 +710,18 @@ export function GuidedStudio({
   }, [lost, view]);
   useEffect(() => { setWalking(false); setVisiting(null); setVisitEnded(""); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
   useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
-  // The words about a walk that ended go with the proposal they are about.
-  useEffect(() => { setVisitEnded(""); }, [!askWaiting]);
+  useEffect(() => {
+    if (!inProposal) return;
+    onProposalWalk?.(true);
+    return () => onProposalWalk?.(false);
+  }, [inProposal, onProposalWalk]);
+  // The words about a walk that ended go with its proposal, and with the next request or edit. Not with the same
+  // proposal checked again: that follows at once, and nobody would have read them.
+  useEffect(() => { setVisitEnded(""); }, [!askWaiting, disabled]);
   // What was walked is decided, replaced or out of date: nobody stays in it.
   useEffect(() => {
     if (!inProposal || visit) return;
-    const why = `The walk ended: ${!askWaiting ? "the proposal does not wait any more." : askWaiting === "answer" ? "an answer came in place of the proposal." : proposed && proposed.key !== visiting.key ? "another proposal took its place." : "the scene changed, so the proposal you walked is out of date."}`;
+    const why = `The walk ended: ${!askWaiting ? "the proposal does not wait any more." : askWaiting === "answer" ? "an answer came in place of the proposal." : proposed && proposed.key !== visiting.key ? "another proposal took its place." : "a newer revision was saved after the proposal you walked was made."}`;
     setVisitEnded(why);
     stopWalking(why);
   }, [inProposal, visit]);
@@ -1227,7 +1235,14 @@ export function GuidedStudio({
           onHide={mobile ? undefined : () => { quietScenes.add(scene.id); setQuiet(true); }} after={() => mobile ? toolsPanel.current?.querySelector<HTMLElement>("button") ?? null : toolsButton.current} />
       </InSlot>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
-      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{visitEnded && <p data-testid="visit-ended" className="bg-card px-3 pt-1 text-xs">{visitEnded}</p>}<ProposalVisit.Provider value={visitor}>{ask}</ProposalVisit.Provider></AskShown.Provider></InSlot></div>}
+      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{visitEnded && <div className="flex items-center gap-2 bg-card px-3 pt-1 text-xs">
+        <p data-testid="visit-ended" className="min-w-0 flex-1">{visitEnded}</p>
+        <Button size="sm" variant="ghost" className="min-h-9 touch:min-h-11" aria-label="Close the note about the walk" onClick={(e) => {
+          const field = e.currentTarget.parentElement?.nextElementSibling?.querySelector<HTMLInputElement>("input[role=combobox]");
+          setVisitEnded("");
+          field?.focus();
+        }}>Close</Button>
+      </div>}<ProposalVisit.Provider value={visitor}>{ask}</ProposalVisit.Provider></AskShown.Provider></InSlot></div>}
       </div>
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
       {talkBeside && <ConversationPanel ref={talkPanel} id={`${ids}-talk`} name={talk!.name} onClose={closeTalk}>{talk!.content}</ConversationPanel>}

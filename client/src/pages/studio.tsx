@@ -354,13 +354,15 @@ export default function Studio() {
     [railTake, setRailTake] = useState<string | null>(null);
   const { setHeaderActions } = useAppContext();
   const sceneTitle = query.data?.title;
+  // A proposal is walked: a take or a saved choice would be of the scene as it is saved, not of what is seen.
+  const [proposalWalk, setProposalWalk] = useState(false);
   useEffect(() => {
     if (!id) return;
     setHeaderActions({
       title: sceneTitle,
       rightElement: (
         // At large text a phone's bar has no room for it: Scene tools, Field's More and Commands have it.
-        <Button variant="outline" size="sm" className="touch:min-h-11 large-text:max-lg:hidden" onClick={() => setTakesOpen(true)}>
+        <Button variant="outline" size="sm" className="touch:min-h-11 large-text:max-lg:hidden" disabled={proposalWalk} onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),
@@ -376,7 +378,7 @@ export default function Studio() {
       off();
       setHeaderActions({});
     };
-  }, [id, sceneTitle, setHeaderActions]);
+  }, [id, sceneTitle, proposalWalk, setHeaderActions]);
   // Command rail (#11): ghosts for checked rows and Console lines with undo.
   const rail = useRef<CommandRailHandle>(null),
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
@@ -508,13 +510,14 @@ export default function Studio() {
   useEffect(() => objects && registerCommandSource({
     id: "scene-object",
     heading: "Objects in this scene",
-    items: () => objects.map((o) => ({
+    // None while a proposal is walked, where nothing can be selected.
+    items: () => proposalWalk ? [] : objects.map((o) => ({
       id: o.id,
       name: o.kind === "part" ? partParams(o).name : o.name,
       detail: o.kind === "part" ? `Part of ${objects.find((p) => p.id === o.parentId)?.name ?? "an object"}` : o.visible ? undefined : "Hidden",
       run: () => { setIsolated(null); setSelected([o.id]); },
     })),
-  }), [objects]);
+  }), [objects, proposalWalk]);
   const choose = useCallback(
     (objectId: string, extend: boolean) =>
       setSelected((ids) =>
@@ -1071,6 +1074,7 @@ export default function Studio() {
         askRef={askSheet}
         askWaiting={railWaiting}
         askFailed={railFailed}
+        onProposalWalk={setProposalWalk}
         ask={<CommandRail
           ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={desk?.memory} session={desk ?? undefined} scene={scene} selected={selected}
           waiting={query.pending || !!query.unsaved} outcome={outcome} onOutcome={setRailOutcome}
@@ -1289,7 +1293,7 @@ export default function Studio() {
         )}
       </div>
       </>}</>}
-      <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
+      <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved || proposalWalk}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
       <FinishCompare key={`finish-${scene.id}`} scene={scene} job={objectJobs.find((j) => j.id === comparing)} jobs={objectJobs} putIn={putIn}
         onPutIn={(jobId, before) => setPutIn((all) => ({ ...all, [jobId]: before }))} onClose={() => setComparing(null)} assetUrl={resolveAsset} />

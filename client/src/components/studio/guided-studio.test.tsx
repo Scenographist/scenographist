@@ -730,19 +730,19 @@ function proposedMove(options: { mobile?: boolean; view?: GuidedView } = {}) {
     kind: "operation", index, tool: x === null ? "regenerate" : "move", call: { tool: "move", input: { id } }, objectId: id, objectName: id,
     op: x === null ? null : { type: "move", id, position: { x, y: 0.25, z: 3 } }, changes: [{ field: "x", before: 0, after: x ?? 1, unit: "m" }], credits: x === null ? 30 : 0, free: x !== null,
   });
-  const sent: string[] = [], client = new QueryClient();
+  const sent: string[] = [], told: boolean[] = [], tell = (walking: boolean) => void told.push(walking), client = new QueryClient();
   let rows = [row(0, "Bench 1", 3), row(1, "Bench 2", -3)];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") sent.push(url);
     return new Response(JSON.stringify(url.endsWith("/propose") ? { revision: 3, discarded: 0, rows } : { viewpoints: [] }), { headers: { "Content-Type": "application/json" } });
   }));
   const guided = renderGuided({ ...options, selected: ["Bench 2"] });
-  function Page({ now, view }: { now: Scene; view: GuidedView }) {
+  function Page({ now, view, saving }: { now: Scene; view: GuidedView; saving: boolean }) {
     const [waiting, setWaiting] = useState<boolean | "answer" | "changed">(false);
-    return <QueryClientProvider client={client}><Guided {...guided.props} scene={now} view={view} askWaiting={waiting}
+    return <QueryClientProvider client={client}><Guided {...guided.props} scene={now} view={view} disabled={saving} askWaiting={waiting} onProposalWalk={tell}
       ask={<CommandRail variant="bar" sheet={options.mobile} scene={now} onGhosts={() => {}} onApplied={() => {}} onProposal={setWaiting} />} /></QueryClientProvider>;
   }
-  const show = (now = guided.props.scene, view = guided.props.view) => guided.rerender(<Page now={now} view={view} />);
+  const show = (now = guided.props.scene, view = guided.props.view, saving = false) => guided.rerender(<Page now={now} view={view} saving={saving} />);
   show();
   const ask = async () => {
     const field = screen.getByLabelText("Command");
@@ -750,7 +750,7 @@ function proposedMove(options: { mobile?: boolean; view?: GuidedView } = {}) {
     fireEvent.submit(field.closest("form")!);
     return screen.findByRole("button", { name: "Show it as a visitor" });
   };
-  return { ...guided, show, ask, sent, paid: () => { rows = [...rows, row(2, "Bench 1", null)]; }, places: () => viewports.at(-1)?.scene?.objects.map((o) => o.position.x) };
+  return { ...guided, show, ask, sent, told, paid: () => { rows = [...rows, row(2, "Bench 1", null)]; }, places: () => viewports.at(-1)?.scene?.objects.map((o) => o.position.x) };
 }
 const inside = () => screen.queryByRole("group", { name: "Walking the proposal" });
 
@@ -805,12 +805,47 @@ it("ends the walk of a proposal when the scene changes under it, and says so", a
   // Not for one frame is the old proposal drawn as the scene that is there now.
   expect(viewports.every((v) => v.scene?.objects[0].position.x === 0)).toBe(true);
   expect(places()).toEqual([0, 1]);
-  const why = "The walk ended: the scene changed, so the proposal you walked is out of date.";
+  const why = "The walk ended: a newer revision was saved after the proposal you walked was made.";
   expect(screen.getByTestId("visit-ended").textContent).toBe(why);
   expect(announced()).toBe(`${why} The view is as you left it.`);
   expect(screen.queryByRole("button", { name: "Show it as a visitor" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Reject" }));
   expect(screen.queryByTestId("visit-ended")).toBeNull();
+});
+
+it("takes the words about an ended walk away with the next request, the next edit, or Close", async () => {
+  const { ask, show, props } = proposedMove(), said = () => screen.queryByTestId("visit-ended");
+  const end = async (revision: number) => {
+    fireEvent.click(await ask());
+    show({ ...props.scene, revision });
+    expect(said()).toBeTruthy();
+  };
+  await end(4);
+  fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+  expect(said()).toBeNull();
+  show();
+  await end(4);
+  show({ ...props.scene, revision: 4 }, props.view, true);
+  expect(said()).toBeNull();
+  show();
+  await end(4);
+  fireEvent.click(screen.getByRole("button", { name: "Close the note about the walk" }));
+  expect(said()).toBeNull();
+  expect(document.activeElement).toBe(screen.getByLabelText("Command"));
+});
+
+it("tells the page while a proposal is walked, and not for a walk of the scene", async () => {
+  const { ask, told, unmount } = proposedMove();
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(told).toEqual([]);
+  fireEvent.click(await ask());
+  expect(told).toEqual([true]);
+  fireEvent.click(screen.getByRole("button", { name: "Back to the proposal" }));
+  expect(told).toEqual([true, false]);
+  fireEvent.click(screen.getByRole("button", { name: "Show it as a visitor" }));
+  unmount();
+  expect(told).toEqual([true, false, true, false]);
 });
 
 it.each([

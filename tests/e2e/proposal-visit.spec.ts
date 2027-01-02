@@ -58,7 +58,7 @@ test.describe('on a wide screen', () => {
     await expect(walk.getByRole('button', { name: 'Back to the proposal' })).toBeFocused();
     await expect(page.getByTestId('guided-announcer')).toContainText('Walking the proposal, which is not saved');
     await expect(walk.getByRole('button', { name: /Save this view|Start walks here/ })).toHaveCount(0);
-    for (const name of ['Undo scene edit', 'Share']) await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
+    for (const name of ['Undo scene edit', 'Share', 'Takes T']) await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
     const inside = await shot(page);
     expect(inside.equals(before)).toBe(false);
     await page.keyboard.down('w'); await page.waitForTimeout(600); await page.keyboard.up('w');
@@ -70,6 +70,7 @@ test.describe('on a wide screen', () => {
     await page.keyboard.press('Escape');
     await expect(walk).toHaveCount(0);
     await expect(button).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Takes T', exact: true })).toBeEnabled();
     await expect(page.getByTestId('guided-selection-bar')).toContainText('Plinth');
     await expect(bar.getByRole('button', { name: /^Apply/ })).toBeEnabled();
     expect((await shot(page)).equals(before), 'the camera and the outlines are back').toBe(true);
@@ -82,13 +83,38 @@ test.describe('on a wide screen', () => {
     await expect(walk).toBeVisible();
     await write([{ type: 'move', id: 'plinth', position: { x: -5, y: .5, z: 0 } }]);
     await expect(walk).toHaveCount(0);
-    await expect(page.getByTestId('visit-ended')).toHaveText('The walk ended: the scene changed, so the proposal you walked is out of date.');
+    await expect(page.getByTestId('visit-ended')).toHaveText('The walk ended: a newer revision was saved after the proposal you walked was made.');
     await expect(said).toContainText('it still fits');
+    await page.getByRole('button', { name: 'Close the note about the walk' }).click();
+    await expect(page.getByTestId('visit-ended')).toHaveCount(0);
     // Made again on the scene as it is now, and applied as always.
     await bar.getByRole('button', { name: 'Show it as a visitor' }).click();
     await walk.getByRole('button', { name: 'Back to the proposal' }).click();
     await bar.getByRole('button', { name: /^Apply/ }).click();
     await expect(said).toContainText('Applied.');
+  });
+
+  test('Search reaches nothing from the walk, and a take saved elsewhere ends it without the claim that the scene changed', async ({ page, context }) => {
+    const { bar, ask, read, walk } = await setup(page, context, 'take');
+    await (await ask()).click();
+    await expect(walk).toBeVisible();
+    // Search still opens, and nothing in it reaches the saved scene.
+    await page.getByTestId('rail-search').click();
+    const commands = page.getByRole('dialog', { name: 'Commands' });
+    await expect(commands).toContainText('Commands are off until you leave the walk.');
+    for (const name of ['takes', 'share']) {
+      await commands.getByPlaceholder('Find a command').fill(name);
+      await expect(commands.getByRole('option', { name: name === 'takes' ? /^Open Takes/ : /^Share for review/ })).toHaveAttribute('aria-disabled', 'true');
+    }
+    await commands.getByPlaceholder('Find a command').fill('plinth');
+    await expect(commands.getByRole('option', { name: /Plinth/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(commands).toHaveCount(0);
+    await expect(walk).toBeVisible();
+    const { id } = await read();
+    expect((await context.request.post(`/api/scenes/${id}/takes`, { data: {} })).ok()).toBe(true);
+    await expect(page.getByTestId('visit-ended')).toHaveText('The walk ended: a newer revision was saved after the proposal you walked was made.');
+    await expect(bar).toContainText('Nothing in the scene changed.');
   });
 });
 
@@ -101,6 +127,7 @@ test.describe('on a phone', () => {
     const button = await ask();
     await button.tap();
     await expect(walk.getByTestId('walk-proposal')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Takes T', exact: true })).toBeDisabled();
     for (const control of await walk.getByRole('button').all()) { const b = (await control.boundingBox())!; expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44); }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await info.attach('proposal-visit-390', { body: await page.screenshot(), contentType: 'image/png' });

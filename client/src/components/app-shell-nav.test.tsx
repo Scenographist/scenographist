@@ -600,6 +600,18 @@ describe("Enter in Commands", () => {
     expect(ran).toEqual(["search"]);
   });
 
+  it("runs no command while what is on screen holds the keys, and says so", () => {
+    const walk = document.body.appendChild(document.createElement("div"));
+    Object.assign(walk.dataset, { ownKeys: "", state: "open" });
+    const { type, enter, ran } = listed([], [], [["Open Takes"]]);
+    offs.push(() => walk.remove());
+    expect(screen.getByText("Commands are off until you leave the walk.")).toBeTruthy();
+    type("takes");
+    expect(screen.getByRole("option", { name: "Open Takes" }).getAttribute("aria-disabled")).toBe("true");
+    enter();
+    expect(ran).toEqual([]);
+  });
+
   it("lists every command in its own order again when the text is cleared", () => {
     const { type, rows, chosen } = listed(["Export"], [], labels);
     const all = rows();
