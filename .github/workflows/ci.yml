@@ -208,7 +208,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
-    # 25-minute budget on main, so it runs as four Playwright shards in
+    # 25-minute budget on main, so it runs as five Playwright shards in
     # parallel. Each shard has a 35-minute budget (owner-approved headroom for
     # install/build time and software-renderer variance), one worker and every
     # per-test timeout and assertion unchanged.
@@ -216,20 +216,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    # With three shards the slower ones took 27-34 min of their 35 by 26 Dec
-    # 2026, and one was cancelled at the limit with no failed test, so the owner
-    # approved a fourth on 27 Dec (docs/ci.md). Playwright splits by test count,
-    # not time; weights move the boundaries only. Replayed from the measured
-    # times of eight complete runs of 29 Dec, 24:20:25:31 puts the slowest shard
-    # at 29 min of tests (28:19:25:28, from 27 Dec: 33). Each shard first proves the
+        shard: [1, 2, 3, 4, 5]
+    # Four shards took up to 33 min of tests each by 2 Jan 2027, and several
+    # were cancelled at the limit with no failed test, so the owner approved a
+    # fifth that day (docs/ci.md). Playwright splits by test count, not time;
+    # weights move the boundaries only. Replayed from the measured times of 60
+    # shard jobs, 19:18:20:20:23 puts the slowest shard at 26 min of tests, and
+    # at 28 when every test is slow. Each shard first proves the
     # split is an exact partition of Playwright's discovery with unchanged
     # per-test timeouts and skips; an ignored weight warns and falls back to
     # Playwright's even split. The matrix above is the one shard count: the
     # steps read strategy.job-total, and scripts/ci/shards.test.mjs fails if the
     # weight count or any denominator stops following it.
     env:
-      PWTEST_SHARD_WEIGHTS: '24:20:25:31'
+      PWTEST_SHARD_WEIGHTS: '19:18:20:20:23'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

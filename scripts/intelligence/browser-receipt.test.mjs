@@ -55,7 +55,7 @@ test('exact partition: both slots verify, and the total comes from the workflow 
   assert.equal(v.ok, true);
   assert.equal(v.cases, 5);
   const ci = readFileSync(fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)), 'utf8');
-  assert.equal(totalFromWorkflow(ci), 4);
+  assert.equal(totalFromWorkflow(ci), 5);
   assert.equal(totalFromWorkflow(withShards(ci, '[1]')), 1);
   assert.equal(totalFromWorkflow(withShards(ci, '[1, 3]')), null);
 });

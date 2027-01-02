@@ -166,17 +166,17 @@ function run(env, summaries) {
 }
 const green = { SHARDS: 'success', CHANGES: 'success', FULL: 'true', GITHUB_SHA: COMMIT, GITHUB_RUN_ID: '9001', GITHUB_RUN_ATTEMPT: '1' };
 
-// The command reads the slot count from ci.yml, so these sets have its four.
-const E = 'e0e0-0005|';
-const slots = [[A, B], [C], [D], [E]];
-const set = (over1 = {}, over2 = {}) => [summary(1, slots, over1), summary(2, slots, over2), summary(3, slots), summary(4, slots)];
+// The command reads the slot count from ci.yml, so these sets have its five.
+const E = 'e0e0-0005|', F = 'f0f0-0006|';
+const slots = [[A, B], [C], [D], [E], [F]];
+const set = (over1 = {}, over2 = {}) => [summary(1, slots, over1), summary(2, slots, over2), summary(3, slots), summary(4, slots), summary(5, slots)];
 
 test('CLI: a matching set exits 0; mismatched digests, a duplicate and a missing case exit 1 with the cause', () => {
   const ok = run(green, set());
   assert.equal(ok.status, 0, ok.out);
-  assert.match(ok.out, /studio-e2e: pass \(5 cases, each completed exactly once; shard attempts 1, 1, 1, 1\)/);
+  assert.match(ok.out, /studio-e2e: pass \(6 cases, each completed exactly once; shard attempts 1, 1, 1, 1, 1\)/);
 
-  const digests = run(green, [...set().slice(0, 3), summary(4, [[A, C], [B], [D], [E]])]);
+  const digests = run(green, [...set().slice(0, 4), summary(5, [[A, C], [B], [D], [E], [F]])]);
   assert.equal(digests.status, 1);
   assert.match(digests.out, /::error::studio-e2e reconcile: digest-mismatch/);
 
@@ -188,15 +188,15 @@ test('CLI: a matching set exits 0; mismatched digests, a duplicate and a missing
   assert.equal(missing.status, 1);
   assert.match(missing.out, /missing-case: never ran: c0c0-0003\|/);
 
-  // Three green shards of four are not the suite.
-  const short = run(green, set().slice(0, 3));
+  // Four green shards of five are not the suite.
+  const short = run(green, set().slice(0, 4));
   assert.equal(short.status, 1);
   assert.match(short.out, /missing-slot/);
 });
 
 test('CLI: no artifacts, an unreadable summary or a missing job identity exit 1', () => {
   assert.equal(run(green, []).status, 1);
-  assert.equal(run(green, [...set().slice(0, 3), '{not json']).status, 1);
+  assert.equal(run(green, [...set().slice(0, 4), '{not json']).status, 1);
   assert.equal(run({ ...green, GITHUB_SHA: '' }, set()).status, 1);
   assert.equal(run({ ...green, GITHUB_RUN_ATTEMPT: undefined }, set()).status, 1);
   assert.equal(run({ ...green, GITHUB_SHA: OTHER_COMMIT }, set()).status, 1);
