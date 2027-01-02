@@ -188,6 +188,15 @@ test('shared files are counted once per bucket', () => {
   assert.equal(again.lazy.raw, 38592 + 2801985);
 });
 
+test('a script loaded by address, such as a worker, counts with the chunk that loads it; other assets do not', () => {
+  const manifest = clone(BASELINE), sizes = { ...clone(BASELINE_SIZES), 'assets/pdf.js': { raw: 10, gzip: 5 }, 'assets/pdf.worker.mjs': { raw: 100, gzip: 50 }, 'assets/pdf.wasm': { raw: 1000, gzip: 500 } };
+  manifest['src/pages/admin.tsx'].dynamicImports = ['pdf'];
+  manifest.pdf = { file: 'assets/pdf.js', isDynamicEntry: true, assets: ['assets/pdf.worker.mjs', 'assets/pdf.wasm'] };
+  const before = analyze(BASELINE, BASELINE_SIZES).routes.landing, after = analyze(manifest, sizes).routes.landing;
+  assert.equal(after.lazy.raw - before.lazy.raw, 110);
+  assert.equal(after.startup.raw, before.startup.raw);
+});
+
 // ---- the issue's fixture ----------------------------------------------------
 
 test('fixture: a 20,000-byte module moving from lazy to startup, total unchanged, is +20,000 of startup', () => {
