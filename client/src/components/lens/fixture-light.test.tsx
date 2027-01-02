@@ -113,3 +113,28 @@ it("edits output, field, zoom and gobo, and drops a setting that is emptied", ()
   expect(scene.objects[0].params).not.toHaveProperty("lumens");
   expect(screen.queryByTestId("light-estimate")).toBeNull();
 });
+it("aims at another object's centre in one edit, keeps the focus numbers, and says it does not follow", () => {
+  const edits: SceneOp[][] = [], box = (id: string, x: number) => obj({ id, kind: "box", name: id, position: { x, y: 0.5, z: -2 }, size: { width: 1, height: 1, depth: 1 }, params: {} });
+  let scene = base("stage", [light("f", { positionId: null }), box("Plinth", 2), box("Bench", 3)]);
+  const view = (disabled = false) => <FixtureInspector scene={scene} object={scene.objects[0]} onEdit={(ops) => { edits.push(ops); scene = accept(scene, ops); }} disabled={disabled} />;
+  const { rerender } = render(view());
+  const choice = () => screen.getByLabelText<HTMLSelectElement>("Aim at"), aim = () => screen.getByRole<HTMLButtonElement>("button", { name: "Aim" });
+  expect(Array.from(choice().options).map((o) => o.text)).toEqual(["Choose an object", "Plinth", "Bench"]);
+  expect(aim().disabled).toBe(true);
+  fireEvent.change(choice(), { target: { value: "Bench" } });
+  fireEvent.change(choice(), { target: { value: "Plinth" } });
+  expect(edits).toEqual([]);
+  fireEvent.click(aim()); rerender(view());
+  expect(edits).toEqual([[{ type: "set params", id: "f", params: { ...params, positionId: null, focus: { x: 2, y: 0.5, z: -2 } } }]]);
+  expect(screen.getByLabelText<HTMLInputElement>("Focus x (m)").value).toBe("2");
+  expect(screen.getByTestId("light-aim").textContent).toBe("The focus is at the centre of Plinth. The light does not follow if the object moves later.");
+  fireEvent.click(aim());
+  expect(edits).toHaveLength(1);
+  scene = accept(scene, [{ type: "move", id: "Plinth", position: { x: 0, y: 0.5, z: 0 } }]); rerender(view());
+  expect(scene.objects[0].params).toMatchObject({ focus: { x: 2, y: 0.5, z: -2 } });
+  expect(screen.getByTestId("light-aim").textContent).toMatch(/^Aim puts the focus/);
+  scene = accept(scene, [{ type: "set locked", id: "f", locked: true }]); rerender(view());
+  expect([choice().disabled, aim().disabled]).toEqual([true, true]);
+  scene = accept(scene, [{ type: "set locked", id: "f", locked: false }]); rerender(view(true));
+  expect([choice().disabled, aim().disabled]).toEqual([true, true]);
+});

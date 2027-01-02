@@ -16,6 +16,7 @@ import { readScore, type Change, type Score, type Trigger } from "@shared/playba
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { addObjectCue, addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
 import { framesToTicks, ticksToFrames } from "@shared/playback/ticks";
+import { FadeTime, isFade } from "./fade-time";
 import { FrameRateForm } from "./frame-rate-form";
 import { browserClock, useTransportClock, type Clock } from "./transport-clock";
 
@@ -238,6 +239,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
             <li key={c.id}><button type="button" className="min-h-11" aria-pressed={c.id === shown} aria-current={c.id === cueAtPlayhead(score, tick) ? "time" : undefined}
               onClick={() => setSelected(c.id)}>{`${c.label ?? c.id} · ${formatTimecode(cueTick(c), rate)}`}</button></li>))}</ul>
           <p data-testid="rehearsal-levels">{playback.current.sample(tick).map((v) => `${v.target.id} ${v.param} ${v.value.toFixed(2)}`).join(" · ") || "No tracks yet"}</p>
+          {/* Outside the editor below, which starts again at every edit: a pressed fade time keeps the focus. */}
+          {cue?.changes.map((change) => {
+            const track = score.tracks.find((t) => t.id === change.trackId);
+            return track?.param === "intensity" && isFade(change) && <FadeTime key={`${cue.id}:${change.trackId}`} score={score} cueId={cue.id} change={change} commit={commit}
+              light={scene.objects.find((o) => o.id === track.target.id)?.name ?? track.target.id} />;
+          })}
           {cue && <CueEditor key={`${rate.num}/${rate.den}:${cue.id}:${JSON.stringify(cue)}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
             zone={stops.find((s) => s.id === cue.stopId)?.zoneId ?? null} />}
           {stop && <ObjectCueForm scene={scene} score={score} stop={stop} at={snapTick(playback.current.tick, score.frameRate, snapping)} commit={commit} />}

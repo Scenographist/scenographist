@@ -67,6 +67,7 @@ Scene operations accept both score versions under `playback-score`. The native f
 - **Advanced controls** sit behind *Timing and cue details*. They cover:
   - frame snapping;
   - timecode (`HH:MM:SS:FF`, non-drop);
+  - fade time of a light in seconds (1, 3, 5 or typed), kept as whole frames at the score's rate; the seconds and frames shown are the ones kept;
   - numeric envelope points;
   - trigger switch (manual or zone entry);
   - loop;

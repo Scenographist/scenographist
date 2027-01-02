@@ -56,7 +56,7 @@ The code is `shared/equipment/projection.ts`. `throwImage` follows the image for
 
 ## Loudspeaker coverage and sources (#1148)
 
-Each loudspeaker with angles shows its pattern as a net 2 m from the front. **Aim at**, in the Inspector, turns a loudspeaker or projector towards another object.
+Each loudspeaker with angles shows its pattern as a net 2 m from the front. **Aim at**, in the Inspector, turns a loudspeaker or projector towards another object. For a light it puts the focus at the object's centre, and the light does not follow if the object moves later; the exact focus numbers stay below it.
 
 **Sound**, under the palette, has two switches and the [sound panel](spatial-sound.md):
 
