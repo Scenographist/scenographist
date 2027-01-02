@@ -34,6 +34,12 @@ it("says how much the scene's own size changed, and what else did", () => {
   expect(said(a, wider(of(piece("b1", "Bench 1"), nudged)))).toBe(`${size} No other change of 5 cm or more, but something smaller or of another kind differs: a finish, a detail or a setting.`);
   expect(said(a, wider(a, 12.03))).toMatch(/^No change of 5 cm or more, but .* or the scene's size\.$/);
 });
+it("says a new name of the scene apart from what differs in it", () => {
+  const a = { ...of(piece("b1", "Bench 1"), wall), title: "Gallery A" }, b = { ...of(piece("b1", "Bench 1", 2), wall), title: "Gallery B" };
+  const name = "The scene's name changed from “Gallery A” to “Gallery B”.";
+  expect(said(a, { ...a, title: "Gallery B" })).toBe(`${name} Nothing else differs.`);
+  expect(said(a, b)).toBe(`${name} Apart from that, only Bench 1 differs.`);
+});
 it("puts a long label on more lines, so that a phone does not cut it off", () => {
   const long = "A plinth with a very long name";
   const a = of(piece("p", long), wall);

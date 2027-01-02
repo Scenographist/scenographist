@@ -45,6 +45,19 @@ it("says this scene does not change and what is left out, then offers the new sc
   expect(onOpenScene).not.toHaveBeenCalled();
   expect(sent).toEqual([{ requestId: expect.any(String), title: "Gallery A, option B" }]);
 });
+it("starts over plain http, where the browser has no randomUUID", async () => {
+  const randomUUID = crypto.randomUUID;
+  Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+  try {
+    answers = [made];
+    show();
+    start();
+    await screen.findByRole("link");
+    expect(sent[0].requestId).toMatch(/^[0-9a-f-]{36}$/);
+  } finally {
+    Object.defineProperty(crypto, "randomUUID", { value: randomUUID, configurable: true });
+  }
+});
 it("after a lost reply, asks again with the same request, also after closing and after a reload", async () => {
   answers = [lost, refuse(500, "Down"), made];
   const first = show();

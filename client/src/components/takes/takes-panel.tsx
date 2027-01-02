@@ -305,12 +305,14 @@ export function verdict(a: Scene, b: Scene, differences: TakeDifference[]): stri
   const rest = (s: Scene) => ({ ...s, ...(size ? { bounds: a.bounds } : {}), objects: s.objects.filter((o) => !names.has(o.id)) });
   const others = workingSceneDiffers(rest(a), rest(b));
   const small = `but something smaller or of another kind differs: a finish, a detail${size ? " or a setting" : ", a setting or the scene's size"}.`;
-  const sized = size ? `The scene's size changed from ${size[0]} to ${size[1]} (width × depth × height). ` : "";
-  if (!names.size) return size ? `${sized}${others ? `No other change of 5 cm or more, ${small}` : "Nothing else differs."}` : others ? `No change of 5 cm or more, ${small}` : "Nothing differs.";
+  // A rename saves no revision and a restore does not undo it, so no other difference holds it.
+  const sized = (a.title === b.title ? "" : `The scene's name changed from “${a.title}” to “${b.title}”. `)
+    + (size ? `The scene's size changed from ${size[0]} to ${size[1]} (width × depth × height). ` : "");
+  if (!names.size) return sized ? `${sized}${others ? `No other change of 5 cm or more, ${small}` : "Nothing else differs."}` : others ? `No change of 5 cm or more, ${small}` : "Nothing differs.";
   const all = Array.from(names.values());
   const who = all.length > 3 ? `${all.length} pieces` : all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0];
   const verb = all.length === 1 ? "differs" : "differ";
-  return sized + (others ? `${who} ${verb}. No other change of 5 cm or more, ${small}` : `${size ? "Apart from that, only" : "Only"} ${who} ${verb}.`);
+  return sized + (others ? `${who} ${verb}. No other change of 5 cm or more, ${small}` : `${sized ? "Apart from that, only" : "Only"} ${who} ${verb}.`);
 }
 
 /** A compact picker for one side of Compare; the other side's choice is disabled. */

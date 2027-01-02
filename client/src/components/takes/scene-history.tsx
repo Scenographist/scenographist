@@ -15,7 +15,7 @@ import { useDisplayUnits } from "@/lib/units";
 const FIRST = 20, NAMED_OPS = 3;
 /** Where a change came from, in the words the app uses. Any other source is shown as recorded. */
 const tools: Record<string, string> = {
-  http: "Studio", takes: "Takes", rail: "Command rail", mcp: "Connected app", replace: "Whole scene",
+  http: "Studio", takes: "Takes", rail: "Ask for a change", mcp: "Connected app", replace: "Whole scene",
   "breakdown-confirm": "Brief breakdown", materials: "Materials", "image-layout": "Image layout",
   parts: "Model parts", worlds: "Worlds", "cad-apply": "CAD editor", "receiver drop": "Returned file",
 };

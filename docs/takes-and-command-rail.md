@@ -29,7 +29,7 @@ difference count, an overlay colour legend and Home/End on the wipe.
 from a take, in the same project. The take and its scene are only read. The new
 scene starts at revision 0 with the take's content as its Take 1; its files are
 referenced, not copied. It does not get review links, comments, the approval,
-saved viewpoints, jobs, export or CAD history, or the brief. A world that was
+sessions, saved viewpoints, jobs, export or CAD history, or the brief. A world that was
 still being generated when the take was saved is not shown as generating in the
 new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
 `requestId` returns the same scene, even after the take's own scene is deleted, a changed request is refused (409), and
@@ -51,7 +51,8 @@ sightlines need two takes. The plan draws outlines in place: the first side dash
 the second filled, and an arrow with the distance for a piece that moved across the
 floor. Moves and sizes under 5 cm are not listed, so "Only … differ" and "Nothing
 differs" are said only when the two documents are otherwise equal. A change to the
-scene's own size is said in the sentence and listed first.
+scene's own size is said in the sentence and listed first, and a new name of the
+scene is said there too.
 
 History lists what `GET /api/scenes/:id/ops` still holds: at most the last 100
 changes, fewer when they are large. It says where the list starts. Rows that only

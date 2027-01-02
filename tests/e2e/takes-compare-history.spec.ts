@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { openTools, simpleStudio } from './simple-studio';
 
 // Compare, history and a separate design from a take (plan item B9). Synthetic scene only.
 const piece = (id: string, name: string, x: number, z: number, width: number, depth: number, height = 0.5): SceneOp => ({ type: 'add', object: {
@@ -109,4 +110,31 @@ for (const width of [1440, 390]) test(`a separate design after a lost reply is o
   await expect(page).not.toHaveURL(new RegExp(scene.id));
   await expect(page.locator(sheet)).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-scene')).toHaveText('Gallery A, option B');
+});
+
+// The Studio everyone gets without a stored choice: Takes is one of its tools there.
+test.describe('simple Studio', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  for (const width of [1440, 390]) test(`compares, lists the history and starts a separate design at ${width}`, async ({ page, context }, info) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { scene } = await gallery(context, `simple-takes-${width}`);
+    await page.goto(`/studio/${scene.id}`);
+    await expect(simpleStudio(page)).toBeVisible();
+    await (await openTools(page)).getByRole('button', { name: /^Takes and history/ }).click();
+    await item(page, 'Benches apart').getByRole('button', { name: 'Compare…' }).click();
+    await expect(page.getByRole('region', { name: 'Compare takes' }).getByText('Only Bench 1 and Bench 2 differ.')).toBeVisible();
+    await info.attach(`simple-takes-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await page.getByRole('button', { name: 'History', exact: true }).click();
+    await expect(page.getByRole('table', { name: 'History of changes' }).getByRole('row').filter({ hasText: 'Moved Bench 2' })).toContainText('Saved as Take 3');
+    await page.getByRole('button', { name: 'Tree', exact: true }).click();
+    await item(page, 'Benches apart').getByRole('button', { name: 'Separate design…' }).click();
+    const form = page.getByRole('region', { name: 'A separate design from Take 2' });
+    await form.getByRole('button', { name: 'Start separate design' }).click();
+    await form.getByRole('link', { name: 'Open “Gallery A, option B”' }).click();
+    await expect(page).not.toHaveURL(new RegExp(scene.id));
+    await expect(page.locator(sheet)).toHaveCount(0);
+    await expect(simpleStudio(page)).toBeVisible();
+    await expect(page.getByRole('banner')).toContainText('Gallery A, option B');
+  });
 });

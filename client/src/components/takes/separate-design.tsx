@@ -12,6 +12,7 @@ import type { SceneFromTake } from "@shared/scene-creation";
 import type { Take } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
+import { uuid } from "@/lib/uuid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -75,7 +76,7 @@ export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene
   const send = () => {
     const title = typed.trim();
     if (client.isMutating({ mutationKey: key }) || (!sent && !title)) return;
-    const next = sent ?? { requestId: crypto.randomUUID(), title };
+    const next = sent ?? { requestId: uuid(), title };
     store(next);
     start.mutate(next);
   };
@@ -102,7 +103,7 @@ export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene
         <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <div id={`${ids}-text`} className="space-y-1">
             <p>“{scene.title}” does not change. A new scene starts in the same project as a copy of Take {take.number} as it was saved, with its own takes and history.</p>
-            <p className="text-muted-foreground">Not carried over: review links, comments, the approval, saved viewpoints, jobs, export and CAD history, and the brief. Changes made after Take {take.number} are not in it.</p>
+            <p className="text-muted-foreground">Not carried over: review links, comments, the approval, sessions, saved viewpoints, jobs, export and CAD history, and the brief. Changes made after Take {take.number} are not in it.</p>
           </div>
           <label className="block space-y-1">
             <span>Name of the new scene</span>
