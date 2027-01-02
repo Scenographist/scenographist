@@ -147,6 +147,29 @@ describe("a failed payment", () => {
     expect(await plan()).toMatchObject({ source: "grace", until: ends + 1 + 3 * DAY });
   });
 
+  it("tells the account once, however often Stripe tries again, and again after it was paid (#1093)", async () => {
+    const notices = async (who = user) => (await (await requestAs(who, "/api/notifications")).json()) as { unread: number; notifications: Record<string, unknown>[] };
+    const other = await registerUser("other-periods@example.test");
+    await deliver(T, subscription());
+    expect((await notices()).unread).toBe(0);
+    await late(T + 1);
+    await late(T + DAY);
+    // Arrives late, from before the failure.
+    await deliver(T, subscription());
+    expect(await notices()).toMatchObject({ unread: 1, notifications: [{ kind: "invoice.payment_failed", text: "A payment did not go through", href: "/settings" }] });
+    await deliver(T + 2 * DAY, subscription());
+    expect((await notices()).unread).toBe(1);
+    await late(T + 3 * DAY);
+    expect((await notices()).unread).toBe(2);
+    expect((await notices(other)).unread).toBe(0);
+  });
+
+  it("makes one notice when two deliveries of the failure race", async () => {
+    await deliver(T, subscription());
+    expect(await Promise.all([late(T + 1), late(T + 2)])).toEqual([200, 200]);
+    expect((await env.DB.prepare("SELECT user_id, kind FROM notifications").all()).results).toEqual([{ user_id: user.id, kind: "invoice.payment_failed" }]);
+  });
+
   it.each(["unpaid", "canceled", "incomplete", "paused"])("gives no grace to a subscription that is %s", async (status) => {
     planRules.graceDays = 3;
     await deliver(T, subscription());
