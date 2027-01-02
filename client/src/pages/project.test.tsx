@@ -79,6 +79,31 @@ it("lists the project's own scenes, newest first, each with a way into the Studi
   expect(screen.queryByText(/Scene away/)).toBeNull();
 });
 
+it("says each scene's revision and approved take only when the server sent them", async () => {
+  const ref = (name: string) => ({ id: name, name, thumbnailUrl: null });
+  open("/projects/p1", {
+    "/api/dashboard/scenes": [
+      scene("marked", "p1", 9, { revision: 27, latestTake: "Take 3", currentTake: ref("Dusk"), approvedTake: ref("Take 2") }),
+      scene("plain", "p1", 5, { revision: 4, currentTake: null, approvedTake: null }),
+      scene("older", "p1", 2),
+    ],
+  });
+  const fact = (card: HTMLElement, name: string) => within(card).queryByText(name)?.nextElementSibling?.textContent;
+  const marked = await screen.findByTestId("project-scene-marked"), plain = screen.getByTestId("project-scene-plain"), older = screen.getByTestId("project-scene-older");
+  expect([marked, plain, older].map((card) => fact(card, "Editing"))).toEqual(["Revision 27, based on take Dusk", "Revision 4", undefined]);
+  expect([marked, plain, older].map((card) => fact(card, "Approved take"))).toEqual(["Take 2, marked by you", "None marked by you", undefined]);
+  expect(fact(marked, "Newest take")).toBe("Take 3");
+});
+
+it("starts a session about the card's scene on the New session page, and only when asked there", async () => {
+  open("/projects/p1", { "/api/dashboard/scenes": [scene("first", "p1", 9), scene("second", "p1", 2)] });
+  fireEvent.click(within(await screen.findByTestId("project-scene-second")).getByRole("link", { name: "New session in Scene second" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "New session" })).toBeTruthy();
+  expect(window.location.pathname + window.location.search).toBe("/sessions/new?scene=second");
+  expect((await screen.findByRole<HTMLInputElement>("radio", { name: /^Scene second/ })).checked).toBe(true);
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+});
+
 it("says a project has no scenes only once the list is read, and where the others are", async () => {
   let release!: (answer: Response) => void;
   open("/projects/p1", { "/api/dashboard/scenes": () => new Promise<Response>((done) => { release = done; }) });

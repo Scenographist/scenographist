@@ -32,6 +32,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [834, 1112], [390, 844]
     await expect(page.getByRole('heading', { name: 'Files · 5' })).toBeVisible();
     await expect(page.getByRole('link', { name: /^2 more/ })).toBeVisible();
     await expect(page.getByTestId(`project-scene-${scenes[0]}`)).toContainText('Take 1');
+    await expect(page.getByTestId(`project-scene-${scenes[0]}`)).toContainText(/Revision \d+, based on Take 1/);
+    await expect(page.getByTestId(`project-scene-${scenes[0]}`)).toContainText('None marked by you');
     await expect(page.locator('main')).not.toContainText('Main stage');
     await info.attach(`project-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -46,6 +48,14 @@ for (const [width, height] of [[1440, 900], [1024, 768], [834, 1112], [390, 844]
     await expect(page).toHaveURL(new RegExp(`/studio/${scenes[0]}`));
     await page.goBack();
     await expect(page.getByRole('heading', { name: 'Scenes · 2' })).toBeVisible();
+
+    // A session about one card's scene, by the same page as everywhere else.
+    await page.getByRole('link', { name: 'New session in Gallery A' }).click();
+    await expect(page.getByRole('radio', { name: /^Gallery A/ })).toBeChecked();
+    await page.getByRole('button', { name: 'Start session' }).click();
+    await expect(page).toHaveURL(new RegExp(`/studio/${scenes[0]}\\?session=`));
+    await page.goto(`/projects/${id}`);
+    await expect(page.getByRole('heading', { name: 'Sessions · 1' })).toBeVisible();
 
     // Share is there at every width, and the workspace chooser keeps its place beside the menu.
     const chooser = (await page.getByTestId('button-workspace-chooser').boundingBox())!, options = (await page.getByRole('button', { name: 'Project options' }).boundingBox())!;
