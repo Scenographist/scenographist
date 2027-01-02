@@ -1,13 +1,15 @@
 /** #1083, #1084, #1101, #1102, #1103: attachments, origins, paging, uses, small pictures and unused images. */
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import app from "../index";
 import type { Env } from "../env";
 import type { FileReference, ProjectFile } from "../../shared/files";
 import { projectResourceSchema, type ProjectResource } from "../../shared/project-resources";
 import { SEARCHES } from "../services/file-references";
+import { priceTable, spendCeiling } from "../services/pricing";
 import { reconcileProjectFiles, sweepProjectFileIndex } from "../services/project-file-index";
 import { sweepUnusedAssets } from "../services/unused-assets";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { json, registerUser, requestAs, resetDatabase, TEST_ORIGIN, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
 const png = (marker: string) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(marker)]);
@@ -215,6 +217,29 @@ describe("chat attachments", () => {
     expect((await send("https://example.com/a.png")).status).toBe(400);
     expect((await send(gone.url)).status).toBe(400);
     expect(await saved()).toEqual([]);
+  });
+
+  it("is accepted with a picture, and the picture is there when the chat is opened again", async () => {
+    const { file } = await upload("photo", { "X-Origin": "chat-attachment" });
+    // Synthetic: no image price or spend ceiling is approved, and no model is reached.
+    const price = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 };
+    priceTable.push(price);
+    spendCeiling.approved = { accountCredits: 100, totalCredits: 100, days: 30 };
+    try {
+      await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 100000000)").bind(owner.id).run();
+      const target = { ...env, EXECUTION_POLICY: "hosted-legacy", AI: { run: async (model: string) => (model.includes("flux") ? { image: btoa("synthetic") } : { response: "refined" }) } } as unknown as Env;
+      const context = createExecutionContext();
+      const sent = await app.fetch(new Request(`${TEST_ORIGIN}/api/chats/${chat}/messages`, {
+        ...json("POST", { content: "Like this hall", attachments: [{ id: file.id, name: file.name, type: "image", size: file.size, url: file.url }], confirm: { credits: price.credits, operationId: crypto.randomUUID() } }),
+        headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN, Cookie: owner.cookie },
+      }), target, context);
+      await waitOnExecutionContext(context);
+      expect(sent.status).toBe(201);
+    } finally {
+      priceTable.splice(priceTable.indexOf(price), 1);
+      spendCeiling.approved = null;
+    }
+    expect((await saved()).flatMap((message) => message.attachments ?? [])).toEqual([{ id: file.id, name: "photo.png", type: "image", size: file.size, url: file.url }]);
   });
 
   it("keeps what the server knows about the file, not what the message says", async () => {
