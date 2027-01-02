@@ -113,8 +113,8 @@ export const ENTITLEMENTS = define({
   "queue.priority": { type: "limit", unit: "class", label: "Queue priority", undecided: "as-before", built: false, line: (n) => (n ? "Priority in the queue" : "Standard queue") },
   "jobs.running": { type: "limit", unit: "count", label: "Jobs running at once", undecided: "as-before", built: true, numberOnly: true, line: (n) => count(n, "job", "jobs", " at a time") },
   "jobs.open": { type: "limit", unit: "count", label: "Jobs queued or running", undecided: "as-before", built: true, line: (n) => count(n, "job", "jobs", " waiting or running") },
-  "jobs.day": { type: "limit", unit: "count", per: "day", label: "Generations in a day", undecided: "as-before", built: false, line: (n) => count(n, "generation", "generations", " a day") },
-  "jobs.period": { type: "limit", unit: "count", per: "period", label: "Generations in a month", undecided: "as-before", built: false, line: (n) => count(n, "generation", "generations", " a month") },
+  "jobs.day": { type: "limit", unit: "count", per: "day", label: "Generations in a day", undecided: "as-before", built: true, line: (n) => count(n, "generation", "generations", " a day") },
+  "jobs.period": { type: "limit", unit: "count", per: "period", label: "Generations in a month", undecided: "as-before", built: true, line: (n) => count(n, "generation", "generations", " a month") },
 
   // Money
   "credits.monthly": { type: "limit", unit: "credits", per: "period", label: "Credits each month", undecided: "refused", built: true, numberOnly: true, line: (n) => count(n, "credit", "credits", " a month") },
@@ -159,6 +159,13 @@ export const planMatrix: Record<PlanId, PlanValues> = {
   studio: { ...UNDECIDED, "project.modes": ["concept", "studio"] },
   production: { ...UNDECIDED, "project.modes": ["concept", "studio", "production"] },
 };
+
+/**
+ * Rules that are not part of one plan. Each waits for the owner, and null keeps
+ * what happened before: a failed payment ends the plan at once (#1244, #1279),
+ * and nobody can be given a plan by hand (#1314, #1280).
+ */
+export const planRules: { graceDays: number | null; overrideMaxDays: number | null } = { graceDays: null, overrideMaxDays: null };
 
 /** Why a value cannot be used, or null when it can. A wrong value never becomes "no limit". */
 export function valueProblem(key: EntitlementKey, value: unknown): string | null {
@@ -233,7 +240,11 @@ export interface AccountEntitlements {
   version: string;
   plan: PlanId;
   name: string;
-  /** Where the plan comes from. */
-  source: "free" | "subscription";
+  /** Where the plan comes from. `grace`: a payment failed and the plan is kept until `until`. `override`: an operator gave it. */
+  source: "free" | "subscription" | "grace" | "override";
+  /** When this plan ends by itself (ISO): grace, override, or a cancelled subscription. Null when it does not. */
+  until: string | null;
+  /** The billing period from Stripe, or null on the free plan. */
+  period: { start: string; end: string } | null;
   entitlements: EntitlementStatus[];
 }

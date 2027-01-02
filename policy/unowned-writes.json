@@ -89,8 +89,7 @@
       "file": "worker/services/mcp/proposals.ts",
       "why": "The same call claimed the proposal with its owner first.",
       "statements": [
-        "UPDATE mcp_proposals SET command_id = ? WHERE id = ?",
-        "UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?"
+        "UPDATE mcp_proposals SET command_id = ? WHERE id = ?"
       ]
     },
     {
@@ -123,6 +122,13 @@
       "why": "The same call made the command with its owner.",
       "statements": [
         "UPDATE scene_commands SET take_id = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/speckle-store.ts",
+      "why": "The hourly sweep removes every account's expired previews.",
+      "statements": [
+        "DELETE FROM connector_previews WHERE expires_at <= ?"
       ]
     },
     {

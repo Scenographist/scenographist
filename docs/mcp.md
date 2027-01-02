@@ -63,12 +63,20 @@ can decide whether to proceed. This guard adds no 2026/OAuth conformance claim.
 `place equipment` (see [equipment](equipment.md)), `remove`
 and `regenerate`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
 property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
-names and schemas are equal. Six MCP tools sit beside them:
+names and schemas are equal. Eight MCP tools sit beside them:
 
 - Read: `list_scenes`, `get_scene` (same JSON as `GET /api/scenes/:id`,
   positions and sizes in metres, status, `provenance` and `revision`),
   `get_object`, `changes_since` (the batches in the scene log after a revision,
-  the same as `GET /api/scenes/:id/ops?since=`).
+  the same as `GET /api/scenes/:id/ops?since=`). Without `since`, it starts at
+  the revision this token last read. `list_scenes` adds `pushedRevision` to a
+  scene whose owner has pushed changes this token has not read.
+- `return_changes` `{ sceneId, document }`: hands back edits to a published take
+  as `scenographist.external-return/1` (`docs/external-return.md`). It never
+  changes the scene; see Live link exchange below.
+- `report_changes` `{ sceneId, revision, application, version, result }`: what
+  the application did with a revision this token has read (`applied`, `partly`
+  or `failed`). Both need a write token.
 - `submit_ops` `{ sceneId, baseRevision, calls: [{ tool, input }] }`: several
   registry calls as one batch. When an object a call targets changed in the log
   since `baseRevision` (the log's object filter), nothing is applied, the
@@ -127,6 +135,17 @@ wait as a new proposal (`restProposalId`) that needs an approval of its own;
 named, and not offered again. Asking again gives the same account. An object
 whose earlier result is unknown blocks the whole proposal before anything starts.
 
+A pending proposal expires after 7 days (`PROPOSAL_DAYS`), or when the token
+that made it is revoked (#1094). It is then refused with 409 and the reason, by
+the app and by `apply_proposal`. Expiry is worked out when the row is read, and
+again in the statement that claims it, so no scheduled job is needed. The
+stored status stays `pending`. An expired one is listed with its
+`expiredReason` until it is 14 days old or dismissed with `/reject`.
+
+The scene's open Studio is told of each new, applied or rejected proposal with
+`{type: "proposal"}` and shows the list. `/api/dashboard/needs-you` counts those
+that can still be approved in `proposals`.
+
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
 
@@ -151,7 +170,7 @@ Session-cookie routes only (a bearer token cannot mint another token):
     and Scenes (All my scenes / one project).
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
-- `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;
+- `GET /api/live-links/proposals?sceneId=` lists pending and recently expired proposals;
   `POST /api/live-links/proposals/:id/approve` and `/reject` decide them.
 
 A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.
@@ -220,14 +239,44 @@ client metadata document.
 `GET /api/live-links?sceneId=` (session cookie) returns one row per client kind
 (Blender, Unreal Engine, Unity): `not installed` (no live token),
 `waiting` (no recent scene read), `connected` (seen within 5 minutes at the
-current revision), `out of sync` (behind the revision, or with a conflict).
+current revision), `out of sync` (see below).
 These legacy API values remain compatible. UI labels are No token, Waiting for scene
 read, Scene read recently and Needs synchronization. They describe recorded token
 activity, with a fresh read on tab opening and a five-second refresh while the
 tab is mounted; a successful scene read does not prove a receiving application imported
 the scene or that an add-on is installed.
-`pendingOut` = revisions the tool has not read; `pendingIn` = changes the tool
-sent that were refused as conflicts.
+`pendingOut` = revisions in the scene's log that the tool has not read (`resync`
+when the log no longer reaches back that far); `pendingIn` = returned changes
+waiting for the owner, counted even after the tool's token ends. Either one, or
+a conflict, makes the state `out of sync`.
+
+### Live link exchange (#1126)
+
+Session cookie only. Neither push nor pull changes the scene.
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/live-links/:kind/push` `{ sceneId }` | Marks the unread changes as offered. Nothing is sent to the tool: it collects them with `changes_since`. 409 when no tool of that kind has read the scene |
+| `POST /api/live-links/:kind/pull` `{ sceneId }` | The oldest 10 returned changes, each value compared as Sent, Current and Returned (#561) |
+| `POST /api/live-links/changes/:id/accept` `{ revision, returnDigest, changes: [{ id, field }] }` | Writes the chosen values as one edit, at the revision they were compared with. This finishes the return; values left out are not kept |
+| `POST /api/live-links/changes/:id/reject` | Keeps the scene as it is |
+
+- **Repeats.** The same change sent again is the same row, whatever was decided.
+  An accept whose answer was lost is recognised from the scene's log.
+- **Stale.** A scene that moved on since the comparison gives 409 with
+  `currentRevision`. A value changed on both sides cannot be accepted.
+- **Deletion.** Leaving an object out changes nothing. An explicit deletion is
+  shown and held; the owner deletes the object in Studio.
+- **Limits.** 20 waiting changes per scene and tool; 512 KB each.
+- **Conflicts.** A refused `submit_ops` keeps the scene's value and the tool's
+  value for the owner. The tool's answer names only the objects.
+- **Receiver record.** One per token and scene: what was pushed, whether it was
+  read, and what the tool reported. A report is the tool's own word.
+
+An object whose ID the tool lost cannot be matched here. Use Review a return in
+Takes for that. No add-on for Blender, Unreal Engine or Unity exists, and which
+one comes first is the owner's decision. `worker/test/live-exchange.test.ts`
+plays the tool itself, so it shows nothing about a real application.
 
 ## Rate limiting
 

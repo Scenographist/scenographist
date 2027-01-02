@@ -244,12 +244,22 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
           <LoopEditor key={JSON.stringify([score.loop, rate])} score={score} commit={commit} />
           <FrameRateForm key={`${rate.num}/${rate.den}`} score={score} commit={commit} />
           {review && <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!takeId || undefined} aria-describedby={takeId ? undefined : "rehearsal-pin-reason"}
-            onClick={() => { if (takeId) void review.pin({ takeId, cueId: shown, tick: playback.current.tick }).then(() => setMessage({ text: `Comment pinned at ${formatTimecode(playback.current.tick, rate)}`, kind: "status" })); }}>Pin review comment here</button>}
+            onClick={() => {
+              if (!takeId) return;
+              const at = playback.current.tick;
+              void review.pin({ takeId, cueId: shown, tick: at }).then(
+                () => setMessage({ text: `Comment pinned at ${formatTimecode(at, rate)}`, kind: "status" }),
+                (e: unknown) => setMessage({ text: e instanceof Error ? e.message : "Comment not confirmed.", kind: "alert" }),
+              );
+            }}>Pin review comment here</button>}
           {review && !takeId && <p id="rehearsal-pin-reason">Save a take first: review comments pin to a frozen take.</p>}
-          <table aria-label="Cue sheet" className="w-full text-xs">
-            <thead><tr><th>ID</th><th>Label</th><th>Trigger</th><th>Time</th><th>Ticks</th><th>Changes</th></tr></thead>
-            <tbody>{cueSheet(score).map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.label}</td><td>{r.trigger}</td><td>{r.timecode}</td><td>{r.ticks}</td><td>{r.changes}</td></tr>)}</tbody>
-          </table>
+          {/* Wider than a phone with some fonts: it scrolls in here, and never widens the dock. */}
+          <div className="overflow-x-auto" role="region" aria-label="Cue sheet, scrolls sideways" tabIndex={0}>
+            <table aria-label="Cue sheet" className="w-full text-xs">
+              <thead><tr><th>ID</th><th>Label</th><th>Trigger</th><th>Time</th><th>Ticks</th><th>Changes</th></tr></thead>
+              <tbody>{cueSheet(score).map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.label}</td><td>{r.trigger}</td><td>{r.timecode}</td><td>{r.ticks}</td><td>{r.changes}</td></tr>)}</tbody>
+            </table>
+          </div>
         </div>
       )}
     </section>

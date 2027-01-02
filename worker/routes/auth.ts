@@ -10,10 +10,12 @@ import { createSession, destroySession, getSession, SESSION_COOKIE } from "../au
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
 import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { rateLimit } from "../middleware/rateLimit";
+import { beginSignIn, signInSucceeded } from "../services/sign-in-guard";
 import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
 import { linkGoogle } from "../services/google-link";
+import { waiting } from "../services/notifications";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
@@ -126,6 +128,13 @@ auth.post("/api/auth/login", async (c) => {
   }
   const { email, password } = parsed.data;
 
+  const wait = await beginSignIn(c.env.DB, email);
+  if (wait) {
+    recordAuthEvent(c, "signin.failure.password");
+    c.header("Retry-After", String(wait));
+    throw new ApiError(429, "Too many wrong passwords for this account. Wait a little, then try again.", { reason: "sign_in_wait", retryAfter: wait });
+  }
+
   const row = await c.env.DB.prepare(`SELECT u.*, ${PRIVILEGED_COLUMN} FROM users u WHERE u.email = ?`)
     .bind(email.toLowerCase())
     .first<UserRow & { privileged: number }>();
@@ -157,6 +166,7 @@ auth.post("/api/auth/login", async (c) => {
 
   // A password reset that finished since the row was read must not leave this session behind.
   if (!(await createSession(c, row.id, "password", undefined, row.password_hash))) throw failed(invalid);
+  await signInSucceeded(c.env.DB, email);
   recordAuthEvent(c, "signin.success.password");
   return c.json(redactPrivileged(toSessionUser(row), row.privileged));
 });
@@ -199,7 +209,7 @@ auth.post("/api/auth/password/reset", async (c) => {
  * can treat "not logged in" as an ordinary state.
  */
 auth.get("/api/auth/user", async (c) => {
-  const session = await getSession(c);
+  const session = await getSession(c, { leaving: true });
   if (!session) return c.json({ message: "Not authenticated" }, 401);
   // True only for this session, not for the account: see services/admin/grants.ts.
   // requireSuperAdmin refuses any request carrying an Authorization header
@@ -207,7 +217,8 @@ auth.get("/api/auth/user", async (c) => {
   // it would advertise a console the same request cannot open.
   const isSuperAdmin =
     !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
-  return c.json({ ...session.user, isSuperAdmin });
+  // Set while the account waits to be deleted: every other route then refuses, and the app offers to cancel.
+  return c.json({ ...session.user, isSuperAdmin, waiting: await waiting(c.env, session.user.id), ...(session.deleteAfter ? { deleteAfter: session.deleteAfter } : {}) });
 });
 
 auth.post("/api/logout", async (c) => {

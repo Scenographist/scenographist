@@ -20,6 +20,7 @@ service binding such as `FILE_SCANNER`.
 | Tripo | Makes 3D objects and splits them into parts | The prompt, image or model of the job | Someone starts such a job, and a key is set | **not decided** | **not decided** | **not decided** |
 | World Labs | Makes 3D worlds | The prompt, any image of the job, and the name given to the world | Someone starts such a job, and a key is set | **not decided** | **not decided** | **not decided** |
 | GPU host for image to layout (RunPod in the code's comments) | Runs the SAM 3D model on a rented machine | The image of the job, through signed addresses that last two hours | Never yet: refused until the owner confirms the provider and sets an endpoint | **not decided** | **not decided** | **not decided** |
+| Speckle servers the owner allows | Reads a model that a person chose to import | Sent: the address of the model and the person's Speckle token, if they gave one. Received: the model | Never yet: refused until the owner turns the import on and names a server in SPECKLE_ALLOWED_HOSTS | **not decided** | **not decided** | **not decided** |
 | The service that takes operator alerts (the owner chooses it) | Tells operators when a part of the service has trouble | Names of console sections, their state and counts. Never an account, a prompt or an id | Never yet: only once the owner sets an address, and then when a state changes | **not decided** | **not decided** | **not decided** |
 
 People can also connect their own tools through [Connect](connect.md). Those read what the
@@ -47,6 +48,7 @@ each: where the master copy is kept, who holds it, when it was last changed and 
 | `READINESS_SECRET` | Opens the deep readiness check | Set a new one here and in the probe | Set a new one. It shows states only |
 | `ALERT_WEBHOOK_URL` | Address that operator alerts are sent to. Whoever has it can post there | Make a new address at that service, set it here, then delete the old one | Delete the old address first; no alert is sent until the new one is set |
 | `MAINTENANCE_TOKEN_SHA256` | Digest of the token that opens the maintenance Worker during a restore | New token for every restore; delete the digest afterwards | A digest does not open anything. If the token leaked, set RESTORE_READS and RESTORE_RAISES to off |
+| `CONNECTOR_TOKEN_KEY` | Encrypts the access tokens people give for outside servers | Set a new one. Tokens stored with the old one can no longer be read, so people enter theirs again | Set a new one, and ask people to revoke the tokens they gave: with the database, the old key reads them |
 
 Cloudflare account tokens and the GitHub token of CI are not read by the app. They need the same record in the
 owner's own register (#1316).

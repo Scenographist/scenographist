@@ -34,13 +34,13 @@ const MAX_BYTES = 8 * 1024 * 1024;
 /** The server's limit for one edit. */
 const MAX_CHANGES = 1000;
 
-const fieldName: Record<ExternalReturnField, string> = {
+export const fieldName: Record<ExternalReturnField, string> = {
   name: "Name",
   position_m: "Position",
   rotation_deg: "Rotation",
   materialId: "Material",
 };
-const held: Record<string, string> = {
+export const held: Record<string, string> = {
   visual_reference: "For reference only: this return says its content is not editable.",
   missing_identity: "Its ID was lost, so it cannot be matched. Names are not used to guess.",
   unmapped_identity: "Its ID is not in the published take.",
@@ -76,7 +76,7 @@ export function returnProblem(error: unknown): string {
 
 const number = (n: number) => String(Number(n.toPrecision(9)));
 /** Full precision, so two different values never read the same. */
-function show(field: ExternalReturnField, value: unknown, units: DisplayUnits, materials: Map<string, string>) {
+export function show(field: ExternalReturnField, value: unknown, units: DisplayUnits, materials: Map<string, string>) {
   if (field === "materialId") return value === null ? "None" : (materials.get(value as string) ?? `Unknown (${String(value)})`);
   if (field === "name") return String(value);
   const v = value as { x: number; y: number; z: number };

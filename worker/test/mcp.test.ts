@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
+import { studio } from "./review-fixture";
 import {
   registerUser,
   requestAs,
@@ -11,6 +12,7 @@ import {
   type TestUser,
 } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { applyProposal, getProposal } from "../services/mcp/proposals";
 import { sceneTools } from "../../shared/scene-tools";
 import type { SceneLog } from "../../shared/scene";
 
@@ -190,9 +192,9 @@ describe("MCP protocol", () => {
       );
     }
     expect(byName.get("set material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
-    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal"])
+    for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal", "return_changes", "report_changes"])
       expect(byName.has(name)).toBe(true);
-    expect(byName.size).toBe(sceneTools.length + 6);
+    expect(byName.size).toBe(sceneTools.length + 8);
   });
 
   it("answers unknown methods with a JSON-RPC error", async () => {
@@ -312,7 +314,7 @@ describe("MCP scene tools", () => {
     const state = (await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any;
     const blender = state.clients.find((c: any) => c.kind === "blender");
     expect(blender.state).toBe("out of sync");
-    expect(blender.conflicts).toEqual([{ objectId: "truss", objectName: "Ring truss" }]);
+    expect(blender.conflicts).toMatchObject([{ objectId: "truss", objectName: "Ring truss" }]);
     // An untouched object rebases cleanly through the #11 service and clears the conflict.
     const ok = await call(token, "submit_ops", {
       sceneId,
@@ -538,6 +540,114 @@ describe("paid tools are two-step", () => {
     const again = await call(spender.token, "apply_proposal", { proposalId: quote.proposalId });
     expect(again.result!.structuredContent).toMatchObject({ applied: true, status: "applied" });
     expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("reaches the owner's open Studio and dashboard count until it is answered (#1094)", async () => {
+    const editor = await studio(user, sceneId);
+    const waiting = async () => (await (await requestAs(user, "/api/dashboard/needs-you")).json()) as any;
+    try {
+      const id = (await call(token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+      expect(await editor.next()).toEqual({ type: "proposal" });
+      const needs = await waiting();
+      expect(needs.proposals).toMatchObject({ count: 1, scenes: [{ sceneId, count: 1 }] });
+      expect(needs.items).toMatchObject([{ id: `proposal:${id}`, kind: "proposal", text: "A change from blender needs approval · 20 credits", href: `/studio/${sceneId}` }]);
+      expect(((await (await requestAs(other, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+      const told = async (who: typeof user) => ((await (await requestAs(who, "/api/auth/user")).json()) as any).waiting.proposals;
+      expect([await told(user), await told(other)]).toEqual([1, 0]);
+      await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}));
+      expect(await editor.next()).toEqual({ type: "proposal" });
+      expect((await waiting()).proposals.count).toBe(0);
+    } finally { editor.ws.close(1000); }
+  });
+
+  it.each([
+    ["it waited more than 7 days", "It waited more than 7 days.", (id: string) => env.DB.prepare("UPDATE mcp_proposals SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 7 * 86_400_000 - 1000).toISOString(), id).run()],
+    ["its app was disconnected", "The app that made it is no longer connected.", () => env.DB.prepare("UPDATE api_tokens SET revoked_at = ?").bind(new Date().toISOString()).run()],
+  ])("cannot be approved once expired because %s, says why, and can be dismissed (#1094)", async (_name, reason, expire) => {
+    const spender = await makeToken(user, "other", { allowSpending: true });
+    const id = (await call(spender.token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+    const listed = async () => ((await (await requestAs(user, `/api/live-links/proposals?sceneId=${sceneId}`)).json()) as any).proposals;
+    expect(await listed()).toMatchObject([{ id, status: "pending", expiredReason: null }]);
+    await expire(id);
+    expect(await listed()).toMatchObject([{ id, status: "expired", expiredReason: expect.stringContaining(reason) }]);
+    expect(((await (await requestAs(user, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+    const refused = await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as any).error).toContain(reason);
+    if (reason.startsWith("It waited")) {
+      const tool = await call(spender.token, "apply_proposal", { proposalId: id });
+      expect(tool.result!.structuredContent.details).toMatchObject({ status: 409, proposal: "expired" });
+    }
+    expect(await count("generation_jobs")).toBe(0);
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}))).status).toBe(200);
+    expect(await listed()).toEqual([]);
+  });
+
+  it("a proposal just inside its 7 days still applies (#1094)", async () => {
+    const id = (await call(token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+    await env.DB.prepare("UPDATE mcp_proposals SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 7 * 86_400_000 + 60_000).toISOString(), id).run();
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}))).status).toBe(201);
+  });
+
+  it("a token stops at its own spending limits, and the person can still approve more", async () => {
+    // One regeneration costs 20 credits here.
+    const quote = async (secret: string) => (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
+    const confirm = async (secret: string, proposalId: string) => (await call(secret, "apply_proposal", { proposalId })).result!;
+    for (const limits of [{ spendLimitTotal: 39 }, { spendLimitDay: 39 }]) {
+      const spender = await makeToken(user, "other", { allowSpending: true, ...limits });
+      const proposals = [await quote(spender.token), await quote(spender.token)];
+      const answers = await Promise.all(proposals.map((id) => confirm(spender.token, id)));
+      expect(answers.filter((r) => !r.isError)).toHaveLength(1);
+      const refused = answers.findIndex((r) => r.isError);
+      expect(JSON.stringify(answers[refused])).toContain("more than this token may spend");
+      const listed = ((await (await requestAs(user, "/api/tokens")).json()) as any[]).find((t) => t.id === spender.id);
+      expect(listed).toMatchObject({ spendLimitTotal: null, spendLimitDay: null, ...limits, spentByToken: 20 });
+      // The refused one still waits for the person, whose approval does not use up the token's limit.
+      expect((await requestAs(user, `/api/live-links/proposals/${proposals[refused]}/approve`, json("POST", {}))).status).toBe(201);
+      await env.DB.prepare("UPDATE mcp_proposals SET decided_at = '2026-01-01T00:00:00.000Z' WHERE token_id = ?").bind(spender.id).run();
+      const next = await confirm(spender.token, await quote(spender.token));
+      // Another day gives the day limit back, never the total.
+      expect(!next.isError).toBe("spendLimitDay" in limits);
+    }
+    expect((await requestAs(user, "/api/tokens", json("POST", { label: "x", clientKind: "other", spendLimitTotal: 5 }))).status).toBe(400);
+  });
+
+  it("counts a proposal that failed after its work began, and not one that began nothing (#1264)", async () => {
+    const { token: secret, id } = await makeToken(user, "other", { allowSpending: true, spendLimitTotal: 39 });
+    const quote = async () => (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
+    const confirm = async (proposalId: string) => (await call(secret, "apply_proposal", { proposalId })).result;
+    const spent = async () => ((await (await requestAs(user, "/api/tokens")).json()) as any[]).find((t) => t.id === id).spentByToken;
+    const failing = async (table: string, work: () => Promise<unknown>) => {
+      await env.DB.prepare(`CREATE TRIGGER synthetic_failure BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'synthetic'); END`).run();
+      try { return await work(); } finally { await env.DB.prepare("DROP TRIGGER synthetic_failure").run(); }
+    };
+    const first = await quote(), second = await quote();
+    await failing("scene_commands", () => confirm(first));
+    expect(await spent()).toBe(0);
+    // Refused when the job was about to be saved: nothing started, so it can be confirmed again.
+    const recovery = vi.spyOn(env.GENERATION_JOB, "get").mockReturnValue({ fetch: async () => new Response(null, { status: 500 }) } as never);
+    expect((await confirm(first))!.isError).toBe(true);
+    recovery.mockRestore();
+    expect([await spent(), await count("generation_jobs"), await count("scene_commands")]).toEqual([0, 0, 0]);
+    await failing("takes", () => confirm(first));
+    expect(await count("generation_jobs")).toBe(1);
+    expect(await spent()).toBe(20);
+    expect((await confirm(second))!.structuredContent.details).toMatchObject({ status: 403, violations: { reason: "token_spend_limit" } });
+    // The same proposal again is not counted twice, and starts nothing twice.
+    expect(JSON.stringify(await confirm(first))).not.toContain("token_spend_limit");
+    expect([await spent(), await count("generation_jobs")]).toEqual([20, 1]);
+  });
+
+  it("lets a token that ended meanwhile, or may not spend, confirm nothing", async () => {
+    for (const change of ["revoked_at = '2026-01-01T00:00:00.000Z'", "expires_at = '2026-01-01T00:00:00.000Z'", "allow_spending = 0"]) {
+      const { token: secret, id } = await makeToken(user, "other", { allowSpending: true });
+      const proposalId = (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
+      await env.DB.prepare(`UPDATE api_tokens SET ${change} WHERE id = ?`).bind(id).run();
+      await expect(applyProposal(env, user.id, proposalId, { tokenId: id }), change).rejects.toMatchObject({ status: 403, details: { reason: "token_ended" } });
+      // Still unanswered; it shows as expired once its app is disconnected.
+      expect((await getProposal(env, user.id, proposalId)).status).toBe(change.startsWith("revoked") ? "expired" : "pending");
+    }
+    expect(await count("generation_jobs")).toBe(0);
   });
 
   it("places equipment where the proposal showed it, whatever is unchecked or changes later", async () => {

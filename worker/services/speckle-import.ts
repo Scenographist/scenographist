@@ -1,10 +1,11 @@
 /**
- * Speckle read-only import (#143): version-pinned preview and apply. Not
- * wired to any route. The connector stays "Not available yet" until the
- * owner gates in docs/speckle-import.md are met (an authorised model version,
- * an approved host, a read-only token).
+ * Speckle read-only import (#143): version-pinned preview and apply, reached
+ * through routes/connections.ts. Off unless SPECKLE_IMPORT_ENABLED is "on".
+ * The connector stays "Not available yet" until the owner gates in
+ * docs/speckle-import.md are met (an authorised model version, an approved
+ * host, a read-only token).
  *
- * What this module fixes now, with an injected fake standing in for Speckle:
+ * What this module fixes:
  *  - Only the exact version the user selected is read. The client interface
  *    has one version lookup and one object-closure read, both by id. There is
  *    no "latest", list or search call, and "latest" is refused as a version.
@@ -25,6 +26,7 @@ import {
   type ImportPreview,
   type SourceVersion,
 } from "../../shared/connect-contract";
+import type { Env } from "../env";
 import { applyOps, batchSchema, validateScene, SceneValidationError, type Scene, type SceneOp, type SceneViolation } from "../../shared/scene";
 import {
   SPECKLE_SETTING_KEY,
@@ -43,8 +45,8 @@ import {
   type Vec3,
 } from "../../shared/speckle-mapping";
 
-/** Off until the owner gates in docs/speckle-import.md are met. There is no route. */
-export const SPECKLE_IMPORT_ENABLED = false;
+/** Off until the owner gates in docs/speckle-import.md are met. */
+export const speckleImportEnabled = (env: Pick<Env, "SPECKLE_IMPORT_ENABLED">) => env.SPECKLE_IMPORT_ENABLED === "on";
 /** How long a preview may be applied. */
 export const PREVIEW_TTL_MS = 15 * 60 * 1000;
 /** Most scene operations one import may apply (one scene batch). */
@@ -53,7 +55,11 @@ export const MAX_IMPORT_OPS = 1000;
 export const SPECKLE_ID = /^[0-9a-f]{10}$/;
 /** Host applications whose versions this import reads. */
 export const SOURCE_APPLICATIONS = ["Revit", "Rhino"] as const;
-const HOST = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+/** A host name whose last part is a word, so never an IP address or a port. */
+const HOST = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/;
+/** The servers the owner approved, by exact name. Empty unless SPECKLE_ALLOWED_HOSTS is set. */
+export const speckleHosts = (env: Pick<Env, "SPECKLE_ALLOWED_HOSTS">): string[] =>
+  (env.SPECKLE_ALLOWED_HOSTS ?? "").split(/[\s,]+/).filter((host) => HOST.test(host));
 
 /** What Speckle says about one version (GraphQL project.model.version). */
 export interface SpeckleVersionInfo {
@@ -68,14 +74,21 @@ export interface SpeckleVersionInfo {
   sourceApplication?: string | null;
 }
 
-/**
- * The only Speckle reads the import may make, both by exact id. A production
- * client needs an approved host and a read-only token; neither exists yet.
- */
+/** The only Speckle reads the import may make, both by exact id. */
 export interface SpeckleReadClient {
   getVersion(ref: ModelRef & { versionId: string }): Promise<SpeckleVersionInfo | null>;
   /** The root object and every object it references (REST /objects/:projectId/:objectId). */
   getObjectClosure(ref: Pick<ModelRef, "host" | "projectId">, objectId: string): Promise<SpeckleObject[]>;
+}
+
+/** Why a read failed, in one word. Never the server's own text, an address or the token. */
+export class SpeckleReadError extends Error {
+  constructor(
+    readonly cause: "host_not_allowed" | "redirected" | "access_refused" | "too_large" | "timeout" | "unreadable" | "unavailable",
+    readonly max?: number,
+  ) {
+    super(`Speckle read failed: ${cause}`);
+  }
 }
 
 /** What the user picked: one exact version, and where its origin goes in the scene. */
@@ -142,11 +155,11 @@ export interface PreviewContext {
   scene: Scene;
   connection: Connection;
   client: SpeckleReadClient | null;
-  /** Owner-approved Speckle hosts. Empty in this build. */
+  /** Owner-approved Speckle hosts. */
   allowedHosts: readonly string[];
   previewId: string;
   now?: Date;
-  /** Defaults to SPECKLE_IMPORT_ENABLED. Tests turn it on with a fake client. */
+  /** Off unless the caller says so. */
   enabled?: boolean;
 }
 
@@ -186,7 +199,7 @@ export async function previewSpeckleImport(
   ctx: PreviewContext,
 ): Promise<{ ok: true; preview: ImportPreview; plan: ImportPlan } | Refusal> {
   const now = ctx.now ?? new Date();
-  if (!(ctx.enabled ?? SPECKLE_IMPORT_ENABLED) || !ctx.client) return refuse(503, "connector_disabled", null);
+  if (!ctx.enabled || !ctx.client) return refuse(503, "connector_disabled", null);
   const denied = checkAccess(ctx);
   if (denied) return denied;
   const { host, projectId, modelId, versionId, originOffset } = selection;
@@ -208,8 +221,10 @@ export async function previewSpeckleImport(
     if (!SOURCE_APPLICATIONS.some((a) => app.startsWith(a)))
       return refuse(422, "unsupported_source_application", null, { sourceApplication: info.sourceApplication ?? null, accepted: SOURCE_APPLICATIONS });
     closure = await ctx.client.getObjectClosure(model, info.referencedObject);
-  } catch {
-    return refuse(502, "source_unavailable", "source_unavailable");
+  } catch (e) {
+    if (!(e instanceof SpeckleReadError)) return refuse(502, "source_unavailable", "source_unavailable");
+    if (e.cause === "too_large") return refuse(413, "too_large", "too_large", { limit: "download", max: e.max });
+    return refuse(502, "source_unavailable", "source_unavailable", { cause: e.cause });
   }
   const read = readSourceVersion(info.referencedObject, closure);
   if (!read.ok) return readRefusal(read.refusal);

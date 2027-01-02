@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { usageReportSchema } from "./usage";
 
 export const fleetId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 export const fleetDigest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -142,6 +143,8 @@ export const fleetResultSchema = z.object({
   /** The kind of failure only: the reason text can quote recipe output, so it stays on the node. */
   failure: fleetFailure.optional(),
   outputs: z.array(z.object({ name: contractName, bytes: positive, sha256: fleetDigest }).strict()).max(8),
+  /** What this attempt used, signed with the rest. An older node leaves it out. */
+  usage: usageReportSchema.optional(),
 }).strict();
 export type FleetResult = z.infer<typeof fleetResultSchema>;
 /** A result as a node sends it, with its receipt signature. */
@@ -185,8 +188,11 @@ export interface FleetReceipt {
 }
 /** The exact bytes a node signs. Fields are written in a fixed order. */
 export function fleetReceiptText(r: FleetReceipt): string {
+  const u = r.result.usage;
   return JSON.stringify([r.schema, r.nodeId, r.jobId, r.attemptId, r.assignmentSha256, r.runtimeSha256,
-    r.result.status, r.result.failure ?? null, r.result.outputs.map(o => [o.name, o.bytes, o.sha256])]);
+    r.result.status, r.result.failure ?? null, r.result.outputs.map(o => [o.name, o.bytes, o.sha256]),
+    // Left out when absent, so a signature from an older node still verifies.
+    ...(u ? [[u.model, u.modelVersion, u.startedMs, u.endedMs, u.meters.map(m => [m.unit, m.quantity])]] : [])]);
 }
 const fromBase64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 /**

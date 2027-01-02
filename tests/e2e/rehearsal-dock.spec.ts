@@ -178,5 +178,15 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await open();
   await expect(rate.locator('option:checked')).toHaveText('30 now');
   await expect(dock.getByRole('table')).toContainText('00:00:00:12');
-  expect(await dock.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  // What is too wide is named, so a failure says what to look at.
+  const tooWide = () => dock.evaluate(node => {
+    if (node.scrollWidth <= node.clientWidth) return [];
+    const left = node.getBoundingClientRect().left;
+    return [`dock ${node.scrollWidth} in ${node.clientWidth}`, ...[...node.querySelectorAll('*')].map(el => ({ el, right: Math.round(el.getBoundingClientRect().right - left) }))
+      .filter(({ right }) => right > node.clientWidth).slice(0, 8).map(({ el, right }) => `${el.tagName} to ${right}: ${(el.textContent ?? '').trim().slice(0, 40)}`)];
+  });
+  expect(await tooWide()).toEqual([]);
+  // Also with a wider font, as when the page's own font has not arrived.
+  await page.addStyleTag({ content: '[data-testid="rehearsal-dock"] table { letter-spacing: 0.1em }' });
+  expect(await tooWide()).toEqual([]);
 });
