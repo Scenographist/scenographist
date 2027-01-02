@@ -15,7 +15,7 @@ import { formatLengthIn, type DisplayUnits } from "@shared/units";
 import type { InspectorSectionProps } from "@/components/studio/mode-panels";
 import { NumberField, newId } from "@/components/lens/common";
 
-function Choice<T extends string>({ label, value, options, disabled, onChange }: { label: string; value: T; options: readonly { value: T; label: string }[]; disabled?: boolean; onChange: (v: T) => void }) {
+export function Choice<T extends string>({ label, value, options, disabled, onChange }: { label: string; value: T; options: readonly { value: T; label: string }[]; disabled?: boolean; onChange: (v: T) => void }) {
   return (
     <label className="block text-xs">
       {label}
@@ -61,6 +61,8 @@ function EquipmentSection<K extends TypedEquipmentKind>({ object, onEdit, disabl
     </div>
   );
 }
+/** What a speaker, projector or light can be aimed at. */
+export const aimTargets = (scene: InspectorSectionProps["scene"], object: InspectorSectionProps["object"]) => scene.objects.filter((o) => o.id !== object.id && o.kind !== "part" && o.kind !== "world");
 /** Turn the front towards another object's centre. */
 function AimAt({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const aim = (id: string) => {
@@ -68,7 +70,7 @@ function AimAt({ scene, object, onEdit, disabled }: InspectorSectionProps) {
     if (rotation) onEdit([{ type: "rotate", id: object.id, rotation }]);
   };
   return <Choice label="Aim at" value="" disabled={disabled} onChange={aim}
-    options={[{ value: "", label: "Choose an object" }, ...scene.objects.filter((o) => o.id !== object.id && o.kind !== "part" && o.kind !== "world").map((o) => ({ value: o.id, label: o.name }))]} />;
+    options={[{ value: "", label: "Choose an object" }, ...aimTargets(scene, object).map((o) => ({ value: o.id, label: o.name }))]} />;
 }
 /** The scene's sound source that plays from this speaker, if any. */
 function SourceLink({ scene, object, onEdit, disabled }: InspectorSectionProps) {

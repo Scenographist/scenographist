@@ -1,4 +1,5 @@
 import { placeEquipment } from "@shared/equipment/catalogue";
+import { Choice, aimTargets } from "@/components/equipment/inspector";
 import { fixtureAt, fixtureNext, lightingBar, maskingPiece, nextPatch, seatingBlock } from "@shared/equipment/place";
 import { LIGHT_NOTICE, centreLux } from "@shared/lens/stage/light";
 import { formatLength, useDisplayUnits } from "@/lib/units";
@@ -663,6 +664,29 @@ export function LightingPositionInspector({ scene, object, onEdit, disabled }: I
     </div>
   );
 }
+/** Put the focus at another object's centre. Choosing and aiming are apart, so that arrowing through the list by keyboard edits nothing. */
+function AimLight({ scene, object, onEdit, disabled }: InspectorSectionProps) {
+  const [chosen, setChosen] = useState("");
+  const p = object.params as FixtureParams, targets = aimTargets(scene, object), target = targets.find((o) => o.id === chosen);
+  const focused = (o: Pick<SceneObject, "position">) => (["x", "y", "z"] as const).every((k) => o.position[k] === p.focus[k]);
+  const aimed = target && focused(target) ? target : targets.find(focused);
+  return (
+    <div className="space-y-1">
+      <div className="flex items-end gap-2">
+        <div className="min-w-0 flex-1">
+          <Choice label="Aim at" value={target?.id ?? ""} disabled={disabled} onChange={setChosen}
+            options={[{ value: "", label: "Choose an object" }, ...targets.map((o) => ({ value: o.id, label: o.name }))]} />
+        </div>
+        {/* While an edit is saved it keeps the focus (aria-disabled). */}
+        <Button size="sm" variant="outline" className="aria-disabled:opacity-50" disabled={object.locked || !target} aria-disabled={disabled || undefined}
+          onClick={() => !disabled && target && !focused(target) && onEdit([{ type: "set params", id: object.id, params: { ...p, focus: { ...target.position } } }])}>Aim</Button>
+      </div>
+      <p role="status" className="text-[11px] text-muted-foreground" data-testid="light-aim">
+        {aimed ? `The focus is at the centre of ${aimed.name}.` : "Aim puts the focus at the object's centre."} The light does not follow if the object moves later.
+      </p>
+    </div>
+  );
+}
 export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const p = object.params as FixtureParams;
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
@@ -731,6 +755,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
         Purpose
         <input aria-label="Purpose" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" defaultValue={p.purpose} disabled={disabled} onBlur={(e) => e.target.value !== p.purpose && set({ purpose: e.target.value })} />
       </label>
+      <AimLight key={object.id} scene={scene} object={object} onEdit={onEdit} disabled={disabled || object.locked} />
       <div className="grid grid-cols-3 gap-2">
         {(["x", "y", "z"] as const).map((k) => (
           <NumberField key={k} quantity="length" label={`Focus ${k}`} value={p.focus[k]} disabled={disabled} onCommit={(v) => set({ focus: { ...p.focus, [k]: v } })} />
