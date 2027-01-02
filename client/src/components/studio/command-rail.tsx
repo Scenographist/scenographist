@@ -10,7 +10,7 @@
  * text, the question and the proposal. Without one it uses the scene's own routes,
  * which can also apply a part of a proposal and paid work (#1474).
  */
-import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MutableRefObject } from "react";
+import { createContext, forwardRef, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -27,7 +27,8 @@ import { useCapability } from "@/hooks/use-assistance-availability";
 import { useConnection } from "@/components/app-chrome";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
-import { objectBox, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
+import { carryMounted } from "@shared/lens/stage/mounting";
+import { applyOps, objectBox, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { useWhatChanged, WhatChanged, whatItMeans } from "@/components/sessions/stale-proposal";
 import { AskVoice, type AskVoiceHandle } from "./ask-voice";
 import type { ViewportExtras } from "./viewport";
@@ -134,6 +135,23 @@ export interface RailMemory {
   /** Shows what is kept here in the rail on screen, after an answer to the rail before it. */
   show: (kept: RailMemory) => void;
 }
+/** The scene as it would be with a proposal applied, to walk in. It is never saved. */
+export interface ProposedScene {
+  scene: Scene;
+  /** The proposal it was made from: another one, or the same one on another revision, has another key. */
+  key: string;
+  /** What of the proposal is not in it. */
+  missing: string;
+}
+/** From the layout that has the walk. Without one a proposal cannot be walked. */
+export const ProposalVisit = createContext<{
+  /** Told of every change, also during the walk; null when nothing can be shown. */
+  onProposed: (proposed: ProposedScene | null) => void;
+  /** A request was sent: what was said about an earlier walk is over. */
+  onRequest: () => void;
+  /** Null without the 3D view. The button that was pressed has the focus again afterwards. */
+  start: ((proposed: ProposedScene, button: HTMLElement) => void) | null;
+} | null>(null);
 /** What came of the last request, said in the bar's status line. */
 export interface RailOutcome {
   text: string;
@@ -193,6 +211,21 @@ export function railExtras(scene: Scene, rows: RailRow[], past: SceneObject[] = 
     }
     return () => added.forEach((m) => world.remove(m));
   };
+}
+
+/** The checked rows applied to a copy of the scene, as Apply would: equipment after everything it may stand on or hang from. */
+function proposedScene(scene: Scene, proposal: Asked, checked: Set<number>): ProposedScene | null {
+  const all = proposal.rows.filter((r): r is Extract<RailRow, { kind: "operation" }> => r.kind === "operation");
+  const rows = all.filter((r) => checked.has(r.index)), places = (r: RailRow) => r.kind === "operation" && r.tool === "place equipment";
+  const ops = [...rows.filter((r) => !places(r)), ...rows.filter(places)].flatMap((r) => r.ops ?? (r.op ? [r.op] : []));
+  if (!ops.length) return null;
+  const missing = [rows.length < all.length && "Only the checked changes are in it.", rows.some((r) => !r.ops && !r.op) && "Models that are still to be made are not in it."].filter(Boolean).join(" ");
+  try {
+    return { scene: applyOps(scene, carryMounted(scene, ops)), key: JSON.stringify([proposal.saved, proposal.revision, ops]), missing };
+  } catch {
+    // Changes that cannot be made together cannot be shown either. Apply says why.
+    return null;
+  }
 }
 
 /** An object's name, and for objects that share it also where they differ, or nobody could tell which button is which. */
@@ -490,6 +523,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     }
     setError(null);
     onOutcome?.(null);
+    visitor?.onRequest();
     // An answer to an earlier request with nothing to choose or apply says nothing about this one, however it ends.
     setProposal((now) => (now?.rows.length || now?.saved ? now : answeredOver(now)));
     setAsked(body);
@@ -589,6 +623,12 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // The buttons go off while the proposal is checked again, and with them the focus they had.
   const within = useRef(false);
   useEffect(() => { if (within.current && nothingFocused()) status.current?.focus(); }, [proposal, stale]);
+  // To walk in: only what would be applied to the scene as it is here now.
+  const visitor = useContext(ProposalVisit), shownOk = !!proposal && !stale && !unseen && !folded && !unanswered;
+  const proposed = useMemo(() => visitor && shownOk ? proposedScene(scene, proposal, checked) : null, [visitor, shownOk, scene, proposal, checked]);
+  const onProposed = visitor?.onProposed;
+  useEffect(() => { onProposed?.(waiting ? null : proposed); }, [onProposed, proposed, waiting]);
+  useEffect(() => () => onProposed?.(null), [onProposed]);
   const canApply = !!proposal && !!selected.length && !applying && !rejecting && !(!!choice && !operations.length) && !stale && !unseen && !folded && !(bar && waiting) && !offline;
   // What was sent may be applied: another selection would be another request, and could not tell.
   const fixed = applying || unanswered || !!proposal?.saved;
@@ -850,9 +890,12 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     e.stopPropagation();
     e.preventDefault();
   };
+  // Beside what changed there is less room: a longer row would push that text over the scene.
+  const tight = changed && !sheet;
   const decide = proposal && (
     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-      {selected.length > 0 && !stale && !unseen && <Button size="sm" variant="ghost" onClick={() => setOriginal(!original)}>{original ? "Show the change" : "Show original"}</Button>}
+      {selected.length > 0 && !stale && !unseen && <Button size="sm" variant="ghost" aria-label={original ? "Show the change" : "Show original"} onClick={() => setOriginal(!original)}>{original ? (tight ? "The change" : "Show the change") : tight ? "Original" : "Show original"}</Button>}
+      {proposed && visitor?.start && <Button size="sm" variant="ghost" disabled={waiting || applying || rejecting} aria-label="Show it as a visitor" onClick={(e) => visitor.start!(proposed, e.currentTarget)}>{tight ? "Visitor" : "Show it as a visitor"}</Button>}
       {changed && stale && talk?.unchecked && <Button size="sm" variant="outline" disabled={offline} onClick={() => void session?.recheck()}>Check again</Button>}
       {(changed ? !stale && !!means && (proposal.verdict === "lost" || proposal.verdict === "ask-again") : stale || (proposal.saved && !operations.length)) && <Button size="sm" variant="outline" disabled={planning || rejecting || offline} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
       <Button size="sm" variant="outline" disabled={applying || rejecting || (!!proposal.saved && offline)} onClick={reject}>{!proposal.saved && (unanswered || !operations.length) ? "Close" : "Reject"}</Button>

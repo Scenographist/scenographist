@@ -73,6 +73,8 @@ export function CommandPalette({ className }: { className?: string }) {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [open, help, tasks]);
+  // The rail's Search and the button here are also there while something on the page holds the keys.
+  const held = open && keysHeld();
   return (
     <>
       <Button type="button" variant="outline" size="sm" className={cn("h-11 min-w-11 md:h-8 md:min-w-0", className)} aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
@@ -99,6 +101,7 @@ export function CommandPalette({ className }: { className?: string }) {
         <CommandInput
           placeholder={help ? "Keyboard shortcuts" : "Find a command"}
         />
+        {held && !help && <p role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">Commands are off until you leave the walk.</p>}
         <CommandList>
           <CommandEmpty>{help ? "No shortcut matches." : "No commands"}</CommandEmpty>
           {help ? (
@@ -130,7 +133,7 @@ export function CommandPalette({ className }: { className?: string }) {
               <CommandItem
                 key={command.id}
                 value={command.id}
-                disabled={command.enabled?.() === false}
+                disabled={held || command.enabled?.() === false}
                 onSelect={() => {
                   // Close first: an open dialog pulls focus back from a
                   // command that moves it (#543).
