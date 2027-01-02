@@ -66,6 +66,7 @@ and context; 38 is billing and accounts; 42 is private project knowledge; "Front
 | Ask for a change in words | `POST /api/scenes/:id/commands/propose`, then `POST /api/scenes/:id/commands/apply` | A limit on what is sent for a large scene | Rows to approve, then the applied command | owner | 409: preview again before applying | #553, #1378 | 39 |
 | Undo a command | `POST /api/commands/:id/undo` | Nothing for scene edits | The new scene | owner | Name what changed since | #552 | None |
 | Save, compare and restore takes | `POST /api/scenes/:id/takes`, `GET /api/scenes/:id/takes` | Nothing | `Take[]` | owner | Warn about unsaved edits | #5 | None |
+| Start a separate design from a take | `POST /api/takes/:id/scene` | Nothing: one id creates one scene | `Scene` | owner | After a lost answer, send the same id again | #5 | None |
 | Read the history | `GET /api/scenes/:id/ops` | Nothing | `SceneLog[]` | owner | None | #839 | None |
 
 ## Sessions, context and commands
