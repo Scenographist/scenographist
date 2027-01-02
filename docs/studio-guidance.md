@@ -55,7 +55,7 @@ clear: there it is the last row of Scene tools.
 ## The simple Studio on a computer and a tablet
 
 From 768 px, unless the window is under 500 px high and under 1024 px wide, Guided shows the scene, one header and the ask bar. Nothing else lies on
-the scene until it is asked for, except Plan, 3D, Front, Visitor and Add at the top and the next
+the scene until it is asked for, except Plan, 3D, Front, From a seat (with seats in the scene), Visitor and Add at the top and the next
 action at the bottom left. Visitor is the walk above.
 
 **Front** is the scene from the audience's side, without perspective, so that heights and
@@ -64,6 +64,14 @@ selection. It is to look and select: it does not turn, has no handles and none o
 lines, and leaves out a World, as Plan does. Wheel or pinch zooms. It never changes the
 camera of 3D, which is as it was on the way back. On a phone it is in Scene tools, and in the
 header while it is open. Field has no Front and shows 3D meanwhile.
+
+**From a seat** is in the switch only when the scene has seats or a standing area; on a phone
+it is called Seat. It shows the scene from a place in that seating and names it, with the eye
+height the Sightlines panel gives. Arrow keys or the buttons go to the next seat or row. It
+is a camera only: nothing is edited or saved. Leave seat, Esc or another view ends it, with
+the camera and the selection as they were. It also ends, with a message, when the seating
+changes. Sightlines opens the whole panel, where the scene has one. It shows the design and
+is not a measurement on site.
 
 **The object bar.** One selected object has a bar on the scene: its name and status,
 Width, Height, From floor, Place (P), Lock, Duplicate and More, and from 1600 px Show

@@ -33,6 +33,7 @@ import { savedDetail, useToday } from "./saved-time";
 import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
+import { SeatLook, showSightlines } from "./seat-look";
 import { measuredText, type Measured } from "./measure-model";
 import { useCanvasNames } from "./canvas-names";
 import { FirstStepsStrip, type FirstStepsState } from "./first-steps";
@@ -42,7 +43,7 @@ import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guid
 import { hasNativeGeometry } from "./native-starters";
 import { Viewport, type CameraPose, type ViewportExtras, type ViewportTool } from "./viewport";
 import { ARROW_STEPS, editable, guidedNextAction, nudge, WORKSPACE_NAMES, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
-import type { StudioMode } from "./mode-panels";
+import { modePanels, type StudioMode } from "./mode-panels";
 import { ObjectBar, SeveralBar } from "./object-bar";
 import { ExplodeSlider, partParams } from "./part-view";
 import { PrecisionPanel, PrecisionRows, type PrecisionAt, type PrecisionPlace } from "./precision-panel";
@@ -50,6 +51,7 @@ import { draftLine, onAxis, SizeFields, standsUpright, type SizeAxis, type SizeC
 import { StudioHeader } from "./studio-header";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { envelopeExceptions, exceptionList } from "@shared/lens/stage/envelope";
+import { allSeats } from "@shared/lens/stage/sightlines";
 import { GuidedName } from "./guided-name";
 import { ConversationPanel } from "@/components/sessions/conversation";
 import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object-list";
@@ -264,6 +266,9 @@ export function GuidedStudio({
   const walkingNow = useRef(false);
   walkingNow.current = walking;
   const walkFrom = useRef<GuidedView>("perspective");
+  // A look from one of the scene's own seats. Like a walk it only looks; the view that was open comes back after it.
+  const seats = useMemo(() => allSeats(scene.objects), [scene.objects]);
+  const [seated, setSeated] = useState(false), looking = walking || seated;
   // The guided path (#543): its open step, and what was gone through for this content.
   const routed = useMemo(() => hasRoute(scene), [scene.settings]);
   const content = useMemo(() => (routed ? contentKey(scene) : ""), [routed, scene.objects, scene.bounds, scene.settings]);
@@ -623,6 +628,7 @@ export function GuidedStudio({
     else if (panelShown) closePanel();
     else if (pathShown) closePath();
     else if (checkAt !== null && sizesShown) setCheckAt(null);
+    else if (seated) leaveSeat();
     else return false;
     return true;
   };
@@ -630,7 +636,7 @@ export function GuidedStudio({
   liveStepBack.current = stepBack;
   // Enter applies a length by leaving the field, so focus can rest on the
   // page; Esc from there still steps back and returns focus to the row (#137).
-  const layered = placing || precise || talkBeside || toolsOpen || askOpen || panelShown || pathShown || checkAt !== null;
+  const layered = placing || precise || talkBeside || toolsOpen || askOpen || panelShown || pathShown || checkAt !== null || seated;
   useEffect(() => {
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -656,6 +662,7 @@ export function GuidedStudio({
   const held = disabled && !!history.unsaved;
   const startPlacing = useCallback(() => {
     if (!object || fixed || held) return;
+    setSeated(false);
     setPlacing((value) => !value);
     if (view !== "plan") onViewChange("plan");
   }, [object, fixed, held, view, onViewChange]);
@@ -666,6 +673,7 @@ export function GuidedStudio({
     setToolsOpen(false);
     setAskOpen(false);
     setPlacing(false);
+    setSeated(false);
     walkFrom.current = view;
     if (view !== "perspective") onViewChange("perspective");
     setWalking(true);
@@ -692,6 +700,16 @@ export function GuidedStudio({
   }, [lost, view]);
   useEffect(() => { setWalking(false); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
   useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
+  const canSit = seats.length > 0 && !lost;
+  const sit = () => {
+    if (!canSit || looking) return;
+    setToolsOpen(false); setAskOpen(false); setPanelOpen(false); setPathStep(null); setPlacing(false);
+    setSeated(true);
+  };
+  const leaveSeat = (to = view) => { setSeated(false); announce(`Left the seat. ${VIEW_NAMES[to]} is ${to === view ? "as you left it" : "open"}.`); };
+  const liveSit = useRef(sit);
+  liveSit.current = sit;
+  useEffect(() => { setSeated(false); }, [view, lost, scene.id]);
   // A copy is selected once it is in the scene. If it is refused, or undone while selected, the original is again.
   const copied = useRef<{ id: string; of: string; there: boolean } | null>(null);
   const duplicable = useMemo(() => !!object && canDuplicate(scene, object), [scene, object]);
@@ -719,7 +737,7 @@ export function GuidedStudio({
   // Only what is selected is drawn, on this screen alone: hide and show in the object list are saved edits.
   const [alone, setAlone] = useState(false);
   const aloneIds = useMemo(() => objects.filter((o) => o.visible && selected.includes(o.id)).map((o) => o.id), [objects, selected]);
-  const onlyShown = alone && !walking && !parts?.isolated && aloneIds.length > 0;
+  const onlyShown = alone && !looking && !parts?.isolated && aloneIds.length > 0;
   useEffect(() => { if (!aloneIds.length) setAlone(false); }, [aloneIds.length]);
   useEffect(() => { setAlone(false); }, [scene.id]);
   const aloneName = aloneIds.length === 1 ? objects.find((o) => o.id === aloneIds[0])!.name : `${aloneIds.length} objects`;
@@ -731,7 +749,7 @@ export function GuidedStudio({
   const assumed = useMemo(() => openParts(scene), [scene.objects, scene.settings, scene.bounds]);
   const [quiet, setQuiet] = useState(() => quietScenes.has(scene.id));
   useEffect(() => { setCheckAt(null); setQuiet(quietScenes.has(scene.id)); }, [scene.id]);
-  const sizesShown = !walking && !askWaiting && (mobile ? toolsOpen : !selected.length && (checkAt !== null || !quiet));
+  const sizesShown = !looking && !askWaiting && (mobile ? toolsOpen : !selected.length && (checkAt !== null || !quiet));
   const checking = sizesShown ? checkedPart(assumed, checkAt) : undefined;
   // Dashes alone say nothing: they are drawn where the words are, too.
   const dashed = sizesShown || (precise && rowAt === "sizes");
@@ -803,6 +821,7 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-next", label: `Studio: next action · ${next.label}`, key: "shift+n", run: runNext });
   useShortcut({ id: "studio-guided-adjust", label: mobile ? "Studio: adjust the selected object" : "Studio: size of the selected object", key: "shift+i", run: openPanel, enabled: single });
   useShortcut({ id: "studio-guided-rename", label: "Studio: rename the selected object", key: "", run: startRename, enabled: single });
+  useShortcut({ id: "studio-guided-seat", label: "Studio: view from a seat", key: "", run: useCallback(() => liveSit.current(), []), enabled: useCallback(() => canSit && !walkingNow.current, [canSit]) });
   const nudgeLeft = useCallback(() => liveMove.current("left"), []),
     nudgeRight = useCallback(() => liveMove.current("right"), []),
     nudgeBack = useCallback(() => liveMove.current("back"), []),
@@ -816,11 +835,11 @@ export function GuidedStudio({
     announce("First scene steps hidden. Commands can show them again.");
     requestAnimationFrame(() => nothingFocused() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
   }} />;
-  const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone, measured });
+  const written = useCanvasNames(scene, selected, view, { active: !looking, few: phone, measured });
   const names = useMemo(() => onlyShown ? written.names?.filter((name) => !name.objectId || aloneIds.includes(name.objectId)) : written.names, [onlyShown, written.names, aloneIds]);
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
-  const partView = parts?.isolated && (
+  const partView = !seated && parts?.isolated && (
     <div role="group" aria-label="Part view" className="flex items-center gap-3 self-center rounded-md border bg-background/90 px-3 py-1 text-xs">
       <ExplodeSlider value={parts.explode} onChange={parts.onExplode} />
       <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { parts.onIsolate(null); handOn(() => moreButton.current, () => toolsButton.current); }}>Exit part view</Button>
@@ -840,20 +859,22 @@ export function GuidedStudio({
   </>;
   const viewSwitch = (
     <div role="group" aria-label="View" className="inline-flex shrink-0 rounded-md border bg-background/90">
-      {/* A phone's header has room for two beside the state of the scene. Front is in Scene tools there, and here while it is open. */}
+      {/* A phone's header has room for three beside the state of the scene. Front is in Scene tools there, and here while it is open. */}
       {(mobile && view !== "front" ? ["plan", "perspective"] as const : ["plan", "perspective", "front"] as const).map((value) => (
-        <Button key={value} size="sm" type="button" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value}
-          aria-keyshortcuts={value === "front" ? undefined : "Shift+X"} className={cn("min-h-11 min-w-11", mobile && "px-2")} onClick={() => onViewChange(value)}>
+        <Button key={value} size="sm" type="button" variant={view === value && !seated ? "secondary" : "ghost"} aria-pressed={view === value && !seated}
+          aria-keyshortcuts={value === "front" ? undefined : "Shift+X"} className={cn("min-h-11 min-w-11", mobile && "px-2")} onClick={() => { if (seated) leaveSeat(value); if (!seated || value !== view) onViewChange(value); }}>
           {VIEW_NAMES[value]}
         </Button>
       ))}
+      {seats.length > 0 && (!mobile || view !== "front") && <Button size="sm" type="button" variant={seated ? "secondary" : "ghost"} aria-pressed={seated} disabled={lost} aria-label="From a seat"
+        title="Look at the scene from one of its own seats. It changes nothing; Esc leaves." className={cn("min-h-11 min-w-11", mobile && "px-2")} onClick={sit}>{mobile ? "Seat" : "From a seat"}</Button>}
       {!mobile && <Button size="sm" type="button" variant="ghost" className="min-h-11" disabled={!canWalk} title={canWalk ? "Look at the scene from inside at eye height. It changes nothing; Esc stops." : undefined}
         aria-describedby={canWalk ? undefined : `${ids}-visitor`} onClick={walk}>Visitor</Button>}
       {!mobile && !canWalk && <span id={`${ids}-visitor`} className="self-center pr-2 text-muted-foreground">{lost ? "Visitor needs the 3D view" : "Nothing to walk in yet"}</span>}
     </div>
   );
   // A walk, a placement and what the 3D view has to say need it open.
-  const needed = walking || placing || lost || viewportNotice, folded = large && !sceneShown && !needed;
+  const needed = looking || placing || lost || viewportNotice, folded = large && !sceneShown && !needed;
   const docked = mobile && !walking && (panelShown || toolsOpen || askOpen || pathShown);
   // Where Guided scrolls as a page, a sheet opened from far down the list starts at its title.
   useEffect(() => {
@@ -966,7 +987,7 @@ export function GuidedStudio({
             <span className="sr-only">{details}{talk?.name && ` · session ${talk.name}`}</span>
             <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
               {/* Three views leave the selection no room beside the time. */}
-              <GuidedSaveState inline savedAt={view === "front" ? undefined : savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
+              <GuidedSaveState inline savedAt={view === "front" || seats.length ? undefined : savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && !keyboard.up && "hidden")}>
                 {!enlarged && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>
@@ -1017,21 +1038,21 @@ export function GuidedStudio({
             key={view}
             scene={scene}
             view={view}
-            // A walk only looks: no selection to drag, and a tap picks nothing.
-            selected={walking ? NOTHING : selected}
-            tool={walking ? "select" : tool}
+            // A walk or a seat only looks: no selection to drag, and a tap picks nothing.
+            selected={looking ? NOTHING : selected}
+            tool={looking ? "select" : tool}
             // On a phone, picking what is selected already, as after a reload, opens its sheet too.
-            onSelect={walking ? undefined : (id, extend) => { if (mobile && !extend && !askOpen && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
-            isolatedId={walking ? undefined : parts?.isolated}
+            onSelect={looking ? undefined : (id, extend) => { if (mobile && !extend && !askOpen && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
+            isolatedId={looking ? undefined : parts?.isolated}
             focusIds={onlyShown ? aloneIds : undefined}
             hoveredId={parts?.hovered}
             explode={parts?.explode}
             // On a phone part view opens from Scene tools, not from two quick taps on the scene.
-            onDoubleSelect={mobile || walking ? undefined : parts?.onIsolate}
+            onDoubleSelect={mobile || looking ? undefined : parts?.onIsolate}
             // The Measure tool stays on after Back: one answer, not a second line beside it.
             onDistanceMeasured={onMeasured}
             measureReadout={onMeasured && (measured ? `Measured · ${measuredText(scene, measured)}` : "Measure · pick two points")}
-            onEdit={walking ? undefined : onEdit}
+            onEdit={looking ? undefined : onEdit}
             disabled={disabled}
             assetUrl={assetUrl}
             transformLocked={blockoutSettings(scene).structureLocked}
@@ -1059,6 +1080,12 @@ export function GuidedStudio({
           />
         </div>
         {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} onEdit={onEdit} disabled={disabled} /></InSlot>}
+        {seated && <InSlot slot={large ? walkSlot : null}><SeatLook scene={scene} seats={seats} mobile={mobile} below={large} hidden={docked} back={VIEW_NAMES[view]} onLeave={() => leaveSeat()} onEnd={() => setSeated(false)} announce={announce}
+          onSightlines={modePanels("Light", scene.discipline).some((panel) => panel.id === "stage-light") ? () => {
+            setSeated(false);
+            if (mobile) openTools("lights"); else onPrecision({ at: "lights" });
+            showSightlines();
+          } : undefined} /></InSlot>}
         {!mobile && !walking && (
           <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-2 [&>*]:pointer-events-auto">
             <div role="toolbar" aria-label="Scene controls" className={cn("flex flex-wrap items-start gap-2 self-stretch !pointer-events-none [&>*]:pointer-events-auto", !pathShown && "justify-between")}>{viewSwitch}{addBar}</div>
@@ -1068,13 +1095,13 @@ export function GuidedStudio({
               <p role="status" className="sr-only">
                 {object ? `Selected ${nameOf(object)} ${object.status}` : selected.length > 1 ? `${selected.length} selected` : objects.length ? "Nothing selected" : "Empty scene · place a platform to start"}
               </p>
-              {!precise && object && (
+              {!precise && !seated && object && (
                 <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} finished={finished} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
                   fields={sizable && <SizeFields ref={sizeFields} inline noteId={`${ids}-size`} object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
                     onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />}
                   placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} more={objectActions} onMore={() => openMore(sizable ? "top" : "fields")} />
               )}
-              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} more={aloneButton} onMore={() => openMore("fields")} />}
+              {!precise && !seated && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} more={aloneButton} onMore={() => openMore("fields")} />}
             </div>
             {addNote}
             {partView}
@@ -1177,14 +1204,14 @@ export function GuidedStudio({
           hasVisit={hasVisit} saving={!!history.pending || !!history.unsaved || !!history.conflict || !!disabled} onOpenObject={(id) => { openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
           onExport={tools.onExport} onTakes={tools.onTakes} announce={announce} onChanges={setPathReady} />}
         {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={placeable} />}
-        {!mobile && !walking && (
+        {!mobile && !looking && (
           <div className="absolute bottom-2 left-2 z-20"><Button size="sm" type="button" className="min-h-11" aria-keyshortcuts="Shift+N" title={next.reason} ref={nextButton} onClick={runNext}>{next.label}</Button></div>
         )}
       </div>
       {large && <div ref={setWalkSlot} className="shrink-0" />}
       {/* Always there: gone in the same turn, it would take what is typed in a sheet with it. */}
       <div ref={setDock} data-testid="guided-sheet" data-conversation-scroll className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", panelShown && typed && "scroll-pb-[3.6rem]", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[70%]" : "max-h-[45dvh]"))} />
-      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot ?? visitorSlot} visitCovered={walking || panelShown || askOpen || (toolsOpen && !visitorSlot) || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
+      {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked || (large && seated)} visitSlot={visitSlot ?? visitorSlot} visitCovered={walking || panelShown || askOpen || (toolsOpen && !visitorSlot) || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
