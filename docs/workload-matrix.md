@@ -82,13 +82,14 @@ Values are read from the code and `wrangler.toml`. A crowded place stays usable 
 | Requests that start generation, a breakdown, an export or a chat message, per person | 30 a minute (`RL_GENERATION`) | 429 |
 | Connected-assistant (MCP) requests per person | 120 a minute (`RL_MCP`) | 429 |
 | Review link, per link and address: reads / files / password tries and comments | 120 / 600 / 10 a minute | 429 |
+| All review links together, per address: pages and comments / files | 600 / 600 a minute, counted before the link is looked up | 429. An office that opens many different links at once shares this. |
 | Live connections to one scene, editors and reviewers together | 100 (`worker/durable/SceneGraph.ts`) | 503. The person can still open the saved scene. |
 | Live reviewers on one link | 12 (`MAX_REVIEWERS_PER_LINK`) | 503, asking them to try when someone leaves |
 | Generation jobs running at once, per person | 4 (`RUNNING_CAP` in `worker/queue.ts`) | The next job stays queued and starts later |
 | Size of one uploaded project file | 25 MB | Refused before storage |
 | Storage per account | None until `ACCOUNT_STORAGE_LIMIT_BYTES` is set. The size is an owner decision. | 413 for an upload. A generated file is still kept. |
 
-A 429 from a request limit says to try again later, but not when: the Worker sends no `Retry-After`. The script below counts that as a fault.
+A 429 from a request limit has `Retry-After: 60`, the length of every window. The script below counts one without it as a fault.
 
 Cloudflare counts these request limits separately in each of its locations, so they are approximate.
 

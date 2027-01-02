@@ -47,6 +47,10 @@ the web app's. Limits (wrangler.toml): strict 10/60 s, reads 120/60 s, assets
 600/60 s. The assets floor is set by the acceptance case of a 60-mesh take opened
 by three reviewers behind one address (180 reads plus snapshots).
 
+One address also has 600 requests a minute for files and 600 for everything else
+over all links together (RL_REVIEW_ASSETS, counted apart). That is checked before the
+link is looked up, so trying wrong links is limited too (#1271).
+
 ## Sharing the scene as it is now (#10, #19)
 
 In Studio the Share sheet compares the open scene with its takes

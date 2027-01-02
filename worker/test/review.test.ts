@@ -661,7 +661,11 @@ describe("rate limits", () => {
     expect((await call(`/api/review/${token}/comments`, pin2())).status).toBe(201);
     expect(calls.default).toBeUndefined();
     expect(calls.review).toEqual([`RL_REVIEW:link:${l.id}:ip:198.51.100.40`]);
-    expect(calls.assets).toHaveLength(1);
+    // One for the link, and one per request for the address (#1271).
+    expect(calls.assets.filter((k) => k.includes(":link:"))).toHaveLength(1);
+    expect(calls.assets.filter((k) => !k.includes(":link:"))).toEqual([
+      "RL_REVIEW_ASSETS:address:ip:198.51.100.40", "RL_REVIEW_ASSETS:address-files:ip:198.51.100.40", "RL_REVIEW_ASSETS:address:ip:198.51.100.40",
+    ]);
     expect(calls.strict).toHaveLength(1);
   });
 
@@ -680,7 +684,7 @@ describe("rate limits", () => {
   it("a refused read in the 60-mesh load fails the contract by position and status, not by timeout", async () => {
     // Negative control: the asset limiter refuses exactly one read (the 100th).
     let assetReads = 0;
-    const refuseOne = { limit: async () => ({ success: ++assetReads !== 100 }) };
+    const refuseOne = { limit: async ({ key }: { key: string }) => ({ success: !key.includes(":link:") || ++assetReads !== 100 }) };
     const progress = newLoadProgress();
     await loadSixtyMeshTake(progress, { ...env, RL_REVIEW_ASSETS: refuseOne } as typeof env);
     expect(progress.responses).toHaveLength(SIXTY_MESH_RESPONSES);

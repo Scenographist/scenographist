@@ -14,10 +14,12 @@
       "tests": [
         { "file": "worker/test/rateLimit.test.ts", "title": "throttles repeated login attempts from one address" },
         { "file": "worker/test/rateLimit.test.ts", "title": "does not let a spoofed X-Forwarded-For buy a fresh bucket" },
+        { "file": "worker/test/limits.test.ts", "title": "refuses when a limiter is not bound, except in development and tests (#1271)" },
+        { "file": "worker/test/limits.test.ts", "title": "stops one address that tries many review links, before any link is looked up (#1271)" },
         { "file": "worker/test/project-files.test.ts", "title": "cancels an unsized stream as soon as the byte cap is exceeded" },
         { "file": "worker/test/sam3d.test.ts", "title": "rejects malformed lengths, wrong content types and unsafe names" }
       ],
-      "gaps": ["The rate limiter lets requests through when its binding is missing, so a deployment must be checked for the binding."]
+      "gaps": ["Requests with a wrong connector token are not counted: hosted assistants share addresses, so a limit by address would stop other people's."]
     },
     {
       "id": "authenticated-state-changes", "responseRole": "identity",
