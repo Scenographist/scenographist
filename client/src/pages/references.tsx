@@ -8,7 +8,7 @@ import type { Project } from "@shared/schema";
 import { sourceName } from "@/components/dashboard/reference-conflicts";
 import { AddReferenceSheet } from "@/components/references/add-reference-sheet";
 import { fileNote } from "@/components/references/file-note";
-import { foldedWords, searchFits, useBriefStatements, useEarlierFiles, useProjectFiles, useSources, useStatementSearch } from "@/components/references/use-evidence";
+import { foldedWords, searchFits, useBriefStatements, useFreeFiles, useProjectFiles, useSources, useStatementSearch } from "@/components/references/use-evidence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -18,8 +18,9 @@ import { errorStatus } from "@/lib/request-reason";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 
-const libraryHref = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/references`;
-const linkClass = "inline-flex min-h-11 items-center underline underline-offset-4 hover:text-primary";
+export const libraryHref = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/references`;
+export const sourceHref = (projectId: string, sourceId: string) => `${libraryHref(projectId)}/${encodeURIComponent(sourceId)}`;
+export const linkClass = "inline-flex min-h-11 items-center underline underline-offset-4 hover:text-primary";
 const headClass = "border-b px-4 py-3 text-left text-xs font-medium text-muted-foreground";
 const cellClass = "border-b px-4 py-3.5 align-top";
 const OTHERS_SHOWN = 20;
@@ -28,7 +29,7 @@ const OTHERS_SHOWN = 20;
 function FileLink({ href, children, label }: { href: string; children: ReactNode; label?: string }) {
   return <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} className="break-words py-3.5 underline underline-offset-4 hover:text-primary">{children}</a>;
 }
-/** The original, at the page a statement was read on. Nothing in the app draws the page yet. */
+/** The original file, at the page a statement was read on. */
 const placeLink = (url: string, locator: BriefReferenceAssertion["locator"]) =>
   locator.kind === "pdf" ? { href: `${url}#page=${locator.page}`, text: `Open page ${locator.page}` } : { href: url, text: "Open file" };
 
@@ -39,7 +40,7 @@ function stateOf(source: EvidenceSource): { text: string; note?: string; warn?: 
   return { text: "Ready to open" };
 }
 
-function Failed({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
+export function Failed({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 py-2 text-sm">
       <p className="flex-1 basis-60">{children}</p>
@@ -48,16 +49,17 @@ function Failed({ children, onRetry }: { children: ReactNode; onRetry: () => voi
   );
 }
 
-function SourceRow({ source, file, hits }: { source: EvidenceSource; file?: ProjectFile; hits: EvidenceSearch["results"] }) {
-  const state = stateOf(source), changed = relativeTime(source.updatedAt);
+function SourceRow({ projectId, source, file, hits }: { projectId: string; source: EvidenceSource; file?: ProjectFile; hits: EvidenceSearch["results"] }) {
+  const href = sourceHref(projectId, source.id), state = stateOf(source), changed = relativeTime(source.updatedAt);
   return (
     <tr data-testid={`source-${source.id}`}>
       <th scope="row" className={`${cellClass} text-left font-normal`}>
         <div className="flex gap-3">
           {source.thumbnailUrl && <img src={source.thumbnailUrl} alt="" loading="lazy" className="h-11 w-11 shrink-0 rounded-sm object-cover" />}
           <div className="min-w-0 break-words">
-            {source.url ? <FileLink href={source.url}>{source.name}</FileLink> : source.name}
+            <Link href={href} className="break-words py-3.5 underline underline-offset-4 hover:text-primary">{source.name}</Link>
             {file && <span className="block text-xs text-muted-foreground">{fileNote(file)}</span>}
+            {source.url && <a href={source.url} target="_blank" rel="noopener noreferrer" aria-label={`Open file: ${source.name}`} className={`${linkClass} mt-1 text-xs`}>Open file</a>}
             <span className="block text-xs text-muted-foreground md:hidden">Version {source.version} · {changed}</span>
           </div>
         </div>
@@ -65,7 +67,7 @@ function SourceRow({ source, file, hits }: { source: EvidenceSource; file?: Proj
           {hits.map(({ item, citation }) => {
             const place = citation.url && placeLink(citation.url, citation.locator);
             return <li key={item.id} className="break-words">
-              {item.text} <span className="text-muted-foreground">· {item.status === "confirmed" ? "confirmed" : "not confirmed"}</span>
+              <Link href={`${href}?statement=${encodeURIComponent(item.id)}`} className="py-3.5 underline underline-offset-4 hover:text-primary">{item.text}</Link> <span className="text-muted-foreground">· {item.status === "confirmed" ? "confirmed" : "not confirmed"}</span>
               {place && <> <FileLink href={place.href} label={`${place.text}: ${source.name}`}>{place.text}</FileLink></>}
             </li>;
           })}
@@ -87,7 +89,7 @@ const BRIEF_STATES: Record<BriefReferenceAssertion["status"], string> = {
   confirmed: "confirmed", suggested: "not confirmed", "needs-review": "to check again", dismissed: "dismissed",
 };
 
-function SectionTitle({ id, children }: { id: string; children: ReactNode }) {
+export function SectionTitle({ id, children }: { id: string; children: ReactNode }) {
   return <h2 id={id} className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{children}</h2>;
 }
 
@@ -102,7 +104,7 @@ function Library({ projectId, project, projects }: { projectId: string; project?
   const search = useRef<HTMLInputElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const sourcesQuery = useSources(projectId), filesQuery = useProjectFiles(projectId), brief = useBriefStatements(projectId);
   const found = useStatementSearch(projectId, text);
-  const earlier = useEarlierFiles(projectId, sourcesQuery.data);
+  const free = useFreeFiles(projectId, sourcesQuery, filesQuery);
   const openAdd = useCallback((file?: ProjectFile) => { setMissed(null); setAdding({ file }); }, []);
   useShortcut({ id: "references-add", label: "Add a reference", key: "", run: useCallback(() => openAdd(), [openAdd]), enabled: useCallback(() => sourcesQuery.isSuccess, [sourcesQuery.isSuccess]), group: "Knowledge" });
   useEffect(() => { if (project) writeLastProject(project.id); }, [project]);
@@ -111,16 +113,8 @@ function Library({ projectId, project, projects }: { projectId: string; project?
   if (errorStatus(sourcesQuery.error) === 404) return <NotFound />;
 
   const files = filesQuery.data, byFile = new Map(files?.map((file) => [file.id, file]));
-  const used = new Set(sources?.map((source) => source.fileId));
   // An earlier version belongs to its reference, so only the sheet still offers it, and says so.
-  const free = sources && earlier.names && files?.filter((file) => file.status !== "withdrawn" && !used.has(file.id));
-  const others = free?.filter((file) => !earlier.names?.has(file.id));
-  const othersFailed = (!files && (filesQuery.isError || filesQuery.isPaused)) || earlier.failed;
-  const retryOthers = () => { 
-    if (!files) void filesQuery.refetch();
-    // Its history also fails when a reference was removed elsewhere: the list then says so.
-    if (earlier.failed) { void sourcesQuery.refetch(); earlier.retry(); }
-  };
+  const others = free.files?.filter((file) => !free.earlier?.has(file.id));
   const words = foldedWords(text), fits = searchFits(text);
   const named = (name: string) => { const folded = name.normalize("NFKC").toLowerCase(); return words.every((word) => folded.includes(word)); };
   // Until the answer for these words is here, only names count. An old answer never shows under new words.
@@ -184,7 +178,7 @@ function Library({ projectId, project, projects }: { projectId: string; project?
             <th scope="col" className={`${headClass} w-[10%] max-md:hidden`}>Version</th>
             <th scope="col" className={`${headClass} w-[16%] max-md:hidden`}>Last changed</th>
           </tr></thead>
-          <tbody>{rows.map((source) => <SourceRow key={source.id} source={source} file={byFile.get(source.fileId)} hits={hitsOf(source)} />)}</tbody>
+          <tbody>{rows.map((source) => <SourceRow key={source.id} projectId={projectId} source={source} file={byFile.get(source.fileId)} hits={hitsOf(source)} />)}</tbody>
         </table>
       </div>}
 
@@ -199,8 +193,8 @@ function Library({ projectId, project, projects }: { projectId: string; project?
       </section>}
       {brief.isError && <Failed onRetry={() => void brief.refetch()}>What was read in the saved brief could not be loaded.</Failed>}
 
-      {!words.length && sources && (othersFailed
-        ? <Failed onRetry={retryOthers}>The project’s other files could not be loaded.</Failed>
+      {!words.length && sources && (free.failed
+        ? <Failed onRetry={free.retry}>The project’s other files could not be loaded.</Failed>
         : !!others?.length && <section aria-labelledby={`${id}-others`} className="space-y-3">
           <SectionTitle id={`${id}-others`}>Other files in this project · {others.length}</SectionTitle>
           <ul className="rounded-md border bg-card px-4 text-sm">
@@ -217,8 +211,8 @@ function Library({ projectId, project, projects }: { projectId: string; project?
         <span>Only you can see this page. No answer uses a reference yet.</span>
         <Link href="/help" className={linkClass}>Tutorials and shortcuts are in Help</Link>
       </p>
-      {adding && sources && <AddReferenceSheet projectId={projectId} projectName={title} sources={sources} files={free} earlier={earlier.names} filesFailed={othersFailed}
-        onRetryFiles={retryOthers} onMissed={setMissed} initialFile={adding.file} onClose={() => setAdding(null)}
+      {adding && sources && <AddReferenceSheet projectId={projectId} projectName={title} sources={sources} files={free.files} earlier={free.earlier} filesFailed={free.failed}
+        onRetryFiles={free.retry} onMissed={setMissed} initialFile={adding.file} onClose={() => setAdding(null)}
         onAddedFocus={() => heading.current?.focus()} />}
     </div>
   );

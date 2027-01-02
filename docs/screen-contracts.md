@@ -87,6 +87,11 @@ command names (#1413) and context sizes (#1411). Do not build a screen on a gues
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Plan tasks | `GET /api/tasks`, `POST /api/tasks`, `PATCH /api/tasks/:id` | Links to scenes and jobs, after a decision on what a task is | `Task` with links | owner | Making a task never runs anything | #1182, #1189 | Owner, then 39 |
 | Run sprints | `GET /api/sprints` | Create, start and complete | `Sprint` | owner | One active sprint | #1088 | 39, if the tab stays |
+| List and add references | `GET /api/projects/:id/evidence/sources`, `POST /api/projects/:id/evidence/sources` | "Came from" and renaming | `EvidenceSource` | owner | Adding again gives the same one | #546 | 42, then Frontend |
+| Read a reference | `GET /api/projects/:id/evidence/sources/:sourceId`, `GET /api/projects/:id/files/:fileId` | Nothing | `EvidenceSourceDetail`, and the file | owner | Say deleted and withdrawn in words | #551 | None |
+| Write, confirm, correct or dismiss a statement | `POST /api/projects/:id/evidence`, `POST /api/projects/:id/evidence/:evidenceId/review`, `POST /api/projects/:id/evidence/:evidenceId/correct` | Settling two sizes in one step | `EvidenceItem`; 409 when stale or in conflict | owner | Keep the words; repeat with the same operation id | #551 | 42, then Frontend |
+| Replace a file, or record a use | `POST /api/projects/:id/evidence/sources/:sourceId/versions`, `POST /api/projects/:id/evidence/sources/:sourceId/approvals` | Exports and reviews that check a use | `EvidenceSourceDetail` | owner | Recording sends nothing | #546 | 42 |
+| Remove a reference, or delete its file | `DELETE /api/projects/:id/evidence/sources/:sourceId`, `GET /api/projects/:id/files/:fileId/uses`, `DELETE /api/projects/:id/files/:fileId` | Nothing | 204 | owner | Say first what goes; safe to repeat | #546 | None |
 | Read public help | `/help` and `/guides`, built into the app | `/knowledge`: articles, search and redirects | Static pages | public | Works signed out | #1424 to #1429 | 39 and Frontend |
 | Simple mode | None | A shorter path over the same routes | The same scenes | owner | One switch back to the full tools | #1430 | Frontend |
 

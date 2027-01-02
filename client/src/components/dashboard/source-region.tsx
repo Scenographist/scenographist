@@ -1,10 +1,8 @@
 import { useState } from "react";
-import { DocumentView, Mark, type Region } from "@/components/references/document-view";
+import { DocumentView } from "@/components/references/document-view";
+import { inWords, Mark } from "@/components/references/sheet";
 import type { BriefReferenceAssertion } from "@shared/brief-reference-evidence";
 
-const percent = (value: number) => `${Math.round(value * 100)}%`;
-const inWords = (r: Region) =>
-  `${percent(r.left)} to ${percent(r.right)} from the left, ${percent(r.top)} to ${percent(r.bottom)} from the top`;
 /** Characters of the brief shown on each side of an excerpt. */
 const CONTEXT = 60;
 
@@ -37,16 +35,19 @@ export function SourceRegion({ projectId, brief, assertion }: {
     return <p>{locator.node === undefined ? "The whole model" : `Model part ${locator.node}`}, read in metres with Y up.</p>;
 
   const url = `/api/projects/${encodeURIComponent(projectId)}/files/${locator.fileId}`;
-  if (locator.kind === "pdf")
+  if (locator.kind === "pdf") {
+    const place = `Page ${locator.page}, ${inWords(locator.region)}.`;
     return (
       <figure className="space-y-1">
         <div className="relative h-28 w-20 border bg-muted"><Mark region={locator.region} /></div>
         <figcaption>
-          Page {locator.page}, {inWords(locator.region)}. The outline shows the position only.{" "}
+          {place} The outline shows the position only.{" "}
           <a className="underline" href={`${url}#page=${locator.page}`} target="_blank" rel="noreferrer">Open page {locator.page}</a>
         </figcaption>
+        <DocumentView url={url} region={locator.region} place={`Marked area: ${place.toLowerCase()}`} page={locator.page} />
       </figure>
     );
+  }
   const place = `Marked area: ${inWords(locator.region)}.`;
   return (
     <figure className="space-y-1">

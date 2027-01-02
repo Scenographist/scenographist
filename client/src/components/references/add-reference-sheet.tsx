@@ -39,7 +39,7 @@ function rememberUpload(projectId: string, file: File, unconfirmed: boolean) {
 }
 
 /** Add one file as a reference, or as a newer version of one (#546). Two steps, and both are safe to repeat. */
-export function AddReferenceSheet({ projectId, projectName, sources, files, earlier, filesFailed, onRetryFiles, initialFile, onClose, onMissed, onAddedFocus }: {
+export function AddReferenceSheet({ projectId, projectName, sources, files, earlier, filesFailed, onRetryFiles, initialFile, initialSource, onClose, onMissed, onAddedFocus }: {
   projectId: string;
   projectName: string;
   sources: EvidenceSource[];
@@ -51,6 +51,8 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, earl
   onRetryFiles: () => void;
   /** Opened from a file the project already holds. */
   initialFile?: ProjectFile;
+  /** Opened from a reference, to add a newer version of it. */
+  initialSource?: string;
   onClose: () => void;
   /** The addition failed after the sheet was closed. `file` is there when it can be tried again. */
   onMissed: (missed: { message: string; file?: ProjectFile }) => void;
@@ -60,7 +62,7 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, earl
   const [place, setPlace] = useState<"computer" | "project">(initialFile ? "project" : "computer");
   const [chosen, setChosen] = useState<File | null>(null);
   const [held, setHeld] = useState<ProjectFile | null>(initialFile ?? null);
-  const [replaces, setReplaces] = useState<string | null>(null);
+  const [replaces, setReplaces] = useState<string | null>(initialSource ?? null);
   const [step, setStep] = useState<Step>({ at: "form" });
   const picker = useRef<HTMLInputElement>(null), state = useRef<HTMLDivElement>(null);
   const transfer = useRef<AbortController>();
