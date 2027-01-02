@@ -370,3 +370,24 @@ it("saves the way somebody looks up, not only the way they face", async () => {
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(puts()[0].body!.viewpoints[0].target!.y).toBeCloseTo(y + Math.sin(tilt) * 3, 6);
 });
+
+it("in a proposal says all the time that it is not saved, also with no place to stand, and keeps nothing", () => {
+  const onEdit = vi.fn(), crowded = { ...scene, objects: [box("Block", { position: { x: 0, y: 3, z: 0 }, size: { width: 20, height: 6, depth: 12 } })] };
+  walk({ proposal: "Proposal, not saved.", onEdit, mobile: true });
+  const place = screen.getByRole("button", { name: "Place and view" });
+  for (const _ of ["folded", "open"]) {
+    expect(screen.getByTestId("walk-proposal").textContent).toBe("Proposal, not saved.");
+    fireEvent.click(place);
+  }
+  fireEvent.click(place);
+  expect(screen.queryByRole("button", { name: /Save this view|Start walks here|Remove start point/ })).toBeNull();
+  // Looking is all there.
+  expect(screen.getByRole("button", { name: "Check what can be reached" })).toBeTruthy();
+  cleanup();
+  const { announce } = walk({ proposal: "Proposal, not saved.", onEdit, scene: crowded });
+  expect(screen.getByRole("alert").textContent).toBe("There is no free place to stand in this proposal.");
+  expect(screen.getByTestId("walk-proposal")).toBeTruthy();
+  expect(announce).toHaveBeenLastCalledWith("There is no free place to stand in this proposal. Escape closes.");
+  expect(screen.getByRole("button", { name: "Back to the proposal" })).toBeTruthy();
+  expect([onEdit.mock.calls, puts()]).toEqual([[], []]);
+});

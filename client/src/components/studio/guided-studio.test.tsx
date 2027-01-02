@@ -1,9 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useContext, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
-import { useShortcuts } from "@/lib/shortcuts";
+import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { AskShown } from "./ask-voice";
+import { CommandRail, ProposalVisit } from "./command-rail";
 import { type GuidedView, walkedScenes } from "./guided-studio";
 import { Guided, guidedTools } from "./guided-studio.fixture";
 import type { PrecisionAt } from "./precision-panel";
@@ -20,7 +22,7 @@ import {
 } from "./guided-model";
 
 // WebGL is not available here; the stand-in records what Guided hands it.
-const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown; extras?: unknown; onSelect?: (id: string, extend: boolean) => void }[] = [];
+const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown; extras?: unknown; onSelect?: (id: string, extend: boolean) => void; scene?: Scene; onEdit?: unknown; selected?: string[] }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => {
     viewports.push(props);
@@ -41,6 +43,7 @@ const scene = (objects: SceneObject[], discipline: Scene["discipline"] = "stage"
 afterEach(() => {
   walkedScenes.clear();
   cleanup();
+  vi.unstubAllGlobals();
   viewports.length = 0;
 });
 
@@ -719,4 +722,131 @@ it("keeps a typed size and name, and the focus, when a tablet is turned over the
   fireEvent.keyDown(name(), { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Rename Bench 2" }));
   expect(name().value).toBe("Bench 2");
+});
+
+/** A waiting proposal in the real Ask bar: both benches move, and one gets a model that is still to be made. */
+function proposedMove(options: { mobile?: boolean; view?: GuidedView } = {}) {
+  const row = (index: number, id: string, x: number | null) => ({
+    kind: "operation", index, tool: x === null ? "regenerate" : "move", call: { tool: "move", input: { id } }, objectId: id, objectName: id,
+    op: x === null ? null : { type: "move", id, position: { x, y: 0.25, z: 3 } }, changes: [{ field: "x", before: 0, after: x ?? 1, unit: "m" }], credits: x === null ? 30 : 0, free: x !== null,
+  });
+  const sent: string[] = [], client = new QueryClient();
+  let rows = [row(0, "Bench 1", 3), row(1, "Bench 2", -3)];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") sent.push(url);
+    return new Response(JSON.stringify(url.endsWith("/propose") ? { revision: 3, discarded: 0, rows } : { viewpoints: [] }), { headers: { "Content-Type": "application/json" } });
+  }));
+  const guided = renderGuided({ ...options, selected: ["Bench 2"] });
+  function Page({ now, view }: { now: Scene; view: GuidedView }) {
+    const [waiting, setWaiting] = useState<boolean | "answer" | "changed">(false);
+    return <QueryClientProvider client={client}><Guided {...guided.props} scene={now} view={view} askWaiting={waiting}
+      ask={<CommandRail variant="bar" sheet={options.mobile} scene={now} onGhosts={() => {}} onApplied={() => {}} onProposal={setWaiting} />} /></QueryClientProvider>;
+  }
+  const show = (now = guided.props.scene, view = guided.props.view) => guided.rerender(<Page now={now} view={view} />);
+  show();
+  const ask = async () => {
+    const field = screen.getByLabelText("Command");
+    fireEvent.change(field, { target: { value: "move the benches" } });
+    fireEvent.submit(field.closest("form")!);
+    return screen.findByRole("button", { name: "Show it as a visitor" });
+  };
+  return { ...guided, show, ask, sent, paid: () => { rows = [...rows, row(2, "Bench 1", null)]; }, places: () => viewports.at(-1)?.scene?.objects.map((o) => o.position.x) };
+}
+const inside = () => screen.queryByRole("group", { name: "Walking the proposal" });
+
+it("walks a waiting proposal as the scene it would be, saves nothing, and comes back to it", async () => {
+  const { ask, sent, edits, selections, places, props } = proposedMove(), undo = vi.spyOn(props.history, "undo");
+  const button = await ask();
+  expect(places()).toEqual([0, 1]);
+  button.focus();
+  fireEvent.click(button);
+  expect(places()).toEqual([3, -3]);
+  expect(screen.getByTestId("walk-proposal").textContent).toBe("Proposal, not saved.");
+  expect(announced()).toMatch(/^Walking the proposal, which is not saved\./);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back to the proposal" }));
+  // Nothing in it saves or edits, and the keys of the page do not reach the saved scene.
+  for (const name of ["Save this view for reviewers", "Start walks here"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  for (const name of ["Undo scene edit", "Share"]) expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  handleShortcut(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
+  expect(undo).not.toHaveBeenCalled();
+  expect(viewports.at(-1)).toMatchObject({ onEdit: undefined, onSelect: undefined });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(inside()).toBeNull();
+  expect(places()).toEqual([0, 1]);
+  expect(viewports.at(-1)?.selected).toEqual(["Bench 2"]);
+  expect(announced()).toBe("Back to the proposal. It still waits, and nothing was saved. The view is as you left it.");
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole("button", { name: /^Apply selected/ })).toBeTruthy();
+  // The scene itself was not walked, so that is still the next thing to do.
+  expect(screen.getByRole("button", { name: "Walk the stage" })).toBeTruthy();
+  expect([sent, edits, selections]).toEqual([["/api/scenes/scene/commands/propose"], [], []]);
+});
+
+it("walks only the checked changes, and says what is not there", async () => {
+  const { ask, paid, places } = proposedMove();
+  paid();
+  const button = await ask();
+  fireEvent.click(screen.getByRole("checkbox", { name: "move Bench 2" }));
+  fireEvent.click(button);
+  expect(places()).toEqual([3, 1]);
+  expect(screen.getByTestId("walk-proposal").textContent).toBe("Proposal, not saved. Only the checked changes are in it. Models that are still to be made are not in it.");
+  fireEvent.click(screen.getByRole("button", { name: "Back to the proposal" }));
+  // A model alone has nothing to show.
+  fireEvent.click(screen.getByRole("checkbox", { name: "move Bench 1" }));
+  expect(screen.queryByRole("button", { name: "Show it as a visitor" })).toBeNull();
+});
+
+it("ends the walk of a proposal when the scene changes under it, and says so", async () => {
+  const { ask, show, props, places } = proposedMove();
+  fireEvent.click(await ask());
+  viewports.length = 0;
+  show({ ...props.scene, revision: 4 });
+  expect(inside()).toBeNull();
+  // Not for one frame is the old proposal drawn as the scene that is there now.
+  expect(viewports.every((v) => v.scene?.objects[0].position.x === 0)).toBe(true);
+  expect(places()).toEqual([0, 1]);
+  const why = "The walk ended: the scene changed, so the proposal you walked is out of date.";
+  expect(screen.getByTestId("visit-ended").textContent).toBe(why);
+  expect(announced()).toBe(`${why} The view is as you left it.`);
+  expect(screen.queryByRole("button", { name: "Show it as a visitor" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  expect(screen.queryByTestId("visit-ended")).toBeNull();
+});
+
+it.each([
+  ["decided", null, false, "the proposal does not wait any more."],
+  ["replaced", "other", true, "another proposal took its place."],
+  ["answered over", null, "answer", "an answer came in place of the proposal."],
+] as const)("ends the walk of a proposal that is %s", (_, next, waiting, why) => {
+  const { rerender, props } = renderGuided();
+  const moved = (key: string) => ({ key, missing: "", scene: { ...props.scene, title: key } });
+  let change = (_next: string | null) => {};
+  function Ask() {
+    const visitor = useContext(ProposalVisit)!, [key, setKey] = useState<string | null>("first");
+    change = setKey;
+    useEffect(() => visitor.onProposed(key ? moved(key) : null), [visitor, key]);
+    return <button onClick={(e) => visitor.start!(moved("first"), e.currentTarget)}>Visit</button>;
+  }
+  const ask = <Ask />, show = (askWaiting: boolean | "answer") => rerender(<Guided {...props} ask={ask} askWaiting={askWaiting} />);
+  show(true);
+  fireEvent.click(screen.getByRole("button", { name: "Visit" }));
+  expect(inside()).toBeTruthy();
+  act(() => { change(next); show(waiting); });
+  expect(inside()).toBeNull();
+  expect(screen.getByTestId("visit-ended").textContent).toBe(`The walk ended: ${why}`);
+});
+
+it("goes back to Plan, and to a phone's Ask sheet with the same button, after the walk of a proposal", async () => {
+  const { ask, show, views, props } = proposedMove({ mobile: true, view: "plan" });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  const button = await ask();
+  fireEvent.click(button);
+  expect(views).toEqual(["perspective"]);
+  show(props.scene, "perspective");
+  expect(inside()).toBeTruthy();
+  expect(button.closest("[hidden]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to the proposal" }));
+  expect(views).toEqual(["perspective", "plan"]);
+  expect(button.closest("[hidden]")).toBeNull();
+  expect(document.activeElement).toBe(button);
 });

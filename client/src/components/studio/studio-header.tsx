@@ -26,7 +26,8 @@ export function StudioHeader({ title, project, details, caption, path, navSlot, 
   precisionRef: Ref<HTMLButtonElement>;
   /** The session, once there is one, and its conversation. */
   talk?: { name: string | null; open: boolean; panelId: string; toggle: () => void; button: Ref<HTMLButtonElement> };
-  onShare: () => void;
+  /** Missing while a proposal is walked: what is shared is the saved scene, not what is seen. */
+  onShare?: () => void;
   /** Only when the app folded the rail away. */
   onMenu?: () => void;
 }) {
@@ -49,7 +50,7 @@ export function StudioHeader({ title, project, details, caption, path, navSlot, 
         aria-expanded={talk.open} aria-controls={talk.panelId} disabled={away} onClick={talk.toggle}>Conversation</Button>}
       <Button ref={precisionRef} size="sm" type="button" variant={open ? "secondary" : "outline"} className={cn("min-h-11", open && "text-primary")}
         aria-expanded={open} aria-controls={panelId} aria-keyshortcuts="Shift+K" disabled={away} onClick={onPrecision}>Precision</Button>
-      <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={onShare}>Share</Button>
+      <Button size="sm" type="button" variant="outline" className="min-h-11" disabled={!onShare} onClick={onShare}>Share</Button>
     </header>
   );
 }

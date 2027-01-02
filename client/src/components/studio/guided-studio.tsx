@@ -23,6 +23,7 @@ import { focusFirstOf, nothingFocused, onceFocusReturned } from "@/lib/return-fo
 import { cn } from "@/lib/utils";
 import { useLargeText } from "@/hooks/use-large-text";
 import { AskShown } from "./ask-voice";
+import { ProposalVisit, type ProposedScene } from "./command-rail";
 import { AddBar } from "./add-bar";
 import { addShape, type ShapeName } from "./add-shape";
 import { assumedOutlines, outlinedBoxes } from "./assumed-outlines";
@@ -115,6 +116,7 @@ const directions = [
 type Direction = (typeof directions)[number]["id"];
 
 const NOTHING: string[] = [];
+const NOT_HERE = "Off while you walk a proposal.";
 const pathStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 /** Scenes walked since the page was opened: the handoff is their next action, also after a visit to Advanced or Field. */
 export const walkedScenes = new Set<string>();
@@ -264,6 +266,10 @@ export function GuidedStudio({
   const walkingNow = useRef(false);
   walkingNow.current = walking;
   const walkFrom = useRef<GuidedView>("perspective");
+  // A waiting proposal that is walked: as Ask has it now, and as it was when the walk began.
+  const [proposed, setProposed] = useState<ProposedScene | null>(null), [visiting, setVisiting] = useState<ProposedScene | null>(null), [visitEnded, setVisitEnded] = useState("");
+  const visitButton = useRef<HTMLElement | null>(null);
+  const inProposal = walking && !!visiting, visit = inProposal && proposed?.key === visiting.key && proposed.scene.revision === scene.revision ? proposed : null;
   // The guided path (#543): its open step, and what was gone through for this content.
   const routed = useMemo(() => hasRoute(scene), [scene.settings]);
   const content = useMemo(() => (routed ? contentKey(scene) : ""), [routed, scene.objects, scene.bounds, scene.settings]);
@@ -493,7 +499,8 @@ export function GuidedStudio({
     setAskOpen(false);
     requestAnimationFrame(() => left(askSheet) && focusFirstOf([askButton.current, toolsButton.current]));
   };
-  useEffect(() => { if (askOpen && !moving.current) focusAsk(); }, [askOpen]);
+  // Back from a walk of its proposal, the button that began it takes the focus.
+  useEffect(() => { if (askOpen && !moving.current && !visiting) focusAsk(); }, [askOpen]);
   useEffect(() => {
     if (!askRef) return;
     askRef.current = mobile && ask && !walking ? () => { talk?.onOpen(false); openAsk(); } : null;
@@ -661,25 +668,34 @@ export function GuidedStudio({
   }, [object, fixed, held, view, onViewChange]);
   // Walking is a look from inside: it needs the 3D view, and somewhere to walk.
   const canWalk = !lost && (objects.length > 0 || hasNativeGeometry(scene));
-  const walk = () => {
-    if (!canWalk || walking) return;
+  const enter = () => {
     setToolsOpen(false);
     setAskOpen(false);
     setPlacing(false);
     walkFrom.current = view;
     if (view !== "perspective") onViewChange("perspective");
+    setVisitEnded("");
     setWalking(true);
   };
+  const walk = () => { if (canWalk && !walking) enter(); };
+  const visitProposal = useRef<(proposed: ProposedScene, button: HTMLElement) => void>(() => {});
+  visitProposal.current = (proposed, button) => {
+    if (lost || walking) return;
+    visitButton.current = button;
+    setVisiting(proposed);
+    enter();
+  };
+  const visitor = useMemo(() => ({ onProposed: setProposed, start: lost ? null : (proposed: ProposedScene, button: HTMLElement) => visitProposal.current(proposed, button) }), [lost]);
   const startedWalking = () => {
     walkedScenes.add(scene.id);
     setWalked(true);
   };
-  const stopWalking = () => {
+  const stopWalking = (why = visiting ? "Back to the proposal. It still waits, and nothing was saved." : "Stopped walking.") => {
     setWalking(false);
     if (walkFrom.current !== "perspective") onViewChange(walkFrom.current);
-    announce(`Stopped walking. ${walkFrom.current === "front" ? "Front is open." : `${walkFrom.current === "plan" ? "Plan" : "The view"} is as you left it.`}`);
+    announce(`${why} ${walkFrom.current === "front" ? "Front is open." : `${walkFrom.current === "plan" ? "Plan" : "The view"} is as you left it.`}`);
     // On a phone the next action is in Scene tools.
-    requestAnimationFrame(() => nothingFocused() && focusFirstOf([nextButton.current, toolsButton.current]));
+    if (!visiting) requestAnimationFrame(() => nothingFocused() && focusFirstOf([nextButton.current, toolsButton.current]));
   };
   // Losing the 3D view, or going from it to Plan or Front, ends the walk; arriving from there does not.
   const viewBefore = useRef(view);
@@ -690,8 +706,24 @@ export function GuidedStudio({
     }
     viewBefore.current = view;
   }, [lost, view]);
-  useEffect(() => { setWalking(false); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
+  useEffect(() => { setWalking(false); setVisiting(null); setVisitEnded(""); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
   useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
+  // The words about a walk that ended go with the proposal they are about.
+  useEffect(() => { setVisitEnded(""); }, [!askWaiting]);
+  // What was walked is decided, replaced or out of date: nobody stays in it.
+  useEffect(() => {
+    if (!inProposal || visit) return;
+    const why = `The walk ended: ${!askWaiting ? "the proposal does not wait any more." : askWaiting === "answer" ? "an answer came in place of the proposal." : proposed && proposed.key !== visiting.key ? "another proposal took its place." : "the scene changed, so the proposal you walked is out of date."}`;
+    setVisitEnded(why);
+    stopWalking(why);
+  }, [inProposal, visit]);
+  // However the walk of a proposal ended, the person is back at it: on a phone in its sheet.
+  useEffect(() => {
+    if (walking || !visiting) return;
+    if (mobile && !askOpen) return setAskOpen(true);
+    setVisiting(null);
+    if (nothingFocused()) focusFirstOf([visitButton.current, askSheet.current?.querySelector<HTMLElement>("h2"), nextButton.current, toolsButton.current]);
+  }, [walking, visiting, mobile, askOpen]);
   // A copy is selected once it is in the scene. If it is refused, or undone while selected, the original is again.
   const copied = useRef<{ id: string; of: string; there: boolean } | null>(null);
   const duplicable = useMemo(() => !!object && canDuplicate(scene, object), [scene, object]);
@@ -988,11 +1020,11 @@ export function GuidedStudio({
       ) : (
         <StudioHeader title={scene.title} project={project} details={details} caption={written.caption || undefined} path={pathReady} navSlot={setPathNav}
           saved={<GuidedSaveState inline={tablet} savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />}
-          history={<SceneHistoryControls history={history} />} open={precise} away={walking} panelId={`${ids}-precision`} onPrecision={toggleTools}
+          history={<SceneHistoryControls history={inProposal ? { ...history, canUndo: false, canRedo: false, undoNote: NOT_HERE, redoNote: NOT_HERE } : history} />} open={precise} away={walking} panelId={`${ids}-precision`} onPrecision={toggleTools}
           precisionRef={(element) => {
             toolsButton.current = element;
             (guidedRef as MutableRefObject<HTMLButtonElement | null>).current = element;
-          }} talk={talk && { name: talk.name, open: talkBeside, panelId: `${ids}-talk`, toggle: () => talkBeside ? closeTalk() : talk.onOpen(true), button: talkButton }} onShare={tools.onShare} onMenu={onMenu} />
+          }} talk={talk && { name: talk.name, open: talkBeside, panelId: `${ids}-talk`, toggle: () => talkBeside ? closeTalk() : talk.onOpen(true), button: talkButton }} onShare={inProposal ? undefined : tools.onShare} onMenu={onMenu} />
       )}
       {!mobile && firstSteps}
       {!mobile && notice}
@@ -1015,7 +1047,7 @@ export function GuidedStudio({
         <div className="absolute inset-0">
           <Viewport
             key={view}
-            scene={scene}
+            scene={visit?.scene ?? scene}
             view={view}
             // A walk only looks: no selection to drag, and a tap picks nothing.
             selected={walking ? NOTHING : selected}
@@ -1058,7 +1090,9 @@ export function GuidedStudio({
             noticeInset={mobile ? large ? "inset-x-1 bottom-1 top-1" : "inset-x-1 bottom-1 top-14" : cn("inset-x-2 bottom-16", !precise && selected.length ? "top-36 max-[1199px]:top-52" : "top-16")}
           />
         </div>
-        {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} onEdit={onEdit} disabled={disabled} /></InSlot>}
+        {walking && (visit || !visiting) && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={visit?.scene ?? scene} mobile={mobile} below={large} onStop={() => stopWalking()}
+          // The scene itself was not walked.
+          onStart={visit ? undefined : startedWalking} proposal={visit ? `Proposal, not saved. ${visit.missing}`.trim() : undefined} announce={announce} stopRef={stopButton} onEdit={onEdit} disabled={disabled} /></InSlot>}
         {!mobile && !walking && (
           <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-2 [&>*]:pointer-events-auto">
             <div role="toolbar" aria-label="Scene controls" className={cn("flex flex-wrap items-start gap-2 self-stretch !pointer-events-none [&>*]:pointer-events-auto", !pathShown && "justify-between")}>{viewSwitch}{addBar}</div>
@@ -1193,7 +1227,7 @@ export function GuidedStudio({
           onHide={mobile ? undefined : () => { quietScenes.add(scene.id); setQuiet(true); }} after={() => mobile ? toolsPanel.current?.querySelector<HTMLElement>("button") ?? null : toolsButton.current} />
       </InSlot>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
-      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{ask}</AskShown.Provider></InSlot></div>}
+      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{visitEnded && <p data-testid="visit-ended" className="bg-card px-3 pt-1 text-xs">{visitEnded}</p>}<ProposalVisit.Provider value={visitor}>{ask}</ProposalVisit.Provider></AskShown.Provider></InSlot></div>}
       </div>
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
       {talkBeside && <ConversationPanel ref={talkPanel} id={`${ids}-talk`} name={talk!.name} onClose={closeTalk}>{talk!.content}</ConversationPanel>}

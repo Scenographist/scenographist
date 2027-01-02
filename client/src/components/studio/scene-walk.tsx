@@ -2,6 +2,7 @@
  * Walking the open scene at eye height, inside Guided (#5). The scene, the
  * selection and the orbit it came from are as they were on leaving; only "Save
  * this view for reviewers" keeps something, a review stop beside the scene.
+ * A proposal is walked the same way, and nothing can be kept from there.
  */
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { toast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
+import { OWN_KEYS } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { viewportBridge } from "./viewport-bridge";
@@ -42,7 +44,7 @@ const middleOf = (room: { id: string; outline: { x: number; z: number }[] }) => 
   return [middle, ...outline.map((p, i) => ({ x: (p.x + outline[(i + 2) % n].x) / 2, z: (p.z + outline[(i + 2) % n].z) / 2 }))].find((p) => insideZone(room, p)) ?? middle;
 };
 
-export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef, onEdit, disabled = false }: {
+export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef, onEdit, disabled = false, proposal }: {
   scene: Scene;
   mobile: boolean;
   /** Under the scene rather than on it: large text on a phone. */
@@ -55,6 +57,8 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   /** Without it the start point can be seen and checked, not set. */
   onEdit?: (ops: SceneOp[]) => void;
   disabled?: boolean;
+  /** The scene is a proposal, which is not saved: what to say about it all the time. */
+  proposal?: string;
 }) {
   useDisplayUnits();
   const who = useMemo(() => walkerFor(scene), [scene.discipline, scene.settings]);
@@ -79,9 +83,9 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     cued.current = state && objects ? { state, objects, from: scene.objects, solids: walkSolids({ objects, settings: scene.settings }) } : null;
     walker.current?.settle();
   };
-  const live = useRef({ scene, who, eye, solids, rooms, onStop, onStart, announce, mobile });
+  const live = useRef({ scene, who, eye, solids, rooms, onStop, onStart, announce, mobile, proposal });
   const seeAhead = useRef(() => {});
-  live.current = { scene, who, eye, solids, rooms, onStop, onStart, announce, mobile };
+  live.current = { scene, who, eye, solids, rooms, onStop, onStart, announce, mobile, proposal };
   const [blocked, setBlocked] = useState(false);
   const [place, setPlace] = useState({ room: "", up: 0 });
   const [pressed, setPressed] = useState<ReadonlySet<string>>(new Set());
@@ -124,7 +128,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     });
     if (!start) {
       setBlocked(true);
-      live.current.announce("There is no free place to stand in this scene. Escape closes.");
+      live.current.announce(`There is no free place to stand in this ${live.current.proposal ? "proposal" : "scene"}. Escape closes.`);
       return walk.end;
     }
     walker.current = walk;
@@ -142,7 +146,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     };
     show();
     live.current.onStart?.();
-    live.current.announce(`Walking${room ? `, in ${room}` : ""}. ${live.current.mobile ? "Hold a button to move or turn, or tap it for one step. Drag the scene to look round."
+    live.current.announce(`Walking${live.current.proposal ? " the proposal, which is not saved" : ""}${room ? `, in ${room}` : ""}. ${live.current.mobile ? "Hold a button to move or turn, or tap it for one step. Drag the scene to look round."
       : `W and S or the up and down arrows walk, A and D step sideways, Q and E or the left and right arrows turn, Page Up and Page Down look up and down, F names what is ahead, ${live.current.who.jump ? "J jumps, " : ""}Escape stops.`}`);
     return () => {
       walk.end();
@@ -180,15 +184,18 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
 
   const ending = ` view${seated ? ", seated" : ""}`;
   return (
-    <div role="group" aria-label="Walking the scene" data-testid="scene-walk"
+    <div role="group" aria-label={proposal ? "Walking the proposal" : "Walking the scene"} data-testid="scene-walk"
+      // Undo, the palette and the other keys of the Studio act on the saved scene, which is not what is seen here.
+      {...(proposal && { ...OWN_KEYS, "data-state": "open" })}
       className={cn("flex flex-col gap-2 bg-background/95 p-2 text-xs", !mobile && "w-fit",
         // Never higher than the scene it lies on: the place and view part scrolls, and the walk and its way out stay in reach.
         below ? "border-t" : "absolute inset-x-2 bottom-2 z-30 mx-auto max-h-[calc(100%-1rem)] max-w-xl rounded-md border",
         // Upright, some of the scene stays in sight; on its side a phone has the width for two columns instead.
         mobile && !below && "[@media(min-height:500px)]:max-h-[80%]",
-        mobile && !below && open && !blocked && "[@media(max-height:499px)]:grid [@media(max-height:499px)]:max-w-none [@media(max-height:499px)]:grid-cols-2 [@media(max-height:499px)]:grid-rows-[auto_auto_1fr]")}>
+        mobile && !below && open && !blocked && "[@media(max-height:499px)]:grid [@media(max-height:499px)]:max-w-none [@media(max-height:499px)]:grid-cols-2", proposal ? "[@media(max-height:499px)]:grid-rows-[auto_auto_auto_1fr]" : "[@media(max-height:499px)]:grid-rows-[auto_auto_1fr]")}>
+      {proposal && <p data-testid="walk-proposal" className="text-primary [@media(max-height:499px)]:col-span-2">{proposal}</p>}
       {blocked ? (
-        <p role="alert">There is no free place to stand in this scene. Move or hide what fills it, then walk again.</p>
+        <p role="alert">There is no free place to stand in this {proposal ? "proposal." : "scene. Move or hide what fills it, then walk again."}</p>
       ) : (
         <div className="flex items-center justify-between gap-2">
           <p data-testid="scene-walk-place">
@@ -220,8 +227,8 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
           {chosen.note && <p>{chosen.note}</p>}
           {seated && <p className="text-muted-foreground">Seated changes the view only: you still move as if standing.</p>}
           {saved.isError && <p>The saved views could not be loaded, so they are not in this list.</p>}
-          <SaveView key={scene.id} sceneId={scene.id} suggested={(place.room || "Visitor").slice(0, LONGEST_NAME - ending.length) + ending} mobile={mobile} announce={announce} onFailed={() => setOpen(true)} />
-          <WalkReach key={`reach-${scene.id}`} scene={scene} mobile={mobile} disabled={disabled} onEdit={onEdit} announce={announce} at={() => walker.current?.at() ?? null} />
+          {!proposal && <SaveView key={scene.id} sceneId={scene.id} suggested={(place.room || "Visitor").slice(0, LONGEST_NAME - ending.length) + ending} mobile={mobile} announce={announce} onFailed={() => setOpen(true)} />}
+          <WalkReach key={`reach-${scene.id}`} scene={scene} mobile={mobile} disabled={disabled} onEdit={proposal ? undefined : onEdit} announce={announce} at={() => walker.current?.at() ?? null} />
         </div>
       )}
       {!blocked && <WalkCues ref={cues} key={`cues-${scene.id}`} scene={scene} mobile={mobile} announce={announce} onState={showCued} feet={() => walker.current?.at() ?? null} />}
@@ -229,7 +236,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
         {!blocked && <WalkPads press={press} pressed={pressed} mobile={mobile} />}
         {!blocked && who.jump && <Button type="button" size="sm" variant="outline" aria-keyshortcuts="J" className={cn(mobile && "min-h-[48px] flex-1")} onClick={() => walker.current?.jump()}>Jump</Button>}
         {!blocked && <Button type="button" size="sm" variant="outline" aria-keyshortcuts="F" className={cn(mobile && "min-h-[48px] flex-1")} onClick={look}>What is ahead?</Button>}
-        <Button ref={stopRef} type="button" size="sm" className={cn("shrink-0", mobile && "min-h-[48px]")} aria-keyshortcuts="Escape" onClick={onStop}>{blocked ? "Close" : "Stop walking"}</Button>
+        <Button ref={stopRef} type="button" size="sm" className={cn("shrink-0", mobile && "min-h-[48px]")} aria-keyshortcuts="Escape" onClick={onStop}>{proposal ? "Back to the proposal" : blocked ? "Close" : "Stop walking"}</Button>
       </div>
       {ahead && <p data-testid="scene-walk-ahead">{ahead}</p>}
       <p className={cn("text-muted-foreground", blocked && "hidden")}>
