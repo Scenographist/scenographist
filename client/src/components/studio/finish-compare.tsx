@@ -67,14 +67,18 @@ async function sincePut(sceneId: string, job: GenerationJob, revision: number) {
   } catch { return null; }
 }
 /** Opens the result that Renders named in the address, once: it then leaves the address, so a reload or Back does not open it again. */
-export function useFinishLink(sceneId: string | undefined, readJobs: () => Promise<{ data?: { jobs: GenerationJob[] }; error: Error | null }>, onCompare: (jobId: string) => void) {
+export function useFinishLink(sceneId: string | undefined, readJobs: (options?: { cancelRefetch: boolean }) => Promise<{ data?: { jobs: GenerationJob[] }; error: Error | null; isFetching: boolean }>, onCompare: (jobId: string) => void) {
   const asked = new URLSearchParams(useSearch()).get(FINISH_PARAM), [, navigate] = useLocation();
   useEffect(() => {
     if (!sceneId || !asked) return;
     let left = false;
     // Read again: a list kept from an earlier visit may be from before this one finished.
-    void readJobs().then(({ data, error }) => {
+    void (async () => {
+      let answer = await readJobs();
+      // A job event during the read starts it over, and this one then ends with the old list: wait for the new read.
+      while (!left && answer.isFetching) answer = await readJobs({ cancelRefetch: false });
       if (left) return;
+      const { data, error } = answer;
       const params = new URLSearchParams(window.location.search);
       params.delete(FINISH_PARAM);
       navigate(`/studio/${sceneId}${params.size ? `?${params}` : ""}`, { replace: true });
@@ -82,7 +86,7 @@ export function useFinishLink(sceneId: string | undefined, readJobs: () => Promi
       if (!error && data?.jobs.some((job) => job.id === asked && usable(job))) onCompare(asked);
       else toast({ title: "Nothing to compare", variant: "destructive", duration: 15_000,
         description: `${error ? "The finished result could not be read. Try again from Renders." : "That finished result is no longer there, or a newer one replaced it."} The scene was not changed.` });
-    });
+    })();
     return () => { left = true; };
   }, [sceneId, asked]);
 }

@@ -13,6 +13,8 @@ export interface ListedJob {
   createdAt: string;
   sceneId: string | null;
   sceneTitle: string | null;
+  /** A finished model for an object that is in the scene with another model, or none: the two can be compared. */
+  comparable?: boolean;
 }
 
 /** In the Studio's address: the finished job to open beside what is in the scene now. */

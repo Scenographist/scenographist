@@ -6,6 +6,7 @@ import { applyOps, type Scene, type SceneObject, type SceneOp } from "@shared/sc
 import type { GenerationJob } from "@shared/dress";
 import { Toaster } from "@/components/ui/toaster";
 import { sceneOutboxes } from "@/lib/scene-outbox";
+import { useSceneJobs } from "./dress";
 import { beforeFinish, CompareButton, FinishCompare, FinishedNote, takeOutOps, useFinishLink, type PutIn } from "./finish-compare";
 
 // WebGL is not available here; the stand-in records what each view is handed.
@@ -359,7 +360,7 @@ it("is offered on a finished result only: not a running, failed, replaced or alr
 /** The Studio's half of the link from Renders. */
 function follow(answer: { data?: { jobs: GenerationJob[] }; error: Error | null }) {
   window.history.replaceState({}, "", "/studio/scene?session=s&finish=j1");
-  const read = vi.fn(async () => answer), onCompare = vi.fn();
+  const read = vi.fn(async () => ({ ...answer, isFetching: false })), onCompare = vi.fn();
   function Studio() { useFinishLink("scene", read, onCompare); return <Toaster />; }
   render(<StrictMode><Studio /></StrictMode>);
   return { onCompare };
@@ -370,6 +371,26 @@ it("the link from Renders opens its result once and leaves the address", async (
   await waitFor(() => expect(onCompare.mock.calls).toEqual([["j1"]]));
   await waitFor(() => expect(window.location.search).toBe("?session=s"));
   expect(window.history.length).toBe(before);
+  expect(screen.queryByText("Nothing to compare")).toBeNull();
+});
+
+it("the link from Renders waits for the list that is read again when a job event arrives during the read", async () => {
+  window.history.replaceState({}, "", "/studio/scene?finish=j1");
+  const key = ["/api/scenes/scene/dress/jobs"], onCompare = vi.fn(), answers: (() => void)[] = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity,
+    queryFn: () => new Promise((done) => answers.push(() => done({ jobs: [job()], creditsSpent: 0 }))) } } });
+  client.setQueryData(key, { jobs: [job({ status: "running", assetKey: null })], creditsSpent: 0 });
+  function Studio() { useFinishLink("scene", useSceneJobs("scene").refetch, onCompare); return <Toaster />; }
+  render(<QueryClientProvider client={client}><Studio /></QueryClientProvider>);
+  // Two events: each one cancels the read before it.
+  for (const reads of [1, 2]) {
+    await waitFor(() => expect(answers).toHaveLength(reads));
+    await act(async () => { void client.invalidateQueries({ queryKey: key }); await new Promise((done) => setTimeout(done)); });
+  }
+  expect(window.location.search).toBe("?finish=j1");
+  await act(async () => answers.at(-1)!());
+  await waitFor(() => expect(onCompare.mock.calls).toEqual([["j1"]]));
+  expect(window.location.search).toBe("");
   expect(screen.queryByText("Nothing to compare")).toBeNull();
 });
 

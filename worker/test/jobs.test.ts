@@ -77,10 +77,17 @@ describe("job tree", () => {
     await insertJobRow({ ...late, id: "j-replaced", objectId: "table", supersededBy: "j-done" });
     await insertJobRow({ ...late, id: "j-split", objectId: "table", kind: "segmentation" });
     await insertJobRow({ ...late, id: "j-failed", objectId: "table", status: "failed" });
-    const comparable = async () => ((await (await call(a.user, "/api/jobs/tree")).json()) as JobTree).scenes.flatMap((s) => s.jobs.filter((j) => j.comparable).map((j) => j.id));
+    const comparable = async () => ((await (await call(a.user, "/api/generate/jobs")).json()) as { id: string; comparable?: boolean }[]).filter((j) => j.comparable).map((j) => j.id);
     expect(await comparable()).toEqual(["j-done"]);
     await env.DB.prepare("UPDATE scenes SET graph = replace(graph, '\"asset\":null', ?) WHERE id = ?").bind(`"asset":"${model}"`, a.scene.id).run();
     expect(await comparable()).toEqual([]);
+    // Also in more scenes than one page of the tree holds.
+    const graph = JSON.stringify({ objects: [{ id: "table", asset: null }] }), many = Array.from({ length: 21 }, (_, i) => `many-${i}`);
+    for (const id of many) {
+      await env.DB.prepare("INSERT INTO scenes (id, user_id, project_id, title, discipline, bounds, graph, revision, created_at, updated_at) SELECT ?, user_id, project_id, title, discipline, bounds, ?, 0, created_at, updated_at FROM scenes WHERE id = ?").bind(id, graph, a.scene.id).run();
+      await insertJobRow({ ...late, id, sceneId: id, objectId: "table" });
+    }
+    expect((await comparable()).sort()).toEqual([...many].sort());
   });
   it("filters by status, provider and kind, and pages by scene", async () => {
     const get = async (q: string) => ((await (await call(a.user, `/api/jobs/tree?${q}`)).json()) as JobTree).scenes.flatMap((s) => s.jobs.map((j) => j.id));

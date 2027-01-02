@@ -175,7 +175,7 @@ after Generate, because the message box reads the text Draw leaves.
   `GET /api/generate/jobs` returns. A picture shows itself; anything else shows
   its kind. **Compare with the scene** opens the Studio with the finished object
   beside what is there now (`/studio/:id?finish=<job>`). It is offered only while
-  the object is in the scene without that model (`comparable` in the job tree).
+  the object is in the scene without that model (`comparable` in that list).
   The Studio takes `finish` out of the address when it opens, so a reload or Back
   does not open it again, and says so when the object or the result has gone.
 
