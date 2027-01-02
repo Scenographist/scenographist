@@ -84,7 +84,7 @@ import {
   progressExtras,
   useSceneJobs,
 } from "@/components/studio/dress";
-import { FinishCompare, FinishedNote, type PutIn } from "@/components/studio/finish-compare";
+import { FinishCompare, FinishedNote, useFinishLink, type PutIn } from "@/components/studio/finish-compare";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import {
@@ -461,6 +461,7 @@ export default function Studio() {
     [comparing, setComparing] = useState<string | null>(null),
     [putIn, setPutIn] = useState<PutIn>({}),
     measuredJobs = useRef(new Set<string>());
+  useFinishLink(query.data && id, sceneJobs.refetch, setComparing);
   const progress = useMemo(
     () =>
       query.data && sceneJobs.data

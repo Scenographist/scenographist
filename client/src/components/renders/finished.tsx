@@ -60,7 +60,7 @@ export function Finished({ jobs, nameOf, onOpen }: { jobs: ListedJob[]; nameOf: 
                 {job.sceneId && <p className="break-words">{job.sceneTitle ?? "Deleted scene"}</p>}
                 <p>{chargeWords(job.charge)}</p>
                 <p>Asked {at}</p>
-                <RenderLinks name={name} sceneId={job.sceneTitle ? job.sceneId : null} onDetails={() => onOpen(job.id)} />
+                <RenderLinks name={name} sceneId={job.sceneTitle ? job.sceneId : null} compare={job.comparable ? job.id : undefined} onDetails={() => onOpen(job.id)} />
               </div>
             </li>
           );

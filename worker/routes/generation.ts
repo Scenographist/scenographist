@@ -150,6 +150,20 @@ generation.get("/api/generate/jobs", async (c) => {
   )
     .bind(c.get("userId"))
     .all<JobRow & { scene_title?: string | null }>();
+  // Finished models whose object is in the scene with another model, or none. Read in the database: a scene can be large, and every page asks for this list.
+  const comparable = new Set(
+    scoped
+      ? (
+          await c.env.DB.prepare(
+            `SELECT j.id FROM generation_jobs j JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id, json_each(s.graph, '$.objects') o
+             WHERE j.user_id = ? AND j.id IN (SELECT value FROM json_each(?)) AND j.kind = 'object' AND j.status = 'succeeded' AND j.r2_key IS NOT NULL
+               AND j.superseded_by IS NULL AND o.value ->> 'id' = j.object_id AND o.value ->> 'asset' IS NOT j.r2_key`,
+          )
+            .bind(c.get("userId"), JSON.stringify(results.map((row) => row.id)))
+            .all<{ id: string }>()
+        ).results.map((row) => row.id)
+      : [],
+  );
 
   return c.json(
     results.map((row) => ({
@@ -166,6 +180,7 @@ generation.get("/api/generate/jobs", async (c) => {
       ...(row.status === "blocked" || row.status === "interrupted" || row.status === "cancelled"
         ? { reason: row.status_reason ?? null }
         : {}),
+      ...(comparable.has(row.id) ? { comparable: true } : {}),
     })),
   );
 });
