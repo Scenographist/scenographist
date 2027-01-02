@@ -14,13 +14,14 @@ for (const who of ['visitor', 'owner']) for (const [width, height] of [[1440, 90
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     let project = '';
-    if (who === 'owner') {
-      await fixtureOwner(context, 'page-accessibility');
-      const created = await context.request.post('/api/projects', { data: { title: 'Synthetic project', category: 'stage-design', chatType: 'concept' } });
-      expect(created.status()).toBe(201);
-      project = (await created.json()).id;
-    }
-    for (const { route, name, heading } of swept.filter((p) => p.who === who)) {
+    for (const [i, { route, name, heading }] of swept.filter((p) => p.who === who).entries()) {
+      // An account may ask 100 times a minute, and all pages together come near that: a new account for every eight.
+      if (who === 'owner' && i % 8 === 0) {
+        await fixtureOwner(context, `page-accessibility-${width}-${i}`);
+        const created = await context.request.post('/api/projects', { data: { title: 'Synthetic project', category: 'stage-design', chatType: 'concept' } });
+        expect(created.status()).toBe(201);
+        project = (await created.json()).id;
+      }
       await test.step(name, async () => {
         await page.goto(route.replace(':id', project));
         // The page itself, not the sign-in screen that stands in for it when nobody is signed in.

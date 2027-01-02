@@ -4,7 +4,7 @@ import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
 import { pickObject, sizePanel, studioActions } from './simple-studio';
 
-/** Ask and typing on a phone, and the simple Studio on a tablet. Synthetic scenes; proposals are recorded, so no model runs. */
+/** Ask and typing on a phone, and the simple Studio on a tablet. Synthetic scenes; the local server's rules read what is asked. */
 test.use({ storageState: { cookies: [], origins: [] }, hasTouch: true });
 const opening: SceneObjectInput = { id: 'opening', name: 'Opening', parentId: null, group: 'set', role: '', kind: 'box', params: {}, position: { x: 0, y: 1, z: 0 }, size: { width: 2, height: 1.5, depth: 0.1 },
   rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false };
@@ -19,10 +19,7 @@ async function open(page: Page, context: BrowserContext, group: string, [width, 
   const read = async () => await (await api.get(`/api/scenes/${made.id}`)).json() as Scene;
   expect((await api.post(`/api/scenes/${made.id}/ops`, { data: { baseRevision: made.revision, ops: [{ type: 'add', object: opening }] } })).status()).toBe(200);
   const sent: string[] = [];
-  page.on('request', (request) => { if (request.method() === 'POST' && /\/commands\/|\/ops$/.test(request.url())) sent.push(request.url().split('/').pop()!); });
-  await page.route('**/commands/propose', async (route) => { const size = { width: 2.2, height: 1.5, depth: 0.1 };
-    await route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: [{ kind: 'operation', index: 0, call: { tool: 'resize', input: { id: 'opening', size } }, tool: 'resize', objectId: 'opening', objectName: 'Opening',
-      op: { type: 'resize', id: 'opening', size }, changes: [{ field: 'width', before: 2, after: 2.2, unit: 'm' }], credits: 0, free: true }] } }); });
+  page.on('request', (request) => { if (request.method() === 'POST' && /\/commands\/|\/ops$|\/ask$|\/proposal\//.test(request.url())) sent.push(request.url().split('/').pop()!); });
   await page.goto(`/studio/${made.id}`);
   await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
   return { sent, width: async () => (await read()).objects[0].size.width, scene: page.getByTestId('guided-scene'), command: page.getByRole('combobox', { name: 'Command' }), said: page.getByTestId('ask-status') };
@@ -44,7 +41,7 @@ for (const [width, height] of [[390, 844], [320, 568]] as const) test(`Ask on a 
   await expect(command).toBeFocused();
   // Under 16 px an iPhone would zoom the page in.
   expect(await command.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
-  await command.fill('widen by 20 cm');
+  await command.fill('widen the opening by 20 cm');
   // No connection: it says so, sends nothing and keeps the words.
   await page.evaluate(() => dispatchEvent(new Event('offline')));
   await expect(said).toContainText('No connection.');
@@ -55,7 +52,7 @@ for (const [width, height] of [[390, 844], [320, 568]] as const) test(`Ask on a 
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await page.setViewportSize({ width: height, height: width });
   await page.locator('body').press('c');
-  await expect(command).toHaveValue('widen by 20 cm');
+  await expect(command).toHaveValue('widen the opening by 20 cm');
   await page.setViewportSize({ width, height });
   expect(sent).toEqual([]);
   await command.press('Enter');
@@ -76,7 +73,7 @@ for (const [width, height] of [[390, 844], [320, 568]] as const) test(`Ask on a 
   expect(await saved()).toBe(2.2);
   await studioActions(page).getByRole('button', { name: 'Undo scene edit' }).tap();
   await expect.poll(saved).toBe(2);
-  expect(sent).toEqual(['propose', 'apply', 'undo']);
+  expect(sent).toEqual(['ask', 'apply', 'undo']);
 });
 
 test('a size typed on a phone: field, name and scene stay above the keyboard, and it survives a turn and a lost connection', async ({ page, context }, info) => {
@@ -252,7 +249,7 @@ test('a request that fails while Ask is closed says so', async ({ page, context 
   const { command } = await open(page, context, 'failed', [390, 844]);
   let answer = () => {};
   const held = new Promise<void>((resolve) => { answer = resolve; });
-  await page.route('**/commands/propose', async (route) => { await held; await route.fulfill({ status: 503, json: { message: 'Commands are busy.' } }); });
+  await page.route('**/api/sessions/*/ask', async (route) => { await held; await route.fulfill({ status: 503, json: { message: 'Commands are busy.' } }); });
   const ask = studioActions(page).getByRole('button', { name: /^Ask/ });
   await ask.tap();
   await command.fill('widen it');

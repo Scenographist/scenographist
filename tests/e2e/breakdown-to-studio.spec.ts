@@ -1,5 +1,6 @@
 import { recordedAssistance } from './recorded-assistance';
 import { briefDestinationKnown, openBrief } from './brief-destination';
+import { homeHeading } from './home';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -179,7 +180,7 @@ test('the header New scene opens the one form, with its brief, from the Dashboar
   await fixtureOwner(context, 'header-new-scene');
   const dialog = sheet(page);
   await page.goto('/dashboard');
-  await expect(page.getByRole('heading', { name: 'Scenes' })).toBeVisible();
+  await expect(homeHeading(page)).toBeVisible();
   await page.getByTestId('button-new-scene-header').click();
   await expect(form(page)).toBeVisible();
   await expect(await brief(page)).toBeVisible();
