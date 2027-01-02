@@ -793,7 +793,7 @@ export default function RenderQueue() {
               <NotFinished tree={all.data} left={cancelledAsFailed} retryable={retryable} cancellable={cancellable} onRetry={retryJob} onCancel={cancelJob} onOpen={setOpen} />
             ) : all.isLoading && <p role="status" className="text-sm text-muted-foreground">Loading your renders</p>}
             {all.error && <Unread what="What is not finished" onRetry={() => void all.refetch()} />}
-            {flat.data && <Finished jobs={flat.data} nameOf={(id) => jobsById.get(id)?.objectName} onOpen={setOpen} />}
+            {flat.data && <Finished jobs={flat.data} nameOf={(id) => jobsById.get(id)?.objectName} comparable={(id) => jobsById.get(id)?.comparable} onOpen={setOpen} />}
             {flat.error && <Unread what="The finished list" onRetry={() => void flat.refetch()} />}
           </div>
         )}

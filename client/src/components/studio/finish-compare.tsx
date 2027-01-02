@@ -6,9 +6,11 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation, useSearch } from "wouter";
 import { fitRatio, type GenerationJob } from "@shared/dress";
 import { applyOps, lockViolation, meshPartsOf, objectBox, paletteOf, PARTS_MATERIALS_KEY, type Scene, type SceneLog, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
+import { FINISH_PARAM } from "@/components/renders/job-words";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -63,6 +65,26 @@ async function sincePut(sceneId: string, job: GenerationJob, revision: number) {
     const given = log.flatMap((entry) => entry.ops.flatMap((op) => op.type === "set asset" && op.id === job.objectId ? [{ revision: entry.revision, asset: op.asset }] : []));
     return { putIn: given[0]?.revision === revision + 1 && given[0].asset === job.assetKey, again: given.length > 1 };
   } catch { return null; }
+}
+/** Opens the result that Renders named in the address, once: it then leaves the address, so a reload or Back does not open it again. */
+export function useFinishLink(sceneId: string | undefined, readJobs: () => Promise<{ data?: { jobs: GenerationJob[] }; error: Error | null }>, onCompare: (jobId: string) => void) {
+  const asked = new URLSearchParams(useSearch()).get(FINISH_PARAM), [, navigate] = useLocation();
+  useEffect(() => {
+    if (!sceneId || !asked) return;
+    let left = false;
+    // Read again: a list kept from an earlier visit may be from before this one finished.
+    void readJobs().then(({ data, error }) => {
+      if (left) return;
+      const params = new URLSearchParams(window.location.search);
+      params.delete(FINISH_PARAM);
+      navigate(`/studio/${sceneId}${params.size ? `?${params}` : ""}`, { replace: true });
+      // An object that is gone is said in the sheet itself.
+      if (!error && data?.jobs.some((job) => job.id === asked && usable(job))) onCompare(asked);
+      else toast({ title: "Nothing to compare", variant: "destructive", duration: 15_000,
+        description: `${error ? "The finished result could not be read. Try again from Renders." : "That finished result is no longer there, or a newer one replaced it."} The scene was not changed.` });
+    });
+    return () => { left = true; };
+  }, [sceneId, asked]);
 }
 /** How long the sheet waits for an answer. It cannot be closed meanwhile: an edit made then would be refused. */
 const ANSWER_MS = 20_000;

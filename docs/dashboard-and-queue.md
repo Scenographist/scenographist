@@ -173,7 +173,11 @@ after Generate, because the message box reads the text Draw leaves.
   jobs are only in the details.
 - **Finished:** the results among the newest 50 jobs, which is all
   `GET /api/generate/jobs` returns. A picture shows itself; anything else shows
-  its kind.
+  its kind. **Compare with the scene** opens the Studio with the finished object
+  beside what is there now (`/studio/:id?finish=<job>`). It is offered only while
+  the object is in the scene without that model (`comparable` in the job tree).
+  The Studio takes `finish` out of the address when it opens, so a reload or Back
+  does not open it again, and says so when the object or the result has gone.
 
 A job without a charge record reads "Charge not recorded", never "not charged".
 Try again sends the price shown (docs/credit-lifecycle.md) and asks again when

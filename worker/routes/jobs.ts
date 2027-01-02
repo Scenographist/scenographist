@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
 import type { JobCharge, JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/schema";
-import type { Scene } from "../../shared/scene";
+import type { Scene, SceneObject } from "../../shared/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene } from "../services/scene";
 import { liveJob } from "../db/deleted";
@@ -72,6 +72,8 @@ export function chargeOf(row: JobRow): JobCharge {
   return { state: "released", credits: 0,
     reason: row.status === "cancelled" ? "Stopped before it was made. Not charged." : "There was no usable result. Not charged." };
 }
+/** A scene's objects by id. */
+type SceneObjects = Map<string, Pick<SceneObject, "name" | "asset">>;
 /** #159: statuses that stop a job with a reason. */
 const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
 /** Retried by the queue: failed, and interrupted (#159); never blocked or cancelled. */
@@ -137,12 +139,13 @@ export function createJobRoutes(services: JobServices = {}) {
     const c = await tableColumns(env.DB, "generation_jobs");
     return { has: (name: string) => c.has(name), grouped: c.has("scene_id") && c.has("kind") };
   }
-  async function toChild(env: Env, row: JobRow, names: Map<string, string>): Promise<JobChild> {
+  async function toChild(env: Env, row: JobRow, objects: SceneObjects): Promise<JobChild> {
+    const object = row.object_id ? objects.get(row.object_id) : undefined;
     return {
       id: row.id,
       kind: row.kind ?? (row.mode === "CAD" ? "cad" : "object"),
       objectId: row.object_id ?? null,
-      objectName: row.object_id ? (names.get(row.object_id) ?? null) : null,
+      objectName: object?.name ?? null,
       provider: row.provider,
       quality: row.quality ?? null,
       status: row.status,
@@ -158,6 +161,7 @@ export function createJobRoutes(services: JobServices = {}) {
       triangleCount: row.triangle_count ?? null,
       ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
       ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
+      ...(object && row.kind === "object" && row.status === "succeeded" && row.r2_key && !row.superseded_by && object.asset !== row.r2_key ? { comparable: true as const } : {}),
     };
   }
   async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {
@@ -180,7 +184,7 @@ export function createJobRoutes(services: JobServices = {}) {
       byScene.set(key, [...(byScene.get(key) ?? []), row]);
     }
     const ids = Array.from(byScene.keys()).filter((k): k is string => !!k);
-    const scenes = new Map<string, { title: string; names: Map<string, string> }>();
+    const scenes = new Map<string, { title: string; objects: SceneObjects }>();
     if (ids.length) {
       const { results: rows } = await env.DB.prepare(
         `SELECT id,title,graph FROM scenes WHERE user_id=? AND id IN (${ids.map(() => "?").join(",")})`,
@@ -189,7 +193,7 @@ export function createJobRoutes(services: JobServices = {}) {
         .all<{ id: string; title: string; graph: string }>();
       for (const r of rows) {
         const graph = JSON.parse(r.graph) as Pick<Scene, "objects">;
-        scenes.set(r.id, { title: r.title, names: new Map(graph.objects.map((o) => [o.id, o.name])) });
+        scenes.set(r.id, { title: r.title, objects: new Map(graph.objects.map((o) => [o.id, o])) });
       }
     }
     // Groups in order of their latest job; jobs without a scene come last.
@@ -202,7 +206,7 @@ export function createJobRoutes(services: JobServices = {}) {
     const out: JobSceneGroup[] = [];
     for (const [sceneId, rows] of page) {
       const info = sceneId ? scenes.get(sceneId) : undefined;
-      const children = await Promise.all(rows.map((r) => toChild(env, r, info?.names ?? new Map())));
+      const children = await Promise.all(rows.map((r) => toChild(env, r, info?.objects ?? new Map())));
       out.push({
         sceneId,
         title: info?.title ?? (sceneId ? "Deleted scene" : "No scene"),

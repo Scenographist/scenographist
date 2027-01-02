@@ -114,6 +114,14 @@ it("shows finished results from the newest 50, a picture only for a picture, and
   expect(screen.getByRole("link", { name: "Open its scene: Plinth · 3D object" }).getAttribute("href")).toBe("/studio/s1");
 });
 
+it("offers the comparison only for a finished object that the scene still has without it", async () => {
+  open({ tree: tree([job({ id: "done-1", status: "succeeded", comparable: true }), job({ id: "done-2", objectName: "Bench", status: "succeeded" })]), list: [
+    listed({}), listed({ id: "done-2" }), listed({ id: "done-3", sceneTitle: null }),
+  ] });
+  const links = await screen.findAllByRole("link", { name: /^Compare with the scene/ });
+  expect(links.map((l) => [l.getAttribute("aria-label"), l.getAttribute("href")])).toEqual([["Compare with the scene: Plinth · 3D object", "/studio/s1?finish=done-1"]]);
+});
+
 it("shows the empty state only when both lists were read and are empty", async () => {
   open({ tree: tree([]) });
   expect(await screen.findByRole("heading", { name: "No renders yet" })).toBeTruthy();

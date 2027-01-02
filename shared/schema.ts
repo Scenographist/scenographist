@@ -464,6 +464,8 @@ export interface JobChild {
   createdAt: string;
   /** Triangles dress measured on the output; null until measured. */
   triangleCount: number | null;
+  /** A finished model for an object that is in the scene with another model, or none: the two can be compared. */
+  comparable?: true;
 }
 export interface JobSceneGroup {
   sceneId: string | null;

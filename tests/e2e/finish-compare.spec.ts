@@ -88,6 +88,44 @@ for (const [width, height] of [[1440, 900], [1024, 768], [844, 390], [390, 844]]
   expect(failures).toEqual([]);
 });
 
+for (const width of [1440, 390]) test(`Renders opens the comparison once, and says when the object has gone, at ${width}`, async ({ page, context }) => {
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  const { path, job, read, posts, failures, sheet, said } = await setup(page, context, `finish-renders-${width}`);
+  const before = await read(), studio = new URL(page.url()).pathname;
+  await expect(page.locator('canvas').first()).toBeVisible();
+  await page.goto('/queue');
+  const link = page.getByRole('link', { name: 'Compare with the scene: Plinth · 3D object' });
+  await link.scrollIntoViewIfNeeded();
+  expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await shot(page, `finish-renders-${width}`);
+  await link.click();
+  await expect(said).toContainText('Nothing has changed yet.');
+  await expect(said).toBeFocused();
+  await expect(page).toHaveURL(studio);
+  await shot(page, `finish-from-renders-${width}`);
+  // A reload shows the scene alone, and Back goes to Renders.
+  await page.reload();
+  await expect(page.locator('canvas').first()).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+  await page.goBack();
+  await expect(link).toBeVisible();
+  expect(await read()).toEqual(before);
+  expect(posts).toEqual([]);
+
+  // Removed since this page was read: the link stays until the next reading, and the Studio says so.
+  const removed = await context.request.post(`${path}/ops`, { data: { baseRevision: before.revision, ops: [{ type: 'remove', id: 'plinth' }] } });
+  expect(removed.status()).toBe(200);
+  await page.goto(`${studio}?finish=${job}`);
+  await expect(page.getByRole('dialog', { name: 'Finished object' })).toContainText('This object is no longer in the scene, so there is nothing to compare.');
+  await page.goto(`${studio}?finish=not-a-job`);
+  await expect(page.getByTestId('toast-description')).toContainText('That finished result is no longer there');
+  await expect(page).toHaveURL(studio);
+  await page.goto('/queue');
+  await expect(page.getByTestId('finished-card')).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Compare with the scene/ })).toHaveCount(0);
+  expect(failures).toEqual([]);
+});
+
 test('the full workspace compares a candidate, and a model that is missing or 3D that is lost leaves words and the choice', async ({ page, context }) => {
   // Its own account: the four cases before it use up most of the 100 requests a minute.
   const { plinth, sheet, said, model, failures } = await setup(page, context, 'finish-compare-full');

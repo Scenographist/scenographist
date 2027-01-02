@@ -15,6 +15,9 @@ export interface ListedJob {
   sceneTitle: string | null;
 }
 
+/** In the Studio's address: the finished job to open beside what is in the scene now. */
+export const FINISH_PARAM = "finish";
+
 const KINDS: Record<string, string> = {
   object: "3D object",
   world: "World",

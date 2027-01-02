@@ -25,7 +25,7 @@ function Preview({ kind, url, at }: { kind: string; url: string | null | undefin
 }
 
 /** The results among the newest 50 jobs, which is all the list route returns. */
-export function Finished({ jobs, nameOf, onOpen }: { jobs: ListedJob[]; nameOf: (id: string) => string | null | undefined; onOpen: (id: string) => void }) {
+export function Finished({ jobs, nameOf, comparable, onOpen }: { jobs: ListedJob[]; nameOf: (id: string) => string | null | undefined; comparable: (id: string) => boolean | undefined; onOpen: (id: string) => void }) {
   const [kind, setKind] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const list = useRef<HTMLUListElement>(null);
@@ -60,7 +60,7 @@ export function Finished({ jobs, nameOf, onOpen }: { jobs: ListedJob[]; nameOf: 
                 {job.sceneId && <p className="break-words">{job.sceneTitle ?? "Deleted scene"}</p>}
                 <p>{chargeWords(job.charge)}</p>
                 <p>Asked {at}</p>
-                <RenderLinks name={name} sceneId={job.sceneTitle ? job.sceneId : null} onDetails={() => onOpen(job.id)} />
+                <RenderLinks name={name} sceneId={job.sceneTitle ? job.sceneId : null} compare={comparable(job.id) ? job.id : undefined} onDetails={() => onOpen(job.id)} />
               </div>
             </li>
           );

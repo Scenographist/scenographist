@@ -70,6 +70,18 @@ describe("job tree", () => {
     const other = (await (await call(b.user, "/api/jobs/tree")).json()) as JobTree;
     expect(other.scenes.flatMap((s) => s.jobs.map((j) => j.id))).toEqual(["j-b"]);
   });
+  it("marks a finished model as comparable only while its object is in the scene with another one", async () => {
+    const model = `users/${a.user.id}/models/done.glb`, late = { userId: a.user.id, sceneId: a.scene.id, r2Key: model };
+    await insertJobRow({ ...late, id: "j-done", objectId: "table" });
+    await insertJobRow({ ...late, id: "j-gone", objectId: "removed" });
+    await insertJobRow({ ...late, id: "j-replaced", objectId: "table", supersededBy: "j-done" });
+    await insertJobRow({ ...late, id: "j-split", objectId: "table", kind: "segmentation" });
+    await insertJobRow({ ...late, id: "j-failed", objectId: "table", status: "failed" });
+    const comparable = async () => ((await (await call(a.user, "/api/jobs/tree")).json()) as JobTree).scenes.flatMap((s) => s.jobs.filter((j) => j.comparable).map((j) => j.id));
+    expect(await comparable()).toEqual(["j-done"]);
+    await env.DB.prepare("UPDATE scenes SET graph = replace(graph, '\"asset\":null', ?) WHERE id = ?").bind(`"asset":"${model}"`, a.scene.id).run();
+    expect(await comparable()).toEqual([]);
+  });
   it("filters by status, provider and kind, and pages by scene", async () => {
     const get = async (q: string) => ((await (await call(a.user, `/api/jobs/tree?${q}`)).json()) as JobTree).scenes.flatMap((s) => s.jobs.map((j) => j.id));
     expect((await get("status=failed")).sort()).toEqual(["j-chair-1", "j-table"]);
