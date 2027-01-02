@@ -343,7 +343,7 @@ for (const size of phones) test(`Studio targets are 44 px, on screen and clear o
 test('a desktop with a mouse keeps its compact controls and the status in one row', async ({ browser, baseURL }) => {
   const { context, page } = await open(browser, baseURL!, [1440, 900], 'guided', false);
   try {
-    await fixtureOwner(context, 'phone-reach');
+    await fixtureOwner(context, 'phone-reach-desktop');
     const scene = await makeScene(context);
     await page.goto(`/studio/${scene.id}`);
     const takes = page.getByRole('banner').getByRole('button', { name: /^Takes/ });

@@ -16,7 +16,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   test.setTimeout(90_000);
   const phone = size.width < 640, small = size.width < 360;
   await page.setViewportSize(size);await page.emulateMedia({ reducedMotion: 'reduce' });
-  await fixtureOwner(context, 'saved-time');
+  await fixtureOwner(context, `saved-time-${size.width}`);
   const api = context.request;
   const project = await (await api.post('/api/projects', { data: { title: 'Saved time', category: 'stage-design', chatType: 'concept' } })).json();
   const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Saved time', bounds: { width: 12, depth: 10, height: 6 } } })).json() as Scene;
