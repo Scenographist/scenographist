@@ -2,12 +2,13 @@
 import { Link } from "wouter";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { decisionLabel } from "@/components/dashboard/scene-card";
+import { decisionLabel, takeLabel } from "@/components/dashboard/scene-card";
 import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { formatLength } from "@/lib/units";
 import { relativeTime } from "@/lib/relative-time";
 import { serverReason } from "@/lib/request-reason";
+import { newSessionHref } from "@/lib/sessions";
 import { PROJECTS_HREF } from "@/lib/workspaces";
 import { stageLabels, type DashboardScene, type SceneReviewStatus } from "@shared/schema";
 
@@ -60,11 +61,17 @@ const lastAnswer = (review: SceneReviewStatus) =>
     ? `${decisionLabel[review.decision]}${review.decidedBy ? ` by ${review.decidedBy}` : ""}${review.decidedAt ? `, ${relativeTime(review.decidedAt)}` : ""}${review.state === "in_review" ? ". A review link is open" : ""}`
     : review.state === "in_review" ? "None yet. A review link is open" : "None. No review link is open";
 
+const cardLink = "flex min-h-11 items-center text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]";
+
 function SceneRow({ scene }: { scene: DashboardScene }) {
   const facts: [string, string][] = [
+    // An older server sends neither the revision nor the takes the scene points at.
+    ...(scene.revision === undefined ? [] : [["Editing", `Revision ${scene.revision}${scene.currentTake ? `, based on ${takeLabel(scene.currentTake.name)}` : ""}`] as [string, string]]),
     ["Saved", relativeTime(scene.updatedAt)],
     ["Stage", stageLabels[scene.stage]],
     ["Newest take", scene.latestTake ?? "No take saved yet"],
+    // The owner's own mark. A reviewer's answer is the next row.
+    ...(scene.approvedTake === undefined ? [] : [["Approved take", scene.approvedTake ? `${scene.approvedTake.name}, marked by you` : "None marked by you"] as [string, string]]),
     ...(scene.review ? [["Last answer", lastAnswer(scene.review)] as [string, string]] : []),
     ["Objects", String(scene.objectCount)],
     ["Exported", scene.handoffFormats.join(" · ") || "Nothing yet"],
@@ -85,7 +92,10 @@ function SceneRow({ scene }: { scene: DashboardScene }) {
             </div>
           ))}
         </dl>
-        <Link href={`/studio/${scene.id}`} className="mt-auto flex min-h-11 items-center text-primary underline-offset-4 hover:underline [overflow-wrap:anywhere]">Open {scene.title}</Link>
+        <div className="mt-auto flex flex-wrap gap-x-5">
+          <Link href={`/studio/${scene.id}`} className={cardLink}>Open {scene.title}</Link>
+          <Link href={newSessionHref(scene.id)} className={cardLink}>New session{" "}<span className="sr-only">in {scene.title}</span></Link>
+        </div>
       </div>
     </li>
   );
@@ -132,7 +142,7 @@ export function ProjectScenes({ projectId, query, scenes, elsewhere }: {
     <section aria-labelledby="project-scenes" className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
         <h2 id="project-scenes" tabIndex={-1} className={partTitle}>Scenes{scenes?.length ? ` · ${scenes.length}` : ""}</h2>
-        {!!scenes?.length && <p className="text-xs text-muted-foreground">A take is a saved version of a scene.</p>}
+        {!!scenes?.length && <p className="text-xs text-muted-foreground">Every edit you apply in a scene makes a revision. A take is a saved version of a scene.</p>}
       </div>
       <PartState query={query} what="scenes" again={none} />
       {!!scenes?.length && (

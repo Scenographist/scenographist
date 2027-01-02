@@ -154,6 +154,9 @@ first, from `GET /api/dashboard/scenes` filtered by project, then its newest
 files, its conversations, and links to its tasks, estimates and instructions.
 Each part is read alone: one that fails gives its reason and a Retry and hides
 no other. "No scenes in this project" shows only after the list was read.
+A scene's card gives its revision, the take it is based on and the take its
+owner marked approved, when the server sends them; a reviewer's answer is its
+own row. "New session" on a card opens `/sessions/new?scene=`.
 
 Messages, outputs, parameters and saved versions are at
 `/projects/:id/conversations`. `?chat=` opens one conversation and
