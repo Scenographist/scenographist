@@ -10,6 +10,7 @@ import { resolveStem, type ResolvedStem } from "@shared/sound/stems";
 import { addProjectStem, projectStemPorts, readProjectStems, releaseProjectStem, withdrawProjectStem } from "@/lib/sound/project-stems";
 
 const words = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");
+export const referenceOf = (s: ProjectStem) => ({ assetId: s.assetId, version: s.version, sha256: s.sha256 });
 const stemKey = (s: { assetId: string; version: number; sha256: string }) => `${s.assetId} ${s.version} ${s.sha256}`;
 export const MAX_SOURCES = 200;
 
@@ -81,11 +82,13 @@ function RightsForm({ stem, onRelease, busy }: { stem: ProjectStem; onRelease: (
   );
 }
 
-type SourceKind = "point" | "ambient";
-/** A source for this sound: at head height in the middle of the scene, or the same everywhere. */
+type SourceKind = Emitter["kind"];
+/** A source for this sound: at head height in the middle of the scene, called now and then around that place, or the same everywhere. */
 export function newSource(stem: ProjectStem, kind: SourceKind, id: string): Emitter {
-  const base = { id, name: stem.name.replace(/\.wav$/i, "").trim() || "Sound", stem: { assetId: stem.assetId, version: stem.version, sha256: stem.sha256 }, gainDb: 0, muted: false };
-  return kind === "ambient" ? { kind, ...base } : { kind, ...base, anchorObjectId: null, position: { x: 0, y: 1.6, z: 0 }, distance: DEFAULT_DISTANCE };
+  const own = { id, name: stem.name.replace(/\.wav$/i, "").trim() || "Sound", gainDb: 0, muted: false }, ref = referenceOf(stem), place = { anchorObjectId: null, position: { x: 0, y: 1.6, z: 0 }, distance: DEFAULT_DISTANCE };
+  if (kind === "ambient") return { kind, ...own, stem: ref };
+  if (kind === "point") return { kind, ...own, stem: ref, ...place };
+  return { kind, ...own, stems: [ref], ...place, region: { x: 6, y: 2, z: 6 }, interval: { min: 3, max: 9 }, gainVaryDb: 6, pitchVary: 1, seed: 1 + Math.floor(Math.random() * 9999) };
 }
 
 export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: string; layout: SoundLayout; sounds: ReturnType<typeof useProjectSounds>; onAdd: (source: Emitter) => void }) {
@@ -123,6 +126,7 @@ export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: 
                 : <>
                   <button type="button" disabled={busy || full} onClick={() => place(s, "point")}>Place {s.name}</button>{" "}
                   <button type="button" disabled={busy || full} onClick={() => place(s, "ambient")}>Play {s.name} everywhere</button>{" "}
+                  <button type="button" disabled={busy || full} onClick={() => place(s, "scatter")}>Scatter {s.name}</button>{" "}
                   {ending === key ? <>
                     <span>No scene, take or review link will play it again.</span>{" "}
                     <button type="button" disabled={busy} onClick={() => { setEnding(null); void run(async () => { await withdrawProjectStem(s); return `${s.name} is withdrawn.`; }); }}>Withdraw {s.name} for good</button>{" "}

@@ -106,6 +106,8 @@ export const emitterSchema = z.discriminatedUnion("kind", [
 ]);
 export type Emitter = z.infer<typeof emitterSchema>;
 export type ScatterEmitter = Extract<Emitter, { kind: "scatter" }>;
+/** What can be changed of a scatter source after it is placed. Its position is set as for a point source. */
+export type ScatterChange = Pick<ScatterEmitter, "stems" | "interval" | "region" | "gainVaryDb" | "pitchVary" | "seed">;
 /** Every recording a source uses. */
 export const stemsOf = (e: Emitter) => (e.kind === "scatter" ? e.stems : [e.stem]);
 export type PointEmitter = Extract<Emitter, { kind: "point" }>;
@@ -334,7 +336,7 @@ export function setEmitterMuted(
 }
 
 /** Changes how often a scatter source calls, or its seed; the rest of the layout is unchanged. */
-export function setScatter(layout: SoundLayout, emitterId: string, change: Partial<Pick<ScatterEmitter, "interval" | "seed">>): SoundLayout {
+export function setScatter(layout: SoundLayout, emitterId: string, change: Partial<ScatterChange>): SoundLayout {
   if (!layout.emitters.some((e) => e.id === emitterId && e.kind === "scatter")) throw new Error(`No scatter source ${emitterId}`);
   return soundLayoutSchema.parse({ ...layout, emitters: layout.emitters.map((e) => (e.id === emitterId ? { ...e, ...change } : e)) });
 }
