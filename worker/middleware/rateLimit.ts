@@ -59,6 +59,18 @@ export function rateLimit(binding: LimiterName, scope?: string) {
   });
 }
 
+const reviewPages = rateLimit("RL_REVIEW_ASSETS", "address");
+const reviewFiles = rateLimit("RL_REVIEW_ASSETS", "address-files");
+
+/**
+ * All review requests of one address, whatever links they name (#1271). It runs
+ * before the link is looked up, so wrong links cost no database read past it.
+ * Files have a count of their own, so one link keeps its full asset budget.
+ */
+export const reviewAddressLimit = createMiddleware<AppEnv>((c, next) =>
+  (["assets", "sounds"].includes(c.req.path.split("/")[4]) ? reviewFiles : reviewPages)(c, next),
+);
+
 /** Count this request, or refuse it. For a route that only knows later whether the limit applies. */
 export async function countRequest(c: Context<AppEnv>, binding: LimiterName, scope?: string) {
   const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;

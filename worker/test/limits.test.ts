@@ -24,6 +24,29 @@ it("refuses when a limiter is not bound, except in development and tests (#1271)
   expect((await login(withSettings({ RL_AUTH: undefined }))).status).toBe(401);
 });
 
+it("stops one address that tries many review links, before any link is looked up (#1271)", async () => {
+  const used = new Map<string, number>(), lookups = vi.fn();
+  const on = withSettings({
+    RL_REVIEW_ASSETS: { limit: async ({ key }: { key: string }) => { const n = (used.get(key) ?? 0) + 1; used.set(key, n); return { success: n <= 3 }; } },
+    DB: new Proxy(env.DB, { get: (db, name) => {
+      const value = Reflect.get(db, name);
+      if (name !== "prepare") return typeof value === "function" ? value.bind(db) : value;
+      return (sql: string) => { if (/FROM review_links/.test(sql)) lookups(); return db.prepare(sql); };
+    } }),
+  });
+  const open = (path: string, ip: string) =>
+    app.fetch(new Request(`${TEST_ORIGIN}/api/review/${path}`, { headers: { "cf-connecting-ip": ip } }), on);
+  for (const link of ["a", "b", "c"]) expect((await open(link, "198.51.100.61")).status).toBe(404);
+  expect(lookups).toHaveBeenCalledTimes(3);
+  const refused = await open("d", "198.51.100.61");
+  expect(refused.status).toBe(429);
+  expect(refused.headers.get("Retry-After")).toBe("60");
+  expect(lookups).toHaveBeenCalledTimes(3);
+  // Files are counted apart, and so is another address.
+  expect((await open("d/assets/x.glb", "198.51.100.61")).status).toBe(404);
+  expect((await open("d", "198.51.100.62")).status).toBe(404);
+});
+
 const LIMIT = 1000;
 const stored = async (user: TestUser) =>
   (await env.BUCKET.list()).objects.filter((o) => o.key.includes(user.id)).reduce((sum, o) => sum + o.size, 0);

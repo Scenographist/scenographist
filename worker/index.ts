@@ -18,7 +18,7 @@ import { onError, unauthorized } from "./lib/errors";
 import { cronFailure } from "./lib/error-log";
 import { requireAuth } from "./middleware/auth";
 import { requireShownAccount } from "./lib/shown-account";
-import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
+import { rateLimit, reviewAddressLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
 import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
 import exportReadinessRoutes from "./routes/export-readiness";
@@ -139,6 +139,7 @@ export function createApp(
    * protected automatically. The Express build inverted this — routes were open
    * unless someone remembered to add a check, and nobody ever did.
    */
+  app.use("/api/review/*", reviewAddressLimit);
   app.use("/api/*", requireAuth);
   app.use("/api/*", requestSize);
   app.use("/api/*", requireShownAccount);
