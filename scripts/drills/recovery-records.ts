@@ -41,7 +41,7 @@ function toWithdrawal(entry: WithdrawalEntry, projectId: string, userId: string)
   const owner = kind === "project" ? id : entry.projectId ?? projectId;
   switch (kind) {
     case "file": return { sequence, returned, projectId: owner, target: "media", id: `users/${userId}/projects/${owner}/files/${id}` };
-    case "review-link": case "package-link": case "api-token": case "admin-grant": case "file-check": return { sequence, returned, projectId: owner, target: "grant", id: `${kind}:${id}` };
+    case "review-link": case "package-link": case "estimate-link": case "api-token": case "admin-grant": case "file-check": return { sequence, returned, projectId: owner, target: "grant", id: `${kind}:${id}` };
     // A deleted account takes every project with it, so this one must not come back either.
     case "account": return { sequence, returned, projectId, target: "project", id: projectId };
     case "export-package": return { sequence, returned, projectId: owner, target: "package", id };

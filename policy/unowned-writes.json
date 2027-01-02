@@ -95,6 +95,14 @@
       ]
     },
     {
+      "file": "worker/services/estimate-links.ts",
+      "why": "A download counts on the link found by its own secret. Revoking names the project, which the route read with its owner first.",
+      "statements": [
+        "UPDATE estimate_share_grants SET download_count = download_count + 1, last_download_at = ? WHERE id = ? AND ${WORKS}",
+        "UPDATE estimate_share_grants SET revoked_at = ? WHERE id = ? AND project_id = ? AND estimate_id = ? AND revoked_at IS NULL"
+      ]
+    },
+    {
       "file": "worker/services/export/links.ts",
       "why": "A download counts on the link found by its own secret. Revoking names the package, which the route read with its owner first.",
       "statements": [

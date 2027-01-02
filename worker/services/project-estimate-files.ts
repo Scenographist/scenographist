@@ -1,12 +1,21 @@
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import type { Env } from "../env";
-import { type clientEstimate } from "../../shared/project-estimates";
+import { estimateSchema, type clientEstimate, type EstimateVersion } from "../../shared/project-estimates";
+import { notFound } from "../lib/errors";
 import { estimateRoot } from "../lib/storage-keys";
 
 export const estimatePrefix = (user: string, project: string) => `${estimateRoot(user)}${project}/`;
 
 /** Beside the versions and not among them, so an earlier release does not list a decision as an estimate. */
 export const decisionPrefix = (user: string, project: string) => `${estimateRoot(user)}${project}.decisions/`;
+
+const looksLikeId = /^[a-f0-9]{64}$/;
+export async function readEstimate(bucket: Env["BUCKET"], prefix: string, id: string): Promise<EstimateVersion> {
+  if (!looksLikeId.test(id)) throw notFound("Estimate not found");
+  const item = await bucket.get(prefix + id);
+  if (!item) throw notFound("Estimate not found");
+  return { id, createdAt: item.uploaded.toISOString(), estimate: estimateSchema.parse(await item.json()) };
+}
 
 export async function deleteProjectEstimates(env: Pick<Env, "BUCKET">, user: string, project: string) {
   for (const prefix of [estimatePrefix(user, project), decisionPrefix(user, project)]) {

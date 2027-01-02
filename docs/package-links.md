@@ -13,6 +13,15 @@ A package link lets a recipient download one handoff package without an account 
 | `POST /api/package-links/{token}/unlock` with `password` | Recipient | A pass for 12 hours, sent back as `X-Package-Grant` or `?grant=`. |
 | `GET /api/package-links/{token}/archive`, `/files/{path}` | Recipient | The ZIP, or one file. |
 
+## Links to an estimate (#1097)
+
+The client copy of a saved [estimate](project-estimates.md) has the same kind of link, on the same page and under the same setting. The routes are `/api/projects/{id}/estimates/{estimateId}/links`, as above; `recipient` is required, because no receipt names one.
+
+- It opens the one saved version it was made for. A revised estimate needs a new link.
+- The recipient sees only the lines named for the client, with their amounts and lead times, and can download them as PDF or CSV. The estimate's own name, suppliers, unit costs, notes and decisions are never sent.
+- It stops while the estimate is archived or its project is deleted, and works again when that is undone.
+- There is no ZIP and no check to record.
+
 ## Checks from a recipient (#1097)
 
 With `PACKAGE_RECIPIENT_CLAIMS` also `on`, `POST /api/package-links/{token}/claims` records a check on the receipt. It is off: whether a recipient may do this, and what they must show about who they are, are owner decisions. The check is stored with `source: "recipient"` and the link it came through. Nobody checks who used the link, and the app says so. One link can record 20.

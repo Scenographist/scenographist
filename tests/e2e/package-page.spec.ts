@@ -10,9 +10,16 @@ const shared = {
   limitations: ['No lights'], mayRecordChecks: true, receipt: { digest: 'a'.repeat(64), issuedAt: '2026-12-28T00:00:00.000Z' },
   files: [{ path: 'engine/manifest.json', bytes: 1200, sha256: 'b'.repeat(64), format: 'json', units: 'm', fidelity: 'exact' }],
 };
+// #1097: the client copy of an estimate opens on the same page.
+const line = { item: 'Oak platform with a long name for the client', quantity: '4', unit: 'each', amount: '1241.40', lead: { minimum: 3, maximum: 5, assumed: true } };
+const estimate = {
+  kind: 'estimate', recipient: 'Synthetic library', expiresAt: '2027-02-01T00:00:00.000Z', files: [{ path: 'project-estimate.pdf' }, { path: 'project-estimate.csv' }],
+  estimate: { asOf: '2026-12-28', currency: 'CAD', leadAssumption: 'Work in parallel from ordering. Lead times are business days.', rows: [line, { ...line, item: 'Rail', amount: null, lead: null }], subtotal: '1241.40', total: null, lead: null },
+};
 const states = [
   { state: 'open', status: 200, json: shared, heading: /godot4$/ },
-  { state: 'with a password', status: 401, json: { error: 'A password is needed', details: { passwordRequired: true } }, heading: 'This package has a password' },
+  { state: 'for an estimate', status: 200, json: estimate, heading: 'Project estimate' },
+  { state: 'with a password', status: 401, json: { error: 'A password is needed', details: { passwordRequired: true } }, heading: 'This link has a password' },
   { state: 'ended', status: 404, json: { error: 'Not found' }, heading: 'This link does not work' },
 ] as const;
 

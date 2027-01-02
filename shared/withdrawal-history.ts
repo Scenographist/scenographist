@@ -1,6 +1,6 @@
 /** What the withdrawal record (#548) says, shared by the Worker that keeps it and the restore plan that reads it. */
 export const WITHDRAWAL_KINDS = [
-  "project", "scene", "file", "file-check", "chat", "task", "review-link", "api-token", "admin-grant", "account", "export-package", "package-link",
+  "project", "scene", "file", "file-check", "chat", "task", "review-link", "api-token", "admin-grant", "account", "export-package", "package-link", "estimate-link",
 ] as const;
 
 export interface WithdrawalTarget {

@@ -1,27 +1,23 @@
 import { withStorageRoom } from "../services/storage-limit";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { clientEstimate, clientEstimateCsv, estimateSchema, type EstimateVersion } from "../../shared/project-estimates";
+import { z } from "zod";
+import { clientEstimate, clientEstimateCsv, estimateSchema } from "../../shared/project-estimates";
 import { hashToken } from "../auth/session";
 import type { AppEnv, Env } from "../env";
-import { badRequest, notFound } from "../lib/errors";
-import { clientEstimatePdf, estimatePrefix } from "../services/project-estimate-files";
+import { ApiError, badRequest, notFound } from "../lib/errors";
+import { clientEstimatePdf, estimatePrefix, readEstimate } from "../services/project-estimate-files";
 import { listDecisions, recordDecision } from "../services/estimate-decisions";
 import { requireTakeComponents } from "../services/estimate-components";
 import { decisionInputSchema } from "../../shared/estimate-decisions";
+import { createEstimateLink, estimateDownloads, listEstimateLinks, revokeEstimateLink } from "../services/estimate-links";
+import { MAX_LINK_HOURS, sharingOn } from "../services/export/links";
+import { recordRevoked } from "../services/withdrawals";
+import { rateLimit } from "../middleware/rateLimit";
 import { ownedProject, parseBody } from "./projects";
 
 const routes = new Hono<AppEnv>();
 const path = "/api/projects/:id/estimates";
-const looksLikeId = /^[a-f0-9]{64}$/;
-
-async function readEstimate(bucket: Env["BUCKET"], prefix: string, id: string): Promise<EstimateVersion> {
-  if (!looksLikeId.test(id)) throw notFound("Estimate not found");
-  const item = await bucket.get(prefix + id);
-  if (!item) throw notFound("Estimate not found");
-  return { id, createdAt: item.uploaded.toISOString(), estimate: estimateSchema.parse(await item.json()) };
-}
-
 async function archivedIds(env: Env, projectId: string) {
   const { results } = await env.DB.prepare("SELECT estimate_id FROM project_estimate_archives WHERE project_id = ?").bind(projectId).all<{ estimate_id: string }>();
   return new Set(results.map(r => r.estimate_id));
@@ -137,6 +133,42 @@ routes.get(`${path}/:estimateId/handoff/:format`, async c => {
     "X-Content-Type-Options": "nosniff",
   });
   return new Response(format === "csv" ? clientEstimateCsv(client) : await clientEstimatePdf(client), { headers });
+});
+
+// Links that open the client copy without an account (#1097). Recipients use /api/package-links/:token.
+const links = `${path}/:estimateId/links`;
+const newLinkSchema = z.object({
+  recipient: z.string().trim().min(1).max(200),
+  // No default: how long a link should last is the owner's to say each time.
+  expiresInHours: z.number().positive().max(MAX_LINK_HOURS),
+  password: z.string().min(4).max(200).optional(),
+}).strict();
+async function ownEstimate(c: Context<AppEnv>) {
+  const userId = c.get("userId"), projectId = c.req.param("id")!;
+  await ownedProject(c.env.DB, projectId, userId);
+  const { id } = await readEstimate(c.env.BUCKET, estimatePrefix(userId, projectId), c.req.param("estimateId")!);
+  return { userId, projectId, id };
+}
+routes.post(links, rateLimit("RL_GENERATION"), bodyLimit({ maxSize: 4096 }), async c => {
+  const { userId, projectId, id } = await ownEstimate(c);
+  if (!sharingOn(c.env)) throw new ApiError(503, "Links to estimates are not turned on here.");
+  return c.json(await createEstimateLink(c.env, userId, projectId, id, await parseBody(await c.req.json().catch(() => null), newLinkSchema)), 201);
+});
+routes.get(links, async c => {
+  const { projectId, id } = await ownEstimate(c);
+  return c.json({ available: sharingOn(c.env), links: await listEstimateLinks(c.env, projectId, id) });
+});
+routes.get(`${links}/:linkId`, async c => {
+  const { projectId, id } = await ownEstimate(c);
+  const link = (await listEstimateLinks(c.env, projectId, id)).find(l => l.id === c.req.param("linkId"));
+  if (!link) throw notFound("Link not found");
+  return c.json({ link, downloads: await estimateDownloads(c.env, link.id) });
+});
+routes.delete(`${links}/:linkId`, async c => {
+  const { userId, projectId, id } = await ownEstimate(c);
+  const link = await revokeEstimateLink(c.env, projectId, id, c.req.param("linkId"));
+  await recordRevoked(c.env, userId, { kind: "estimate-link", id: link.id });
+  return c.json({ link });
 });
 
 export default routes;

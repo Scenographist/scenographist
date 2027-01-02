@@ -127,6 +127,10 @@ export function clientEstimate(estimate: ProjectEstimate) {
   };
 }
 
+/** A lead time in words, for the owner and the client alike. */
+export const leadText = (lead: { minimum: number; maximum: number; assumed?: boolean } | null) => lead
+  ? `${lead.minimum}–${lead.maximum} business days${lead.assumed ? " · assumed" : ""}` : "Unknown lead time";
+
 export function clientEstimateCsv(estimate: ReturnType<typeof clientEstimate>) {
   const cell = (value: string) => `"${(/^[\s]*[=+\-@]/.test(value) ? "'" + value : value).replace(/"/g, '""')}"`;
   return [
