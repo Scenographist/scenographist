@@ -124,6 +124,8 @@ export function WorldInspector({
   const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
+  /** The scene's jobs follow a World from its start, and with them the credits. */
+  const follow = () => void client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/dress/jobs`] });
   async function generate() {
     if (!priceReady || !estimate.data) return;
     setBusy(true);
@@ -150,6 +152,7 @@ export function WorldInspector({
       if (!unknown) operation.current = undefined;
       setUnresolved(unknown);
       setBusy(false);
+      follow();
     }
   }
   async function retry(jobId: string) {
@@ -164,6 +167,7 @@ export function WorldInspector({
       void retryEstimate.refetch();
     } finally {
       setBusy(false);
+      follow();
     }
   }
   async function uploadImage(file: File) {

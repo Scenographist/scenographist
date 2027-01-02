@@ -25,13 +25,21 @@ export interface Empty {
 /** Set by the Studio page while nothing is available, for everything in it that has a price. */
 export const NoCredits = createContext<Empty | null>(null);
 
+const SETTLED_MS = 5_000;
+
 /** `jobs` changes when a job of the scene starts or ends, which is when credits are reserved, charged or given back. */
 export function useNoCredits(jobs: string | undefined): Empty | null {
   const client = useQueryClient(), { data, isError } = useCreditAccount({ onReturn: true });
   const before = useRef(jobs);
   useEffect(() => {
-    if (before.current !== undefined && before.current !== jobs) void client.invalidateQueries({ queryKey: [CREDITS_KEY] });
+    const changed = before.current !== undefined && before.current !== jobs;
     before.current = jobs;
+    if (!changed) return;
+    const read = () => void client.invalidateQueries({ queryKey: [CREDITS_KEY] });
+    read();
+    // The server says that a job failed just before it gives the credits back.
+    const again = setTimeout(read, SETTLED_MS);
+    return () => clearTimeout(again);
   }, [client, jobs]);
   // A failed refresh may hide credits that arrived since.
   const account = !isError && data?.status === "funded" && data.available === 0 ? data : null;

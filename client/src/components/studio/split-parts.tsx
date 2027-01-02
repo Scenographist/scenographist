@@ -203,6 +203,8 @@ export function SplitParts({
             : "Split request failed; retry when connected",
         );
     } finally {
+      // The scene's jobs follow it from here, and with them the credits.
+      void client.invalidateQueries({ queryKey: [`/api/scenes/${sceneId}/dress/jobs`] });
       if (current === generation.current) {
         pending.current = false;
         setBusy(false);

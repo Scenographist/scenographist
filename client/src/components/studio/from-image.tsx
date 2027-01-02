@@ -130,6 +130,8 @@ function SceneFromImage({ scene }: { scene: Scene }) {
       body: JSON.stringify({ assetKey: key, operationId: crypto.randomUUID(), ...(price && provider ? { prices: [{ credits: price.credits, provider }] } : {}) }),
       credentials: "include",
     }).catch(() => null);
+    // The scene's jobs follow it from here, and with them the credits.
+    void client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/dress/jobs`] });
     // The job may exist. Starting another could run, and cost, twice.
     const unknown: State = { step: "failed", preview, message: "The answer did not arrive, so the job may have started. Check the render queue before you try again." };
     if (!res) return setState(unknown);

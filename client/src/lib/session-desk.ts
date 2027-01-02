@@ -501,7 +501,7 @@ export class SessionDesk {
     const { text, mentions } = this.memory.current ?? BLANK;
     if (this.state.sessionId || !text.trim()) return void this.save();
     try {
-      sessionStorage.setItem(LEFT_TEXT, JSON.stringify({ account, scene: this.scene.id, text, mentions }));
+      sessionStorage.setItem(LEFT_TEXT, JSON.stringify({ account, scene: this.scene.id, session: this.asked, text, mentions }));
       this.left = text;
     } catch { /* Storage is off: the browser asks before it leaves. */ }
   };
@@ -512,8 +512,10 @@ export class SessionDesk {
   /** Back from it: only the words, and nothing is sent. */
   back(account: string) {
     try {
-      const left = JSON.parse(sessionStorage.getItem(LEFT_TEXT) ?? "null") as { account: string; scene: string; text: string; mentions: { id: string; name: string }[] } | null;
+      const left = JSON.parse(sessionStorage.getItem(LEFT_TEXT) ?? "null") as { account: string; scene: string; session: string | null; text: string; mentions: { id: string; name: string }[] } | null;
       if (left?.account !== account || left.scene !== this.scene.id) return;
+      // The same address again, whose session cannot be used. Another session does not get these words.
+      if (this.asked && this.asked !== left.session) return;
       this.forget();
       this.change({ text: left.text, mentions: left.mentions });
     } catch { /* The same. */ }
@@ -622,7 +624,7 @@ export function sessionDesk(client: QueryClient, account: string, scene: Scene, 
     // Under its new name too, until the address has it: the rail and its field stay as they are.
     desk = new SessionDesk(client, scene, asked, (id) => known.set(key(id), desk!));
     known.set(key(asked), desk);
-    if (!asked) desk.back(account);
+    desk.back(account);
   } else if (asked && asked === desk.state.sessionId) {
     known.forEach((other, name) => { if (other === desk && name !== key(asked)) known.delete(name); });
   }

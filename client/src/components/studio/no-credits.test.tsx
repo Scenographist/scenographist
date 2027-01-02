@@ -11,11 +11,11 @@ import { stripeRedirect } from "@/lib/plan-checkout";
 import { queryClient } from "@/lib/queryClient";
 import { sessionDesk } from "@/lib/session-desk";
 import { CommandRail } from "./command-rail";
-import { DressAllSheet, DressControls } from "./dress";
+import { DressAllSheet, DressControls, useSceneJobs } from "./dress";
 import { FromImage } from "./from-image";
 import { walkedScenes } from "./guided-studio";
 import { Guided, guidedTools } from "./guided-studio.fixture";
-import { NoCredits, useNoCredits, type Empty } from "./no-credits";
+import { NoCredits, NoCreditsNote, useNoCredits, type Empty } from "./no-credits";
 import { SplitParts } from "./split-parts";
 import { WorldInspector } from "./world-inspector";
 
@@ -221,6 +221,20 @@ it("keeps a typed request without a session in this tab for the same account and
   expect(posts).toEqual([]);
 });
 
+it("gives the words back at the address of a session that cannot be used, and not to another session", () => {
+  const Client = queryClient.constructor as new () => typeof queryClient;
+  const gone = sessionDesk(new Client(), "ada", scene, "archived");
+  gone.memory.current = { text: "move the bench", mentions: [] } as never;
+  // As it is once the session was read and found archived.
+  gone.state = { ...gone.state, sessionId: null, problem: "archived" };
+  gone.leaveToPay("ada");
+  const after = (asked: string | null) => sessionDesk(new Client(), "ada", scene, asked);
+  expect(after("another").memory.current?.text).toBeUndefined();
+  const back = after("archived");
+  expect([back.memory.current?.text, back.unsaved(), sessionStorage.length]).toEqual(["move the bench", true, 0]);
+  expect(posts).toEqual([]);
+});
+
 it("reads the balance again when a job of the scene ends", async () => {
   const view = render(inPage(<Studio />, "j1 running"));
   await line();
@@ -228,6 +242,79 @@ it("reads the balance again when a job of the scene ends", async () => {
   answers["/api/billing/credits"] = funded({ available: 4 * M });
   view.rerender(inPage(<Studio />, "j1 failed"));
   await waitFor(() => expect(screen.queryByTestId("no-credits")).toBeNull());
+});
+
+/** As the page does it: the scene's own jobs, and nothing passed in by hand. */
+function LivePage({ children }: { children: ReactNode }) {
+  const jobs = useSceneJobs("scene").data?.jobs;
+  return <Page jobs={jobs?.map((j) => `${j.id} ${j.status}`).join()}>{children}</Page>;
+}
+const live = (children: ReactNode) => render(<QueryClientProvider client={queryClient}><LivePage>{children}</LivePage></QueryClientProvider>);
+/** Every paid start takes the last credits, as the job `id`. */
+const takesTheLast = (id: string, started: object) => vi.mocked(fetch).mockImplementation(async (input, init) => {
+  const url = String(input);
+  if (init?.method !== "POST") reads.push(url);
+  if (init?.method !== "POST" || url === "/api/assets") return Response.json(answers[url] ?? []);
+  posts.push({ url, body: null });
+  answers["/api/billing/credits"] = funded({ reserved: 3 * M, lots: [{ origin: "top_up", remaining: 3 * M, expiresAt: null }] });
+  ends(id, "running");
+  return Response.json(started, { status: 202 });
+});
+const ends = (id: string, status: string) => { answers["/api/scenes/scene/dress/jobs"] = { jobs: [{ id, status }], creditsSpent: 0 }; };
+
+it("a Split that takes the last credits says so, and its Retry works once they are given back", async () => {
+  const base = "/api/scenes/scene/objects/bench/split", split = (status: string) => ({ jobs: [{ id: "s1", status, progress: 0, error: status === "failed" ? "Timed out" : null }] });
+  answers[`${base}/estimate`] = { provider: "tripo", unavailable: null, price: { credits: 3, usd: 0.06, minutes: 2 }, unit: "credits", hasModel: true, granularities: ["balanced"], notice: "" };
+  answers["/api/billing/credits"] = funded({ available: 3 * M });
+  takesTheLast("s1", split("running"));
+  live(<><SplitParts sceneId="scene" object={bench} disabled={false} /><NoCreditsNote id="elsewhere" /></>);
+  const start = await screen.findByRole("button", { name: "Split into parts" });
+  await settled();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    answers[`${base}/jobs`] = split("running");
+    fireEvent.click(start);
+    expect((await screen.findByText(/^Every credit/)).textContent).toContain("Every credit left is reserved");
+    // The job has ended for everyone, and its credits come back a moment later.
+    answers[`${base}/jobs`] = split("failed");
+    ends("s1", "failed");
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(await screen.findByRole("button", { name: "Retry split" })).toHaveProperty("disabled", true);
+    answers["/api/billing/credits"] = funded({ available: 3 * M });
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(screen.getByRole("button", { name: "Retry split" })).toHaveProperty("disabled", false);
+    expect(screen.queryByTestId("no-credits-note")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(["Generate", "Retry"])("a World's %s that takes the last credits says so", async (name) => {
+  const world = { ...newWorldObject("w1", { width: 20, depth: 16, height: 10 }, "Backlot", { prompt: "A city at dusk" } as never), provenance: "visual only" } as SceneObject;
+  if (name === "Retry") world.params = { ...world.params, state: "failed", error: "Timed out" } as never;
+  answers["/api/scenes/scene/worlds/estimate"] = { approved: true, provider: "worldlabs", unit: "credits", usdPerCredit: 0.02, draft: { credits: 8, usd: 0.16, minutes: 1 }, final: { credits: 80, usd: 1.6, minutes: 5 } };
+  answers["/api/scenes/scene/worlds/w1/jobs"] = [{ id: "j0", status: "failed", quality: "draft", supersededBy: null }];
+  answers["/api/billing/credits"] = funded({ available: 8 * M });
+  takesTheLast("w", {});
+  live(<><WorldInspector scene={{ ...scene, objects: [world] }} object={world} onEdit={() => {}} disabled={false} /><NoCreditsNote id="elsewhere" /></>);
+  fireEvent.change(await screen.findByLabelText("World prompt"), { target: { value: "A city at dusk" } });
+  const start = await screen.findByRole("button", { name: new RegExp(`^${name} · 8 credits`) });
+  await settled();
+  fireEvent.click(start);
+  await waitFor(() => expect(document.getElementById("elsewhere")?.textContent).toContain("Every credit left is reserved"));
+  expect(posts).toHaveLength(1);
+});
+
+it("a layout From image that takes the last credits says so", async () => {
+  answers["/api/assets"] = { key: "users/u/a.png" };
+  answers["/api/scenes/scene/image-layouts/estimate"] = { configured: true, provider: "sam3d", price: { credits: 16, minutes: 5 }, unit: "credits" };
+  answers["/api/billing/credits"] = funded({ available: 16 * M });
+  takesTheLast("i1", { jobId: "i1" });
+  answers["/api/scenes/scene/image-layouts/i1"] = { status: "running", error: null, objects: [] };
+  live(<><FromImage scene={scene} /><NoCreditsNote id="elsewhere" /></>);
+  fireEvent.change(screen.getByLabelText("Reference image"), { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+  await screen.findByText("Estimate · 16 credits");
+  await settled();
+  fireEvent.click(screen.getByRole("button", { name: "Make blockout" }));
+  await waitFor(() => expect(document.getElementById("elsewhere")?.textContent).toContain("Every credit left is reserved"));
 });
 
 /* ------------------------------------------------------- what has a price */
