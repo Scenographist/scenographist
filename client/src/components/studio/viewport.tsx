@@ -1516,7 +1516,7 @@ export function Viewport({
         </div>
       )}
       {!isolatedPreview && frame?.aspect && <FrameGuides aspect={frame.aspect} label={frame.label} />}
-      {!isolatedPreview && frame?.leave && (
+      {!isolatedPreview && frame?.leave && frame.label && (
         <div className="absolute bottom-3 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 border bg-background/95 px-2 py-1 font-mono text-xs" data-testid="seat-look">
           <p>{frame.label}</p>
           <Button size="sm" type="button" variant="outline" className="touch:min-h-11" onClick={frame.leave}>Back to your view</Button>
