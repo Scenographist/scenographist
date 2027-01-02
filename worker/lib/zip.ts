@@ -33,6 +33,8 @@ export interface ZipEntry {
   size: number;
   open(): Promise<ReadableStream<Uint8Array> | Uint8Array>;
 }
+/** An entry whose length is only known once it is read. The archive then has no length to declare. */
+export type UnmeasuredEntry = Pick<ZipEntry, "name" | "open"> & { size?: number };
 
 const LOCAL = 30,
   DESCRIPTOR = 16,
@@ -115,8 +117,8 @@ async function* chunks(source: ReadableStream<Uint8Array> | Uint8Array, state: Z
   }
 }
 
-async function* zipChunks(entries: ZipEntry[], modified: Date, state: ZipReadState): AsyncGenerator<Uint8Array> {
-  zipSize(entries);
+async function* zipChunks(entries: UnmeasuredEntry[], modified: Date, state: ZipReadState): AsyncGenerator<Uint8Array> {
+  zipSize(entries.map((e) => ({ name: e.name, size: e.size ?? 0 })));
   const { time, date } = dosTime(modified);
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -141,11 +143,12 @@ async function* zipChunks(entries: ZipEntry[], modified: Date, state: ZipReadSta
     for await (const chunk of chunks(await entry.open(), state)) {
       crc = crc32(chunk, crc);
       length += chunk.byteLength;
-      if (length > entry.size) throw new Error(`${entry.name} exceeds its declared size`);
+      if (offset + length > MAX) throw new ZipTooLargeError("The package is too large for one ZIP");
+      if (entry.size !== undefined && length > entry.size) throw new Error(`${entry.name} exceeds its declared size`);
       yield chunk;
     }
     if (state.cancelled) return;
-    if (length !== entry.size)
+    if (entry.size !== undefined && length !== entry.size)
       throw new Error(`${entry.name} is ${length} bytes, not the ${entry.size} declared`);
     yield header(DESCRIPTOR, (v) => {
       v.setUint32(0, 0x08074b50, true);
@@ -187,7 +190,7 @@ async function* zipChunks(entries: ZipEntry[], modified: Date, state: ZipReadSta
 }
 
 /** The archive as a byte stream; entries are opened one at a time, in order. */
-export function zipStream(entries: ZipEntry[], modified = new Date(0)): ReadableStream<Uint8Array> {
+export function zipStream(entries: UnmeasuredEntry[], modified = new Date(0)): ReadableStream<Uint8Array> {
   const state: ZipReadState = { reader: null, cancelled: false };
   const it = zipChunks(entries, modified, state);
   return new ReadableStream<Uint8Array>({

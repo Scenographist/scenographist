@@ -192,6 +192,8 @@ const GATED: Case[] = [
 const GATED_ELSEWHERE: Record<string, string> = {
   "POST /api/mcp": "connector.kinds, below",
   "POST /api/oauth/authorize": "connector.kinds, below",
+  "POST /api/connections": "connector.kinds, speckle-connections.test.ts",
+  "POST /api/connections/:id/previews": "connector.kinds, speckle-connections.test.ts",
   "POST /api/breakdowns/:id/retry": "generation.kinds, below",
   "POST /api/scenes/:sceneId/jobs/retry-failed": "jobs.open, below",
   "PUT /api/worlds/scans/upload": "storage.bytes, limits.test.ts",
@@ -211,6 +213,8 @@ const FREE = new Set([
   "POST /api/oauth/token",
   "POST /api/oauth/revoke",
   "POST /api/oauth/register",
+  "POST /api/account/deletion",
+  "POST /api/account/deletion/cancel",
   "POST /api/fleet/v1/enroll",
   "POST /api/fleet/v1/rotate",
   "POST /api/fleet/v1/heartbeat",
@@ -225,6 +229,8 @@ const FREE = new Set([
   "POST /api/admin/grants/:userId/revoke",
   "POST /api/admin/credits/settle",
   "POST /api/admin/credits/adjust",
+  "POST /api/admin/users/:userId/plan-overrides",
+  "POST /api/admin/users/:userId/plan-overrides/:overrideId/remove",
   "POST /api/admin/users/:userId/end-access",
   "POST /api/admin/world-copies",
   "POST /api/admin/notices",
@@ -247,6 +253,34 @@ const FREE = new Set([
   "PUT /api/host-files/:token/:name",
   // A short note on an estimate that is already stored. It counts as storage, like the estimate.
   "POST /api/projects/:id/estimates/:estimateId/decisions",
+  // What a project's files, which already count as storage, may be used for.
+  "POST /api/projects/:id/evidence/sources",
+  "DELETE /api/projects/:id/evidence/sources/:sourceId",
+  "POST /api/projects/:id/evidence/sources/:sourceId/versions",
+  "POST /api/projects/:id/evidence/sources/:sourceId/approvals",
+  "POST /api/projects/:id/evidence",
+  "POST /api/projects/:id/evidence/:evidenceId/review",
+  "POST /api/projects/:id/evidence/:evidenceId/correct",
+  "PUT /api/chats/:chatId/evidence-sources",
+  // A package already made: a plan decides who may make one, not what is done with it after.
+  "POST /api/exports/:id/links",
+  "DELETE /api/exports/:id/links/:linkId",
+  "DELETE /api/exports/:id",
+  "POST /api/exports/:id/validation",
+  // Its recipients, who have no account, and the registered checker.
+  "POST /api/package-links/:token/unlock",
+  "POST /api/package-links/:token/claims",
+  "POST /api/validation-runner/exports/:id/results",
+  // Putting an estimate away, and back.
+  "POST /api/projects/:id/estimates/:estimateId/archive",
+  "DELETE /api/projects/:id/estimates/:estimateId/archive",
+  // The owner's own side of a review, and notices of what happened.
+  "POST /api/scenes/:id/review/threads/:threadId/replies",
+  "POST /api/scenes/:id/review/threads/:threadId/resolve",
+  "POST /api/scenes/:id/review/threads/:threadId/reopen",
+  "POST /api/takes/:id/review/comments",
+  "POST /api/notifications/read",
+  "POST /api/notifications/:id/read",
   // Writing, editing, restoring and deleting one's own work.
   // Reads a written request and says what it asks for. It starts, prices and stores nothing.
   "POST /api/requests",
@@ -297,6 +331,14 @@ const FREE = new Set([
   "PUT /api/tasks/:id/active-sprint",
   "DELETE /api/tokens/:id",
   "POST /api/live-links/proposals/:id/reject",
+  // Announce changes to a tool, read what it returned, and decide on it. The tool itself needs connector.kinds on every call.
+  "POST /api/live-links/:id/push",
+  "POST /api/live-links/:id/pull",
+  "POST /api/live-links/changes/:id/accept",
+  "POST /api/live-links/changes/:id/reject",
+  // Ends a connection, and decides on a version that was already read.
+  "DELETE /api/connections/:id",
+  "POST /api/connections/:id/previews/:previewId/decision",
   "PATCH /api/breakdowns/:id",
   "POST /api/breakdowns/:id/confirm",
   "POST /api/commands/:id/undo",

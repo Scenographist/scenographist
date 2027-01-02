@@ -46,8 +46,12 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.goto(`/projects/${project.id}/conversations`);
     // No conversation yet: no conversation to delete is offered.
     await options.click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…']);
-    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Knowledge', 'Project estimates', 'Who received what', 'Rename project…', 'Delete project…']);
+    // The list of deliveries opens, also while nothing has been delivered.
+    await page.getByRole('menuitem', { name: 'Who received what' }).click();
+    await expect(page.getByRole('heading', { name: 'Who received what', level: 1 })).toBeVisible();
+    await page.goto(`/projects/${project.id}/conversations`);
+    await expect(options).toBeVisible();
 
     for (const title of ['First ideas', 'Ring truss']) expect((await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).status()).toBe(201);
     const chats = async () => ((await (await context.request.get(`/api/projects/${project.id}/chats`)).json()) as { title: string }[]).map(c => c.title).sort();
@@ -55,7 +59,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.reload();
     await expect(page.getByText('Fly the ring truss at six metres')).toBeVisible();
     await options.click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…', 'Delete conversation…']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Knowledge', 'Project estimates', 'Who received what', 'Rename project…', 'Delete project…', 'Delete conversation…']);
     await settled(page.getByRole('menu'));
     if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await page.getByTestId('menu-delete').click();
@@ -84,7 +88,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await expect(page.getByText(left ? /^Now open: “(First ideas|Ring truss)”, last used/ : 'This project has no other conversation.', { exact: true })).toBeVisible();
     }
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Knowledge', 'Project estimates', 'Who received what', 'Rename project…', 'Delete project…']);
     await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Add attachment' }).click();

@@ -10,6 +10,7 @@
  */
 import { publishJob } from "../services/feed";
 import { Hono } from "hono";
+import { notifyJob } from "../services/notifications";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { calibratedFootprints, calibratedLayoutSchema } from "../../shared/calibrated-layout";
@@ -107,6 +108,7 @@ async function failLayoutJob(env: Env, userId: string, jobId: string, error: str
     .bind(error, now(), jobId, userId)
     .run();
   await publishJob(env, userId, jobId);
+  await notifyJob(env, jobId);
 }
 
 async function snapshot(env: Env, userId: string, id: string) {

@@ -18,6 +18,7 @@ import type { Env } from "../env";
 import type { Scene } from "../../shared/scene";
 import { SOURCE_FRAME, publicationExchangeReceipt, type Publication } from "../../shared/export/take-publication";
 import type { ExchangeReceipt } from "../../shared/connect-contract";
+import { liveScene } from "../db/deleted";
 import { ApiError, notFound } from "../lib/errors";
 import { id, now } from "../lib/ids";
 import { ownedTake } from "./takes";
@@ -230,4 +231,89 @@ export async function requirePublication(env: Env, userId: string, takeId: strin
   const publication = await storedPublication(env, userId, take.id);
   if (!publication) throw notFound(`Take ${take.number} has not been published.`);
   return publication;
+}
+
+// ---------------------------------------------------------------- connectors (#1127)
+
+/** The account's publications whose scene is live, newest first; optionally one project's or one scene's. */
+export async function listPublications(env: Env, userId: string, within: { projectId?: string | null; sceneId?: string | null } = {}) {
+  const { results } = await env.DB.prepare(
+    `SELECT p.* FROM take_publications p JOIN scenes s ON s.id = p.scene_id
+     WHERE p.user_id = ?1 AND ${liveScene("p.scene_id")}
+       AND (?2 IS NULL OR s.project_id = ?2) AND (?3 IS NULL OR p.scene_id = ?3)
+     ORDER BY p.created_at DESC, p.rowid DESC LIMIT 200`,
+  )
+    .bind(userId, within.projectId ?? null, within.sceneId ?? null)
+    .all<Row>();
+  return results.map(fromRow);
+}
+
+/**
+ * The application and version a receipt names. It may be filled only from a
+ * rule the owner has approved, and none is approved, so it is always null.
+ * What a connection calls itself is not evidence. An approved rule goes here.
+ */
+export function approvedReceiptTarget(): ExchangeReceipt["target"] {
+  return null;
+}
+
+export interface Acknowledgement {
+  publicationId: string;
+  digest: string;
+  receipt: ExchangeReceipt;
+  /** The label of the connection that sent it. */
+  connection: string;
+  at: string;
+}
+
+type AckRow = { publication_id: string; digest: string; receipt: string; label: string; created_at: string };
+const ACK = `SELECT a.publication_id, a.digest, a.receipt, a.created_at, t.label
+  FROM publication_acknowledgements a JOIN api_tokens t ON t.id = a.token_id`;
+const fromAck = (r: AckRow): Acknowledgement => ({
+  publicationId: r.publication_id,
+  digest: r.digest,
+  receipt: JSON.parse(r.receipt),
+  connection: r.label,
+  at: r.created_at,
+});
+
+export async function publicationAcknowledgements(env: Env, userId: string, takeId: string): Promise<Acknowledgement[]> {
+  const { results } = await env.DB.prepare(`${ACK} WHERE a.take_id = ? AND a.user_id = ? ORDER BY a.created_at DESC, a.rowid DESC`)
+    .bind(takeId, userId)
+    .all<AckRow>();
+  return results.map(fromAck);
+}
+
+/**
+ * A receiving tool says it imported a publication. The id and digest must be
+ * the stored ones; otherwise nothing is recorded. One receipt per connection
+ * and publication: a repeat returns the first as "unchanged". The receipt
+ * records what the tool said. It does not prove the import.
+ */
+export async function acknowledgePublication(
+  env: Env,
+  userId: string,
+  tokenId: string,
+  input: { takeId: string; publicationId: string; digest: string },
+): Promise<{ status: "applied" | "unchanged"; acknowledgement: Acknowledgement }> {
+  const stored = await requirePublication(env, userId, input.takeId);
+  if (stored.publicationId !== input.publicationId || stored.digest !== input.digest.toLowerCase())
+    throw new ApiError(409, "The digest does not match this publication. Download it again and check the files. Nothing was recorded.", {
+      publicationId: stored.publicationId,
+    });
+  const at = now();
+  const receipt: ExchangeReceipt = {
+    ...publicationExchangeReceipt(stored, { exchangeId: id("exc"), connectionId: tokenId, ownerId: userId, at }),
+    target: approvedReceiptTarget(),
+  };
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO publication_acknowledgements (id, user_id, take_id, token_id, publication_id, digest, receipt, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(receipt.exchangeId, userId, stored.takeId, tokenId, stored.publicationId, stored.digest, JSON.stringify(receipt), at)
+    .run();
+  const row = (await env.DB.prepare(`${ACK} WHERE a.token_id = ? AND a.publication_id = ?`)
+    .bind(tokenId, stored.publicationId)
+    .first<AckRow>())!;
+  return { status: inserted.meta.changes ? "applied" : "unchanged", acknowledgement: fromAck(row) };
 }

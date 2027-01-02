@@ -8,6 +8,7 @@ import deletedRoutes from "./routes/deleted";
 import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
+import notificationRoutes from "./routes/notifications";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
 import { planRetries, retryJob } from "./services/jobs";
 import { priceFor, startsFromPicture } from "./services/pricing";
@@ -21,9 +22,17 @@ import { requireShownAccount } from "./lib/shown-account";
 import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
 import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
+import packageDownloadRoutes from "./routes/packageDownloads";
 import exportReadinessRoutes from "./routes/export-readiness";
 import exportReceiptRoutes from "./routes/export-receipts";
+import deliveryRoutes from "./routes/deliveries";
+import packageLinkRoutes from "./routes/package-links";
+import exportValidationRoutes from "./routes/export-validation";
+import exportLifetimeRoutes from "./routes/export-lifetime";
 import tokenRoutes from "./routes/tokens";
+import { createConnectionRoutes, type SpeckleClientFor } from "./routes/connections";
+import { sweepPreviews } from "./services/speckle-store";
+import { speckleClient } from "./services/speckle-client";
 import mcpRoutes from "./routes/mcp";
 import oauthRoutes from "./routes/oauth";
 import cadPartRoutes from "./routes/cad-parts";
@@ -32,14 +41,21 @@ import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import accountRoutes from "./routes/account";
+import accountDeletionRoutes from "./routes/account-deletion";
+import { sweepAccountDeletions } from "./services/account-deletion";
+import pricingRoutes from "./routes/pricing";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
 import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { indexPending } from "./services/export/receipt-index";
+import { sweepExpiredPackages } from "./services/export/lifetime";
 import { sendAlerts } from "./services/admin/alerts";
 import { sweepCredits } from "./services/credit-ledger";
+import { sweepStripeComparison } from "./services/stripe-comparison";
+import { pruneSignInFailures } from "./services/sign-in-guard";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepUnusedAssets } from "./services/unused-assets";
@@ -47,6 +63,7 @@ import { sweepProjectFileIndex } from "./services/project-file-index";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
+import evidenceRoutes from "./routes/evidence";
 import messageRoutes from "./routes/messages";
 import sessionRoutes from "./routes/sessions";
 import taskRoutes from "./routes/tasks";
@@ -75,7 +92,7 @@ import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
 import { currentNotices } from "./services/admin/notices";
 import { watched } from "./services/schedule";
-import { pauseGate, pausedBy, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
+import { pauseGate, pausedBy, personOf, readOnlyNotice, readSwitches, withPauses } from "./services/switches";
 import { getSession } from "./auth/session";
 import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
@@ -85,11 +102,13 @@ const API_POLICY = "script-src 'none'; base-uri 'none'; form-action 'none'; fram
 /**
  * jobServices: retry and estimate for the render queue.
  * commandModel: the command-rail planner; tests inject a canned model.
+ * speckle: the reader for one Speckle connection; tests inject a fake.
  */
 export function createApp(
   breakdownModel?: BreakdownModel,
   jobServices: JobServices = {},
   commandModel?: CommandModel,
+  speckle: SpeckleClientFor = speckleClient,
 ) {
   const app = new Hono<AppEnv>();
 
@@ -208,7 +227,7 @@ export function createApp(
     const personal = switches.some((s) => s.scope !== "all");
     c.header("Cache-Control", personal ? "private, no-store" : "public, max-age=30");
     const user = personal ? (await getSession(c))?.user : undefined;
-    return c.json(publicInventory(withPauses(inventory, switches, user && { id: user.id, plan: user.subscriptionTier })));
+    return c.json(publicInventory(withPauses(inventory, switches, user && await personOf(c.env, switches, user.id))));
   });
 
   // #1323: what an operator tells customers about an incident; anyone may read it.
@@ -227,8 +246,11 @@ export function createApp(
   app.route("/", sceneRoutes);
   app.route("/", createPartRoutes());
   app.route("/", dashboardRoutes);
+  app.route("/", notificationRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", accountRoutes);
+  app.route("/", accountDeletionRoutes);
+  app.route("/", pricingRoutes);
   app.route("/", authRoutes);
   app.route("/", accountSessionRoutes);
   app.route("/", adminRoutes);
@@ -236,6 +258,7 @@ export function createApp(
   app.route("/", projectRoutes);
   app.route("/", projectEstimateRoutes);
   app.route("/", messageRoutes);
+  app.route("/", evidenceRoutes);
   app.route("/", sessionRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
@@ -245,9 +268,15 @@ export function createApp(
   app.route("/", generationRoutes);
   app.route("/", reviewRoutes);
   app.route("/", exportRoutes);
+  app.route("/", packageDownloadRoutes);
   app.route("/", exportReadinessRoutes);
   app.route("/", exportReceiptRoutes);
+  app.route("/", exportLifetimeRoutes);
+  app.route("/", exportValidationRoutes);
+  app.route("/", packageLinkRoutes);
+  app.route("/", deliveryRoutes);
   app.route("/", tokenRoutes);
+  app.route("/", createConnectionRoutes(speckle));
   app.route("/", mcpRoutes);
   app.route("/", oauthRoutes);
   app.route("/", buildSheetRoutes);
@@ -312,6 +341,8 @@ export default {
       const { failed } = await sweepDeleted(env,controller.scheduledTime);
       if (failed) throw new Error(`${failed} could not be deleted for good`);
     }).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
+    ctx.waitUntil(watched(env,"sweepAccountDeletions",() => sweepAccountDeletions(env,controller.scheduledTime)).catch(cronFailure("Account deletion sweep failed","sweepAccountDeletions",run)));
+    ctx.waitUntil(watched(env,"pruneSignInFailures",() => pruneSignInFailures(env,controller.scheduledTime)).then(()=>undefined,cronFailure("Sign-in failure retention failed","pruneSignInFailures",run)));
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
@@ -319,6 +350,16 @@ export default {
     ctx.waitUntil(watched(env,"sweepJobCredits",() => sweepJobCredits(env,controller.scheduledTime)).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
     // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
     ctx.waitUntil(watched(env,"sweepCredits",() => sweepCredits(env.DB,controller.scheduledTime)).catch(cronFailure("Credit sweep failed","sweepCredits",run)));
+    ctx.waitUntil(sweepPreviews(env,controller.scheduledTime).catch(cronFailure("Import preview sweep failed","sweepPreviews",run)));
+    // Packages past their date (#1098). Nothing is due unless a lifetime is set.
+    ctx.waitUntil((async () => {
+      if (!pausedBy(await readSwitches(env), "changes")) await sweepExpiredPackages(env,controller.scheduledTime);
+    })().catch(cronFailure("Package expiry sweep failed","sweepExpiredPackages",run)));
+    // Receipts from before they were indexed, and any whose rows failed (#1097).
+    ctx.waitUntil(indexPending(env).catch(cronFailure("Receipt index sweep failed","indexPending",run)));
+    // Once a day: payments Stripe lists against the ledger (#1199). Not watched: with Stripe down for
+    // hours, /api/ready would call this service broken. A failure is logged.
+    ctx.waitUntil(sweepStripeComparison(env,controller.scheduledTime).then(()=>undefined,cronFailure("Stripe comparison failed","sweepStripeComparison",run)));
     // Private copies of uploads that nothing needs any more (#363).
     ctx.waitUntil(watched(env,"sweepQuarantine",async () => {
       if (!pausedBy(await readSwitches(env), "changes")) await sweepQuarantine(env,controller.scheduledTime);

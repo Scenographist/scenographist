@@ -24,6 +24,8 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Project | `/projects/:id` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project conversations | `/projects/:id/conversations` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Project estimates | `/projects/:id/estimates` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Reference | `/projects/:id/references/:sourceId` | Signed in | `reference-source.spec.ts` | **none recorded** |
+| Project deliveries | `/projects/:id/deliveries` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Recently deleted | `/recently-deleted` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Render queue | `/queue` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Connect | `/apps` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
@@ -37,6 +39,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Studio without a scene | `/studio` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Studio | `/studio/:id` | Signed in | `design-accessibility.spec.ts` | **none recorded** |
 | Review link | `/review/:token` | Holder of a review link | `review-journey.spec.ts` | **none recorded** |
+| Package link | `/package/:token` | Holder of a package link | `package-page.spec.ts` | **none recorded** |
 | Operations | `/admin/*?` | Super admin | `admin-console.spec.ts` | **none recorded** |
 
 The 3D view cannot be read by a screen reader. Studio offers the object list, the inspector and

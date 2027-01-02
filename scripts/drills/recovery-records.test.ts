@@ -36,12 +36,34 @@ test("applies every entry still in the record, even one noted before the backup"
     [[file("b")], ["api-token:t"], ["x"], ["c"], ["k"]]);
 });
 
+test("a deleted package stays deleted with its files, and a revoked package link stays revoked", () => {
+  const packaged = "users/u/exports/gone/engine/scene.glb", kept = "users/u/exports/kept/engine/scene.glb";
+  const out = fromRecords({ ...backup, media: [packaged, kept], grants: ["package-link:open", "package-link:ended"] }, point,
+    records([entry(4, "export-package", "gone"), entry(5, "package-link", "ended")]), scenes);
+  assert(out.state === "read");
+  const restore = prepareIsolatedRestore(out.backup, {
+    projectId: "p", generation: 1, preparedBy: "a", verifiedBy: "b", approvedBy: "c", evidenceFreshUntil: 30, ...out.history,
+  }, backup.sceneDigest, 10);
+  assert(restore.state === "verified");
+  assert.deepEqual([restore.media, restore.grants, restore.deletedPackages], [[kept], ["package-link:open"], ["gone"]]);
+  const plan = planReopen(restore, {
+    scenes: [], chats: [], tasks: [], media: { [packaged]: "x", [kept]: "y" }, grants: ["package-link:open", "package-link:ended"],
+    unfinishedJobs: [], unfinishedExports: [], fileChecks: [], proposals: [], adminGrants: [], sessions: 0, recoveryLinks: 0, briefDraft: null,
+  }, { [kept]: "y" }, { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: [], revokedChecks: [] }, "now");
+  assert(plan.state === "ready");
+  assert.deepEqual(plan.deleteMedia, [packaged]);
+  for (const [sql, id] of [["DELETE FROM export_packages WHERE id = ?", "gone"], ["UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", "ended"]])
+    assert(plan.statements.some(x => x.sql === sql && x.params.at(-1) === id), sql);
+});
+
 test("the last entry decides, and another project's entries do not count", () => {
   const out = verified([entry(4, "file", "a", { projectId: "p" }), entry(5, "file", "a", { projectId: "p", change: "returned" }),
     entry(6, "file", "b", { projectId: "other" }), entry(7, "project", "other")]);
   assert(out.state === "verified");
   assert.deepEqual(out.media, backup.media);
   assert.equal(verified([entry(4, "project", "p"), entry(5, "task", "k")]).state, "held");
+  // A deleted account holds back each of its projects, like a deleted project does.
+  assert.equal(verified([entry(4, "account", "u"), entry(5, "task", "k")]).state, "held");
 });
 
 test("holds on a gap, an extra entry or a record shorter than at the backup", () => {

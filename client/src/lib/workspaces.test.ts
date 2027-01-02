@@ -35,6 +35,9 @@ describe("workspaces (#149)", () => {
     expect(locationLabel("/studio/s-1", "review=1")).toBe("Review and installation");
     expect(locationLabel("/queue")).toBe("Renders");
     expect(locationLabel("/draw")).toBe("Draw");
+    expect(locationLabel("/references")).toBe("Knowledge");
+    expect(locationLabel("/projects/p-1/references")).toBe("Knowledge");
+    expect(locationLabel("/projects/p-1/estimates")).toBe("Projects");
     expect(locationLabel("/help/change-one-size")).toBe("Help");
     expect(locationLabel("/apps")).toBe("Connect");
     // Projects is a page under Scenes, with its own name and a way back (#353).

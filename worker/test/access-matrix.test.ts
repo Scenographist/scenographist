@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app, { createApp } from "../index";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
+import { packageForRunner, recordValidation } from "../services/export/validation";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
 import { encodeWav16 } from "../../shared/sound/wav";
@@ -30,8 +31,8 @@ type Access =
   | "public"
   /** No session; the handler checks its own credential (signature, code, node key). */
   | "own-credential"
-  /** Review-link token, MCP bearer token, signed file URL or fleet node credential; never the session cookie. */
-  | "link-token" | "bearer" | "signed-url" | "node-key"
+  /** Review-link token, MCP bearer token, signed file URL, fleet node credential or package checker's secret; never the session cookie. */
+  | "link-token" | "bearer" | "signed-url" | "node-key" | "runner-key"
   /** A super admin's session. */
   | "admin"
   /** Any session; answers from the caller's own records and names no stored record in its path. */
@@ -47,6 +48,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/release": "public",
   "GET /api/capabilities": "public",
   "GET /api/notices": "public",
+  "GET /api/pricing": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
   "POST /api/auth/password/forgot": "public",
@@ -102,6 +104,8 @@ const ACCESS: Record<string, Access> = {
   "DELETE /api/mcp": "bearer",
   "GET /api/host-files/:token": "signed-url",
   "PUT /api/host-files/:token/:name": "signed-url",
+  "GET /api/package-downloads/:token": "signed-url",
+  "HEAD /api/package-downloads/:token": "signed-url",
 
   "GET /api/admin/overview": "admin",
   "GET /api/admin/recovery": "admin",
@@ -111,9 +115,14 @@ const ACCESS: Record<string, Access> = {
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
   "GET /api/admin/credits/held": "admin",
+  "GET /api/admin/account-deletions": "admin",
   "POST /api/admin/credits/settle": "admin",
   "POST /api/admin/credits/adjust": "admin",
+  "GET /api/admin/users/:userId/plan": "admin",
+  "POST /api/admin/users/:userId/plan-overrides": "admin",
+  "POST /api/admin/users/:userId/plan-overrides/:overrideId/remove": "admin",
   "GET /api/admin/credits/reconciliation": "admin",
+  "GET /api/admin/credits/stripe-comparison": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/world-copies": "admin",
   "POST /api/admin/world-copies": "admin",
@@ -140,10 +149,23 @@ const ACCESS: Record<string, Access> = {
   "GET /api/deleted": "session",
   "POST /api/tokens": "session",
   "GET /api/live-links": "session",
+  // These two name a kind of tool; the scene is in the body and is the caller's own.
+  "POST /api/live-links/:id/push": "owner",
+  "POST /api/live-links/:id/pull": "owner",
+  "GET /api/connections": "session",
+  "POST /api/connections": "session",
   "GET /api/live-links/proposals": "session",
   "GET /api/account/entitlements": "session",
+  "GET /api/account/deletion": "session",
+  "GET /api/account/storage": "session",
+  "GET /api/account/export": "session",
+  "GET /api/account/export/records": "session",
+  "GET /api/account/export/files": "session",
+  "POST /api/account/deletion": "session",
+  "POST /api/account/deletion/cancel": "session",
   "GET /api/billing/credits": "session",
   "GET /api/billing/credits/history": "session",
+  "GET /api/billing/credits/statement": "session",
   "GET /api/billing/credits/top-ups": "session",
   "POST /api/billing/credits/top-up": "session",
   "GET /api/billing/credits/purchases/:sessionId": "owner",
@@ -161,6 +183,9 @@ const ACCESS: Record<string, Access> = {
   "GET /api/dashboard/scenes": "session",
   "GET /api/dashboard/scene-titles": "session",
   "GET /api/dashboard/needs-you": "session",
+  "GET /api/notifications": "session",
+  "POST /api/notifications/read": "session",
+  "POST /api/notifications/:id/read": "owner",
   "GET /api/sessions": "session",
   "POST /api/sessions": "session",
   "GET /api/usage/scenes": "session",
@@ -204,6 +229,19 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/projects/:id/brief-draft": "owner",
   "DELETE /api/projects/:id/brief-draft": "owner",
   "POST /api/projects/:id/brief-draft/assertions": "owner",
+  "GET /api/projects/:id/evidence/sources": "owner",
+  "POST /api/projects/:id/evidence/sources": "owner",
+  "GET /api/projects/:id/evidence/sources/:sourceId": "owner",
+  "DELETE /api/projects/:id/evidence/sources/:sourceId": "owner",
+  "POST /api/projects/:id/evidence/sources/:sourceId/versions": "owner",
+  "POST /api/projects/:id/evidence/sources/:sourceId/approvals": "owner",
+  "GET /api/projects/:id/evidence": "owner",
+  "POST /api/projects/:id/evidence": "owner",
+  "POST /api/projects/:id/evidence/:evidenceId/review": "owner",
+  "POST /api/projects/:id/evidence/:evidenceId/correct": "owner",
+  "GET /api/projects/:id/evidence/:evidenceId/citation": "owner",
+  "GET /api/chats/:chatId/evidence-sources": "owner",
+  "PUT /api/chats/:chatId/evidence-sources": "owner",
   "PATCH /api/chats/:chatId": "owner",
   "DELETE /api/chats/:chatId": "owner",
   "GET /api/chats/:chatId/messages": "owner",
@@ -232,6 +270,11 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/tasks/:id/active-sprint": "owner",
   "GET /api/sprints/:id": "owner",
   "DELETE /api/tokens/:id": "owner",
+  "POST /api/live-links/changes/:id/accept": "owner",
+  "POST /api/live-links/changes/:id/reject": "owner",
+  "DELETE /api/connections/:id": "owner",
+  "POST /api/connections/:id/previews": "owner",
+  "POST /api/connections/:id/previews/:previewId/decision": "owner",
   "POST /api/live-links/proposals/:id/approve": "owner",
   "POST /api/live-links/proposals/:id/reject": "owner",
   "GET /api/breakdowns/:id": "owner",
@@ -242,6 +285,25 @@ const ACCESS: Record<string, Access> = {
   "GET /api/exports/:id": "owner",
   "GET /api/exports/:id/readiness": "owner",
   "GET /api/exports/:id/archive": "owner",
+  "GET /api/exports/:id/links": "owner",
+  "POST /api/exports/:id/links": "owner",
+  "GET /api/exports/:id/links/:linkId": "owner",
+  "DELETE /api/exports/:id/links/:linkId": "owner",
+  "POST /api/package-links/:token/claims": "link-token",
+  "GET /api/projects/:id/receipts": "owner",
+  "GET /api/receipt-verification": "public",
+  "POST /api/projects/:id/estimates/:estimateId/archive": "owner",
+  "DELETE /api/projects/:id/estimates/:estimateId/archive": "owner",
+  "GET /api/package-links/:token": "link-token",
+  "POST /api/package-links/:token/unlock": "link-token",
+  "GET /api/package-links/:token/archive": "link-token",
+  "GET /api/package-links/:token/files/*": "link-token",
+  "GET /api/exports/:id/validation": "owner",
+  "POST /api/exports/:id/validation": "owner",
+  "GET /api/exports/:id/validation/:result": "owner",
+  "GET /api/validation-runner/exports/:id": "runner-key",
+  "GET /api/validation-runner/exports/:id/files/*": "runner-key",
+  "POST /api/validation-runner/exports/:id/results": "runner-key",
   "GET /api/exports/:id/receipts": "owner",
   "POST /api/exports/:id/receipts": "owner",
   "GET /api/exports/:id/receipts/:sequence": "owner",
@@ -250,6 +312,7 @@ const ACCESS: Record<string, Access> = {
   "HEAD /api/exports/:id/archive": "owner",
   "GET /api/exports/:id/files/*": "owner",
   "POST /api/exports/:id/cancel": "owner",
+  "DELETE /api/exports/:id": "owner",
   "GET /api/generate/jobs/:id": "owner",
   "GET /api/generate/jobs/:id/detail": "owner",
   "POST /api/jobs/:id/choose": "owner",
@@ -326,6 +389,9 @@ const ACCESS: Record<string, Access> = {
   "POST /api/scenes/:id/worlds/scans": "owner",
   "GET /api/scenes/:id/worlds/:worldId/jobs": "owner",
   "GET /api/scenes/:id/review": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/replies": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/resolve": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/reopen": "owner",
   "GET /api/scenes/:id/review-links": "owner",
   "POST /api/scenes/:id/review-links": "owner",
   "GET /api/scenes/:id/viewpoints": "owner",
@@ -348,6 +414,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/takes/:id/native-world/v1/cells": "owner",
   "GET /api/takes/:id/native-world/v1/files/:digest": "owner",
   "GET /api/takes/:id/native-cad/step": "owner",
+  "POST /api/takes/:id/review/comments": "owner",
   "GET /api/takes/:id/publication": "owner",
   "POST /api/takes/:id/publication": "owner",
   "GET /api/takes/:id/publication/preview": "owner",
@@ -377,6 +444,12 @@ const unlimited = Object.create(env, {
       (name) => [name, { value: undefined }],
     ),
   ),
+  PACKAGE_SHARING: { value: "on" },
+  PACKAGE_RECIPIENT_CLAIMS: { value: "on" },
+  EXPORT_VALIDATION_SECRET: { value: "synthetic-checker-secret-0123456789" },
+  // Off by default (#1124), when these routes answer nobody.
+  SPECKLE_IMPORT_ENABLED: { value: "on" },
+  SPECKLE_ALLOWED_HOSTS: { value: "speckle.example.test" },
 }) as typeof env;
 async function send(path: string, init: RequestInit = {}, user?: TestUser) {
   const headers = new Headers(init.headers);
@@ -390,6 +463,10 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
+/** What an evidence statement says about a picture. */
+const statement = (fileId: string) => ({
+  locator: { kind: "image", fileId, region: { left: 0, top: 0, right: 1, bottom: 1 } }, intent: { role: "context", description: "wall" }, outputIds: ["wall"], confidence: "unverified",
+});
 const GLB = providerGlb();
 const WAV = encodeWav16([Float32Array.of(0, 0.5, 0, -0.5)], 48000);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
@@ -490,6 +567,10 @@ async function ownerFixture(user: TestUser) {
 
   const link = await ok<{ link: { id: string }; token: string }>(
     await send(`/api/scenes/${scene.id}/review-links`, json("POST", { access: "comment", takeId: take }), user), "review link");
+  const thread = (await ok(await send(`/api/review/${link.token}/comments`, json("POST", {
+    authorName: MARK, body: MARK, objectId: "deck", anchor: { x: 0, y: 0, z: 0 },
+  })), "review thread")).id;
+  const notice = (await ok<{ notifications: { id: string }[] }>(await send("/api/notifications", {}, user), "notices")).notifications[0].id;
   const estimateId = (await ok(await send(`/api/projects/${project}/estimates`, json("POST", estimate(MARK)), user), "estimate")).id;
   const chat = (await ok(await send(`/api/projects/${project}/chats`, json("POST", { title: MARK }), user), "chat")).id;
   await ok(await send(`/api/projects/${project}/versions`, json("POST", { description: MARK }), user), "version");
@@ -518,6 +599,13 @@ async function ownerFixture(user: TestUser) {
   const pkg = (await ok(await send(`/api/scenes/${scene.id}/exports`, json("POST", { kind: "engine", options: { target: "ue5", takeId: take } }), user), "export")).id;
   await runQueue();
   await ok(await send(`/api/exports/${pkg}/receipts`, json("POST", { recipient: MARK, purpose: "Review" }), user), "receipt");
+  await ok(await send(`/api/exports/${pkg}/validation`, { method: "POST" }, user), "validation request");
+  const packageLink = (await ok<{ link: { id: string } }>(await send(`/api/exports/${pkg}/links`, json("POST", { expiresInHours: 1, recipient: MARK }), user), "package link")).link.id;
+  const forRunner = await packageForRunner(env, pkg), checked = forRunner.files[0].path;
+  const validation = (await recordValidation(env, pkg, {
+    path: checked, sha256: forRunner.digests.get(checked)!.sha256, packageSha256: forRunner.packageSha256, tool: MARK, toolVersion: "1",
+    ranAt: new Date().toISOString(), checks: [{ name: "Errors", expected: 0, observed: 0 }], findings: [],
+  })).id;
   const publication = await ok<{ files: { url: string }[] }>(
     await send(`/api/takes/${take}/publication`, json("POST", {}), user), "publication");
   const sheet = await ok<{ dimensions: { key: string }[] }>(
@@ -547,6 +635,18 @@ async function ownerFixture(user: TestUser) {
        VALUES ('prop-b', ?, ?, ?, 'blender', '[]', '[]', 0, 1)`,
     ).bind(user.id, scene.id, token.id),
   ]);
+  const source = (await ok(await send(`/api/projects/${project}/evidence/sources`, json("POST", { fileId: file.id, name: MARK }), user), "evidence source")).id;
+  const evidence = (await ok(await send(`/api/projects/${project}/evidence`, json("POST", {
+    operationId: crypto.randomUUID(), sourceId: source, version: 1, text: MARK, decision: statement(file.id),
+  }), user), "evidence")).id;
+  const connection = (await ok<{ connectionId: string }>(await send("/api/connections", json("POST", {
+    connector: "speckle", label: MARK, host: "speckle.example.test", sceneId: scene.id,
+  }), user), "connection")).connectionId;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO connector_previews (id, user_id, connection_id, scene_id, plan, expires_at) VALUES ('preview-a', ?, ?, ?, '{}', '2999-01-01')").bind(user.id, connection, scene.id),
+    env.DB.prepare(`INSERT INTO live_link_inbox (id, user_id, scene_id, token_id, client_kind, take_id, return_digest, document, created_at)
+      VALUES ('inbound-a', ?, ?, ?, 'blender', ?, ?, ?, ?)`).bind(user.id, scene.id, token.id, take, HEX, JSON.stringify({ note: MARK }), time),
+  ]);
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
@@ -567,12 +667,12 @@ async function ownerFixture(user: TestUser) {
     requestId: crypto.randomUUID(), text: "Create the lighting and a 20 second video", sceneId: scene.id,
   }), user), "plan")).plan.id;
   return {
-    creation, plan, session, proposal: asked.waiting!.proposal.id, turn: asked.question.operationId,
+    creation, connection, plan, validation, packageLink, session, proposal: asked.waiting!.proposal.id, turn: asked.question.operationId,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, sound: sound.assetId, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
-    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
-    nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
+    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token, thread, notice,
+    source, evidence, nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
 }
 
@@ -598,9 +698,9 @@ function ownerPath(route: string, f: Ids): string {
   const first: [string, string][] = [
     ["/api/deleted/projects/", f.project], ["/api/deleted/scenes/", f.scene],
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
-    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
+    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"], ["/api/live-links/changes/", "inbound-a"], ["/api/connections/", f.connection], ["/api/live-links/", f.token],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
-    ["/api/billing/credits/purchases/", PURCHASE],
+    ["/api/billing/credits/purchases/", PURCHASE], ["/api/notifications/", f.notice],
     ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat], ["/api/plans/", f.plan], ["/api/sessions/", f.session],
   ];
   const id = first.find(([prefix]) => path.startsWith(prefix))?.[1];
@@ -608,15 +708,22 @@ function ownerPath(route: string, f: Ids): string {
   return path
     .replace(/:(id|sceneId|chatId|sessionId)\b/, id)
     .replace(":operationId", f.turn).replace(":pinId", f.turn)
-    .replace(":sequence", "1").replace(":fileId", f.file).replace(":assetId", f.sound).replace(":version", "1").replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":sequence", "1").replace(":result", f.validation).replace(":linkId", f.packageLink).replace(":fileId", f.file).replace(":assetId", f.sound).replace(":version", "1").replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
-    .replace(":estimateId", f.estimate).replace(":format", "csv").replace(":step", "video");
+    .replace(":previewId", "preview-a").replace(":estimateId", f.estimate).replace(":sourceId", f.source).replace(":evidenceId", f.evidence).replace(":format", "csv").replace(":threadId", f.thread).replace(":step", "video");
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
 function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
   const bodies: Record<string, unknown> = {
     "PATCH /api/projects/:id": { title: "changed" },
+    "POST /api/live-links/:id/push": { sceneId: f.scene },
+    "POST /api/live-links/:id/pull": { sceneId: f.scene },
+    "POST /api/live-links/changes/:id/accept": { revision, returnDigest: HEX, changes: [{ id: "deck", field: "name" }] },
+    "POST /api/connections/:id/previews": {
+      sceneId: f.scene, projectId: "a1b2c3d4e5", modelId: "0f1e2d3c4b", versionId: "1111aaaa01", originOffset: { x: 0, y: 0, z: 0 },
+    },
+    "POST /api/connections/:id/previews/:previewId/decision": { decision: "decline" },
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
@@ -631,6 +738,13 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
         outputIds: ["output"], confidence: "unverified",
       } },
     },
+    "POST /api/projects/:id/evidence/sources": { fileId: f.file },
+    "POST /api/projects/:id/evidence/sources/:sourceId/versions": { baseVersion: 1, fileId: HEX },
+    "POST /api/projects/:id/evidence/sources/:sourceId/approvals": { version: 1, purpose: "planning", audience: "changed", venue: "changed", outcome: "approved", expiresAt: null },
+    "POST /api/projects/:id/evidence": { operationId: crypto.randomUUID(), sourceId: f.source, version: 1, text: "changed", decision: statement(f.file) },
+    "POST /api/projects/:id/evidence/:evidenceId/review": { baseRevision: 1, version: 1, decision: "confirm", rationale: "changed" },
+    "POST /api/projects/:id/evidence/:evidenceId/correct": { operationId: crypto.randomUUID(), baseRevision: 1, version: 1, text: "changed", decision: statement(f.file), rationale: "changed" },
+    "PUT /api/chats/:chatId/evidence-sources": { pins: [{ sourceId: f.source, version: 1 }] },
     "PATCH /api/chats/:chatId": { title: "changed" },
     "PATCH /api/scenes/:id": { title: "changed" },
     "PATCH /api/sessions/:id": { title: "changed" },
@@ -680,6 +794,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     },
     "POST /api/scenes/:id/exports/plan": { kind: "engine", options: { target: "ue5" } },
     "POST /api/scenes/:id/exports": { kind: "engine", options: { target: "ue5" } },
+    "POST /api/exports/:id/links": { expiresInHours: 1 },
     "POST /api/exports/:id/receipts": { recipient: "changed", purpose: "Review" },
     "POST /api/exports/:id/receipts/:sequence/claims": {
       aspect: "geometry", files: ["engine/scene.glb"], receiver: { application: "Godot", version: "4.7.2", environment: "Linux" },
@@ -689,6 +804,8 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/scenes/:id/worlds": { source: "text", quality: "draft", prompt: "changed" },
     "POST /api/scenes/:id/worlds/scans": { key: `users/${alice.id}/worlds/scans/scan.ply` },
     "POST /api/scenes/:id/review-links": { access: "view" },
+    "POST /api/scenes/:id/review/threads/:threadId/replies": { body: "changed" },
+    "POST /api/takes/:id/review/comments": { body: "changed", objectId: "deck", anchor: { x: 0, y: 0, z: 0 } },
     "PUT /api/scenes/:id/viewpoints": { viewpoints: [] },
     "PATCH /api/plans/:id/steps/:step": { version: 1, values: { seconds: 10 } },
     "POST /api/plans/:id/scene": { version: 1, revision },
@@ -802,7 +919,7 @@ describe("no session", () => {
   });
 
   it("does not accept the owner's session where a token is required", async () => {
-    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key")) {
+    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key", "runner-key")) {
       const { method, path } = split(route);
       const res = await send(placeholder(path), body(method), alice);
       expect([400, 401, 403, 404, 405], `${route}: ${res.status}`).toContain(res.status);
@@ -867,6 +984,10 @@ describe("another user's ids inside an own request", () => {
       [`${own}/image-layouts/job-layout/apply`, json("POST", { baseRevision: 1, objectIds: ["block"] })],
       [`${own}/objects/deck/split/job-split/cancel`, json("POST", {})],
       [`${own}/cad-parts/${a.cadObject}/history`],
+      [`/api/projects/${mine.project}/evidence/sources/${a.source}`],
+      [`/api/projects/${mine.project}/evidence/sources`, json("POST", { fileId: a.file })],
+      [`/api/projects/${mine.project}/evidence/${a.evidence}/citation`],
+      [`/api/projects/${mine.project}/evidence?chatId=${a.chat}`],
       [`/api/takes/${mine.take}/diff/${a.take}`],
       [`/api/takes/${a.take}/diff/${mine.take}`],
       [`/api/takes/${mine.take}/components/${a.take}`],
@@ -1086,6 +1207,8 @@ const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", 
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
   const apart = (route: string) => /\/api\/(billing|tasks|sprints|tokens|assets|deleted)\//.test(route) ||
+    // Like a token, a connection can always be taken back.
+    route === "DELETE /api/connections/:id" ||
     // The fixture's receipt is for another scene of the same project, and a work session outlives its scene.
     (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations|sessions)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
@@ -1104,11 +1227,12 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
       if (route === "GET /api/scene-creations/:id" && status === 200 && text === '{"state":"deleted"}') continue;
       if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
     }
-    // What belongs to the account still answers, without naming what is deleted. A token names its
-    // scene still, so that it can be recognised and revoked. A work session stays, and names its scene
-    // until that is deleted for good.
-    const naming = ["GET /api/deleted", "GET /api/tokens", ...(kind === "scene" ? ["GET /api/sessions"] : [])];
-    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !naming.includes(r))) {
+    // What belongs to the account still answers, without naming what is deleted. A token or a
+    // connection names its scene still, so that it can be recognised and revoked. A work session stays,
+    // and names its scene until that is deleted for good.
+    // An export holds everything that is still stored, and marks what is deleted.
+    const naming = ["GET /api/deleted", "GET /api/tokens", "GET /api/connections", ...(kind === "scene" ? ["GET /api/sessions"] : [])];
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !r.startsWith("GET /api/account/export") && !naming.includes(r))) {
       const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
       const text = await res.text();
       const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));

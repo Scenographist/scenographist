@@ -1,4 +1,4 @@
-/** The project last chosen in Files. Tasks and Draw read it as their default. */
+/** The project last chosen in Files or Knowledge. Tasks and Draw read it as their default. */
 const LAST_PROJECT = "scenographist:files:project";
 
 export function readLastProject(): string | null {

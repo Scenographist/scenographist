@@ -69,8 +69,8 @@ exempt list in `worker/test/file-lifecycle.test.ts`, whose test fails otherwise.
 
 ## Not included
 
-Approved uses are not stored yet (#546): `approvedUses` is always empty and
-grants nothing. Scenes hold no audio files or background images of their own
+`approvedUses` lists what the owner allows now for exactly this file ([project evidence](project-evidence.md)).
+Exports and reviews do not check it yet. Scenes hold no audio files or background images of their own
 today, so uploaded ones appear as project files.
 
 ## Client integration, including #134

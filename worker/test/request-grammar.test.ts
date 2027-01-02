@@ -216,7 +216,7 @@ describe("everyday requests", () => {
     // Two moves of one object, or two of its sizes, are one change.
     expect(calls("Move the bench 1 m upstage and 50 cm stage left")).toEqual([{ tool: "move", input: { id: "bench", position: { x: 0.5, y: 0.5, z: 0 } } }]);
     expect(calls("Make the bench 20 cm wider and 10 cm deeper")).toEqual([{ tool: "resize", input: { id: "bench", size: { width: 2.6, depth: 0.7, height: 0.45 } } }]);
-    expect(calls("Widen the bench to 3 m and paint it black")).toMatchObject([{ tool: "resize", input: { id: "bench", size: { width: 3 } } }, { tool: "set material", input: { id: "bench" } }]);
+    expect(calls("Widen the bench to 3 m and paint it black")).toMatchObject([{ tool: "resize", input: { id: "bench", size: { width: 3 } } }, { tool: "set_material", input: { id: "bench" } }]);
     expect(calls("Make the bench 2 m wide and the stage 90 cm deep")).toMatchObject([{ input: { id: "bench" } }, { input: { id: "stage", size: { width: 1.5, depth: 0.9 } } }]);
     // A new height moves the centre as well, so its row would overwrite the move's.
     expect(calls("Make the bench 1 m tall and move it 1 m upstage")).toEqual({ kind: "none" });

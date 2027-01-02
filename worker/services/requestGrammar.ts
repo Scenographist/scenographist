@@ -50,7 +50,7 @@ export interface ListedObject {
   rotation: { x: number; y: number; z: number };
   material?: string | null;
 }
-type Call = { tool: "resize" | "move" | "rotate" | "set material"; input: Record<string, unknown> };
+type Call = { tool: "resize" | "move" | "rotate" | "set_material"; input: Record<string, unknown> };
 export type RequestReading =
   | { kind: "none" }
   | { kind: "ask"; about: RequestQuestion }
@@ -393,7 +393,7 @@ function readOne(request: string, objects: ListedObject[], selection: string[], 
     const found = target(m[1]);
     if (!("object" in found)) return found;
     if (!namesMaterial(m[2], objects)) return { kind: "ask", about: "unknown-material" };
-    return { kind: "edit", call: { tool: "set material", input: { id: found.object.id, material: m[2].toLowerCase() } } };
+    return { kind: "edit", call: { tool: "set_material", input: { id: found.object.id, material: m[2].toLowerCase() } } };
   }
   return { kind: "none" };
 
@@ -478,12 +478,12 @@ function readOne(request: string, objects: ListedObject[], selection: string[], 
     }
     if ((f = /^(.+?) (?:should|must|needs to|has to) be (?:in )?([a-z-]+(?: [a-z-]+){0,2})$/i.exec(said)) && means(f[1]) && namesMaterial(f[2], objects)) {
       const material = f[2].toLowerCase();
-      return one(f[1], (o) => ({ kind: "edit", call: { tool: "set material", input: { id: o.id, material } } }));
+      return one(f[1], (o) => ({ kind: "edit", call: { tool: "set_material", input: { id: o.id, material } } }));
     }
     // "Make the bench oak". Every cut is tried, because names and materials share words.
     if ((f = /^make (.+)$/i.exec(said))) {
       const parts = [...f[1].matchAll(/ /g)].map((gap) => [f![1].slice(0, gap.index), f![1].slice(gap.index! + 1)]).filter(([name, material]) => means(name) && namesMaterial(material, objects));
-      if (parts.length === 1) return one(parts[0][0], (o) => ({ kind: "edit", call: { tool: "set material", input: { id: o.id, material: parts[0][1].toLowerCase() } } }));
+      if (parts.length === 1) return one(parts[0][0], (o) => ({ kind: "edit", call: { tool: "set_material", input: { id: o.id, material: parts[0][1].toLowerCase() } } }));
     }
     // A change with no amount.
     const vague = said.replace(/ (?:a bit|a little|slightly|a touch|a bit more|some more)$/i, "").replace(/ (?:a bit|a little|slightly|a touch) (?=\S+(?: \S+)?$)/i, " ");

@@ -10,6 +10,7 @@ import { Link, useSearch } from "wouter";
 import { useId } from "react";
 import { useQuery, useQueryClient, type Query, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Paperclip, X } from "lucide-react";
+import { Notices } from "@/components/notices";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -569,6 +570,8 @@ export function NeedsYouStrip({ data, error, query }: {
         {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.scenes, data && data.failedJobs.scenes.length > 1 ? "/queue?status=failed" : null)}
         {data && data.decisions !== undefined &&
           entry("Decisions to act on", data.decisions?.count ?? null, data.decisions?.scenes, null)}
+        {data && data.proposals !== undefined &&
+          entry("Proposals to approve", data.proposals?.count ?? null, data.proposals?.scenes, null)}
       </div>}
       {data?.items && <NeedsYouList items={data.items} truncated={truncatedKinds(data)} />}
     </section>
@@ -585,12 +588,14 @@ const kindLabel: Record<NeedsYouItem["kind"], string> = {
   review: "Awaiting decision",
   comment: "Comment",
   decision: "Decision",
+  proposal: "Proposal",
 };
 const truncatedLabel: Record<NeedsYouItem["kind"], string> = {
   failed_job: "failed jobs",
   review: "review links awaiting a decision",
   comment: "unresolved comments",
   decision: "decisions",
+  proposal: "proposals",
 };
 /** A kind whose items the server capped: how many came back of how many. */
 export interface TruncatedKind {
@@ -606,6 +611,7 @@ export function truncatedKinds(data: NeedsYou): TruncatedKind[] {
     ["review", data.reviews],
     ["comment", data.comments],
     ["decision", data.decisions],
+    ["proposal", data.proposals],
   ];
   return kinds
     .filter(([, c]) => c?.truncated)
@@ -995,7 +1001,7 @@ export default function Dashboard() {
   const accountId = useAuth().user?.id ?? null;
   // The first page of each long list, without a filter: Resume, Recent, the projects and every count are read from these two.
   const { query: scenes, ...moreScenes } = usePagedList<DashboardScene, DashboardScenePage>(SCENES);
-  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
+  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0, refetchOnWindowFocus: true });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
   const allProjects = usePagedList<ProjectListItem>(PROJECTS), projects = allProjects.query;
   // The rail's own list, so beside the rail nothing more is asked for; a phone has no rail and reads it here.
@@ -1288,6 +1294,7 @@ export default function Dashboard() {
                 </div>
               )} />
             {firstRun && <FirstScene briefToggle={briefToggle} primaryRef={primaryButton} onStart={startScene} />}
+            <Notices />
             {/* Zero activity folds into Scene options; anything waiting stays in view, and so does a failed read. */}
             {needsInView && <NeedsYouStrip data={needs.data} error={null} query={needs} />}
             <ProjectGallery projects={allProjects} read={projectList} all={show === "projects"} scenes={!!latest} clearFilters={clearProjects} />

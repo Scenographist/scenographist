@@ -92,6 +92,12 @@ export async function createScene(
   if (!added.meta.changes) throw notFound("Project not found");
   return scene;
 }
+/** Every new scene starts with Take 1 (#10). The project page and the connector tool (#1287) call this. */
+export async function createSceneWithTake(env: Env, userId: string, projectId: string, input: z.infer<typeof createSceneSchema>) {
+  const scene = await createScene(env, userId, projectId, input);
+  await createTake(env, userId, scene.id, {});
+  return toScene((await env.DB.prepare("SELECT * FROM scenes WHERE id=?").bind(scene.id).first<SceneRow>())!);
+}
 const scenes = new Hono<AppEnv>();
 scenes.post("/api/scenes/create", async c => {
   const input = await parseBody(await c.req.json().catch(() => null), sceneCreationSchema);
@@ -116,20 +122,8 @@ scenes.get("/api/projects/:id/scenes", async (c) => {
   return c.json(results.map(toScene));
 });
 scenes.post("/api/projects/:id/scenes", async (c) => {
-  const scene = await createScene(
-    c.env,
-    c.get("userId"),
-    c.req.param("id"),
-    await parseBody(await c.req.json().catch(() => null), createSceneSchema),
-  );
-  // Every new scene starts with Take 1 (#10).
-  await createTake(c.env, c.get("userId"), scene.id, {});
-  return c.json(
-    toScene(
-      (await c.env.DB.prepare("SELECT * FROM scenes WHERE id=?").bind(scene.id).first<SceneRow>())!,
-    ),
-    201,
-  );
+  const input = await parseBody(await c.req.json().catch(() => null), createSceneSchema);
+  return c.json(await createSceneWithTake(c.env, c.get("userId"), c.req.param("id"), input), 201);
 });
 scenes.get("/api/scenes/:id", async (c) => {
   const user = c.get("userId"), id = c.req.param("id");

@@ -1,4 +1,4 @@
-import { requireStorageRoom } from "../services/storage-limit";
+import { withStorageRoom } from "../services/storage-limit";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { clientEstimate, clientEstimateCsv, estimateSchema, type EstimateVersion } from "../../shared/project-estimates";
@@ -22,6 +22,11 @@ async function readEstimate(bucket: Env["BUCKET"], prefix: string, id: string): 
   return { id, createdAt: item.uploaded.toISOString(), estimate: estimateSchema.parse(await item.json()) };
 }
 
+async function archivedIds(env: Env, projectId: string) {
+  const { results } = await env.DB.prepare("SELECT estimate_id FROM project_estimate_archives WHERE project_id = ?").bind(projectId).all<{ estimate_id: string }>();
+  return new Set(results.map(r => r.estimate_id));
+}
+
 routes.use(path, async (c, next) => {
   c.header("Cache-Control", "private, no-store");
   await next();
@@ -37,12 +42,14 @@ routes.get(path, async c => {
   const prefix = estimatePrefix(userId, projectId);
   const cursor = c.req.query("cursor");
   if (cursor && cursor.length > 4096) throw badRequest("Invalid estimate cursor");
+  // Archived versions are left out, or listed alone with ?archived=true.
+  const archived = await archivedIds(c.env, projectId), wanted = c.req.query("archived") === "true";
   const listing = await c.env.BUCKET.list({ prefix, cursor, limit: 50, include: ["customMetadata"] });
   return c.json({
     versions: listing.objects.map(item => ({
       id: item.key.slice(prefix.length), label: item.customMetadata?.label ?? "Saved estimate",
       asOf: item.customMetadata?.asOf ?? null, createdAt: item.uploaded.toISOString(),
-    })).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    })).filter(v => archived.has(v.id) === wanted).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     cursor: listing.truncated ? listing.cursor : null,
   });
 });
@@ -57,13 +64,13 @@ routes.post(path, bodyLimit({ maxSize: 256 * 1024 }), async c => {
   const bytes = JSON.stringify(estimate);
   const id = await hashToken(bytes);
   const key = prefix + id;
-  // Saving the same version again stores nothing new.
-  if (!(await c.env.BUCKET.head(key))) await requireStorageRoom(c.env, userId, new TextEncoder().encode(bytes).byteLength);
-  const inserted = await c.env.BUCKET.put(key, bytes, {
+  const put = () => c.env.BUCKET.put(key, bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
     httpMetadata: { contentType: "application/json", cacheControl: "private, no-store" },
     customMetadata: { label: estimate.label, asOf: estimate.asOf },
   });
+  // Saving the same version again stores nothing new.
+  const inserted = await c.env.BUCKET.head(key) ? await put() : await withStorageRoom(c.env, userId, new TextEncoder().encode(bytes).byteLength, put);
   // If removal raced this write, the dedicated read will deny it and the
   // newly written object is removed instead of retaining a private orphan.
   try {
@@ -72,6 +79,8 @@ routes.post(path, bodyLimit({ maxSize: 256 * 1024 }), async c => {
     if (inserted) await c.env.BUCKET.delete(key);
     throw error;
   }
+  // Saving a version again puts it back on the list.
+  await c.env.DB.prepare("DELETE FROM project_estimate_archives WHERE project_id = ? AND estimate_id = ?").bind(projectId, id).run();
   return c.json(await readEstimate(c.env.BUCKET, prefix, id), inserted ? 201 : 200);
 });
 
@@ -81,6 +90,22 @@ routes.get(`${path}/:estimateId`, async c => {
   return c.json(await readEstimate(c.env.BUCKET, estimatePrefix(userId, projectId), c.req.param("estimateId")));
 });
 
+// Off the list, and back on it (#1097). The estimate itself is kept, and versions that follow it still open it.
+routes.post(`${path}/:estimateId/archive`, async c => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const { id } = await readEstimate(c.env.BUCKET, estimatePrefix(userId, projectId), c.req.param("estimateId"));
+  await c.env.DB.prepare("INSERT INTO project_estimate_archives (project_id, estimate_id, archived_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(projectId, id, new Date().toISOString()).run();
+  return c.body(null, 204);
+});
+routes.delete(`${path}/:estimateId/archive`, async c => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  const { id } = await readEstimate(c.env.BUCKET, estimatePrefix(userId, projectId), c.req.param("estimateId"));
+  await c.env.DB.prepare("DELETE FROM project_estimate_archives WHERE project_id = ? AND estimate_id = ?").bind(projectId, id).run();
+  return c.body(null, 204);
+});
 // What the owner decided on one saved version (#572). A version never changes, so a decision cannot drift from its terms.
 routes.get(`${path}/:estimateId/decisions`, async c => {
   const userId = c.get("userId"), projectId = c.req.param("id");

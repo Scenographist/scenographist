@@ -19,7 +19,7 @@ export function routes(app) {
   return [...new Set([...app.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]).concat(matched, app.includes('<KnowledgePage') ? ['/knowledge'] : []))].sort();
 }
 
-const WHO = { visitor: 'Anyone', owner: 'Signed in', reviewer: 'Holder of a review link', operator: 'Super admin' };
+const WHO = { visitor: 'Anyone', owner: 'Signed in', reviewer: 'Holder of a review link', recipient: 'Holder of a package link', operator: 'Super admin' };
 export function render({ pages }) {
   return `# Accessibility by page
 

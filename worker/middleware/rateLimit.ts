@@ -32,10 +32,10 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP and the live channel by user, service
+ * limiter instead (review links key by link id + IP, package links by IP, MCP and the live channel by user, service
  * notices by IP in counters of their own).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/feed", "/api/notices"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/package-links/", "/api/mcp", "/api/feed", "/api/notices"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(
@@ -49,6 +49,26 @@ export function exemptFromDefaultLimit(pathname: string) {
 export const PERIOD_SECONDS = 60;
 
 /**
+ * Spend one unit of a limiter. A connector tool that starts work spends the
+ * same `user:<id>` budget as the app's route for it (#1287).
+ */
+export async function withinLimit(env: Env, binding: LimiterName, key: string): Promise<boolean> {
+  const limiter = env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
+  // Only local development and tests may run without the binding. Anywhere else a
+  // missing one is a release mistake: refuse rather than run without a limit.
+  if (!limiter?.limit) {
+    if (!["development", "test"].includes(env.ENVIRONMENT)) {
+      console.error(`Rate limiter ${binding} is not bound`);
+      throw serviceUnavailable("This is not available right now. Please try again later.");
+    }
+    return true;
+  }
+  return (await limiter.limit({ key: `${binding}:${key}` })).success;
+}
+
+/**
+ * Refuse a request over the limit.
+ *
  * `scope` gives a route its own counters inside a shared limiter, so it has
  * the limiter's rate without spending the budget of the routes that share it.
  */

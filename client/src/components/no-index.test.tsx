@@ -34,8 +34,8 @@ describe("robots.txt", () => {
   });
 
   it("keeps review links, the API and the signed-in app away from crawlers", () => {
-    for (const url of ["/review/some-token", "/api/review/some-token", "/api/exports/1/download", "/api/takes/1/publication/archive",
-      "/dashboard", "/projects/12", "/projects/12/estimates", "/studio/12", "/files", "/settings", "/queue", "/tasks", "/admin/users"])
+    for (const url of ["/package/some-token", "/review/some-token", "/api/review/some-token", "/api/exports/1/download", "/api/takes/1/publication/archive",
+      "/dashboard", "/projects/12", "/projects/12/estimates", "/studio/12", "/files", "/references", "/projects/12/references", "/settings", "/queue", "/tasks", "/admin/users"])
       expect(blocked(url), url).toBe(true);
   });
 

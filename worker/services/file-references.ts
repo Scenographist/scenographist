@@ -36,6 +36,7 @@ export const SEARCHES: readonly Search[] = [
   // Every sound version records the digest of its project file, even when withdrawn.
   { table: "sound_stem_versions", kind: "sound", columns: ["sha256"], id: "t.asset_id || ':' || t.version", name: "t.name", project: "t.project_id" },
   { table: "project_files", kind: "file", columns: ["source_file_id"], name: "t.name", project: "t.project_id" },
+  { table: "evidence_versions", kind: "source", columns: ["file_id"], id: "o.id", name: "o.name", join: "JOIN evidence_sources o ON o.id = t.source_id", project: "o.project_id", owner: "o.user_id" },
   { table: "projects", kind: "other", columns: ["design_intent", "instructions"], name: "t.title", project: "t.id", deleted: "t.deleted_at" },
   { table: "users", kind: "other", columns: ["profile_image_url"], owner: "t.id" },
 ];

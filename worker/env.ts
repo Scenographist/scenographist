@@ -3,7 +3,7 @@
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
  * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256,
- * READINESS_SECRET)
+ * READINESS_SECRET, CONNECTOR_TOKEN_KEY)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -71,6 +71,8 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET?: string;
   /** "on" only after the owner approves real payments. A live key does nothing without it. */
   STRIPE_LIVE?: string;
+  /** The billing portal configuration to use (bpc_...), so its rules cannot change by accident. Not a secret. */
+  STRIPE_PORTAL_CONFIGURATION?: string;
 
   /** Third-party text/image-to-3D provider (Meshy). */
   MESHY_API_KEY?: string;
@@ -118,6 +120,12 @@ export interface Env {
    */
   EXECUTION_POLICY?: string;
 
+  /** Speckle import (#1124): "on" only after the owner gates in docs/speckle-import.md. */
+  SPECKLE_IMPORT_ENABLED?: string;
+  /** Speckle servers that may be read, by exact host name, separated by commas (#1125). Unset: none. */
+  SPECKLE_ALLOWED_HOSTS?: string;
+  /** Secret: 32 random bytes in base64. Encrypts connection tokens (#1125). Unset: no token can be stored. */
+  CONNECTOR_TOKEN_KEY?: string;
   /** Hold uploads until a scanner passes them (#363). Unset or "off" means no scan. See services/file-scan.ts. */
   FILE_SCANNING?: string;
   /** The private scanner Worker, and the exact name it must answer with. None is approved yet. */
@@ -130,6 +138,27 @@ export interface Env {
 
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
+
+  /** Whole days a new handoff package is kept (#1098). Unset means for ever. See services/export/lifetime.ts. */
+  EXPORT_PACKAGE_LIFETIME_DAYS?: string;
+
+  /**
+   * Secret held by the one registered checker of handoff packages (#1099). Unset,
+   * or shorter than 32 characters, means no result can be recorded (503).
+   */
+  EXPORT_VALIDATION_SECRET?: string;
+
+  /**
+   * "on" lets an owner make links that open a package without an account
+   * (#1096). Unset until the owner decides whether that is allowed (#1136).
+   */
+  PACKAGE_SHARING?: string;
+  /**
+   * "on" also lets the holder of a package link record a check on its receipt
+   * (#1097). Unset until the owner decides whether they may, and what they
+   * must show about who they are.
+   */
+  PACKAGE_RECIPIENT_CLAIMS?: string;
 
   /** Storage the owner approved for keeping World API files (#1111), in bytes. Unset means none may be copied. See docs/world-copies.md. */
   WORLD_COPY_MAX_BYTES?: string;

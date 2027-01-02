@@ -7,6 +7,7 @@ Allow: /
 Allow: /knowledge
 Disallow: /api/
 Disallow: /review/
+Disallow: /package/
 Disallow: /.well-known/oauth-
 Disallow: /login
 Disallow: /dashboard
@@ -17,6 +18,7 @@ Disallow: /sessions
 Disallow: /studio
 Disallow: /apps
 Disallow: /files
+Disallow: /references
 Disallow: /settings
 Disallow: /help
 Disallow: /tasks

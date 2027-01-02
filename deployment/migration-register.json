@@ -134,6 +134,113 @@
       "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands.",
       "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",
       "workerRollback": "Not possible: the same release adds Durable Object v5 (WorkSession). On the schema alone the older Worker still runs, but shows work sessions as empty chats and leaves their private text behind when a project is deleted for good."
+    },
+    {
+      "number": 101,
+      "name": "0101_plan_periods.sql",
+      "pr": 1500,
+      "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
+      "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
+      "workerRollback": "Safe. The older Worker does not read the new columns or tables. Use is not counted, and plans given by an operator do not apply, while it runs."
+    },
+    {
+      "number": 102,
+      "name": "0102_usage_events.sql",
+      "pr": 1507,
+      "summary": "Adds measured use per attempt, and the price version, priced units and project of each credit reservation.",
+      "workerFirst": "Every credit reservation fails, so no paid request starts.",
+      "workerRollback": "Safe. The older Worker does not read the new table or columns. Its reservations carry no price version.",
+      "breaksPrevious": [
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_terms"
+      ]
+    },
+    {
+      "number": 103,
+      "name": "0103_account_deletions.sql",
+      "pr": 1515,
+      "summary": "Adds account_deletions: accounts waiting to be deleted, and the record of finished deletions.",
+      "workerFirst": "Every signed-in request, API token and review link fails.",
+      "workerRollback": "Unsafe while an account waits to be deleted: the older Worker gives it full access again and deletes nothing, and its subscription still ends. Before a rollback, wait until GET /api/admin/account-deletions is empty. The table can stay."
+    },
+    {
+      "number": 104,
+      "name": "0104_storage_holds.sql",
+      "pr": 1517,
+      "summary": "Adds storage_holds: room set aside while a file is being uploaded.",
+      "workerFirst": "Uploads fail once a storage limit is set.",
+      "workerRollback": "Safe. The table is no longer used."
+    },
+    {
+      "number": 105,
+      "name": "0105_account_protection.sql",
+      "pr": 1521,
+      "summary": "Counts wrong passwords per account; adds spending limits to API tokens; marks proposals a token confirmed itself.",
+      "workerFirst": "Password sign-in, the token list and assistant proposals fail.",
+      "workerRollback": "The older Worker ignores a token's spending limits and the waits after wrong passwords."
+    },
+    {
+      "number": 106,
+      "name": "0106_connector_connections.sql",
+      "pr": 1502,
+      "summary": "Speckle import: connections, open previews and receipts.",
+      "workerFirst": "The Speckle routes fail once switched on, and the hourly preview sweep logs a warning. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read the tables. Imported scenes need the Worker that knows their element kind to be edited."
+    },
+    {
+      "number": 107,
+      "name": "0107_live_link_inbox.sql",
+      "pr": 1502,
+      "summary": "Live link: changes returned by a tool, and one record per receiver.",
+      "workerFirst": "The Live link tab, list_scenes over MCP and the new push, pull, accept and reject routes fail.",
+      "workerRollback": "Safe. The older Worker does not read the tables. Waiting changes are not shown until it is replaced."
+    },
+    {
+      "number": 108,
+      "name": "0108_review_replies_and_notices.sql",
+      "pr": 1482,
+      "summary": "Marks review comments the owner wrote, adds the owner's own comments on a take, and adds notifications: one row per notice for a scene's owner.",
+      "workerFirst": "The owner's review and take list and the notices fail. Review links and jobs keep working.",
+      "workerRollback": "Safe. The older Worker reads neither table. The owner's comments on takes are kept but not shown."
+    },
+    {
+      "number": 109,
+      "name": "0109_export_validations.sql",
+      "pr": 1488,
+      "summary": "Adds export_validations, export_validation_requests and cached file digests on export_files.",
+      "workerFirst": "Opening a package, its readiness and its receipts fail. Exporting still works.",
+      "workerRollback": "Safe. The older Worker does not read the tables or columns."
+    },
+    {
+      "number": 110,
+      "name": "0110_package_lifetime.sql",
+      "pr": 1488,
+      "summary": "Adds expires_at, expired_at and cleared_at to export_packages.",
+      "workerFirst": "The list of earlier packages and the recovery report fail, and the hourly expiry job does nothing. Exporting still works while no lifetime is set.",
+      "workerRollback": "Safe. The older Worker lists an expired package as one whose files are missing."
+    },
+    {
+      "number": 111,
+      "name": "0111_package_shares.sql",
+      "pr": 1488,
+      "summary": "Adds package links, their downloads, an index of package receipts and claims, and archived estimates.",
+      "workerFirst": "Issuing or revoking a receipt, recording a check, deleting a package, package links, the list of who received what, the estimate list and the hourly withdrawal sweep fail.",
+      "workerRollback": "Safe for the schema. Package links stop opening, and archived estimates show again."
+    },
+    {
+      "number": 112,
+      "name": "0112_connector_scopes.sql",
+      "pr": 1491,
+      "summary": "Connections: extra permissions and the application behind them, plus acknowledgements of published takes.",
+      "workerFirst": "Creating, refreshing and using any connection fails until the migration is applied.",
+      "workerRollback": "Safe. The older Worker reads none of it, so connections only read and edit scenes again."
+    },
+    {
+      "number": 113,
+      "name": "0113_project_evidence.sql",
+      "pr": 1489,
+      "summary": "Adds the private evidence of a project: evidence_sources, evidence_versions, evidence_items, evidence_approvals and evidence_pins.",
+      "workerFirst": "The evidence routes fail, and asking what still uses a file fails.",
+      "workerRollback": "Safe. The older Worker does not read the tables."
     }
   ]
 }

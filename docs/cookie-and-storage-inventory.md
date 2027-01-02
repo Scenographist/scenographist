@@ -25,7 +25,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (38)
+## Local and session storage (40)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `film-review-move:<sceneId>` | sessionStorage | `client/src/components/lens/film-review.tsx` | An unsaved move outlives the dialog, the panel and a reload of this tab. | until the tab is closed |
 | `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | purpose to be confirmed | until the tab is closed |
 | `free-scene-creation:<user?.id??'unknown'>` | sessionStorage | `client/src/lib/free-scene-recovery.ts` | purpose to be confirmed | until the tab is closed |
+| `package-grant:<token>` | sessionStorage | `client/src/pages/package.tsx` | purpose to be confirmed | until the tab is closed |
 | `project_<projectId>_initial_output` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |
 | `project_<projectId>_initial_prompt` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |
 | `project_<projectId>_uploaded_files` | localStorage | `client/src/components/project/project-files-panel.tsx` | Earlier versions kept attachments, with their bytes, in this browser only. | until the app or the person clears it |
@@ -60,12 +61,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist:ar-observation:<encodeURIComponent(takeId)>:<encodeURIComponent(record.id)>` | storage object passed in by the caller (kind to be confirmed) | `client/src/lib/ar-observations.ts` | purpose to be confirmed | depends on the kind of storage |
 | `scenographist:ar-survey:<encodeURIComponent(takeId)>` | localStorage | `client/src/components/review/site-review.tsx` | purpose to be confirmed | until the app or the person clears it |
 | `scenographist:brief:kept:<accountId>` | localStorage | `client/src/lib/kept-brief.ts` | purpose to be confirmed | until the app or the person clears it |
-| `scenographist:files:project` | localStorage | `client/src/lib/last-project.ts` | The project last chosen in Files. Tasks and Draw read it as their default. | until the app or the person clears it |
+| `scenographist:files:project` | localStorage | `client/src/lib/last-project.ts` | The project last chosen in Files or Knowledge. Tasks and Draw read it as their default. | until the app or the person clears it |
 | `scenographist:files:unconfirmed` | sessionStorage | `client/src/lib/unconfirmed-uploads.ts` | purpose to be confirmed | until the tab is closed |
 | `scenographist:fit-check:<sceneId>:<objectId>` | sessionStorage | `client/src/components/studio/fabrication-fit-check.tsx` | purpose to be confirmed | until the tab is closed |
 | `scenographist:image-layout:<sceneId>` | sessionStorage | `client/src/components/studio/from-image.tsx` | The job this tab is waiting for, so that a reload or another mode does not lose it and invite a second one. The server checks the owner on every request. | until the tab is closed |
 | `scenographist:plan-calibration:<scene.id>` | sessionStorage | `client/src/components/experience/plan-calibration.tsx` | purpose to be confirmed | until the tab is closed |
 | `scenographist:scenes:last:<accountId>` | localStorage | `client/src/pages/dashboard.tsx` | Scoped to the account, so another account on this device never sees it. | until the app or the person clears it |
+| `scenographist:source-draft:<account>:<sourceId>` | sessionStorage | `client/src/components/references/source-draft.ts` | Under the account that wrote it, so another one signed in on this device never reads it. | until the tab is closed |
 | `theme` | localStorage | `client/src/components/theme-provider.tsx` | purpose to be confirmed | until the app or the person clears it |
 
 ## IndexedDB and Cache Storage (0)

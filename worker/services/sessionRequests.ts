@@ -4,6 +4,7 @@
  * answer and the waiting proposal are saved in the session, so the same request
  * sent again after a lost answer gets the saved result.
  */
+import type { ToolCall } from "../../shared/scene-tools";
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
 import { now } from "../lib/ids";
@@ -70,7 +71,7 @@ async function read(env: Env, userId: string, sessionId: string, scene: Scene, i
   if (row.kind === "blocked") return say(row.reason);
   if (!row.changes.length) return say(`${row.objectName} is already like that.`);
   return say(changeName([row]), {
-    proposal: { id: crypto.randomUUID(), sceneId: scene.id, baseRevision: scene.revision, words: text, mentions, selection, calls: [row.call], reader: "rules", createdAt: now() },
+    proposal: { id: crypto.randomUUID(), sceneId: scene.id, baseRevision: scene.revision, words: text, mentions, selection, calls: [row.call as ToolCall], reader: "rules", createdAt: now() },
   });
 }
 
@@ -165,7 +166,7 @@ export async function applyInSession(env: Env, userId: string, sessionId: string
       const check = await recheck(env, userId, waiting);
       if (check.revision !== revision) throw new ApiError(409, MOVED, { revision: check.revision });
       if (check.message !== null) throw new ApiError(409, check.message);
-      calls = check.rows.flatMap((row) => (row.kind === "operation" ? [row.call] : []));
+      calls = check.rows.flatMap((row) => (row.kind === "operation" ? [row.call as ToolCall] : []));
     }
     applied = await applyCommand(env, userId, sceneId, { sessionId, calls, guard: { operationId: proposalId, baseRevision: revision } });
   }

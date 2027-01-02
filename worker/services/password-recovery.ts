@@ -11,6 +11,7 @@ import { endAccessStatements } from "./access-end";
 import type { Env } from "../env";
 import { generateToken, hashToken } from "../auth/session";
 import { hashPassword } from "../lib/password";
+import { signInKey } from "./sign-in-guard";
 import { now } from "../lib/ids";
 import { loginPath, type SignInReturn } from "../../shared/sign-in-return";
 import { evaluateCapabilities } from "./capabilities";
@@ -83,7 +84,8 @@ export async function resetPassword(env: Env, token: string, password: string): 
   const id = await hashToken(token);
   const usable = "SELECT user_id FROM password_resets WHERE id = ? AND used_at IS NULL AND expires_at > ?";
   // Checked first only to spare the hashing; the batch below decides.
-  if (!(await env.DB.prepare(usable).bind(id, seconds()).first())) return null;
+  const owner = await env.DB.prepare(`SELECT email FROM users WHERE id = (${usable})`).bind(id, seconds()).first<{ email: string }>();
+  if (!owner) return null;
   const passwordHash = await hashPassword(password);
   const at = seconds();
   // One transaction, with the link marked used last, so of two requests with the
@@ -93,6 +95,8 @@ export async function resetPassword(env: Env, token: string, password: string): 
       `UPDATE users SET password_hash = ?, updated_at = ? WHERE password_hash IS NOT NULL AND id = (${usable}) RETURNING email`,
     ).bind(passwordHash, now(), id, at),
     ...endAccessStatements(env.DB, usable, [id, at]),
+    // The new password works at once, also when wrong ones had started a wait.
+    env.DB.prepare(`DELETE FROM sign_in_failures WHERE account_hash = ? AND EXISTS (${usable})`).bind(await signInKey(owner.email), id, at),
     env.DB.prepare(`UPDATE password_resets SET used_at = ? WHERE used_at IS NULL AND user_id = (${usable})`).bind(at, id, at),
   ]);
   return updated.results[0]?.email ?? null;

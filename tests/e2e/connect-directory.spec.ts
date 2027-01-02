@@ -35,7 +35,7 @@ for(const width of [1440,390])test(`Connect directory keeps direction, scope and
  for(const id of ['image-layout','handoff-packs'])await expect(directory.getByTestId(`mode-${id}`)).toHaveText('Files only · not live sync');
  await expect(directory.getByTestId('connector-image-layout')).toContainText('Into Scenographist');await expect(directory.getByTestId('connector-handoff-packs')).toContainText('Out of Scenographist');
  await expect(directory.getByTestId('connector-mcp')).toContainText('Scenes, objects and the change log');await expect(directory.getByTestId('connector-mcp')).toContainText('Available');
- await expect(directory.getByTestId('connector-dcc-bridges')).toContainText('Receiving application not verified');await expect(directory.getByTestId('connector-google-drive')).toContainText('Not available yet');
+ await expect(directory.getByTestId('state-of-unreal')).toHaveText('Not yet opened in Unreal Engine');await expect(directory.getByTestId('state-of-chatgpt')).toHaveText('Not tested yet');await expect(directory.getByTestId('connector-google-drive')).toContainText('Not available yet');
  const readerRow=directory.getByTestId(`connection-${reader.id}`),editorRow=directory.getByTestId(`connection-${editor.id}`);
  await expect(readerRow).toContainText('Connect synthetic venue');await expect(readerRow).toContainText('Out of Scenographist (read only)');await expect(readerRow.getByTestId(`state-${reader.id}`)).toHaveText('Read-only connection');
  const formatted=await page.evaluate(value=>new Date(value).toLocaleString(),readAt);await expect(readerRow).toContainText(`last exchange ${formatted}`);

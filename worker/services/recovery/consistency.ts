@@ -159,7 +159,7 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
     .all<{ id: string; output_keys: string | null; r2_key: string | null }>();
   const files = await env.DB.prepare(
     `SELECT f.id, f.r2_key FROM export_files f JOIN export_packages p ON p.id = f.package_id
-      WHERE f.status = 'succeeded' ORDER BY p.updated_at DESC, f.id DESC LIMIT ?`,
+      WHERE f.status = 'succeeded' AND p.expired_at IS NULL ORDER BY p.updated_at DESC, f.id DESC LIMIT ?`,
   )
     .bind(rowLimit + 1)
     .all<{ id: string; r2_key: string }>();

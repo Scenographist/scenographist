@@ -710,8 +710,12 @@ export default function ProjectDetail() {
                   <UserMinus className="h-4 w-4" />
                   <span>Manage review links</span>
                 </DropdownMenuItem>
+                <DropdownMenuItem asChild className="min-h-11 sm:min-h-0"><Link href={`/projects/${project.id}/references`}>Knowledge</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
+                  <Link href={`/projects/${project.id}/deliveries`}>Who received what</Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => openRename({ kind: "project", id: project.id, title: project.title })}>Rename project…</DropdownMenuItem>
                 <DropdownMenuItem className="min-h-11 cursor-pointer text-destructive sm:min-h-0" onSelect={() => openDelete({ kind: "project", id: project.id, title: project.title })}>Delete project…</DropdownMenuItem>

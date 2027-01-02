@@ -48,6 +48,7 @@ const ProjectPage = lazyRoute(() => import("@/pages/project"));
 const ProjectDetail = lazyRoute(() => import("@/pages/project-detail"));
 const FilesPage = lazyRoute(() => import("@/pages/files"));
 const TasksPage = lazyRoute(() => import("@/pages/tasks"));
+const ProjectDeliveries = lazyRoute(() => import("@/pages/project-deliveries"));
 const ProjectEstimates = lazyRoute(() => import("@/pages/project-estimates"));
 // The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
 const DrawPage = lazyRoute(() => import("@/pages/draw"));
@@ -55,10 +56,13 @@ const DrawPage = lazyRoute(() => import("@/pages/draw"));
 const GalleryPage = import.meta.env.DEV ? lazyRoute(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/field-mode-prototype")) : null;
+const ReferencesPage = lazyRoute(() => import("@/pages/references"));
+const ReferencePage = lazyRoute(() => import("@/pages/reference"));
 const HelpPage = lazyRoute(() => import("@/pages/help"));
 const KnowledgePage = lazyRoute(() => import("@/pages/knowledge"));
 const QueuePausePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
+const PackagePage = lazyRoute(() => import("@/pages/package"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazyRoute(() => import("@/pages/admin"));
 
@@ -127,6 +131,16 @@ function Router() {
         <Route path="/sessions/new" component={NewSession} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
+        </Route>
+        {/* A project's private Knowledge; /references opens the last project's. */}
+        {["/references", "/projects/:id/references"].map((path) => <Route key={path} path={path}>
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening Knowledge…</p>}><ReferencesPage /></Suspense>
+        </Route>)}
+        <Route path="/projects/:id/references/:sourceId">
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening the reference…</p>}><ReferencePage /></Suspense>
+        </Route>
+        <Route path="/projects/:id/deliveries">
+          <Suspense fallback={<p role="status" className="p-8">Opening receipts…</p>}><ProjectDeliveries /></Suspense>
         </Route>
         <Route path="/projects/:id/conversations"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectDetail /></Suspense></Route>
         <Route path="/projects/:id"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectPage /></Suspense></Route>
@@ -327,6 +341,19 @@ function AppContent() {
           <ReviewPage token={decodeURIComponent(review[1])} />
         </Suspense>
         <Toaster />
+      </ErrorBoundary>
+    );
+  }
+
+  // #1096: a recipient's link to one package.
+  const shared = /^\/package\/([^/]+)\/?$/.exec(location);
+  if (shared) {
+    return (
+      <ErrorBoundary>
+        <NoIndex />
+        <Suspense fallback={<p role="status" className="p-8 text-muted-foreground">Opening the package…</p>}>
+          <PackagePage token={decodeURIComponent(shared[1])} />
+        </Suspense>
       </ErrorBoundary>
     );
   }

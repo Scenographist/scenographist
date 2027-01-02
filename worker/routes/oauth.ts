@@ -16,6 +16,7 @@ import type { AppEnv } from "../env";
 import { currentSessionId, getSessionUser } from "../auth/session";
 import { rateLimit } from "../middleware/rateLimit";
 import { liveProject } from "../db/deleted";
+import { EXTRA_SCOPES, type ExtraScope } from "../../shared/connector-scopes";
 import {
   OAUTH_RESUME_COOKIE,
   OAuthError,
@@ -98,6 +99,7 @@ interface AuthorizeRequest {
   codeChallenge: string;
   resource: string;
   access: Access;
+  scopes: ExtraScope[];
   scope: string | null;
 }
 
@@ -121,9 +123,9 @@ async function validateAuthorize(c: Context<AppEnv>, params: Record<string, stri
   const resource = canonicalResource(params.resource);
   if (!resource || resource !== mcpResource(originOf(c)))
     throw new RedirectError("invalid_target", "resource must name this server's MCP endpoint");
-  let access: Access;
+  let asked: ReturnType<typeof accessForScope>;
   try {
-    access = accessForScope(params.scope);
+    asked = accessForScope(params.scope);
   } catch (e) {
     throw new RedirectError("invalid_scope", e instanceof Error ? e.message : "Unsupported scope");
   }
@@ -133,7 +135,7 @@ async function validateAuthorize(c: Context<AppEnv>, params: Record<string, stri
     state: params.state ?? null,
     codeChallenge: params.code_challenge!,
     resource,
-    access,
+    ...asked,
     scope: params.scope ?? null,
   };
 }
@@ -166,6 +168,18 @@ function consentPage(request: AuthorizeRequest, projects: { id: string; title: s
         `<label><input type="radio" name="access" value="write" checked> Read and edit scenes</label><br>` +
         `<label><input type="radio" name="access" value="read"> Read scenes only</label></fieldset>`
       : `<input type="hidden" name="access" value="read"><p>Access: <strong>read scenes only</strong>.</p>`;
+  const asked = EXTRA_SCOPES.filter((s) => request.scopes.includes(s.id));
+  const extras = asked.length
+    ? `<fieldset><legend>Also allow it to</legend>` +
+      asked
+        .map(
+          (s) =>
+            `<label><input type="checkbox" name="allow_${escapeHtml(s.id)}" value="yes" checked> ${escapeHtml(s.label)}` +
+            `${s.needsWrite ? ` <span class="muted">(not with “Read scenes only”)</span>` : ""}</label>`,
+        )
+        .join("<br>") +
+      `</fieldset>`
+    : "";
   return page(
     "Connect an MCP client",
     `<h1>Allow ${escapeHtml(request.client.name)} to use your scenes?</h1>` +
@@ -175,6 +189,7 @@ function consentPage(request: AuthorizeRequest, projects: { id: string; title: s
       `<form method="post" action="/api/oauth/authorize">${fields}` +
       `<fieldset><legend>Scenes</legend><label>Project <select name="project_id">${projectOptions}</select></label></fieldset>` +
       accessChoice +
+      extras +
       `<p class="muted">It cannot spend credits: paid steps wait for your approval in Scenographist. ` +
       `It cannot reach admin or account settings. Access lasts one hour and renews for up to 30 days; ` +
       `revoke it at any time under Apps → Connect.</p>` +
@@ -275,6 +290,8 @@ oauth.post("/api/oauth/authorize", async (c) => {
   }
   // The user may narrow write to read here, never widen read to write.
   const access: Access = request.access === "write" && field("access") !== "read" ? "write" : "read";
+  // Only what was asked for and left ticked; read-only drops what makes something new.
+  const scopes = request.scopes.filter((s) => field(`allow_${s}`) === "yes");
   const code = await issueCode(c.env, {
     userId: user.id,
     sessionId: await currentSessionId(c),
@@ -284,6 +301,7 @@ oauth.post("/api/oauth/authorize", async (c) => {
     codeChallenge: request.codeChallenge,
     resource: request.resource,
     access,
+    scopes,
     projectId,
   });
   await audit(c.env, { event: "authorize", outcome: "granted", userId: user.id, clientId: request.client.id, reason: access });

@@ -9,6 +9,7 @@ import { liveScene } from "../db/deleted";
 import { badRequest } from "../lib/errors";
 import { ownsKey, userRoot } from "../lib/storage-keys";
 import { PROJECT_FILE_SOURCE } from "./file-scan";
+import { approvedUses } from "./project-evidence";
 import { reconcileProjectFiles } from "./project-file-index";
 
 interface Row {
@@ -45,7 +46,7 @@ const PARTS: Record<ResourceKind, string> = {
 
 const asset = (userId: string, key: string | null) => (key && ownsKey(userId, key) ? `/api/assets/${key}` : null);
 
-function toResource(projectId: string, userId: string, row: Row): ProjectResource {
+function toResource(projectId: string, userId: string, row: Row, approvedUses: ProjectResource["approvedUses"]): ProjectResource {
   const ready = row.state === "ready", file = `/api/projects/${projectId}/files/${row.id}`;
   const url = !ready ? null : row.kind === "file" ? file
     : row.kind === "package" ? `/api/exports/${row.id}` : row.kind === "publication" ? `/api/takes/${row.id}/publication` : asset(userId, row.locator);
@@ -53,7 +54,7 @@ function toResource(projectId: string, userId: string, row: Row): ProjectResourc
   const id = row.kind === "reference" ? row.id.slice(row.id.lastIndexOf("/") + 1) : row.id;
   return {
     kind: row.kind, id, name: row.name || "Untitled", origin: row.origin, contentType: row.type ?? typeOf(row.locator), size: row.size,
-    digest: row.digest, version: row.version, status: row.state as ProjectResource["status"], approvedUses: [], createdAt: row.at, url,
+    digest: row.digest, version: row.version, status: row.state as ProjectResource["status"], approvedUses, createdAt: row.at, url,
     thumbnailUrl: !ready ? null : row.kind === "file" ? (row.thumb ? `${file}?variant=thumb` : null) : asset(userId, row.thumb),
     actions: row.kind === "file" ? (ready ? ["open", "download", "uses", "delete"] : ["uses", "delete"]) : url ? ["open"] : [],
   };
@@ -82,8 +83,9 @@ export async function listProjectResources(
     ORDER BY at DESC, kind || ':' || id LIMIT ?5
   `).bind(projectId, userId, after?.[0] ?? null, after?.[1] ?? null, limit + 1, userRoot(userId)).all<Row>();
   const rows = results.slice(0, limit), last = rows.at(-1);
+  const uses = await approvedUses(env, { userId, projectId }, rows.filter((row) => row.kind === "file" && row.state === "ready").map((row) => row.id));
   return {
-    resources: rows.map((row) => toResource(projectId, userId, row)),
+    resources: rows.map((row) => toResource(projectId, userId, row, (row.kind === "file" && uses.get(row.id)) || [])),
     next: results.length > limit && last ? `${last.at}~${last.kind}:${last.id}` : null,
   };
 }

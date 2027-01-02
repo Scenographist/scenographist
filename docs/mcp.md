@@ -1,5 +1,8 @@
 # Remote MCP server (#21)
 
+Steps for testing with a real Claude or ChatGPT account are in
+[connector-runs.md](connector-runs.md). None of those runs has been done.
+
 ## First task: transport and authorisation per target client
 
 Primary-source recheck on **2026-12-08** replaces the original knowledge-only
@@ -13,8 +16,8 @@ requirement was completed on time. No receiving application was connected here.
 | [Unreal MCP, current 5.9 documentation](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-mcp-in-unreal-editor) | Experimental local HTTP **server** embedded in the editor, default loopback port 8000 | Generated agent configs point to the local server. The page does not establish inbound consumption of a remote Scenographist server or its authorization | Configure the agent separately; an Unreal server and our server do not synchronize each other. This current documentation does not retrospectively certify 5.8 |
 | [Unity official MCP guide](https://unity.com/blog/unity-ai-mcp-how-to-get-started) | Editor MCP **server**, agent invokes local relay with `--mcp` | Unity approves the agent's pending connection; guide does not specify a remote-consumer bearer scheme or protocol revision | Keep relay/agent configuration separate from our remote endpoint. Installed Unity, account entitlement and adapter synchronization require their own checks |
 
-The implemented server revisions are `2025-06-18` and `2025-03-26`; these are
-server negotiation results, not claims about every client's runtime. The
+The implemented server revisions are `2025-11-25`, `2025-06-18` and
+`2025-03-26`; these are server negotiation results, not claims about every client's runtime. The
 [2025 transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 allows JSON POST responses and a 405 response where no server-initiated GET
 stream is offered. A stateless Hono route under `/api/` serves this profile.
@@ -24,8 +27,8 @@ integration remain unverified (see the boundary below).
 
 Conclusion used for this implementation:
 
-- **Transport**: Streamable HTTP, protocol revision `2025-06-18` (older
-  `2025-03-26` accepted in `initialize`). One endpoint, `POST /api/mcp`,
+- **Transport**: Streamable HTTP, protocol revision `2025-11-25` (older
+  `2025-06-18` and `2025-03-26` accepted in `initialize`). One endpoint, `POST /api/mcp`,
   answering every request with `application/json` (no SSE stream, no
   `Mcp-Session-Id`). This is stateless and fits a Hono route under `/api/`,
   inside `run_worker_first`; no extra Durable Object class or `[[migrations]]`
@@ -37,9 +40,8 @@ Conclusion used for this implementation:
   discovery, consent, token and revocation routes already in `run_worker_first`.
   A recorded Claude Code model session or a claude.ai receiving-client run
   is still required before claiming those receiving-client workflows verified.
-- In-tool add-ons that reach this server (the "installed" in "not installed")
-  are not built here. The historical API value `not installed` means there is no live token for
-  that client kind; the UI displays **No token** and never infers installation.
+- In-tool add-ons that reach this server
+  are not built here. The UI never infers that anything is installed.
 
 ## Endpoint
 
@@ -47,8 +49,9 @@ Conclusion used for this implementation:
 (202, no body), `ping`, `tools/list`, `tools/call`. Batches are not accepted
 (removed in 2025-06-18).
 
-An explicit `MCP-Protocol-Version` HTTP header must name `2025-06-18` or
-`2025-03-26`. Unsupported, empty or combined values return HTTP400 before RPC
+An explicit `MCP-Protocol-Version` HTTP header must name `2025-11-25`,
+`2025-06-18` or `2025-03-26`. A request with an `Origin` header from another
+site gets HTTP 403 (#1284). Unsupported, empty or combined values return HTTP400 before RPC
 dispatch, including on GET/DELETE. Authentication and rate limits run first.
 Headerless legacy clients remain accepted, following the stateless fallback in
 the [advertised transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#protocol-version-header).
@@ -59,16 +62,26 @@ can decide whether to proceed. This guard adds no 2026/OAuth conformance claim.
 ### Tools
 
 `tools/list` is built from the #11 registry in `shared/scene-tools.ts`: `move`,
-`resize`, `rotate`, `set material` (with optional `partId`), `add`,
-`place equipment` (see [equipment](equipment.md)), `remove`
-and `regenerate`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
+`resize`, `rotate`, `set_material` (with optional `partId`), `add`,
+`place_equipment` (see [equipment](equipment.md)), `remove`
+and `regenerate`. The old names `set material` and `place equipment` are still accepted in `tools/call`,
+in `submit_ops` and in stored proposals, but are not listed: some assistants
+refuse a tool name with a space. The scene operation is still `set material`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
 property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
-names and schemas are equal. Six MCP tools sit beside them:
+names and schemas are equal. The MCP tools beside them:
 
 - Read: `list_scenes`, `get_scene` (same JSON as `GET /api/scenes/:id`,
   positions and sizes in metres, status, `provenance` and `revision`),
   `get_object`, `changes_since` (the batches in the scene log after a revision,
-  the same as `GET /api/scenes/:id/ops?since=`).
+  the same as `GET /api/scenes/:id/ops?since=`). Without `since`, it starts at
+  the revision this token last read. `list_scenes` adds `pushedRevision` to a
+  scene whose owner has pushed changes this token has not read.
+- `return_changes` `{ sceneId, document }`: hands back edits to a published take
+  as `scenographist.external-return/1` (`docs/external-return.md`). It never
+  changes the scene; see Live link exchange below.
+- `report_changes` `{ sceneId, revision, application, version, result }`: what
+  the application did with a revision this token has read (`applied`, `partly`
+  or `failed`). Both need a write token.
 - `submit_ops` `{ sceneId, baseRevision, calls: [{ tool, input }] }`: several
   registry calls as one batch. When an object a call targets changed in the log
   since `baseRevision` (the log's object filter), nothing is applied, the
@@ -81,6 +94,37 @@ names and schemas are equal. Six MCP tools sit beside them:
   last exchange time and revision where the last read or applied write left
   them, so the Connect directory's "last exchange" stays the last successful one (#141).
 - `apply_proposal` `{ proposalId, rows? }`: the second step of a paid call.
+- Around the scene (#1287, `worker/services/mcp/workspaceTools.ts`):
+
+  | Tool | Permission | Runs |
+  | --- | --- | --- |
+  | `list_projects` | `scenes:read` | `listProjects`, as the projects page |
+  | `create_project` | `projects:write` | `createProject`, as `POST /api/projects` |
+  | `create_scene` | `projects:write` | `createSceneWithTake`, as `POST /api/projects/:id/scenes` |
+  | `list_takes` | `scenes:read` | `listTakes`, without the author |
+  | `plan_export` | `export` | `planExport`, writes nothing |
+  | `create_export` | `export` | `createExport`, returns the package id at once |
+  | `get_export` | `export` | `packageView`, plus a download link when finished |
+  | `get_job` | `scenes:read` | `getJob`, without the prompt or file addresses |
+  | `list_publications` | `export` | `listPublications` (#1127) |
+  | `get_publication` | `export` | `requirePublication`, plus a download link |
+  | `acknowledge_publication` | `export` | `acknowledgePublication`; see [take-publication.md](take-publication.md#connector-tools-1127) |
+
+  `create_export` spends the same request budget (`RL_GENERATION`) and obeys
+  the same open-package bound as the Export button. An optional `requestId`
+  makes a repeat return the first package; it belongs to that connection only.
+  A connection limited to a project cannot start projects and starts scenes in
+  its own project only; one limited to a scene can do neither.
+
+  Plan rules for connectors (#1277) are not decided. `assertPlanAllowsTool` in
+  `worker/services/mcp/planGate.ts` is the one place to add them; it allows
+  everything today. Checks the app's services make already apply.
+
+**Download links.** `GET /api/package-downloads/:token` (`HEAD` too) gives one package or one publication as a ZIP. The signed token names the package, the account and the
+connection that asked, and lasts ten minutes. Each use checks again that the
+connection is live, still has `export`, still reaches the scene, and that the
+scene is not deleted. Every refusal is the same 404. The link is a credential
+while it lasts: anyone who has it can download that one package.
 
 Every call runs through `applyCommand` in `worker/services/sceneCommands.ts`
 (#11) with source `mcp`: the same re-plan against the current scene and
@@ -95,7 +139,17 @@ can set provenance (the strict schemas refuse it); the server derives it.
 
 Free calls apply in one step and report `cost: "free"` per row.
 
-### Paid calls (regenerate) and who confirms them
+Every tool has a title, the hints `readOnlyHint`, `destructiveHint`,
+`idempotentHint` and `openWorldHint`, and an output schema
+(`worker/services/mcp/tools.ts`, #1284). `destructiveHint` is true for every
+tool that replaces or removes something, even though the app can undo it.
+Hints are advice to the assistant; the server checks permission itself. The
+output schema covers the refusal shape `{ error, details }` as well, because
+the official client library checks results that have `isError` set too. A
+missing or wrong value in a call is a tool error with `status: 400`, so the
+assistant can read it and correct itself.
+
+### Paid calls (regenerate, generate_object) and who confirms them
 
 A call list containing `regenerate` is two-step. The first call plans and
 prices it with the #9 price table (`candidatePrice` in `services/dress.ts`), stores
@@ -112,6 +166,25 @@ Who may make the second step (decided here):
   optional `{ rows, prices }`) or rejects it. Afterwards `apply_proposal` reports
   `status: "applied"` or a 409 for a rejected proposal.
 
+A sign-in connection can never make the second step (#1288): `tokenMaySpend`
+refuses it even if its row says it may spend.
+
+`generate_object` (#1288, permission `generate`) proposes a grey shape and one
+generated model for it. It is one call, not part of `submit_ops`, and the
+command rail is never offered it. Approving it writes one `add` through the
+revision guard and starts one job through `newCandidate`. If that job cannot
+start, the shape is taken out again and the proposal waits. When nobody can say
+whether it started, the shape stays and nothing is offered again.
+
+`generate_scene` (`generate`) and `render_still` (`render`) are listed but
+always refuse with `status: 503, reason: "price_missing"`: `pricing.ts` has no
+row for either. A test fails when a row is added, so the tool is wired then.
+
+The job reserves its credits when it is created, and the balance and the plan are
+checked before the shape is added, as for every other job. Still missing:
+
+- No moderation runs on the prompt (#1256).
+
 Either way the apply goes through `applyCommand` with source `mcp`, so the job
 starts through the #9 jobs service (`newCandidate`), and it counts once towards
 the limit for generation requests. The credits charged are the ones the proposal
@@ -127,6 +200,17 @@ wait as a new proposal (`restProposalId`) that needs an approval of its own;
 named, and not offered again. Asking again gives the same account. An object
 whose earlier result is unknown blocks the whole proposal before anything starts.
 
+A pending proposal expires after 7 days (`PROPOSAL_DAYS`), or when the token
+that made it is revoked (#1094). It is then refused with 409 and the reason, by
+the app and by `apply_proposal`. Expiry is worked out when the row is read, and
+again in the statement that claims it, so no scheduled job is needed. The
+stored status stays `pending`. An expired one is listed with its
+`expiredReason` until it is 14 days old or dismissed with `/reject`.
+
+The scene's open Studio is told of each new, applied or rejected proposal with
+`{type: "proposal"}` and shows the list. `/api/dashboard/needs-you` counts those
+that can still be approved in `proposals`.
+
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
 
@@ -134,14 +218,20 @@ returns `{ resync: true }`: re-read the scene with `get_scene`.
 
 Session-cookie routes only (a bearer token cannot mint another token):
 
-- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, projectId?, access?: read|write, allowSpending?, expiresInDays? }`
+- `POST /api/tokens` `{ label, clientKind: claude|chatgpt|unreal|blender|unity|godot|other, sceneId?, projectId?, access?: read|write, scopes?, allowSpending?, expiresInDays? }`
   returns the token once; only its SHA-256 is stored. New tokens expire after 30 days by default, or after a specified whole number of days from 1 to 30. Existing indefinite tokens remain valid until revoked.
 - Scope (#142, migration `0017_api_token_scopes.sql`):
-  - `access: "read"` can call only `list_scenes`, `get_scene`, `get_object`
-    and `changes_since`; `tools/list` offers only those, and any other tool
-    is a 403 tool error. A read token cannot have `allowSpending`.
+  - `access: "read"` can call only the tools that need `scenes:read`;
+    `tools/list` offers only what the token may call, and any other tool is a
+    403 tool error. A read token cannot have `allowSpending`.
   - `access: "write"` is the default, so tokens created before the migration
     keep exactly what they had.
+    - `scopes` (#1287, migration `0112_connector_scopes.sql`) adds
+    `projects:write` and `export`, and (#1288) `generate` and `render`, listed
+    in `shared/connector-scopes.ts`.
+    None is given unless asked for, and tokens made before have none.
+    `projects:write` and `generate` need `access: "write"`. A tool called without its
+    permission is a 403 tool error whose `details.permission` names it.
   - `projectId` limits the token to that project's scenes (404 elsewhere,
     like another user's scene); `sceneId` still limits it to one scene, and
     must belong to `projectId` when both are given.
@@ -151,7 +241,7 @@ Session-cookie routes only (a bearer token cannot mint another token):
     and Scenes (All my scenes / one project).
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
-- `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;
+- `GET /api/live-links/proposals?sceneId=` lists pending and recently expired proposals;
   `POST /api/live-links/proposals/:id/approve` and `/reject` decide them.
 
 A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.
@@ -187,13 +277,15 @@ The supported flow is the minimum the profile requires:
   authorize path). The consent page names the client and the redirect host,
   and lets the user pick All my projects or one project, and narrow
   write to read. The form post must come from the app's own origin.
-- **Scopes.** `scenes:read` maps to a read grant (the four read tools);
+- **Scopes.** `scenes:read` maps to a read grant (the read tools);
   `scenes:write` to a write grant. An OAuth read token calling an editing tool
   gets HTTP 403 with `error="insufficient_scope", scope="scenes:read scenes:write"`.
   Unknown tool names and malformed RPC calls receive protocol errors without a
   scope challenge. Authenticated notifications have no response body or scope challenge.
-  `offline_access` is ignored; there is no other scope, and nothing maps to
-  admin or account routes.
+  `offline_access` is ignored. `projects:write`, `export`, `generate` and `render`
+  (#1287, #1288) are the only others; the consent page shows a box for each one asked for, and the
+  grant holds those left ticked. A refresh can drop a permission, never add
+  one. Nothing maps to admin or account routes.
 - **Tokens.** `POST /api/oauth/token` (`authorization_code`, `refresh_token`).
   The access token (`sgo_…`) lives one hour, the refresh token (`sgr_…`) 30
   days and rotates on every use. A grant is one `api_tokens` row (label = the
@@ -217,30 +309,98 @@ client metadata document.
 
 ## Link state
 
-`GET /api/live-links?sceneId=` (session cookie) returns one row per client kind
-(Blender, Unreal Engine, Unity): `not installed` (no live token),
-`waiting` (no recent scene read), `connected` (seen within 5 minutes at the
-current revision), `out of sync` (behind the revision, or with a conflict).
-These legacy API values remain compatible. UI labels are No token, Waiting for scene
-read, Scene read recently and Needs synchronization. They describe recorded token
-activity, with a fresh read on tab opening and a five-second refresh while the
-tab is mounted; a successful scene read does not prove a receiving application imported
-the scene or that an add-on is installed.
-`pendingOut` = revisions the tool has not read; `pendingIn` = changes the tool
-sent that were refused as conflicts.
+`GET /api/live-links?sceneId=` (session cookie) returns one row per live
+connection that can reach the scene (#1283), app token or sign-in, newest first
+and at most 50. No connection means no row, except one whose access `ended` while
+the owner still has its returned changes to answer. Each has its `id`, `kind`, `label`,
+`signIn` and `state`: `waiting` (no recent scene read), `connected` (seen
+within 5 minutes at the current revision) or `out of sync` (behind the
+revision, with a conflict, or with returned changes waiting). The UI says Waiting for scene read, Scene read
+recently and Needs synchronization. A row describes what the connection last
+read. It does not prove that an application imported the scene.
+
+`kind` is claude, chatgpt, unreal, blender, unity, godot or other. A person
+picks it for a token. For a sign-in it comes from the web address the code is
+sent to (`applicationForRedirect`), never from the name the client gives. The
+addresses for Claude and ChatGPT are not yet confirmed by a real sign-in; if
+one is wrong the row reads Other MCP client, and nothing else changes. The
+database keeps the newer kinds in `api_tokens.application`, because the check
+on `client_kind` allows four values.
+
+`pendingOut` = revisions in the scene's log that the tool has not read (`resync`
+when the log no longer reaches back that far); `pendingIn` = returned changes
+waiting for the owner.
+
+### Live link exchange (#1126)
+
+Session cookie only; `:id` is a connection of the account. Neither push nor pull changes the scene.
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/live-links/:id/push` `{ sceneId }` | Marks the unread changes as offered. Nothing is sent to the tool: it collects them with `changes_since`. 409 when this connection has not read the scene or its access ended |
+| `POST /api/live-links/:id/pull` `{ sceneId }` | The oldest 10 changes this connection returned, each value compared as Sent, Current and Returned (#561) |
+| `POST /api/live-links/changes/:id/accept` `{ revision, returnDigest, changes: [{ id, field }] }` | Writes the chosen values as one edit, at the revision they were compared with. This finishes the return; values left out are not kept |
+| `POST /api/live-links/changes/:id/reject` | Keeps the scene as it is |
+
+- **Repeats.** The same change sent again is the same row, whatever was decided.
+  An accept whose answer was lost is recognised from the scene's log.
+- **Stale.** A scene that moved on since the comparison gives 409 with
+  `currentRevision`. A value changed on both sides cannot be accepted.
+- **Deletion.** Leaving an object out changes nothing. An explicit deletion is
+  shown and held; the owner deletes the object in Studio.
+- **Limits.** 20 waiting changes per scene and tool; 512 KB each.
+- **Conflicts.** A refused `submit_ops` keeps the scene's value and the tool's
+  value for the owner. The tool's answer names only the objects.
+- **Receiver record.** One per token and scene: what was pushed, whether it was
+  read, and what the tool reported. A report is the tool's own word.
+
+An object whose ID the tool lost cannot be matched here. Use Review a return in
+Takes for that. No add-on for Blender, Unreal Engine or Unity exists, and which
+one comes first is the owner's decision. `worker/test/live-exchange.test.ts`
+plays the tool itself, so it shows nothing about a real application.
 
 ## Rate limiting
 
 `RL_MCP` (120 requests / 60 s per user) applies to `/api/mcp`, which is exempt
 from `RL_DEFAULT`; exhausting it does not affect the browser session's budget.
 
-## Current specification boundary (updated 2026-12-09)
+## Current specification boundary (updated 2026-12-26)
 
-The transport still negotiates 2025-06-18/2025-03-26 and is not a claim of full
-[2026-07-28 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-conformance. Authorization follows the 2026-07-28 profile as described above,
-alongside the static app tokens for configured-header clients. No installed
-Blender/Unreal/Unity or claude.ai connection is claimed from an HTTP fixture test.
+The transport negotiates 2025-11-25, 2025-06-18 and 2025-03-26. Authorization
+follows the 2026-07-28 profile as described above, alongside the app tokens for
+clients that send a set header. No installed Blender, Unreal, Unity, claude.ai
+or ChatGPT connection is claimed from an HTTP fixture test.
+
+`tests/e2e/mcp-client-conformance.spec.ts` runs the official client library
+(`@modelcontextprotocol/sdk`, pinned in `package.json`, used by tests only)
+against the local Worker in CI: initialise at 2025-11-25, list, one read, one
+free edit and one refusal.
+
+### 2026-07-28 transport: not served
+
+The published revision was read on 2026-12-26 from the specification's own
+repository (its schema, changelog, transport and tools pages). It says:
+
+- There is no `initialize` handshake and no session. Each request names its
+  revision and client capabilities in `_meta`, and `server/discover` must be
+  answered.
+- `Mcp-Method` and, for calls that name something, `Mcp-Name` headers are
+  required and must agree with the body.
+- Results carry `resultType`; list results carry `ttlMs` and `cacheScope`.
+- `ping` and the GET stream are gone. An unknown method is HTTP 404.
+- An unsupported revision is HTTP 400 with JSON-RPC code -32022, and a header
+  that does not match the body is -32020.
+
+What this server does with it: a request that names 2026-07-28 gets HTTP 400
+with code -32600, and nothing runs. The Claude Code record below shows one
+client version falling back to `initialize` after that answer.
+
+Not verified:
+
+- That any client works with this server at 2026-07-28. None can: it is not served.
+- That other clients fall back when they get this answer.
+- Whether Claude or ChatGPT asks for 2026-07-28 today. The client library
+  pinned here asks for 2025-11-25 at most, so it cannot test the newer revision.
 
 ## Claude Code client check (#142, local, 2026-12-09)
 
@@ -332,5 +492,5 @@ loopback and HTTPS callback origins and an unregistered-origin refusal.
 ```sh
 npm run check
 npm run test:worker -- worker/test/mcp.test.ts worker/test/mcp-oauth.test.ts worker/test/connect-contract.test.ts --maxWorkers=2
-SCENOGRAPHIST_E2E_PORT=50672 npx playwright test tests/e2e/mcp-oauth.spec.ts tests/e2e/mcp-links.spec.ts --max-failures=1
+SCENOGRAPHIST_E2E_PORT=50672 npx playwright test tests/e2e/mcp-client-conformance.spec.ts tests/e2e/mcp-oauth.spec.ts tests/e2e/mcp-links.spec.ts --max-failures=1
 ```
