@@ -162,7 +162,7 @@ describe("propose", () => {
         lower,
         { tool: "resize", input: { id: "platform-a", size: { width: 2, depth: 2, height: 0.8 } } },
         { tool: "rotate", input: { id: "platform-b", rotation: { x: 0, y: 90, z: 0 } } },
-        { tool: "set material", input: { id: "proscenium", material: "oak" } },
+        { tool: "set_material", input: { id: "proscenium", material: "oak" } },
         { tool: "add", input: { kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } } },
         { tool: "remove", input: { id: "platform-b" } },
         { tool: "regenerate", input: { id: "proscenium", quality: "final" } },
@@ -356,7 +356,7 @@ describe("rules, where no model may run", () => {
 describe("apply and undo", () => {
   it("applies the checked rows as one rail batch, one take, one command row", async () => {
     const takes = await takeCount();
-    const res = await apply([lower, { tool: "set material", input: { id: "proscenium", material: "oak" } }]);
+    const res = await apply([lower, { tool: "set_material", input: { id: "proscenium", material: "oak" } }]);
     expect(res.status).toBe(201);
     const body = (await res.json()) as { command: { id: string; batchRevision: number }; summary: string; takeId: string };
     expect(body.summary).toBe("move Ring truss, height 9.0 m to 7.5 m, free; set material Proscenium frame, material brushed steel to oak, free");
@@ -423,7 +423,7 @@ describe("apply and undo", () => {
       lower,
       { tool: "resize", input: { id: "platform-a", size: { width: 2, depth: 2, height: 0.8 } } },
       { tool: "rotate", input: { id: "platform-b", rotation: { x: 0, y: 90, z: 0 } } },
-      { tool: "set material", input: { id: "proscenium", material: "oak" } },
+      { tool: "set_material", input: { id: "proscenium", material: "oak" } },
       { tool: "add", input: { id: "col", kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } } },
     ]);
     expect(applied.status).toBe(201);
@@ -592,7 +592,7 @@ describe("one command per operation id, and no undo over later edits (#552)", ()
     ["moved again", [{ type: "move", id: "truss", position: { x: 1, y: 8, z: 0 } }]],
     ["removed", [{ type: "remove", id: "truss" }]],
   ])("refuses undo when the object was %s, names it and keeps the later edit", async (_name, ops) => {
-    const id = await commandOf(await apply([lower, { tool: "set material", input: { id: "proscenium", material: "oak" } }]));
+    const id = await commandOf(await apply([lower, { tool: "set_material", input: { id: "proscenium", material: "oak" } }]));
     await edit(user, scene.id, ops as never);
     const later = await getScene(user, scene.id);
     const res = await undo(id);
@@ -688,12 +688,12 @@ describe("scene tools registry", () => {
     move: { good: [{ id: "a", position: { x: 1, y: 2, z: 3 } }], bad: [{ id: "a" }, { id: "a", position: { x: 1, y: 2 } }, { id: "a", position: { x: 1, y: 2, z: 3 }, extra: 1 }] },
     resize: { good: [{ id: "a", size: { width: 1, depth: 2, height: 3 } }], bad: [{ id: "a", size: { width: 1 } }, { size: { width: 1, depth: 2, height: 3 } }] },
     rotate: { good: [{ id: "a", rotation: { x: 0, y: 90, z: 0 } }], bad: [{ id: "a", rotation: { y: 90 } }] },
-    "set material": { good: [{ id: "a", material: "oak" }, { id: "a", material: null }], bad: [{ id: "a" }, { id: "a", material: 3 }] },
+    set_material: { good: [{ id: "a", material: "oak" }, { id: "a", material: null }], bad: [{ id: "a" }, { id: "a", material: 3 }] },
     add: {
       good: [{ kind: "wall", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }],
       bad: [{ kind: "spaceship", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }, { kind: "wall", name: "W" }],
     },
-    "place equipment": {
+    place_equipment: {
       good: [{ type: "lighting-bar" }, { type: "projector", id: "p", name: "Main", on: "s", turn: 10, position: { x: 0, y: 1, z: 0 } }, { type: "led-screen", size: { width: 4, depth: 0.1, height: 2 } }],
       bad: [{}, { type: "spaceship" }, { type: "truss", length: 6 }, { type: "speaker-point", side: "top" }, { type: "truss", size: { width: 0, depth: 1, height: 1 } }, { type: "truss", turn: 400 }, { type: "light-wash", along: -1 }],
     },
@@ -734,17 +734,17 @@ describe("scene tools registry", () => {
 
 describe("placing equipment (#1154)", () => {
   const rig = [
-    { tool: "place equipment", input: { type: "lighting-bar", id: "bar" } },
-    { tool: "place equipment", input: { type: "light-fresnel", id: "f1", on: "bar" } },
-    { tool: "place equipment", input: { type: "light-fresnel", id: "f2", on: "bar" } },
+    { tool: "place_equipment", input: { type: "lighting-bar", id: "bar" } },
+    { tool: "place_equipment", input: { type: "light-fresnel", id: "f1", on: "bar" } },
+    { tool: "place_equipment", input: { type: "light-fresnel", id: "f2", on: "bar" } },
   ];
   const rowCalls = (rows: PlanRow[]) => rows.map((r) => (r.kind === "choice" ? null : r.call));
 
   it("refuses equipment under the id of an object the same request removes, in either order", () => {
-    const id = scene.objects[0].id, calls = [{ tool: "remove", input: { id } }, { tool: "place equipment", input: { type: "led-screen", id } }];
+    const id = scene.objects[0].id, calls = [{ tool: "remove", input: { id } }, { tool: "place_equipment", input: { type: "led-screen", id } }];
     for (const order of [calls, [...calls].reverse()]) {
       const { rows } = planCommands(scene, order, null, { regenerateCredits: () => 0 });
-      expect(rows.find((r) => r.kind !== "choice" && r.tool === "place equipment")).toMatchObject({ kind: "blocked", reason: "Object id already exists" });
+      expect(rows.find((r) => r.kind !== "choice" && r.tool === "place_equipment")).toMatchObject({ kind: "blocked", reason: "Object id already exists" });
     }
   });
 
@@ -803,7 +803,7 @@ describe("placing equipment (#1154)", () => {
 
   it("shows why a piece cannot be placed, and waits when it names an unclear object", () => {
     const plan = (input: object, ambiguity: { phrase: string; candidates: string[] } | null = null) =>
-      planCommands(scene, [{ tool: "place equipment", input }], ambiguity, { regenerateCredits: () => 0 });
+      planCommands(scene, [{ tool: "place_equipment", input }], ambiguity, { regenerateCredits: () => 0 });
     expect(plan({ type: "light-wash" }).rows[0]).toMatchObject({ kind: "blocked", reason: "A light needs a lighting bar or truss. Add one first." });
     expect(plan({ type: "light-wash", on: "truss" }).rows[0]).toMatchObject({ kind: "blocked", reason: "Ring truss is not a lighting bar" });
     const unclear = plan({ type: "seating", on: "platform-a" }, { phrase: "the platform", candidates: ["platform-a", "platform-b"] });

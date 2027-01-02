@@ -120,6 +120,7 @@ export async function sweepRevocations(env: WithdrawalEnv, nowMs: number): Promi
      UNION ALL SELECT 'review-link', id, user_id, NULL FROM review_links WHERE revoked_at >= ?1
      UNION ALL SELECT 'admin-grant', id, user_id, NULL FROM admin_grants WHERE revoked_at >= ?1
      UNION ALL SELECT DISTINCT 'file-check', revision, tenant_id, project_id FROM project_media_versions WHERE state = 'revoked' AND updated_at >= ?3
+     UNION ALL SELECT 'package-link', id, user_id, NULL FROM package_share_grants WHERE revoked_at >= ?1
      LIMIT ?2`,
   ).bind(from, SWEEP_LIMIT + 1, Date.parse(from)).all<{ kind: WithdrawalTarget["kind"]; id: string; user_id: string; project_id: string | null }>();
   if (results.length > SWEEP_LIMIT) throw new Error("Too many recent revocations for one sweep");

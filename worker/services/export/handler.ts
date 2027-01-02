@@ -180,6 +180,8 @@ export async function handleExportMessage(
         // here would remove that delivery's manifest file.
         const current = await env.DB.prepare("SELECT status, error FROM export_files WHERE id = ?")
           .bind(file.id).first<{ status: string; error: string | null }>();
+        // The package was deleted while this was being stored (#1098). No row is left to record a clean-up on.
+        if (!current) await env.BUCKET.delete(file.r2_key);
         // Recovery may also have given the file up while this late delivery
         // was writing it, or a duplicate delivery may have failed it: the
         // package is settled without it. Whatever the cause, a failed file

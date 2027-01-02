@@ -141,7 +141,8 @@ export const HISTORY_PAGE = 50;
 export async function creditHistory(db: D1Database, userId: string, before?: number) {
   const { results } = await db.prepare(
     `SELECT seq, kind, microcredits, job_id, expires_at, created_at FROM credit_ledger
-      WHERE user_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
+      WHERE user_id = ? AND seq < ? AND NOT (kind = 'refund' AND microcredits = 0 AND payment_amount = 0) -- rejected before anything was taken
+      ORDER BY seq DESC LIMIT ?`,
   ).bind(userId, before ?? Number.MAX_SAFE_INTEGER, HISTORY_PAGE + 1)
     .all<{ seq: number; kind: string; microcredits: number; job_id: string | null; expires_at: number | null; created_at: number }>();
   const page = results.slice(0, HISTORY_PAGE);

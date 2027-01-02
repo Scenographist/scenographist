@@ -7,7 +7,7 @@ import { sceneRequest } from "../services/scene";
 import { WorkSessions } from "../services/sessions";
 import { Hono } from "hono";
 import { z } from "zod";
-import type { AppEnv } from "../env";
+import type { AppEnv, Env } from "../env";
 import type { ProjectListItem } from "../../shared/schema";
 import { PROJECT_MODES } from "../../shared/plans";
 import { noRoom, requireEntitlement, room } from "../services/entitlements";
@@ -26,7 +26,7 @@ const projects = new Hono<AppEnv>();
  * which was merged into the stored record and desynced a project's id from the
  * key it was indexed under.
  */
-const createProjectSchema = z
+export const createProjectSchema = z
   .object({
     title: z.string().min(1, "Title is required").max(200),
     category: z.enum([
@@ -91,10 +91,9 @@ async function ownedProject(
 
 const projectListQuery = z.object({ ...pageQuery, category: createProjectSchema.shape.category.optional(), status: z.enum(["draft", "active", "completed"]).optional() });
 
-projects.get("/api/projects", async (c) => {
-  const query = projectListQuery.safeParse(c.req.query());
-  if (!query.success) throw badRequest(query.error.issues[0].message);
-  const { limit, q, category, status, cursor } = query.data;
+/** The account's projects, newest work first: the projects page and the connector tool (#1287). */
+export async function listProjects(env: Env, userId: string, query: z.infer<typeof projectListQuery> = {}): Promise<Page<ProjectListItem>> {
+  const { limit, q, category, status, cursor } = query;
   const after = cursor === undefined ? null : readCursor(cursor);
   if (cursor !== undefined && !after) throw badRequest("Unknown cursor");
   // A draft with a scene is being worked on, so it reads active (#1087).
@@ -102,7 +101,7 @@ projects.get("/api/projects", async (c) => {
   // Work in a scene is work in its project (#353): the project's updated time
   // is its own or its newest scene's, whichever is later. Read, not written, so
   // an edit costs no second write and a project without scenes keeps its time.
-  const { results } = await c.env.DB.prepare(
+  const { results } = await env.DB.prepare(
     // SQLite takes the bare title and bounds from the row that holds the MAX.
     `SELECT p.id, p.title, p.category, CASE WHEN p.status = 'draft' AND w.scenes > 0 THEN 'active' ELSE p.status END AS status, MAX(p.updated_at, COALESCE(w.at, '')) AS at,
        COALESCE(w.scenes, 0) AS scenes, w.title AS last_title, w.bounds AS last_bounds
@@ -111,16 +110,16 @@ projects.get("/api/projects", async (c) => {
        WHERE user_id = ?1 AND ${liveScene("scenes.id")} GROUP BY project_id) w ON w.project_id = p.id
      WHERE p.user_id = ?1 AND ${liveProject("p.id")}`,
   )
-    .bind(c.get("userId"))
+    .bind(userId)
     .all<{ id: string; title: string; category: string; status: string; at: string; scenes: number; last_title: string | null; last_bounds: string | null }>();
   const page = takePage(
     results.filter((p) => titleHas(p.title, q) && (!category || p.category === category) && (!status || p.status === status)),
     limit ?? results.length, after,
   );
-  const rows = await c.env.DB.prepare(
+  const rows = await env.DB.prepare(
     `SELECT * FROM projects WHERE user_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${liveProject("projects.id")}`,
   )
-    .bind(c.get("userId"), JSON.stringify(page.items.map((p) => p.id)))
+    .bind(userId, JSON.stringify(page.items.map((p) => p.id)))
     .all<ProjectRow>();
   const found = new Map(rows.results.map((row) => [row.id, row]));
   const items = page.items.flatMap((p): ProjectListItem[] => {
@@ -131,7 +130,13 @@ projects.get("/api/projects", async (c) => {
       lastScene: p.last_title === null ? null : { title: p.last_title, footprint: JSON.parse(p.last_bounds!) },
     }] : []; // deleted since the first read
   });
-  return c.json(limit === undefined ? items : { ...page, items } satisfies Page<ProjectListItem>);
+  return { ...page, items };
+}
+projects.get("/api/projects", async (c) => {
+  const query = projectListQuery.safeParse(c.req.query());
+  if (!query.success) throw badRequest(query.error.issues[0].message);
+  const page = await listProjects(c.env, c.get("userId"), query.data);
+  return c.json(query.data.limit === undefined ? page.items : page);
 });
 
 /** The project with its status and time as read: both also follow its scenes (#1087, #353). */
@@ -149,19 +154,16 @@ async function asRead(db: D1Database, row: ProjectRow) {
 projects.get("/api/projects/:id", async (c) =>
   c.json(await asRead(c.env.DB, await ownedProject(c.env.DB, c.req.param("id"), c.get("userId")))));
 
-projects.post("/api/projects", async (c) => {
-  const body = await parseBody(await c.req.json().catch(() => null), createProjectSchema);
-  const userId = c.get("userId");
-
+export async function createProject(env: Env, userId: string, body: z.infer<typeof createProjectSchema>) {
   // Checked against the plan the Stripe webhook recorded, never what the client says.
-  await requireEntitlement(c.env, userId, "project.modes", body.chatType);
-  const account = await requireEntitlement(c.env, userId, "project.count", 1);
+  await requireEntitlement(env, userId, "project.modes", body.chatType);
+  const account = await requireEntitlement(env, userId, "project.count", 1);
   const free = room(account, "project.count");
 
   const id = projectId();
   const timestamp = now();
 
-  const row = await c.env.DB.prepare(
+  const row = await env.DB.prepare(
     `INSERT INTO projects (id, user_id, title, category, chat_type, status,
                            design_intent, spatial_constraints, instructions,
                            created_at, updated_at)
@@ -183,8 +185,12 @@ projects.post("/api/projects", async (c) => {
     )
     .first<ProjectRow>();
 
-  if (!row) throw await noRoom(c.env, account, "project.count") ?? new ApiError(500, "Failed to create project");
-  return c.json(toProject(row), 201);
+  if (!row) throw await noRoom(env, account, "project.count") ?? new ApiError(500, "Failed to create project");
+  return toProject(row);
+}
+projects.post("/api/projects", async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), createProjectSchema);
+  return c.json(await createProject(c.env, c.get("userId"), body), 201);
 });
 
 projects.patch("/api/projects/:id", async (c) => {

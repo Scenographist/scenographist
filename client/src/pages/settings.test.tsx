@@ -1,5 +1,6 @@
 // Settings (#355): the signed-in identity, the storage reading and the app version, against synthetic users and fixture responses only.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EXTRA_SCOPE_IDS } from "@shared/connector-scopes";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
@@ -284,8 +285,8 @@ it("has no control without an effect: real destinations are links, the rest is s
   expect(page.textContent).not.toMatch(/Birth Year/i);
   expect(within(page).queryByTestId("button-manage-account")).toBeNull();
 
-  // The one switch is the token form's spending permission.
-  expect(within(page).getAllByRole("switch").map((el) => el.dataset.testid)).toEqual(["switch-token-allow-spending"]);
+  // The only switches are the token form's permissions.
+  expect(within(page).getAllByRole("switch").map((el) => el.dataset.testid)).toEqual(["switch-token-allow-spending", ...EXTRA_SCOPE_IDS.map((id) => `switch-token-scope-${id.replace(":", "-")}`)]);
   expect(page.textContent).not.toMatch(/Density|Starry|Code Blocks|Previews/i);
   // Reset still does something: it puts the theme back.
   fireEvent.click(screen.getByTestId("button-theme-light"));

@@ -61,9 +61,10 @@ describe("rate limiting", () => {
   });
 
   it("keeps separate buckets for separate addresses", async () => {
+    // Another account for each address: one account has its own limit (account-protection.test.ts).
     const attempt = (ip: string) =>
       request("/api/auth/login", {
-        ...json("POST", { email: "nobody@example.com", password: "guess" }),
+        ...json("POST", { email: `nobody-${ip}@example.com`, password: "guess" }),
         headers: { "Content-Type": "application/json", "cf-connecting-ip": ip },
       });
 
@@ -89,7 +90,7 @@ describe("registration shares the auth limit", () => {
               ...json("POST", { email: `over-limit-${ip}-${i}@example.test`, password: "test-password-123" }),
               headers,
             })
-          : await request("/api/auth/login", { ...json("POST", { email: "nobody@example.test", password: "guess" }), headers });
+          : await request("/api/auth/login", { ...json("POST", { email: `nobody-${ip}@example.test`, password: "guess" }), headers });
       statuses.push(res.status);
     }
     return statuses;

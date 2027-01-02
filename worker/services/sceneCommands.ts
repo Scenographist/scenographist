@@ -21,10 +21,10 @@ import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
-import { candidatePrice, dressableObject, newCandidate } from "./dress";
+import { candidatePrice, dressableObject, newCandidate, providerFor } from "./dress";
 import { objectJobs, quoteJob, startRun } from "./jobs";
 import { requireBalance, requireShownPrices, type ShownPrice } from "./job-credits";
-import { studioJobs } from "./pricing";
+import { priceFor, studioJobs } from "./pricing";
 import {
   applyOps,
   blockoutSettings,
@@ -41,9 +41,10 @@ import {
   callRefs,
   callTarget,
   findTool,
+  generateObjectTool,
   parseToolCall,
   sceneTools,
-  type ToolCall,
+  type ConnectorCall,
 } from "../../shared/scene-tools";
 import { resized } from "../../shared/resize";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
@@ -61,7 +62,7 @@ export interface Change {
 interface RowBase {
   /** Index of the call in the request; the client sends selected calls back. */
   index: number;
-  call: ToolCall;
+  call: ConnectorCall;
   tool: string;
   objectId: string;
   objectName: string;
@@ -100,6 +101,8 @@ export interface PlanContext {
   regenerateCredits: (objectId: string, quality: Quality) => number;
   regenerateProvider?: (objectId: string, quality: Quality) => string | undefined;
   regenerateReference?: (objectId: string, quality: Quality) => boolean | undefined;
+  /** The model of an object that is added in the same call (#1288). Set for connector calls only. */
+  generatePrice?: (quality: Quality) => { credits: number; provider: string };
   newId?: () => string;
 }
 
@@ -113,7 +116,7 @@ export function describeChange(c: Change) {
 }
 export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "changes" | "credits">) {
   const changes = row.changes.map(describeChange).filter((s) => s !== "removed");
-  return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
+  return [`${row.tool.replace(/_/g, " ")} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
 
 const exact = (c: Change, v: Change["before"]) => `${Number(Number(v).toFixed(2))}${c.unit === "°" ? "°" : ` ${c.unit}`}`;
@@ -167,7 +170,7 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
   }
 }
 
-const PLACE = "place equipment";
+const PLACE = "place_equipment";
 /** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
 const orderedOps = (rows: PlanRow[]) => {
   const ops = rows.filter((r): r is OperationRow => r.kind === "operation");
@@ -210,14 +213,14 @@ export function planCommands(
   const newId = context.newId ?? newObjectId;
   let placed = scene;
 
-  const calls = rawCalls.map(parseToolCall);
+  const calls = rawCalls.map((raw) => parseToolCall(raw, !!context.generatePrice));
   const plan = (parsed: ReturnType<typeof parseToolCall>, index: number) => {
     if (!parsed) {
       discarded++;
       return;
     }
     const { tool, input } = parsed;
-    const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
+    const call = { tool: tool.name, input } as ConnectorCall;
     const target = callTarget(input);
     const place = tool.name === PLACE ? (input as PlaceInput) : null, base = place ? placed : scene;
     if (callRefs(input).some((ref) => ambiguous.has(ref))) {
@@ -322,6 +325,17 @@ export function planCommands(
     if (place) placed = next;
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
+    // generate_object: the grey shape, then one job for its model.
+    let credits = 0, provider: string | undefined;
+    if (tool.spendsCredits) {
+      const quality = input.quality as Quality;
+      try {
+        ({ credits, provider } = context.generatePrice!(quality));
+      } catch (e) {
+        return blocked(opId, after!.name, null, e instanceof Error ? e.message : "No price");
+      }
+      changes.push({ field: "model", before: "blockout", after: `new ${quality} candidate`, unit: null });
+    }
     const objectName = object?.name ?? after!.name;
     rows.push({
       kind: "operation",
@@ -333,9 +347,10 @@ export function planCommands(
       op,
       ...(ops.length > 1 ? { ops } : {}),
       changes,
-      credits: 0,
-      free: true,
-      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
+      credits,
+      free: !tool.spendsCredits,
+      ...(provider ? { provider } : {}),
+      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits }),
     });
   };
   const places = (parsed: ReturnType<typeof parseToolCall>) => parsed?.tool.name === PLACE;
@@ -425,7 +440,7 @@ Use only the listed tools and object ids from the scene listing. Lengths are met
 rotations degrees. position is the box centre; "height" of an object usually means
 its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
 its position.y. Objects in "mentions" are the ones the designer picked with @.
-Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
+Use "place_equipment" for sound, projection, lighting, screens, rigging, audience and
 cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
@@ -458,7 +473,13 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 /* -------------------------------------------------------------- services */
 
 /** Prices for every regenerate call, looked up before the pure planner runs. */
-export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
+export async function planContext(
+  env: Env,
+  userId: string,
+  scene: Scene,
+  calls: unknown[],
+  source: CommandSource = "rail",
+): Promise<PlanContext> {
   const prices = new Map<string, Awaited<ReturnType<typeof candidatePrice>>>();
   const held = new Map<string, string>();
   for (const raw of calls) {
@@ -487,6 +508,9 @@ export async function planContext(env: Env, userId: string, scene: Scene, calls:
     },
     regenerateProvider: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.provider,
     regenerateReference: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.reference,
+    ...(source === "mcp"
+      ? { generatePrice: (quality: Quality) => ({ credits: priceFor("object", providerFor(quality), quality).credits, provider: providerFor(quality) }) }
+      : {}),
   };
 }
 
@@ -606,9 +630,9 @@ export interface CommandGuard {
   baseRevision: number;
 }
 export type CommandInput =
-  | { instruction: string; calls: ToolCall[]; guard?: CommandGuard; sessionId?: undefined; prices?: ShownPrice[] }
+  | { instruction: string; calls: ConnectorCall[]; guard?: CommandGuard; sessionId?: undefined; prices?: ShownPrice[] }
   /** A work session applies only free changes; its private request is not copied into a take. */
-  | { instruction?: undefined; calls: ToolCall[]; guard: CommandGuard; sessionId: string; prices?: undefined };
+  | { instruction?: undefined; calls: ConnectorCall[]; guard: CommandGuard; sessionId: string; prices?: undefined };
 export interface ApplyOptions {
   source?: CommandSource;
   /** Counts a command that starts paid work against the limit for generation requests. */
@@ -663,11 +687,13 @@ async function commandJobs(env: Env, userId: string, commandId: string) {
   ).bind(commandId, userId).all<{ id: string; object_id: string | null }>()).results;
 }
 
+const startsJob = (tool: string) => (findTool(tool) ?? generateObjectTool).spendsCredits;
+
 /** Long after any request has ended. Until then a paid call without a job may still be starting. */
 const STARTING_MS = 5 * 60_000;
 
 /** What an earlier delivery of this request recorded, or null. Nothing is written or charged. `ended`: it is known to be over. */
-export async function appliedCommand(env: Env, userId: string, commandId: string, calls: ToolCall[] = [], ended = false): Promise<AppliedCommand | null> {
+export async function appliedCommand(env: Env, userId: string, commandId: string, calls: ConnectorCall[] = [], ended = false): Promise<AppliedCommand | null> {
   const row = await env.DB.prepare(
     `SELECT c.*, t.name AS take_name, t.summary AS take_summary FROM scene_commands c
      LEFT JOIN takes t ON t.id = c.take_id WHERE c.id = ? AND c.user_id = ?`,
@@ -678,7 +704,7 @@ export async function appliedCommand(env: Env, userId: string, commandId: string
   const jobs = await commandJobs(env, userId, commandId);
   const left = [...jobs];
   const missing = calls.flatMap((call, index) => {
-    if (findTool(call.tool)?.operation !== null) return [];
+    if (!startsJob(call.tool)) return [];
     const objectId = callTarget(call.input) ?? "";
     const at = left.findIndex((j) => j.object_id === objectId);
     if (at < 0) return [{ index, objectId }];
@@ -739,7 +765,7 @@ export async function applyCommand(
     batchRevision = next.revision;
   }
   const resumed = batchRevision !== null;
-  const context = await planContext(env, userId, scene, input.calls);
+  const context = await planContext(env, userId, scene, input.calls, source);
   const { rows, discarded } = planCommands(scene, input.calls, null, context);
   if (discarded) throw badRequest("A selected call does not match its tool");
   const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
@@ -752,25 +778,25 @@ export async function applyCommand(
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, orderedOps(rows));
-  const regenerate = operations.filter((r) => !r.op);
-  if (sessionId !== undefined && regenerate.length)
+  const paid = operations.filter((r) => !r.free);
+  if (sessionId !== undefined && paid.length)
     throw new ApiError(409, "This change costs credits. A session applies free changes only.");
   const instruction = input.instruction ?? changeName(operations);
   const quality = (r: OperationRow) => (r.call.input.quality as Quality) ?? "draft";
   // Refuse before any write: a provider that is not configured or is paused, another price than
   // the one shown, a plan or balance with too little left for all of it, or too many requests.
   const check = async () => {
-    for (const r of regenerate) {
-      dressableObject(scene, r.objectId);
+    for (const r of paid) {
+      if (!r.op) dressableObject(scene, r.objectId);
       quoteJob(env, { kind: "object", provider: r.provider, quality: quality(r), referenceKey: r.reference } as never);
     }
-    if (regenerate.length) await assertGeneration(env, userId, ...regenerate.map((r) => r.provider!));
-    const jobs = regenerate.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference }));
+    if (paid.length) await assertGeneration(env, userId, ...paid.map((r) => r.provider!));
+    const jobs = paid.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference }));
     await requireJobs(env, userId, jobs);
-    requireShownPrices(regenerate.map((r) => ({ credits: r.credits, provider: r.provider! })), input.prices);
+    requireShownPrices(paid.map((r) => ({ credits: r.credits, provider: r.provider! })), input.prices);
     await requireBalance(env, userId, jobs);
     // An interrupted delivery was already counted before it wrote its batch.
-    if (regenerate.length && !resumed) await admit?.();
+    if (paid.length && !resumed) await admit?.();
   };
   let refusal: unknown;
   await check().catch((error) => {
@@ -807,7 +833,7 @@ export async function applyCommand(
     .run();
   if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId, input.calls))!;
 
-  const run = await startRun(regenerate, async (r) => {
+  const run = await startRun(paid, async (r) => {
     if (refusal) throw refusal;
     const object = scene.objects.find((o) => o.id === r.objectId);
     if (!object) throw new ApiError(409, "The object is no longer in the scene.");
@@ -831,11 +857,18 @@ export async function applyCommand(
     await env.DB.prepare("DELETE FROM scene_commands WHERE id = ? AND user_id = ?").bind(commandId, userId).run();
     throw run.error;
   }
+  if (run.error && run.nothing && paid.length === operations.length && paid.every((r) => r.op)) {
+    // Only generated objects were asked for and none of them started. Their grey shapes go again:
+    // nobody asked for those alone, and the proposal would add a second one when it is tried again.
+    await undoCommand(env, userId, commandId);
+    progress.started = false;
+    throw run.error;
+  }
   progress.started = true;
   const named = (r: { index: number; objectId: string; objectName: string }) => ({ index: r.index, objectId: r.objectId, objectName: r.objectName });
   const notStarted: NotStartedCall[] = [
     // Only a resumed command gets here with a paid call that can no longer be planned.
-    ...blocked.filter((b) => findTool(b.tool)?.operation === null).map((b) => ({ ...named(b), reason: b.reason })),
+    ...blocked.filter((b) => startsJob(b.tool)).map((b) => ({ ...named(b), reason: b.reason })),
     ...run.notStarted.map(({ item, ...n }) => ({ ...named(item), ...n })),
   ];
   const done = operations.filter((r) => r.op || run.started.some((s) => s.item === r));

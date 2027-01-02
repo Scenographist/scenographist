@@ -8,7 +8,8 @@ Generated objects are always drawn as nominal bounding-box proxies in CAD/BIM fi
 meshes are never written into IFC or DXF. No export calls a provider or a
 Workers AI model, creates a generation job, or spends credits.
 
-See [Package receipts](package-receipts.md) for recording what was delivered and to whom.
+See [Package receipts](package-receipts.md) for recording what was delivered and to whom, and
+[Package links](package-links.md) for letting a recipient download one.
 
 ## API
 

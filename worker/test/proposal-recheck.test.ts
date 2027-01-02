@@ -39,7 +39,7 @@ const waiting = async (instruction: string, picks: { mentions?: string[]; select
   const res = await requestAs(user, `/api/scenes/${scene.id}/commands/propose`, json("POST", { instruction, ...picks }));
   const body = (await res.json()) as { revision: number; rows: PlanRow[] };
   expect(body.rows).toMatchObject([{ kind: "operation" }]);
-  return { instruction, ...picks, calls: [(body.rows[0] as OperationRow).call], reader: "rules", baseRevision: body.revision };
+  return { instruction, ...picks, calls: [(body.rows[0] as OperationRow).call as ToolCall], reader: "rules", baseRevision: body.revision };
 };
 const toolFor = (operation: SceneOp["type"] | null) => sceneTools.find((t) => t.operation === operation)!.name as SceneToolName;
 /** A proposal as a model would have made it. */

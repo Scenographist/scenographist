@@ -10,6 +10,7 @@
 import { accountPlan, limitOf, requireJobKind } from "./services/entitlements";
 import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
+import { notifyJob } from "./services/notifications";
 import { withoutDrawing } from "../shared/drawing/document";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
@@ -17,8 +18,9 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
+import { stayingAccount } from "./db/deleted";
 import { startsFromPicture } from "./services/pricing";
-import { quoteJob, refuseQueuedJob, SCENE_GONE, showStopped } from "./services/jobs";
+import { cancelJob, quoteJob, refuseQueuedJob, SCENE_GONE, showStopped } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
@@ -188,6 +190,7 @@ export async function handleGenerationBatch(
         await refuseQueuedJob(env, stoppedJob(message.body), reason);
         await settleJobCredits(env, message.body.userId, message.body.jobId);
         await publishJob(env, message.body.userId, message.body.jobId);
+        await notifyJob(env, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -289,6 +292,11 @@ export async function startJob(
     .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; quality: Quality | null; request_json: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
+  // Its owner asked for the account to be deleted (#1116): end it here, which gives its credits back.
+  if (!(await env.DB.prepare(`SELECT ${stayingAccount("?")} AS ok`).bind(job.userId).first<number>("ok"))) {
+    await cancelJob(env, job.userId, job.jobId, "The account is being deleted");
+    return "skipped";
+  }
 
   if (!row.provider) throw new ApiError(400, "Stored generation request has no provider");
   // The durable recovery record can redeliver the stored request. A stale or
@@ -322,6 +330,7 @@ export async function startJob(
   if (refusal) {
     await refuseQueuedJob(env, { jobId: job.jobId, userId: job.userId, kind, provider, sceneId: row.scene_id, objectId: row.object_id }, refusal);
     await publishJob(env, job.userId, job.jobId);
+    await notifyJob(env, job.jobId);
     return "skipped";
   }
 
@@ -386,7 +395,7 @@ export async function startJob(
   // Separate SELECT/UPDATE operations allow concurrent consumers to overspend.
   const claimed = await env.DB.prepare(
     `UPDATE generation_jobs SET status = 'running'
-    WHERE id = ? AND user_id = ? AND status = 'queued'
+    WHERE id = ? AND user_id = ? AND status = 'queued' AND ${stayingAccount("generation_jobs.user_id")}
     AND (SELECT COUNT(*) FROM generation_jobs WHERE user_id = ? AND status = 'running') < ?`,
   )
     .bind(job.jobId, job.userId, job.userId, runningCap)
@@ -488,6 +497,7 @@ export async function startJob(
         .run();
       if (ended.meta.changes) await showStopped(env, stoppedJob(job), failure.message);
       await publishJob(env, job.userId, job.jobId);
+      await notifyJob(env, job.jobId);
       throw failure;
     }
     await env.DB.prepare(

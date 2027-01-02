@@ -103,7 +103,8 @@ has:
 What exists today for a user:
 - **An API call only.** A take-scoped engine export is
   `POST /api/scenes/:id/exports` with `options.takeId`. The Export dialog sends
-  no `takeId`, and the MCP server has no export or publish tool.
+  no `takeId`. A connector can set `options.takeId` in `create_export`
+  (#1287); no connector tool publishes.
 - **Publish, an API call only (#316).** `POST /api/takes/:id/publication` seals
   that export's stored files ([Publish route](#publish-route-316)). There is no
   button yet.
@@ -145,7 +146,7 @@ verified shape.
 | --- | --- | --- |
 | Endpoint id in the contract | `scenographist-export` (manifest `publisher.endpoint`) | Anything else, chosen by the receiver (`ReceiverConfig.endpoint`) |
 | Role | Freezes and publishes; never reads the editor | Checks and proposes; never writes back |
-| MCP | `POST /api/mcp` (#142) has **no** publish tool; the test checks `MCP_TOOL_NAMES` | An editor MCP server (Unreal's, Unity's, a community Blender add-on) is a separate local process the agent configures on its own |
+| MCP | `POST /api/mcp` (#142) has **no** publish tool; the test checks `MCP_TOOL_NAMES`. [Three tools](#connector-tools-1127) read a publication and confirm an import | An editor MCP server (Unreal's, Unity's, a community Blender add-on) is a separate local process the agent configures on its own |
 | Secrets | None in the manifest; the test checks there is no URL, token or bearer text | Its own, never sent to Scenographist |
 
 A receiver refuses a delivery that names its own endpoint as the publisher
@@ -212,7 +213,32 @@ come back unchanged on redeploy, and no migration needs reverting.
 **In the app:** Takes → a take's **Publish…** opens the confirm sheet
 (`client/src/components/takes/publish-take.tsx`, steps 1–3 below).
 
-**Not built:** an MCP tool, and any editor add-on or live hand-off.
+**Not built:** any editor add-on or live hand-off.
+
+## Connector tools (#1127)
+
+Three tools on `/api/mcp`, all behind the `export` permission:
+
+- `list_publications { sceneId? }`: published takes the connection can reach.
+- `get_publication { takeId }`: the stored manifest and digest, with a
+  ten-minute link to this publication's archive only
+  ([Download links](mcp.md#tools)).
+- `acknowledge_publication { takeId, publicationId, digest }`: the receiving
+  tool says it imported the publication. Both values must match the stored
+  ones; otherwise it is refused with 409 and nothing is recorded.
+
+An acknowledgement is stored in `publication_acknowledgements` as a Connect
+`ExchangeReceipt` built by `publicationExchangeReceipt`, with the connection's
+id as `connectionId`. There is one per connection and publication; a repeat
+answers `unchanged` with the first receipt. The owner reads them as
+`acknowledgements` in `GET /api/takes/:id/publication`. No screen shows them yet.
+
+An acknowledgement is what the tool said. It does not prove the import.
+
+**`target` stays `null` here too.** `approvedReceiptTarget` in
+`worker/services/take-publish.ts` is the only thing that may fill it, and it
+returns null because the owner has approved no rule. The name a connection
+gives itself is not used.
 
 **Evidence:**
 - `worker/test/take-publish.test.ts`:

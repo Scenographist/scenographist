@@ -278,7 +278,7 @@ describe("rail", () => {
     await within(panel).findByText("The reveal");
     await within(panel).findByText("Harbour light");
     const rows = Array.from(panel.querySelectorAll("li")).map((row) => row.querySelector("a, button")?.querySelector("span")?.textContent);
-    expect(rows).toEqual(["Search", "Studio", "New scene", "Renders", "Harbour light", "Files", "+ New session", "The reveal", "All sessions", "Apps", "Tasks", "Help", "Settings", "Operations", "Sign out"]);
+    expect(rows).toEqual(["Search", "Studio", "New scene", "Renders", "Harbour light", "Files", "+ New session", "The reveal", "All sessions", "Apps", "Tasks", "Notices", "Help", "Settings", "Operations", "Sign out"]);
     // The first row has the focus, and Search opens Commands and gives the focus back to More.
     await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("menu-commands"));
     fireEvent.click(within(panel).getByTestId("menu-commands"));
@@ -701,7 +701,7 @@ describe("More", () => {
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
-      ["New scene", "/projects/new"], ["Renders", "/queue"], ["Files", "/files"], ["All sessions", "/sessions"], ["Apps", "/apps"], ["Tasks", "/tasks"],
+      ["New scene", "/projects/new"], ["Renders", "/queue"], ["Files", "/files"], ["All sessions", "/sessions"], ["Apps", "/apps"], ["Tasks", "/tasks"], ["Notices", "/dashboard?notices=1"],
     ]);
     const account = screen.getByRole("region", { name: "Account" });
     expect(within(account).getByTestId("more-account-name").textContent).toBe("Sam Fixture");

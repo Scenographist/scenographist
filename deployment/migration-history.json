@@ -208,6 +208,54 @@
     {
       "name": "0100_work_sessions.sql",
       "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
+    },
+    {
+      "name": "0101_plan_periods.sql",
+      "sha256": "692837eeedf86325c19a86a94ea569158e2f9034c0d508bd90b9ae0f0b6e1cec"
+    },
+    {
+      "name": "0102_usage_events.sql",
+      "sha256": "337eeed807132f967c93a712d29921a5033feb0da7b73cbe98e2ea6648a93223"
+    },
+    {
+      "name": "0103_account_deletions.sql",
+      "sha256": "49a3cfc89c0988bcd80519b12b8133d5dcc18030c060b3beaa446efc715c9a5c"
+    },
+    {
+      "name": "0104_storage_holds.sql",
+      "sha256": "c74e44d0703ea0b90b3d001f1c9e5367cac6ac24e13b99d21d8a59335a407519"
+    },
+    {
+      "name": "0105_account_protection.sql",
+      "sha256": "4f038a8445c94bd47db779c7ef2470a8ad06d3bcd86d4fbb9f361ebd15d56cb5"
+    },
+    {
+      "name": "0106_connector_connections.sql",
+      "sha256": "eb666f4f4bcf11c0bfb092817dca668ef42bdc3bcf260b773b5a0717fd90e7a8"
+    },
+    {
+      "name": "0107_live_link_inbox.sql",
+      "sha256": "0cd7d56bf0a0e18fad0a867805b83ffdfe5f9f58aeaf2c5ddb9af7d0718134a7"
+    },
+    {
+      "name": "0108_review_replies_and_notices.sql",
+      "sha256": "4a23143922f644b9a2ccc53afa7df7dd416603f823ec04fd7b5fdd5add262351"
+    },
+    {
+      "name": "0109_export_validations.sql",
+      "sha256": "145ddda568db6108767d3b8e827a1628b3dc41c44742f01260a11c1807a2cb93"
+    },
+    {
+      "name": "0110_package_lifetime.sql",
+      "sha256": "3ecf2baba8be2b83f2633bd7138efbfb273751ed36915402add44417e70668ee"
+    },
+    {
+      "name": "0111_package_shares.sql",
+      "sha256": "901c6c98b13d23f7f033661eaaca0f21ff86b392b775e33321b6ffc4b985716e"
+    },
+    {
+      "name": "0112_connector_scopes.sql",
+      "sha256": "fc14a8ef5fd5dd2725a94cc254d485d8dd2d569e8889fbdb3d268df692ec653a"
     }
   ],
   "durableObjects": [

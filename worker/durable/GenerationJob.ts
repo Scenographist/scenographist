@@ -14,6 +14,7 @@
  */
 import { publishChange } from "../services/feed";
 import type { Env } from "../env";
+import { notifyJob } from "../services/notifications";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
 import {
@@ -871,6 +872,7 @@ export class GenerationJob implements DurableObject {
     }
     await this.state.storage.deleteAlarm();
     await this.state.storage.deleteAll();
+    await notifyJob(this.env, job.jobId);
     await this.notify(job, "succeeded", 100);
     await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
   }
@@ -959,6 +961,7 @@ export class GenerationJob implements DurableObject {
     }
     console.error(`Job ${job.jobId} could not be put in the scene for 7 days; its credits were returned`);
     await this.endJob();
+    await notifyJob(this.env, job.jobId);
     await this.notify(job, "failed", 100, RETURNED);
     await findAdapter(job.kind, job.provider)
       ?.failed?.(this.env, job, RETURNED)
@@ -1037,6 +1040,7 @@ export class GenerationJob implements DurableObject {
     }
     await this.endJob();
     if (!failed.meta.changes) return true;
+    await notifyJob(this.env, job.jobId);
     await this.notify(job, "failed", job.progress ?? 0, message);
     const adapter = findAdapter(job.kind, job.provider);
     await adapter

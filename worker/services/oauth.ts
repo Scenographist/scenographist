@@ -14,7 +14,8 @@
  * - The `resource` parameter (RFC 8707) is required and must name this
  *   server's MCP endpoint; the token is refused anywhere else.
  * - Scopes: `scenes:read` (list and read) and `scenes:write` (also edit;
- *   implies read). The user also picks one project or all of them.
+ *   implies read), plus those in shared/connector-scopes.ts (#1287), each of
+ *   which the user may untick. The user also picks one project or all of them.
  * - Access tokens last one hour; refresh tokens 30 days, rotated on every
  *   use. Presenting a used refresh token revokes the whole grant.
  * - Paid calls never run from an OAuth token: allow_spending is always 0, so
@@ -31,6 +32,8 @@ import { hashToken } from "../auth/session";
 import { codeChallenge, randomToken } from "../auth/oauth";
 import { id as prefixedId } from "../lib/ids";
 import { unauthorized } from "../lib/errors";
+import { applicationForRedirect } from "../../shared/connector-applications";
+import { EXTRA_SCOPE_IDS, extraScopes, isExtraScope, storedScopes, type ExtraScope } from "../../shared/connector-scopes";
 
 export type Access = "read" | "write";
 
@@ -39,7 +42,7 @@ export const OAUTH_RESUME_COOKIE = "scenographist_oauth_resume";
 
 export const SCOPE_READ = "scenes:read";
 export const SCOPE_WRITE = "scenes:write";
-export const SCOPES_SUPPORTED = [SCOPE_READ, SCOPE_WRITE] as const;
+export const SCOPES_SUPPORTED = [SCOPE_READ, SCOPE_WRITE, ...EXTRA_SCOPE_IDS] as const;
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -158,18 +161,28 @@ export function canonicalResource(value: string | undefined | null): string | nu
   return `${url.protocol}//${url.host}${path}${url.search}`;
 }
 
+/** What a connection may do: read or edit scenes, and the extra permissions it was given. */
+export interface GrantedAccess {
+  access: Access;
+  scopes: ExtraScope[];
+}
+
 /** The access a scope string asks for. An absent or empty scope means read. */
-export function accessForScope(scope: string | undefined | null): Access {
+export function accessForScope(scope: string | undefined | null): GrantedAccess {
   const requested = (scope ?? "").split(/\s+/).filter(Boolean);
   // offline_access is how some clients ask for a refresh token; refresh
   // tokens are issued anyway, so it is accepted and ignored.
-  const unknown = requested.filter((s) => s !== SCOPE_READ && s !== SCOPE_WRITE && s !== "offline_access");
+  const unknown = requested.filter(
+    (s) => s !== SCOPE_READ && s !== SCOPE_WRITE && s !== "offline_access" && !isExtraScope(s),
+  );
   if (unknown.length) throw new OAuthError("invalid_scope", `Unsupported scope: ${unknown.join(" ")}`);
-  return requested.includes(SCOPE_WRITE) ? "write" : "read";
+  const access = requested.includes(SCOPE_WRITE) ? "write" : "read";
+  return { access, scopes: extraScopes(requested, access) };
 }
 
-/** The scope string granted for an access level; write implies read. */
-export const scopeFor = (access: Access) => (access === "write" ? `${SCOPE_READ} ${SCOPE_WRITE}` : SCOPE_READ);
+/** The scope string for what was granted; write implies read. */
+export const scopeFor = (access: Access, scopes: readonly string[] = []) =>
+  [SCOPE_READ, ...(access === "write" ? [SCOPE_WRITE] : []), ...extraScopes(scopes, access)].join(" ");
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -375,13 +388,14 @@ export async function issueCode(
     codeChallenge: string;
     resource: string;
     access: Access;
+    scopes?: readonly string[];
     projectId: string | null;
   },
 ): Promise<string> {
   const code = randomToken();
   const inserted = await env.DB.prepare(
-    `INSERT INTO oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, resource, access, project_id, expires_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
+    `INSERT INTO oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, resource, access, scopes, project_id, expires_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
   )
     .bind(
       await hashToken(code),
@@ -392,6 +406,7 @@ export async function issueCode(
       input.codeChallenge,
       input.resource,
       input.access,
+      extraScopes(input.scopes ?? [], input.access).join(" "),
       input.projectId,
       iso(Date.now() + CODE_TTL_SECONDS * 1000),
       input.sessionId,
@@ -447,6 +462,7 @@ export async function exchangeCode(
     code_challenge: string;
     resource: string;
     access: Access;
+    scopes: string;
     project_id: string | null;
     expires_at: string;
     used_at: string | null;
@@ -486,17 +502,19 @@ export async function exchangeCode(
   // an exchange that was already under way issues nothing.
   const [issued] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending,
+      `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending,
                                created_at, expires_at, oauth_client_id, oauth_resource)
-       SELECT ?, ?, ?, ?, 'other', NULL, ?, ?, 0, ?, ?, ?, ?
+       SELECT ?, ?, ?, ?, 'other', ?, NULL, ?, ?, ?, 0, ?, ?, ?, ?
         WHERE EXISTS (SELECT 1 FROM oauth_codes WHERE code_hash = ?)`,
     ).bind(
       tokenId,
       row.user_id,
       await hashToken(access),
       row.client_name.slice(0, 100),
+      applicationForRedirect(input.redirectUri),
       row.project_id,
       row.access,
+      row.scopes,
       created,
       iso(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000),
       row.client_id,
@@ -513,7 +531,7 @@ export async function exchangeCode(
     token_type: "Bearer",
     expires_in: ACCESS_TOKEN_TTL_SECONDS,
     refresh_token: refresh,
-    scope: scopeFor(row.access),
+    scope: scopeFor(row.access, storedScopes(row.scopes, row.access)),
     tokenId,
     userId: row.user_id,
   };
@@ -527,7 +545,7 @@ export async function refreshGrant(
     throw new OAuthError("invalid_request", "refresh_token and client_id are required");
   const refreshHash = await hashToken(input.refreshToken);
   const row = await env.DB.prepare(
-    `SELECT r.token_id, r.expires_at, r.used_at, t.user_id, t.oauth_client_id, t.oauth_resource, t.access, t.revoked_at
+    `SELECT r.token_id, r.expires_at, r.used_at, t.user_id, t.oauth_client_id, t.oauth_resource, t.access, t.scopes, t.revoked_at
        FROM oauth_refresh_tokens r JOIN api_tokens t ON t.id = r.token_id WHERE r.token_hash = ?`,
   )
     .bind(refreshHash)
@@ -539,6 +557,7 @@ export async function refreshGrant(
       oauth_client_id: string;
       oauth_resource: string;
       access: Access;
+      scopes: string;
       revoked_at: string | null;
     }>();
   if (!row) throw new OAuthError("invalid_grant", "Unknown refresh token");
@@ -565,15 +584,16 @@ export async function refreshGrant(
     await audit(env, { ...base, outcome: "refused", reason: "resource_mismatch" });
     throw new OAuthError("invalid_target", "resource must name this server's MCP endpoint");
   }
-  // A refresh may narrow the grant (write to read), never widen it.
+  // A refresh may narrow the grant (write to read, fewer permissions), never widen it.
   let access = row.access;
+  let scopes = storedScopes(row.scopes, access);
   if (input.scope !== undefined) {
     const asked = accessForScope(input.scope);
-    if (asked === "write" && access === "read") {
+    if ((asked.access === "write" && access === "read") || asked.scopes.some((s) => !scopes.includes(s))) {
       await audit(env, { ...base, outcome: "refused", reason: "scope_widened" });
       throw new OAuthError("invalid_scope", "A refresh cannot add scopes; authorize again");
     }
-    access = asked;
+    ({ access, scopes } = asked);
   }
   const claimed = await env.DB.prepare("UPDATE oauth_refresh_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
     .bind(new Date().toISOString(), refreshHash)
@@ -586,9 +606,9 @@ export async function refreshGrant(
   // The old access token stops working: the grant row holds only the new hash.
   const accessToken = `sgo_${randomToken()}`;
   const updated = await env.DB.prepare(
-    "UPDATE api_tokens SET token_hash = ?, expires_at = ?, access = ? WHERE id = ? AND revoked_at IS NULL",
+    "UPDATE api_tokens SET token_hash = ?, expires_at = ?, access = ?, scopes = ? WHERE id = ? AND revoked_at IS NULL",
   )
-    .bind(await hashToken(accessToken), iso(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000), access, row.token_id)
+    .bind(await hashToken(accessToken), iso(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000), access, scopes.join(" "), row.token_id)
     .run();
   if (!updated.meta.changes) throw new OAuthError("invalid_grant", "The grant was revoked");
   const refresh = await newRefreshToken(env, row.token_id);
@@ -598,7 +618,7 @@ export async function refreshGrant(
     token_type: "Bearer",
     expires_in: ACCESS_TOKEN_TTL_SECONDS,
     refresh_token: refresh,
-    scope: scopeFor(access),
+    scope: scopeFor(access, scopes),
     tokenId: row.token_id,
   };
 }

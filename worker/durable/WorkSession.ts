@@ -24,6 +24,8 @@ type Operation = { id: string; state: "queued" | "running" | "succeeded" | "fail
 type Ended = Pick<Turn, "endedAt" | "runs" | "error" | "usage">;
 /** What a copy of a session gets besides its messages. */
 export interface Carried { pins: SessionPin[]; ledger: string[] }
+/** What a session holds besides its messages, for the archive of an account. */
+export interface Kept { session: Session; draft: SessionDraft; pins: SessionPin[]; proposal: SessionProposal | null; ledger: LedgerEntry[] }
 type Saved = Omit<SessionMessage, "seq" | "createdAt">;
 
 /** What a creation was asked for. The same again is a repeat, not a second session. A fork takes its parent's title, which may change. */
@@ -295,6 +297,10 @@ export class WorkSession extends DurableObject<Env> {
       this.append({ kind: "used", id: `used-${approvalId}`.slice(0, 100), at: new Date().toISOString(), approvalId, operationId });
       return true;
     });
+  }
+  kept(owner: string) {
+    return this.run(owner, false, (session): Kept => ({ session, draft: this.read("draft")!, pins: this.pinned(), proposal: this.read("proposal") ?? null,
+      ledger: this.recorded().map((value): LedgerEntry => JSON.parse(value)) }));
   }
   /** What a copy up to `through` keeps: its own pins, and of the ledger what is not about a price. */
   carried(owner: string, through: number) {

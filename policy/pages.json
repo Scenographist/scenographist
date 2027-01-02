@@ -17,6 +17,7 @@
     { "route": "/projects/:id", "name": "Project", "heading": "Synthetic project", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/conversations", "name": "Project conversations", "heading": "Synthetic project", "who": "owner", "screenReader": null },
     { "route": "/projects/:id/estimates", "name": "Project estimates", "heading": "Project estimates", "who": "owner", "screenReader": null },
+    { "route": "/projects/:id/deliveries", "name": "Project deliveries", "heading": "Who received what", "who": "owner", "screenReader": null },
     { "route": "/recently-deleted", "name": "Recently deleted", "heading": "Recently deleted", "who": "owner", "screenReader": null },
     { "route": "/queue", "name": "Render queue", "heading": "Renders", "who": "owner", "screenReader": null },
     { "route": "/apps", "name": "Connect", "heading": "Apps", "who": "owner", "screenReader": null },
@@ -30,6 +31,7 @@
     { "route": "/studio", "name": "Studio without a scene", "heading": "Studio", "who": "owner", "screenReader": null },
     { "route": "/studio/:id", "name": "Studio", "who": "owner", "test": "tests/e2e/design-accessibility.spec.ts", "screenReader": null },
     { "route": "/review/:token", "name": "Review link", "who": "reviewer", "test": "tests/e2e/review-journey.spec.ts", "screenReader": null },
+    { "route": "/package/:token", "name": "Package link", "who": "recipient", "test": "tests/e2e/package-page.spec.ts", "screenReader": null },
     { "route": "/admin/*?", "name": "Operations", "who": "operator", "test": "tests/e2e/admin-console.spec.ts", "screenReader": null }
   ]
 }
