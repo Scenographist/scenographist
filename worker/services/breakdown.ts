@@ -4,6 +4,7 @@ import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
 import { withoutDrawing } from "../../shared/drawing/document";
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES } from "./model-input";
+import { DATA_RULE, modelMessages, outputTooLarge } from "./model-messages";
 import {
   modelBreakdownSchema,
   normalizeBreakdownRows,
@@ -110,9 +111,8 @@ const VISION_NOTE =
   " Reference images are attached. Use them for materials, palette, period and mood, and for elements the brief does not name; an element seen only in an image has sourcePhrase null.";
 /** Parse failures are invalid provider output (502), not an outage (503). */
 export function decodeBreakdownResponse(response: unknown): unknown {
+  if (outputTooLarge(response)) throw new ApiError(502, "Breakdown model returned oversized structured output");
   if (typeof response !== "string") return response;
-  if (new TextEncoder().encode(response).byteLength > 1_000_000)
-    throw new ApiError(502, "Breakdown model returned oversized structured output");
   try { return JSON.parse(response); }
   catch { throw new ApiError(502, "Breakdown model returned malformed JSON"); }
 }
@@ -146,21 +146,18 @@ export const defaultBreakdownModel: BreakdownModel = async (env, breakdown, run 
   // The text path always sends BREAKDOWN_MODEL; the vision path sends run.model.
   if (run.images.length) assertBreakdownModel(run.model, "vision");
   else assertBreakdownModel(BREAKDOWN_MODEL, "structured-text");
-  const user = JSON.stringify({
-    brief: breakdown.brief,
-    discipline: breakdown.discipline,
-    fixedDimensions: breakdown.fixedDimensions,
-  });
+  const { brief, discipline, fixedDimensions } = breakdown, data = { brief, discipline, fixedDimensions };
   if (run.images.length) {
+    const [system, user] = modelMessages(BREAKDOWN_SYSTEM + VISION_NOTE, data);
     const result = await env.AI.run(
       run.model as Parameters<Env["AI"]["run"]>[0],
       {
         messages: [
-          { role: "system", content: BREAKDOWN_SYSTEM + VISION_NOTE },
+          system,
           {
             role: "user",
             content: [
-              { type: "text", text: user },
+              { type: "text", text: user.content },
               ...run.images.map((url) => ({ type: "image_url", image_url: { url } })),
             ],
           },
@@ -176,17 +173,7 @@ export const defaultBreakdownModel: BreakdownModel = async (env, breakdown, run 
   const result = await env.AI.run(
     BREAKDOWN_MODEL,
     {
-      messages: [
-        { role: "system", content: BREAKDOWN_SYSTEM },
-        {
-          role: "user",
-          content: JSON.stringify({
-            brief: breakdown.brief,
-            discipline: breakdown.discipline,
-            fixedDimensions: breakdown.fixedDimensions,
-          }),
-        },
-      ],
+      messages: modelMessages(BREAKDOWN_SYSTEM, data),
       max_tokens: 4096,
       response_format: {
         type: "json_schema",
@@ -291,7 +278,7 @@ export async function runBreakdown(
     // The rule the page shows (#836), before any reference read or model call.
     const short = briefLengthRefusal(breakdown.brief);
     if (short) throw new ApiError(422, `${short} Add a place and the objects or spatial details.`);
-    if (inputBytes([BREAKDOWN_SYSTEM, VISION_NOTE, BREAKDOWN_JSON_SCHEMA, breakdown.brief, breakdown.fixedDimensions]) > MODEL_INPUT_BYTES)
+    if (inputBytes([BREAKDOWN_SYSTEM, VISION_NOTE, DATA_RULE, BREAKDOWN_JSON_SCHEMA, breakdown.brief, breakdown.fixedDimensions]) > MODEL_INPUT_BYTES)
       throw inputTooLarge("This brief is too long to break down in one go. Shorten it, or split it into scenes.");
     await validateBreakdownReferences(env, record.user_id, breakdown.referenceKeys);
     assertProvider(provider);

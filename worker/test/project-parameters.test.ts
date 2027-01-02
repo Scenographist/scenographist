@@ -94,7 +94,7 @@ describe("the reply", () => {
 
   it("says when the project had nothing to add", async () => {
     const { prompt, applied, assistantMessage } = await say();
-    expect(prompt).toMatch(/User request: A long table$/);
+    expect(prompt).toMatch(/User request: A long table"}<\/data>$/);
     expect(applied).toEqual({ parameters: [], instructions: null });
     expect(assistantMessage.content).toContain("only your message was used");
   });

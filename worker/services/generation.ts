@@ -15,6 +15,7 @@ import { describeApplied, projectPrompt, type AppliedInputs } from "../../shared
 import { toProject, type ProjectRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 import { userRoot } from "../lib/storage-keys";
+import { IMAGE_PROMPT_LIMIT, modelMessages, readRefinedPrompt } from "./model-messages";
 
 const TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
@@ -80,8 +81,8 @@ export function gatewayOptions(c: { env: AppEnv["Bindings"] }) {
 }
 
 /**
- * Refine a prompt. Falls back to the original text on any failure — a refusal
- * or an outage should degrade the result, not fail the user's message.
+ * Refine a prompt. Falls back to the original text on any failure — a refusal,
+ * an outage or an answer that is no prompt should degrade the result, not fail the user's message.
  */
 export async function refinePrompt(c: Context<AppEnv>, prompt: string): Promise<string> {
   if (executionRefused(c.env, "workersai")) return prompt;
@@ -89,18 +90,14 @@ export async function refinePrompt(c: Context<AppEnv>, prompt: string): Promise<
     const response = (await c.env.AI.run(
       TEXT_MODEL,
       {
-        messages: [
-          { role: "system", content: REFINE_SYSTEM_PROMPT },
-          { role: "user", content: prompt },
-        ],
+        messages: modelMessages(REFINE_SYSTEM_PROMPT, { prompt }),
         max_tokens: 400,
         temperature: 0.7,
       },
       gatewayOptions(c),
-    )) as { response?: string };
+    )) as { response?: unknown };
 
-    const refined = response.response?.trim();
-    return refined && refined.length > 0 ? refined : prompt;
+    return readRefinedPrompt(response.response) ?? prompt;
   } catch (error) {
     console.error("Prompt refinement failed:", error);
     return prompt;
@@ -170,7 +167,7 @@ export async function generateImage(
     c.set("imageCall", "unknown");
     const response = (await c.env.AI.run(
       IMAGE_MODEL,
-      { prompt: refinedPrompt.slice(0, 2000) },
+      { prompt: refinedPrompt.slice(0, IMAGE_PROMPT_LIMIT) },
       gatewayOptions(c),
     )) as { image?: string };
 

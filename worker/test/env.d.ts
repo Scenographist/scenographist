@@ -36,3 +36,8 @@ declare module "*.json?raw" {
   const text: string;
   export default text;
 }
+
+// Read at build time by Vite, for checks over every source file.
+interface ImportMeta {
+  glob<T>(pattern: string, options: { query: "?raw"; import: "default"; eager: true }): Record<string, T>;
+}

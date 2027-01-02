@@ -9,6 +9,7 @@
  */
 import { assertGeneration } from "./switches";
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
+import { DATA_RULE, modelMessages, outputTooLarge } from "./model-messages";
 import { requireEntitlement, requireJobs } from "./entitlements";
 import { z } from "zod";
 import { historyPage } from "../db/history";
@@ -442,16 +443,14 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
   const result = await env.AI.run(
     COMMAND_MODEL,
     {
-      messages: [
-        { role: "system", content: COMMAND_SYSTEM },
-        { role: "user", content: JSON.stringify(request) },
-      ],
+      messages: modelMessages(COMMAND_SYSTEM, request),
       max_tokens: 2048,
       response_format: { type: "json_schema", json_schema: COMMAND_JSON_SCHEMA },
     },
     gatewayOptions({ env }),
   );
   const response = (result as { response?: unknown }).response;
+  if (outputTooLarge(response)) throw serviceUnavailable("The command model returned no usable plan; try again");
   return typeof response === "string" ? JSON.parse(response) : response;
 };
 
@@ -523,7 +522,7 @@ export async function proposeCommand(
       scene: { discipline: scene.discipline, bounds: scene.bounds, structureLocked: blockoutSettings(scene).structureLocked },
       tools: modelTools(),
     };
-    const room = MODEL_INPUT_BYTES - inputBytes(COMMAND_SYSTEM) - inputBytes(COMMAND_JSON_SCHEMA) - inputBytes(request);
+    const room = MODEL_INPUT_BYTES - inputBytes(COMMAND_SYSTEM + DATA_RULE) - inputBytes(COMMAND_JSON_SCHEMA) - inputBytes(request);
     const shown = sceneInput(scene.objects, full, room);
     let raw: unknown;
     try {
