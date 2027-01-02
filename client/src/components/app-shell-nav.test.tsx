@@ -698,8 +698,21 @@ describe("More", () => {
     const more = await screen.findByRole("button", { name: /^More: new scene,\s*renders, files, apps, account$/ });
     // Phones only, like the row it names: from md up the name starts at renders.
     expect(within(more).getByText("new scene,").className).toBe("md:hidden");
+    // A popover closes when something outside it takes the focus: a failure says what did, and from where.
+    const moves: string[] = [];
+    const depth = Error.stackTraceLimit;
+    Error.stackTraceLimit = 80;
+    const watch = (event: Event) => {
+      const at = event.target as HTMLElement, from = new Error().stack?.split("\n").filter((line) => line.includes("/client/src/") && !line.includes(".test.")).slice(0, 3).map((line) => line.trim().replace(/.*\/client\/src\//, ""));
+      moves.push(`${event.type} on ${at.tagName ?? "window"} "${at.textContent?.trim().slice(0, 30)}" from ${from?.join(" < ") || "no file of ours"}`);
+    };
+    const watched = ["focusin", "pointerdown", "keydown"];
+    for (const name of watched) document.addEventListener(name, watch, true);
     fireEvent.click(more);
     const nav = await screen.findByRole("navigation", { name: "More" });
+    for (const name of watched) document.removeEventListener(name, watch, true);
+    Error.stackTraceLimit = depth;
+    expect(nav.isConnected, `More closed by itself (its button is ${more.isConnected ? "the same" : "a new one"}). Events: ${moves.join("; ")}`).toBe(true);
     expect(within(nav).getAllByRole("link").map((a) => [a.querySelector("span")?.textContent, a.getAttribute("href")])).toEqual([
       ["New scene", "/projects/new"], ["Renders", "/queue"], ["Files", "/files"], ["Knowledge", "/references"], ["All sessions", "/sessions"], ["Apps", "/apps"], ["Tasks", "/tasks"], ["Notices", "/dashboard?notices=1"],
     ]);
