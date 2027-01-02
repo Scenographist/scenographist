@@ -195,6 +195,16 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
 
+### Plans given by an operator
+
+See [plans.md](plans.md#plans-given-by-an-operator-1280). The user id is as in the audit trail.
+
+- `GET /api/admin/users/{id}/plan` shows the plan, where it comes from, its limits, the use,
+  and the last 50 overrides. No name or address.
+- `POST /api/admin/users/{id}/plan-overrides` `{"plan","days","reason"}` or
+  `{"entitlement","value","days","reason"}` gives one. Refused (503) until a rule is approved.
+- `POST /api/admin/users/{id}/plan-overrides/{overrideId}/remove` `{"reason"}` ends it now.
+
 ### Credits left reserved
 
 When a request stops between reserving credits and settling them, or the image
@@ -832,7 +842,7 @@ Planned maintenance shows from 7 days before it starts.
 | New accounts | Everyone | Nobody can sign up, by email, Google or X. Existing accounts sign in |
 | Saving changes | Everyone | **Read-only mode.** Work can be opened; everything that would save is refused, in open editors too |
 
-- The most specific setting applies: account, then plan, then everyone. To launch a generator to
+- The most specific setting applies: account, then plan, then everyone. The plan is the one the person has now, also when an operator gave it. To launch a generator to
   a few people, pause it for everyone and set it to on for their account ids. That does not lift a pause
   of all generation.
 - **Everyone can read the reason.** An email address or a link with a query is refused, but a name or a
@@ -840,7 +850,7 @@ Planned maintenance shows from 7 days before it starts.
 - A refusal is a 503 with the reason you typed. `GET /api/capabilities` says `paused`, and
   read-only mode shows as a notice on every page.
 - Read-only mode also refuses connected tools and Stripe's messages; Stripe sends those
-  again for up to three days. It holds back the final deletion of things in Recently deleted and of private upload copies. Signing
+  again for up to three days. It holds back the final deletion of things in Recently deleted, of private upload copies and of accounts whose waiting period ended. Signing
   in and out, this console, review passwords, accepted jobs with the results render machines send, and the
   other hourly jobs still write. So do two reads: opening a review link counts the visit, and opening a
   breakdown that stopped long ago marks it failed. So it is **not** the closed state that a [restore](restore-maintenance.md) needs.

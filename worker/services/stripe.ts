@@ -34,7 +34,8 @@ export interface StripeSubscription {
   customer: string;
   /** Unix seconds when the subscription was created. */
   created?: number;
-  /** Since the API of March 2025 the end of the paid month is on each item instead. */
+  /** Since the API of March 2025 the paid period is on each item instead. */
+  current_period_start?: number;
   current_period_end?: number;
   cancel_at?: number | null;
   cancel_at_period_end?: boolean;
@@ -48,6 +49,7 @@ export interface StripeSubscription {
   items: {
     data: Array<{
       quantity?: number;
+      current_period_start?: number;
       current_period_end?: number;
       price: {
         id: string; lookup_key?: string | null; product: string; unit_amount?: number | null; currency?: string;
@@ -252,10 +254,12 @@ export async function createPortalSession(
   secretKey: string,
   customerId: string,
   returnUrl: string,
+  /** Which switches and proration the portal allows (#1279). Without it, Stripe's default is used. */
+  configuration?: string,
 ): Promise<{ id: string; url: string }> {
   return stripeRequest(secretKey, "/billing_portal/sessions", {
     method: "POST",
-    body: { customer: customerId, return_url: returnUrl },
+    body: { customer: customerId, return_url: returnUrl, ...(configuration ? { configuration } : {}) },
   });
 }
 
@@ -340,6 +344,14 @@ export async function getSubscription(
 ): Promise<StripeSubscription> {
   return stripeRequest(secretKey, `/subscriptions/${subscriptionId}`);
 }
+
+/** Whether a subscription renews at the end of the period already paid for. Repeating it changes nothing. */
+export const setSubscriptionRenewal = (secretKey: string, subscriptionId: string, renews: boolean): Promise<StripeSubscription> =>
+  stripeRequest(secretKey, `/subscriptions/${encodeURIComponent(subscriptionId)}`, { method: "POST", body: { cancel_at_period_end: String(!renews) } });
+
+/** End a subscription at once, without a refund. */
+export const cancelSubscriptionNow = (secretKey: string, subscriptionId: string): Promise<StripeSubscription> =>
+  stripeRequest(secretKey, `/subscriptions/${encodeURIComponent(subscriptionId)}`, { method: "DELETE" });
 
 /**
  * Every subscription of one customer, cancelled ones included, newest first.

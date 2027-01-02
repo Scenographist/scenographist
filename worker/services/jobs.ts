@@ -18,7 +18,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor, startsFromPicture } from "./pricing";
-import { accountPlan, noRoom, requireJobs, room } from "./entitlements";
+import { accountPlan, countGeneration, GENERATION_LIMITS, noRoom, requireJobs, room } from "./entitlements";
 import { filesNamed, requireUsableFiles } from "./file-scan";
 import {
   releaseUnwrittenJob, requireBalance, requireShownPrices, requireStudioPrice, reserveJobCredits, settleJobCredits,
@@ -174,10 +174,10 @@ async function writeJob(
     kind === "segmentation" && input.sceneId && input.objectId
       ? JSON.stringify([input.userId, input.sceneId, input.objectId])
       : null;
-  const account = await accountPlan(env.DB, input.userId), free = room(account, "jobs.open");
+  const account = await accountPlan(env.DB, input.userId), free = room(account, GENERATION_LIMITS);
   await input.scene?.write();
   try {
-    const added = await env.DB.prepare(
+    const [added] = await env.DB.batch([env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
        request_json, created_at, updated_at, dedupe_key, retry_of${input.plan ? ", plan_id, plan_operation_id" : ""})
@@ -205,9 +205,8 @@ async function writeJob(
         input.retryOf ?? null,
         ...(input.plan ? [input.plan.id, input.plan.operation] : []),
         ...free.args,
-      )
-      .run();
-    if (!added.meta.changes) throw await noRoom(env, account, "jobs.open") ?? new ApiError(409, "Another request took the last one. Try again.");
+      ), ...countGeneration(env.DB, account, jobId)]);
+    if (!added.meta.changes) throw await noRoom(env, account, GENERATION_LIMITS) ?? new ApiError(409, "Another request took the last one. Try again.");
   } catch (error) {
     if (input.retryOf) {
       const next = await env.DB.prepare(

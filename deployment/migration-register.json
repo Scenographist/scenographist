@@ -9,9 +9,7 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": [
-        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
-      ]
+      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
     },
     {
       "number": 45,
@@ -134,6 +132,39 @@
       "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands.",
       "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",
       "workerRollback": "Not possible: the same release adds Durable Object v5 (WorkSession). On the schema alone the older Worker still runs, but shows work sessions as empty chats and leaves their private text behind when a project is deleted for good."
+    },
+    {
+      "number": 101,
+      "name": "0101_plan_periods.sql",
+      "pr": 1500,
+      "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
+      "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
+      "workerRollback": "Safe. The older Worker does not read the new columns or tables. Use is not counted, and plans given by an operator do not apply, while it runs."
+    },
+    {
+      "number": 102,
+      "name": "0102_usage_events.sql",
+      "pr": 1507,
+      "summary": "Adds measured use per attempt, and the price version, priced units and project of each credit reservation.",
+      "workerFirst": "Every credit reservation fails, so no paid request starts.",
+      "workerRollback": "Safe. The older Worker does not read the new table or columns. Its reservations carry no price version.",
+      "breaksPrevious": ["workspace_credit_reservations has a new or changed trigger, credit_reservation_terms"]
+    },
+    {
+      "number": 103,
+      "name": "0103_account_deletions.sql",
+      "pr": 1515,
+      "summary": "Adds account_deletions: accounts waiting to be deleted, and the record of finished deletions.",
+      "workerFirst": "Every signed-in request, API token and review link fails.",
+      "workerRollback": "Unsafe while an account waits to be deleted: the older Worker gives it full access again and deletes nothing, and its subscription still ends. Before a rollback, wait until GET /api/admin/account-deletions is empty. The table can stay."
+    },
+    {
+      "number": 104,
+      "name": "0104_storage_holds.sql",
+      "pr": 1517,
+      "summary": "Adds storage_holds: room set aside while a file is being uploaded.",
+      "workerFirst": "Uploads fail once a storage limit is set.",
+      "workerRollback": "Safe. The table is no longer used."
     }
   ]
 }
