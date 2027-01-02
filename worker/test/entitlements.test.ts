@@ -265,6 +265,9 @@ const FREE = new Set([
   // Putting an estimate away, and back.
   "POST /api/projects/:id/estimates/:estimateId/archive",
   "DELETE /api/projects/:id/estimates/:estimateId/archive",
+  // A link to an estimate that is already stored. Each estimate can have 50 open.
+  "POST /api/projects/:id/estimates/:estimateId/links",
+  "DELETE /api/projects/:id/estimates/:estimateId/links/:linkId",
   // The owner's own side of a review, and notices of what happened.
   "POST /api/scenes/:id/review/threads/:threadId/replies",
   "POST /api/scenes/:id/review/threads/:threadId/resolve",

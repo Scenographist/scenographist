@@ -38,8 +38,8 @@ test("applies every entry still in the record, even one noted before the backup"
 
 test("a deleted package stays deleted with its files, and a revoked package link stays revoked", () => {
   const packaged = "users/u/exports/gone/engine/scene.glb", kept = "users/u/exports/kept/engine/scene.glb";
-  const out = fromRecords({ ...backup, media: [packaged, kept], grants: ["package-link:open", "package-link:ended"] }, point,
-    records([entry(4, "export-package", "gone"), entry(5, "package-link", "ended")]), scenes);
+  const out = fromRecords({ ...backup, media: [packaged, kept], grants: ["package-link:open", "package-link:ended", "estimate-link:over"] }, point,
+    records([entry(4, "export-package", "gone"), entry(5, "package-link", "ended"), entry(6, "estimate-link", "over")]), scenes);
   assert(out.state === "read");
   const restore = prepareIsolatedRestore(out.backup, {
     projectId: "p", generation: 1, preparedBy: "a", verifiedBy: "b", approvedBy: "c", evidenceFreshUntil: 30, ...out.history,
@@ -47,12 +47,13 @@ test("a deleted package stays deleted with its files, and a revoked package link
   assert(restore.state === "verified");
   assert.deepEqual([restore.media, restore.grants, restore.deletedPackages], [[kept], ["package-link:open"], ["gone"]]);
   const plan = planReopen(restore, {
-    scenes: [], chats: [], tasks: [], media: { [packaged]: "x", [kept]: "y" }, grants: ["package-link:open", "package-link:ended"],
+    scenes: [], chats: [], tasks: [], media: { [packaged]: "x", [kept]: "y" }, grants: ["package-link:open", "package-link:ended", "estimate-link:over"],
     unfinishedJobs: [], unfinishedExports: [], fileChecks: [], proposals: [], adminGrants: [], sessions: 0, recoveryLinks: 0, briefDraft: null,
   }, { [kept]: "y" }, { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: [], revokedChecks: [] }, "now");
   assert(plan.state === "ready");
   assert.deepEqual(plan.deleteMedia, [packaged]);
-  for (const [sql, id] of [["DELETE FROM export_packages WHERE id = ?", "gone"], ["UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", "ended"]])
+  for (const [sql, id] of [["DELETE FROM export_packages WHERE id = ?", "gone"], ["UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", "ended"],
+    ["UPDATE estimate_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", "over"]])
     assert(plan.statements.some(x => x.sql === sql && x.params.at(-1) === id), sql);
 });
 

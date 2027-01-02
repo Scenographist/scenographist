@@ -69,6 +69,7 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0109 | #1488, checks of a package by a registered program | No check of a package can be asked for or read; packages still download | Safe; checks already made are kept but not shown |
 | 0110 | #1488, how long a package is kept | Making and listing packages fails | Safe; the older Worker never removes a package whose time is over |
 | 0111 | #1488, links to a package | Package links and receipts fail | Safe; links already sent open nothing until the newer Worker is back |
+| 0117 | #1097, links to an estimate | Links to estimates and the hourly withdrawal sweep fail | Safe; links already sent open nothing until the newer Worker is back |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged, 0077 and 0078 before 0079, and 0081 to 0084 before

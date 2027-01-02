@@ -115,14 +115,19 @@ export async function sweepRevocations(env: WithdrawalEnv, nowMs: number): Promi
   }
   // An hour more than the gap coverage allows, so consecutive sweeps overlap.
   const from = new Date(nowMs - (COVERAGE_GAP_DAYS * 24 + 1) * 3_600_000).toISOString();
-  const { results } = await env.DB.prepare(
+  type Revoked = { kind: WithdrawalTarget["kind"]; id: string; user_id: string; project_id: string | null };
+  // D1 joins at most five selects in one statement, so this asks in two.
+  const read = await env.DB.batch<Revoked>([env.DB.prepare(
     `SELECT 'api-token' AS kind, id, user_id, NULL AS project_id FROM api_tokens WHERE revoked_at >= ?1
      UNION ALL SELECT 'review-link', id, user_id, NULL FROM review_links WHERE revoked_at >= ?1
      UNION ALL SELECT 'admin-grant', id, user_id, NULL FROM admin_grants WHERE revoked_at >= ?1
      UNION ALL SELECT DISTINCT 'file-check', revision, tenant_id, project_id FROM project_media_versions WHERE state = 'revoked' AND updated_at >= ?3
      UNION ALL SELECT 'package-link', id, user_id, NULL FROM package_share_grants WHERE revoked_at >= ?1
      LIMIT ?2`,
-  ).bind(from, SWEEP_LIMIT + 1, Date.parse(from)).all<{ kind: WithdrawalTarget["kind"]; id: string; user_id: string; project_id: string | null }>();
+  ).bind(from, SWEEP_LIMIT + 1, Date.parse(from)), env.DB.prepare(
+    "SELECT 'estimate-link' AS kind, id, user_id, NULL AS project_id FROM estimate_share_grants WHERE revoked_at >= ?1 LIMIT ?2",
+  ).bind(from, SWEEP_LIMIT + 1)]);
+  const results = read.flatMap((part) => part.results);
   if (results.length > SWEEP_LIMIT) throw new Error("Too many recent revocations for one sweep");
   const byUser = new Map<string, WithdrawalTarget[]>();
   for (const { kind, id, user_id, project_id } of results)

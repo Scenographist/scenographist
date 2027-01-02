@@ -225,6 +225,14 @@
       "summary": "Adds package links, their downloads, an index of package receipts and claims, and archived estimates.",
       "workerFirst": "Issuing or revoking a receipt, recording a check, deleting a package, package links, the list of who received what, the estimate list and the hourly withdrawal sweep fail.",
       "workerRollback": "Safe for the schema. Package links stop opening, and archived estimates show again."
+    },
+    {
+      "number": 117,
+      "name": "0117_estimate_links.sql",
+      "pr": 1707,
+      "summary": "Adds links to the client copy of an estimate, and their downloads.",
+      "workerFirst": "Links to estimates and the hourly withdrawal sweep fail. Estimates and package links keep working.",
+      "workerRollback": "Safe. Links to estimates stop opening."
     }
   ]
 }

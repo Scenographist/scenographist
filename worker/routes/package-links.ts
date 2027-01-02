@@ -12,6 +12,7 @@
  *   POST /api/package-links/:token/unlock    password -> short-lived pass
  *   GET  /api/package-links/:token/archive   the package as a ZIP
  *   GET  /api/package-links/:token/files/*   one file
+ *   An estimate's link (#1097) opens here too: it has no archive and takes no claims.
  *   POST /api/package-links/:token/claims    record a check (#1097), when PACKAGE_RECIPIENT_CLAIMS is "on"
  */
 import { Hono, type Context } from "hono";
@@ -31,6 +32,9 @@ import {
 } from "../services/export/links";
 import { recorded } from "../services/export/receipt-index";
 import { addClaim, claims, loadPackage } from "../services/export/receipts";
+import {
+  ESTIMATE_FILES, estimateFile, isEstimateFile, isEstimateToken, openEstimateLink, recordEstimateDownload, sharedEstimate,
+} from "../services/estimate-links";
 import { recordRevoked } from "../services/withdrawals";
 import { packageArchive } from "./exports";
 import { parseBody } from "./projects";
@@ -76,26 +80,41 @@ app.delete(`${owner}/:linkId`, async (c) => {
  */
 async function admitted(c: Context<AppEnv>) {
   const link = await openLink(c.env, c.req.param("token")!), shared = await sharedPackage(c.env, link);
-  // The pass names this link, so one for another link or a review does not fit.
-  if (link.password_hash && !(await verifyGrant(verifySecrets(c.env), link.id, c.req.header("X-Package-Grant") ?? c.req.query("grant"))))
-    throw new ApiError(401, "This package needs a password.", { passwordRequired: true });
+  await requirePass(c, link, "package");
   return { link, ...shared };
 }
+/** The same for an estimate's link. */
+async function admittedEstimate(c: Context<AppEnv>) {
+  const link = await openEstimateLink(c.env, c.req.param("token")!), client = await sharedEstimate(c.env, link);
+  await requirePass(c, link, "estimate");
+  return { link, client };
+}
+type Guarded = Pick<LinkRow, "id" | "password_hash">;
+/** The pass names this link, so one for another link or a review does not fit. */
+async function requirePass(c: Context<AppEnv>, link: Guarded, what: string) {
+  if (link.password_hash && !(await verifyGrant(verifySecrets(c.env), link.id, c.req.header("X-Package-Grant") ?? c.req.query("grant"))))
+    throw new ApiError(401, `This ${what} needs a password.`, { passwordRequired: true });
+}
 /** Guesses are counted for the link too, so many addresses cannot share them out. */
-async function limitGuesses(env: Env, link: LinkRow) {
+async function limitGuesses(env: Env, link: Guarded) {
   if (env.RL_REVIEW_STRICT?.limit && !(await env.RL_REVIEW_STRICT.limit({ key: `package-link:${link.id}` })).success) throw tooManyRequests();
 }
 
 app.post(`${open}/unlock`, rateLimit("RL_REVIEW_STRICT"), bodyLimit({ maxSize: 4096 }), async (c) => {
-  const link = await openLink(c.env, c.req.param("token"));
+  const token = c.req.param("token"), estimate = isEstimateToken(token) ? await openEstimateLink(c.env, token) : null;
+  const link = estimate ?? await openLink(c.env, token);
   const { password } = await parseBody(await c.req.json().catch(() => null), z.object({ password: z.string().min(1).max(200) }).strict());
   await limitGuesses(c.env, link);
-  await sharedPackage(c.env, link);
+  if (estimate) await sharedEstimate(c.env, estimate); else await sharedPackage(c.env, link as LinkRow);
   if (link.password_hash && !(await verifyPassword(password, link.password_hash))) throw unauthorized("That password is not right.");
   return c.json(await signGrant(c.env.SESSION_SECRET, link.id));
 });
 
 app.get(open, rateLimit("RL_REVIEW"), async (c) => {
+  if (isEstimateToken(c.req.param("token"))) {
+    const { link, client } = await admittedEstimate(c);
+    return c.json({ kind: "estimate", recipient: link.recipient, expiresAt: link.expires_at, estimate: client, files: Object.keys(ESTIMATE_FILES).map((path) => ({ path })) });
+  }
   const { link, receipt, digest, pkg } = await admitted(c);
   return c.json({
     recipient: link.recipient, purpose: receipt.purpose, expiresAt: link.expires_at,
@@ -116,8 +135,17 @@ app.get(`${open}/archive`, rateLimit("RL_REVIEW"), async (c) => {
 });
 
 app.get(`${open}/files/*`, rateLimit("RL_REVIEW_ASSETS"), async (c) => {
-  const { link, files, digests, receipt } = await admitted(c);
   const path = decodeURIComponent(new URL(c.req.url).pathname.replace(/^\/api\/package-links\/[^/]+\/files\//, ""));
+  if (isEstimateToken(c.req.param("token"))) {
+    const { link, client } = await admittedEstimate(c);
+    if (!isEstimateFile(path)) throw noLink();
+    const bytes = await estimateFile(client, path);
+    const headers = { "Content-Type": ESTIMATE_FILES[path], "Content-Length": String(bytes.byteLength), "Content-Disposition": `attachment; filename="${path}"` };
+    if (c.req.method === "HEAD") return new Response(null, { headers });
+    await recordEstimateDownload(c.env, link, path);
+    return new Response(bytes, { headers });
+  }
+  const { link, files, digests, receipt } = await admitted(c);
   const file = receipt.files.some((f) => f.path === path) ? files.find((f) => f.path === path) : undefined;
   const object = file && await c.env.BUCKET.get(file.r2_key);
   // Replaced since its digest was compared, a moment ago.

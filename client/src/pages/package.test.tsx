@@ -72,3 +72,18 @@ it("says a link does not work without guessing why, and lets an outage be tried 
   fireEvent.click(again);
   expect(await screen.findByRole("link", { name: "Download all as ZIP" })).toBeTruthy();
 });
+
+it("shows the client copy of an estimate, and says when its total is not complete (#1097)", async () => {
+  const row = { item: "Panel", quantity: "4", unit: "each", amount: "41.40", lead: { minimum: 3, maximum: 5, assumed: false } };
+  serve(() => Response.json({
+    kind: "estimate", recipient: "Library", expiresAt: "2099-01-01T00:00:00.000Z", files: [{ path: "project-estimate.pdf" }, { path: "project-estimate.csv" }],
+    estimate: { asOf: "2026-01-01", currency: "CAD", leadAssumption: "Work in parallel from ordering.", rows: [row, { ...row, item: "Rail", amount: null, lead: null }], subtotal: "41.40", total: null, lead: null },
+  }));
+  expect((await screen.findByRole("link", { name: "Download PDF" })).getAttribute("href")).toBe("/api/package-links/tok/files/project-estimate.pdf");
+  expect(screen.getByRole("link", { name: "Download CSV" })).toBeTruthy();
+  const lines = screen.getByRole("region", { name: "Lines" }).textContent;
+  expect(lines).toContain("Panel · 4 each41.40 CAD");
+  expect(lines).toContain("Rail · 4 eachNot priced");
+  expect(lines).toContain("Total · not complete, 41.40 CAD so far");
+  expect(screen.queryByRole("link", { name: /ZIP/ })).toBeNull();
+});

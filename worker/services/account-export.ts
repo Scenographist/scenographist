@@ -22,6 +22,7 @@ interface Table {
 const OF_MY_SCENES = "scene_id IN (SELECT id FROM scenes WHERE user_id = ?1)";
 const OF_MY_PACKAGES = "package_id IN (SELECT id FROM export_packages WHERE user_id = ?1)";
 const OF_MY_PIECES = "piece_id IN (SELECT id FROM build_pieces WHERE user_id = ?1)";
+const OF_MY_ESTIMATE_LINKS = "grant_id IN (SELECT id FROM estimate_share_grants WHERE user_id = ?1)";
 /** Rows that hold a whole scene: few at a time. */
 const LARGE = 10;
 
@@ -35,6 +36,7 @@ export const EXPORTED: Record<string, Table> = {
   build_pieces: { page: 50 }, build_parts: { where: OF_MY_PIECES }, build_dimension_checks: { where: OF_MY_PIECES, omit: ["checked_by"] },
   export_packages: { omit: ["snapshot"], page: 50 }, take_publications: { page: 50 },
   package_share_grants: { omit: ["token_hash", "password_hash"] }, package_downloads: { where: OF_MY_PACKAGES },
+  estimate_share_grants: { omit: ["token_hash", "password_hash"] }, estimate_downloads: { where: OF_MY_ESTIMATE_LINKS },
   package_receipts: { where: OF_MY_PACKAGES }, package_receipt_claims: { where: OF_MY_PACKAGES }, export_validations: { where: OF_MY_PACKAGES },
   review_links: { omit: ["token_hash", "password_hash"] }, review_comments: {}, review_decisions: {}, review_viewpoints: {}, review_take_comments: {}, notifications: {},
   api_tokens: { omit: ["token_hash"] }, mcp_proposals: { page: 50 }, scene_links: {}, oauth_audit: {},

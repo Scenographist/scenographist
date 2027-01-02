@@ -1,3 +1,4 @@
+import { EstimateLinks } from "@/components/export/package-links";
 import { useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRoute } from "wouter";
@@ -7,7 +8,7 @@ import { EstimateDecisions } from "@/components/estimates/estimate-decisions";
 import { EstimateTake } from "@/components/estimates/estimate-take";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
-import { clientEstimate, estimateSchema, estimateSummary, type EstimateLine, type EstimateVersion, type ProjectEstimate } from "@shared/project-estimates";
+import { clientEstimate, estimateSchema, estimateSummary, type EstimateLine, type EstimateVersion, type ProjectEstimate, leadText } from "@shared/project-estimates";
 
 const now = () => new Date().toISOString().slice(0, 10);
 const newLine = (): EstimateLine => ({
@@ -15,8 +16,6 @@ const newLine = (): EstimateLine => ({
 });
 const selectClass = "block min-h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
 const fieldClass = "block min-w-0 space-y-1 text-xs";
-const leadText = (lead: { minimum: number; maximum: number; assumed?: boolean } | null) => lead
-  ? `${lead.minimum}–${lead.maximum} business days${lead.assumed ? " · assumed" : ""}` : "Unknown lead time";
 
 function EstimateEditor({ projectId, endpoint, base, saved, cancel }: {
   projectId: string; endpoint: string; base?: EstimateVersion; saved: (version: EstimateVersion) => void; cancel: () => void;
@@ -212,6 +211,7 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
           {publicView.rows.length ? <div className="flex flex-wrap gap-2">
             {["pdf", "csv"].map(format => <Button key={format} variant="outline" asChild size="sm"><a href={`${endpoint}/${selected.id}/handoff/${format}`}>Download {format.toUpperCase()}</a></Button>)}
           </div> : <p>No lines are selected for sharing.</p>}
+          {publicView.rows.length > 0 && <EstimateLinks key={selected.id} endpoint={`${endpoint}/${selected.id}`} missing={archived ? "Restore this estimate to share it." : undefined} />}
         </div>
       </details>
     </article>}

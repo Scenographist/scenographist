@@ -22,6 +22,8 @@
     {"name": "credit_lots", "holds": "Each amount of credits received, what is left of it and when it expires", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."},
     {"name": "credit_postings", "holds": "Which amount each credit movement added to or took from", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Append-only by a database trigger. It stays after its account is deleted."},
     {"name": "dead_letters", "holds": "Queue messages that failed every delivery: the message id, and the id of its job or package", "readers": ["super admin (how many)"], "goesWith": [], "deletedIn": [], "note": "Holds no content and no account. Nothing removes a row yet."},
+    {"name": "estimate_downloads", "holds": "When an estimate link was used, and for which file", "readers": ["owner"], "goesWith": ["estimate_share_grants"], "deletedIn": []},
+    {"name": "estimate_share_grants", "holds": "Links that open the client copy of one estimate: recipient, and the link and password as hashes", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": [], "note": "An ended link keeps its row until the project goes."},
     {"name": "export_dispatches", "holds": "Packages waiting to be queued", "readers": ["the Worker only"], "goesWith": ["export_packages", "users"], "deletedIn": []},
     {"name": "export_files", "holds": "Files of a package, with status", "readers": ["owner"], "goesWith": ["export_packages"], "deletedIn": []},
     {"name": "export_packages", "holds": "Packages, with a snapshot of the scene", "readers": ["owner", "super admin (counts and status)"], "goesWith": ["scenes", "users"], "deletedIn": ["worker/services/export/lifetime.ts"]},

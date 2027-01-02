@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (185)
+## Columns that can hold personal data (189)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -56,6 +56,10 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `credit_ledger` | `reason` | free text typed by a person | retention to be decided |
 | `credit_lots` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `credit_postings` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `estimate_downloads` | `path` | reference to a stored or uploaded file | retention to be decided |
+| `estimate_share_grants` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `estimate_share_grants` | `token_hash` | sign-in secret or token (or its hash) | retention to be decided |
+| `estimate_share_grants` | `password_hash` | sign-in secret or token (or its hash) | retention to be decided |
 | `export_dispatches` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `export_dispatches` | `last_error` | error or detail text that can repeat what a person typed | retention to be decided |
 | `export_files` | `path` | reference to a stored or uploaded file | retention to be decided |
@@ -201,7 +205,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (90)
+## Every table (92)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -225,6 +229,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `credit_lots` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `origin`, `granted_microcredits`, `remaining_microcredits`, `expires_at`, `payment_ref`, `payment_amount`, `payment_currency`, `created_at` |
 | `credit_postings` | `migrations/0073_credit_ledger.sql` | 1 | `id`, `ledger_seq`, `lot_id`, `microcredits` |
 | `dead_letters` | `migrations/0079_dead_letters_and_alert_state.sql` | 0 | `message_id`, `kind`, `target_id`, `recorded_at` |
+| `estimate_downloads` | `migrations/0117_estimate_links.sql` | 1 | `id`, `grant_id`, `at` |
+| `estimate_share_grants` | `migrations/0117_estimate_links.sql` | 3 | `id`, `project_id`, `estimate_id`, `recipient`, `expires_at`, `revoked_at`, `download_count`, `last_download_at`, `created_at` |
 | `export_dispatches` | `migrations/0025_export_dispatch.sql` | 2 | `package_id`, `request_id`, `state`, `total`, `sent`, `attempts`, `created_at`, `updated_at` |
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status`, `sha256`, `sha256_version` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source`, `expires_at`, `expired_at`, `cleared_at`, `receipts_indexed_at` |

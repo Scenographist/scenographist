@@ -22,7 +22,7 @@ export interface RestoredState {
   tasks: string[];
   /** Every object of the project but the brief draft, by R2 key, with the SHA-256 of its bytes. */
   media: Record<string, string>;
-  /** Grants that still work, as `review-link:<id>`, `package-link:<id>` or `api-token:<id>`. */
+  /** Grants that still work, as `review-link:<id>`, `package-link:<id>`, `estimate-link:<id>` or `api-token:<id>`. */
   grants: string[];
   /** Generation jobs still queued or running. */
   unfinishedJobs: string[];
@@ -147,6 +147,7 @@ export function planReopen(
     const [kind, id] = [grant.slice(0, grant.indexOf(":")), grant.slice(grant.indexOf(":") + 1)];
     if (kind === "review-link") run("UPDATE review_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else if (kind === "package-link") run("UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
+    else if (kind === "estimate-link") run("UPDATE estimate_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else if (kind === "api-token") run("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else missing.push(`a way to revoke ${grant}`);
   }
