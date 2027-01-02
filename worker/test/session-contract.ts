@@ -54,7 +54,7 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
         (id) => s.store.archive(s.b, id), (id) => s.store.reopen(s.b, id), (id) => s.store.clear(s.b, id), (id) => s.store.fork(s.b, id, { id: `s-${++n}`, through: 1 }), (id) => s.store.remove(s.b, id),
         (id) => s.store.pins(s.b, id), (id) => s.store.pin(s.b, id, { id: "p", text: "x" }), (id) => s.store.unpin(s.b, id, "p"), (id) => s.store.ledger(s.b, id),
         (id) => s.store.record(s.b, id, quote("x")), (id) => s.store.useApproval(s.b, id, { approvalId: "x", operationId: "x", digest: DIGEST, revision: 3 }),
-        (id) => s.store.start(s.b, id, op.operationId, crypto.randomUUID()), (id) => s.store.turns(s.b, id, [op.operationId]), (id) => s.store.cancel(s.b, id, op.operationId),
+        (id) => s.store.start(s.b, id, op.operationId, crypto.randomUUID()), (id) => s.store.turns(s.b, id, [op.operationId]), (id) => s.store.manifest(s.b, id, op.operationId), (id) => s.store.cancel(s.b, id, op.operationId),
         (id) => s.store.proposal(s.b, id), (id) => s.store.keepProposal(s.b, id, propose("x"), say("x")), (id) => s.store.settleProposal(s.b, id, waiting.id, "applied"),
       ];
       for (const call of calls) {

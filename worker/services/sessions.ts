@@ -10,8 +10,9 @@ import type { Env } from "../env";
 import type { Carried, Reply, WorkSession } from "../durable/WorkSession";
 import { liveProject, liveScene } from "../db/deleted";
 import { now } from "../lib/ids";
-import { sha256Hex } from "../../shared/export/take-publication";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { SessionError, type Session, type SessionMessage, type SessionPage, type SessionPin, type SessionProposal, type SessionStore, type SessionSummary, type Turn } from "../../shared/sessions";
+import type { ContextManifest } from "../../shared/session-context";
 import { ledgerEntry, type LedgerEntry } from "../../shared/session-ledger";
 import type { DeletedSession, SessionList } from "../../shared/session-api";
 
@@ -152,7 +153,14 @@ export class WorkSessions implements SessionStore {
   begin(owner: string, id: string, operation: Parameters<SessionStore["begin"]>[2], message: Parameters<SessionStore["begin"]>[3]) {
     return this.value(owner, id, (o) => o.begin(owner, operation, message));
   }
-  start(owner: string, id: string, operationId: string, attempt: string) { return this.value(owner, id, (o) => o.start(owner, operationId, attempt)); }
+  async start(owner: string, id: string, operationId: string, attempt: string, manifest?: ContextManifest) {
+    const text = manifest && canonicalJson(manifest), kept = text && { text, digest: await sha256Hex(text) };
+    return this.value(owner, id, (o) => o.start(owner, operationId, attempt, kept || undefined));
+  }
+  async manifest(owner: string, id: string, operationId: string): Promise<ContextManifest | null> {
+    const text = await this.value(owner, id, (o) => o.manifest(owner, operationId));
+    return text && JSON.parse(text);
+  }
   turns(owner: string, id: string, operationIds: string[]) { return this.value(owner, id, (o) => o.turns(owner, operationIds) as Promise<Reply<Turn[]>>); }
   cancel(owner: string, id: string, operationId: string) { return this.value(owner, id, (o) => o.cancel(owner, operationId) as Promise<Reply<Turn>>); }
   async finish(owner: string, id: string, operationId: string, result: Parameters<SessionStore["finish"]>[3], attempt?: string) {

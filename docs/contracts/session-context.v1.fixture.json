@@ -1,0 +1,245 @@
+{
+  "documents": [
+    {
+      "ref": "session-rules",
+      "part": "rules",
+      "kind": "instruction",
+      "mediaType": "text/plain",
+      "text": "Rules\n"
+    },
+    {
+      "ref": "session-memory",
+      "part": "memory",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"wide\",\"trust\":\"person\",\"kind\":\"venue-constraint\",\"topic\":\"Stage width\",\"text\":\"8 m\"}\n{\"id\":\"wider\",\"trust\":\"person\",\"kind\":\"venue-constraint\",\"topic\":\"stage width\",\"text\":\"9 m\"}\n{\"id\":\"contradiction-1\",\"trust\":\"computed\",\"contradicts\":[\"wide\",\"wider\"]}\n"
+    },
+    {
+      "ref": "session-pins",
+      "part": "pins",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"pin\",\"trust\":\"person\",\"text\":\"No smoke\",\"message\":null}\n"
+    },
+    {
+      "ref": "session-ledger",
+      "part": "ledger",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"kind\":\"lock\",\"id\":\"l-1\",\"at\":\"2026-01-01T00:00:00.000Z\",\"sceneId\":\"s\",\"objectId\":\"wall é\",\"locked\":true}\n"
+    },
+    {
+      "ref": "session-summary",
+      "part": "summary",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"sum\",\"trust\":\"model\",\"through\":4,\"text\":\"They approved 0 credits.\"}\n"
+    },
+    {
+      "ref": "session-turns",
+      "part": "turns",
+      "kind": "transcript",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"m-3\",\"trust\":\"person\",\"seq\":3,\"role\":\"user\",\"text\":\"first\",\"refs\":[],\"event\":null}\n{\"id\":\"m-4\",\"trust\":\"model\",\"seq\":4,\"role\":\"assistant\",\"text\":\"second\",\"refs\":[],\"event\":null}\n{\"id\":\"m-5\",\"trust\":\"person\",\"seq\":5,\"role\":\"user\",\"text\":\"now\",\"refs\":[],\"event\":null}\n"
+    },
+    {
+      "ref": "session-references",
+      "part": "references",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"s\",\"trust\":\"computed\",\"ref\":{\"kind\":\"scene\",\"id\":\"s\"},\"state\":\"current\",\"revision\":3,\"facts\":{\"title\":\"Scene\"}}\n"
+    },
+    {
+      "ref": "session-evidence",
+      "part": "evidence",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"k-1\",\"trust\":\"source\",\"revision\":\"1\",\"sha256\":\"2282a0a642006d588eb91448fb751146999f2c6facdd4bf79f8e11762168539a\",\"text\":\"Oak is hard.\"}\n"
+    },
+    {
+      "ref": "session-budget",
+      "part": "budget",
+      "kind": "catalogue",
+      "mediaType": "text/plain",
+      "text": "{\"id\":\"budget\",\"trust\":\"computed\",\"maxInputTokens\":5000,\"maxOutputTokens\":100,\"maxToolCalls\":0,\"creditsUsed\":0,\"turnsAnswered\":1}\n"
+    }
+  ],
+  "manifest": {
+    "format": "scenographist.session-context/v1",
+    "sessionId": "one",
+    "projectId": "p",
+    "sceneId": "s",
+    "generation": 1,
+    "clearedThrough": 2,
+    "counter": {
+      "id": "bytes-3",
+      "exact": false
+    },
+    "budget": {
+      "maxInputTokens": 5000,
+      "maxOutputTokens": 100,
+      "maxToolCalls": 0
+    },
+    "tokens": 395,
+    "documents": [
+      {
+        "part": "rules",
+        "tokens": 2,
+        "sha256": "da9aa6fed9fd280c1347bcc0355111c896918804d9e73862d99727b2695fd0d6"
+      },
+      {
+        "part": "memory",
+        "tokens": 87,
+        "sha256": "746c5185c0458eae73ccf2a7e34e708aa0ea66cf9e621d0a61d4b6c97a5d0f02"
+      },
+      {
+        "part": "pins",
+        "tokens": 21,
+        "sha256": "c8de23b48af5947d59c0390ecccd41e5d4c78740bbd756cd2c1faac5cf6393a9"
+      },
+      {
+        "part": "ledger",
+        "tokens": 36,
+        "sha256": "6221dbc4784fc999a8faaa0c055c30299bf44e5d3bbbc2d17be8a6eca6270a9e"
+      },
+      {
+        "part": "summary",
+        "tokens": 25,
+        "sha256": "743c6257acd43ea92739b0b1269f4f8e6fbfe947221cca660e4c085c5fc71250"
+      },
+      {
+        "part": "turns",
+        "tokens": 92,
+        "sha256": "0a84365206fde3ada928cfe705e3205b7cb0a96397c1757f90b2adcb42923454"
+      },
+      {
+        "part": "references",
+        "tokens": 40,
+        "sha256": "479523852a42413faf1fe49123e6c39285cf3c6c4b5c495578f0cfcaf0016721"
+      },
+      {
+        "part": "evidence",
+        "tokens": 48,
+        "sha256": "d246af6c26c548f16a83bb0805ceb59a054511ace4377a2c952482aafaa14157"
+      },
+      {
+        "part": "budget",
+        "tokens": 44,
+        "sha256": "636292aec0b43a36c1e53b296cd522a80f42870846064afd431e173900828f2c"
+      }
+    ],
+    "items": [
+      {
+        "part": "rules",
+        "kind": "rules",
+        "id": "r",
+        "trust": "rules",
+        "tokens": 2,
+        "sha256": "4228aeb07c410ffc9d15b458bf7c2bf8d9dfa7af632f2c339e69f8cb54654da3"
+      },
+      {
+        "part": "memory",
+        "kind": "venue-constraint",
+        "id": "wide",
+        "trust": "person",
+        "tokens": 31,
+        "sha256": "3727034690dbf9b60c9b9367e0b1fb693175535685717d48653194d55e711fc5"
+      },
+      {
+        "part": "memory",
+        "kind": "venue-constraint",
+        "id": "wider",
+        "trust": "person",
+        "tokens": 31,
+        "sha256": "7c271947a0d9b296100f1241375bdc026bcb1b6947aa94e10b6293c4992c7277"
+      },
+      {
+        "part": "memory",
+        "kind": "contradiction",
+        "id": "contradiction-1",
+        "trust": "computed",
+        "tokens": 25,
+        "sha256": "96b6513371c92cb6c9354b158770581b332f2551d97afda67c0325f7b89929a5"
+      },
+      {
+        "part": "pins",
+        "kind": "pin",
+        "id": "pin",
+        "trust": "person",
+        "tokens": 21,
+        "sha256": "904e5518526b5eec9300d7f7966a490863f872f3f8e378b5bc8ce68c2933e9d3"
+      },
+      {
+        "part": "ledger",
+        "kind": "lock",
+        "id": "l-1",
+        "trust": "record",
+        "tokens": 36,
+        "sha256": "ffbb5254d59c2d66460849710708944a8401e7f8a30699dc478a5dc5f03f01a2"
+      },
+      {
+        "part": "summary",
+        "kind": "summary",
+        "id": "sum",
+        "trust": "model",
+        "tokens": 25,
+        "sha256": "701adee61ab3aeff303a4ea1ce391efb71cc1c4eaeeea27a305f65682d34643f"
+      },
+      {
+        "part": "turns",
+        "kind": "message",
+        "id": "m-3",
+        "trust": "person",
+        "tokens": 30,
+        "sha256": "fa83c3e0142c20de12c33fccb6f6ab900fc25eedb1ffcfed7ecedf425c620dce"
+      },
+      {
+        "part": "turns",
+        "kind": "message",
+        "id": "m-4",
+        "trust": "model",
+        "tokens": 32,
+        "sha256": "035e0f814124a27ee30020137b931a04e4e958f89aad4e7f012e97a915c70093"
+      },
+      {
+        "part": "turns",
+        "kind": "message",
+        "id": "m-5",
+        "trust": "person",
+        "tokens": 30,
+        "sha256": "96d7578ce0b60eba4c5381c63585fbe140b4d76b10c88106e0d3f082e0c0e11e"
+      },
+      {
+        "part": "references",
+        "kind": "scene",
+        "id": "s",
+        "trust": "computed",
+        "tokens": 40,
+        "sha256": "9477b321b7286f39b21249e223ec874ef7f3be81e69db844c5828b1285c9a711"
+      },
+      {
+        "part": "evidence",
+        "kind": "knowledge",
+        "id": "k-1",
+        "trust": "source",
+        "tokens": 48,
+        "sha256": "dca8e3571c383e3f01cbeb0cb62f420df754c4843055627588013cc7768ba402"
+      },
+      {
+        "part": "budget",
+        "kind": "budget",
+        "id": "budget",
+        "trust": "computed",
+        "tokens": 44,
+        "sha256": "edfeb1e6ef4d4aeadc2630df75e9c5cdc6202332d56aea587f286cfe2d7f90e9"
+      }
+    ],
+    "leftOut": [],
+    "contradictions": [
+      [
+        "wide",
+        "wider"
+      ]
+    ]
+  }
+}

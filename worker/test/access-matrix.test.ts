@@ -218,6 +218,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/sessions/:id/pins": "owner",
   "DELETE /api/sessions/:id/pins/:pinId": "owner",
   "GET /api/sessions/:id/turns/:operationId": "owner",
+  "GET /api/sessions/:id/turns/:operationId/context": "owner",
+  "GET /api/sessions/:id/context": "owner",
   "POST /api/sessions/:id/turns/:operationId/cancel": "owner",
   "GET /api/sessions/:id/messages": "owner",
   "GET /api/sessions/:id/draft": "owner",
