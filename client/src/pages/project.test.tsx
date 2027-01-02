@@ -93,6 +93,8 @@ it("says each scene's revision and approved take only when the server sent them"
   expect([marked, plain, older].map((card) => fact(card, "Editing"))).toEqual(["Revision 27, based on take Dusk", "Revision 4", undefined]);
   expect([marked, plain, older].map((card) => fact(card, "Approved take"))).toEqual(["Take 2, marked by you", "None marked by you", undefined]);
   expect(fact(marked, "Newest take")).toBe("Take 3");
+  // A rename is saved without a revision, so the line may not promise one for every saved change.
+  expect(screen.getByText(/makes a revision/).textContent).toBe("Every edit you apply in a scene makes a revision. A take is a saved version of a scene.");
 });
 
 it("starts a session about the card's scene on the New session page, and only when asked there", async () => {

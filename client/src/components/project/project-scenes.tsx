@@ -142,7 +142,7 @@ export function ProjectScenes({ projectId, query, scenes, elsewhere }: {
     <section aria-labelledby="project-scenes" className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
         <h2 id="project-scenes" tabIndex={-1} className={partTitle}>Scenes{scenes?.length ? ` · ${scenes.length}` : ""}</h2>
-        {!!scenes?.length && <p className="text-xs text-muted-foreground">Every saved change makes a revision. A take is a saved version of a scene.</p>}
+        {!!scenes?.length && <p className="text-xs text-muted-foreground">Every edit you apply in a scene makes a revision. A take is a saved version of a scene.</p>}
       </div>
       <PartState query={query} what="scenes" again={none} />
       {!!scenes?.length && (
