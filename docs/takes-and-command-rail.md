@@ -39,8 +39,9 @@ Separate design… on a take's row asks for it. It says that this scene does not
 change and what is not carried over, then offers to open the new scene; it never
 opens it by itself. One request id is kept in the tab (`separate-design:<take id>`)
 until the server answers, so trying again after a lost reply, a closed panel or a
-reload gives the same scene. After a refusal (400, 409, 422) the name can be changed
-and a new request sent. A 409 can also mean that the scene was made and has been
+reload gives the same scene. After a refusal of a first try the name can be changed
+and a new request sent. After a try without an answer only a 400, 409 or 422 settles it:
+a pause, a limit or an ended session says nothing about the earlier try. A 409 can also mean that the scene was made and has been
 deleted since, so only the server's sentence is shown for it.
 
 Compare… on a take's row opens it against the current take, and the current take

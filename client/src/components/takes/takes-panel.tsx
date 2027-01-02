@@ -751,6 +751,12 @@ export function TakesPanel({
     setComparing(null);
     focusFirstOf([panel.current?.querySelector<HTMLElement>(`[data-compare-take="${openedCompare.current}"]`), panel.current]);
   };
+  const historyButton = useRef<HTMLButtonElement>(null);
+  const showHistory = () => {
+    setView("history");
+    // The row that held focus is gone: after the palette has tried to give it back, keep focus in the panel.
+    setTimeout(() => historyButton.current?.focus());
+  };
   const startRename = (take: Take) => {
     setRenaming(take.id);
     setRenameValue(take.name);
@@ -801,7 +807,7 @@ export function TakesPanel({
     const idle = () => !pending && !confirming;
     const off = [
       registerShortcut({ id: "takes-save", label: "Takes: save a take", key: "shift+t", run: save, enabled: idle }),
-      registerShortcut({ id: "takes-history", label: "Takes: history of changes", key: "", run: () => setView("history") }),
+      registerShortcut({ id: "takes-history", label: "Takes: history of changes", key: "", run: showHistory }),
     ];
     if (view === "tree")
       off.push(
@@ -913,7 +919,7 @@ export function TakesPanel({
           <Button size="sm" variant={view === "sheet" ? "secondary" : "ghost"} aria-pressed={view === "sheet"} onClick={() => setView("sheet")}>
             Contact sheet
           </Button>
-          <Button size="sm" variant={view === "history" ? "secondary" : "ghost"} aria-pressed={view === "history"} onClick={() => setView("history")}>
+          <Button ref={historyButton} size="sm" variant={view === "history" ? "secondary" : "ghost"} aria-pressed={view === "history"} onClick={() => setView("history")}>
             History
           </Button>
           <Button size="sm" className="ml-auto" disabled={pending} onClick={save}>

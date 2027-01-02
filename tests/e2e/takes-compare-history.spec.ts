@@ -80,6 +80,21 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   await info.attach(`takes-history-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
 });
 
+test('the history command keeps the keyboard in the panel', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { scene } = await gallery(context, 'takes-history-command');
+  await openTakes(page, scene.id);
+  const row = item(page, 'Benches apart').getByRole('button', { name: /^Take 2 · / });
+  await row.focus();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByPlaceholder('Find a command').fill('history of changes');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('table', { name: 'History of changes' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'History', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator(sheet).locator(':focus')).toHaveCount(1);
+});
+
 for (const width of [1440, 390]) test(`a separate design after a lost reply is one scene, and this one does not change, at ${width}`, async ({ page, context }, info) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ reducedMotion: 'reduce' });

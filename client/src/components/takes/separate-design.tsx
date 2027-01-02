@@ -11,7 +11,7 @@ import type { Scene } from "@shared/scene";
 import type { SceneFromTake } from "@shared/scene-creation";
 import type { Take } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
-import { errorStatus, serverReason } from "@/lib/request-reason";
+import { errorStatus, outcomeUnknown, serverReason } from "@/lib/request-reason";
 import { uuid } from "@/lib/uuid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,8 +34,11 @@ function keep(takeId: string, sent: Sent | null) {
     else sessionStorage.removeItem(sentKey(takeId));
   } catch { /* It is still kept while the page is open. */ }
 }
-/** The server will make nothing more for this request: a new one may follow. Any other failure leaves that open. */
-const refused = (error: Error) => [400, 409, 422].includes(errorStatus(error) ?? 0);
+/**
+ * Nothing more will come of this request: a new one may follow. Any refusal settles a first
+ * try. After a try without an answer, a pause or an ended session says nothing about that one.
+ */
+const settled = (error: Error, again: boolean) => again ? [400, 409, 422].includes(errorStatus(error) ?? 0) : !outcomeUnknown(error);
 
 export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene }: {
   take: Take; scene: Scene;
@@ -59,15 +62,15 @@ export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene
     mutationKey: key,
     // Without a connection, say so instead of sending it later unasked.
     networkMode: "always",
-    mutationFn: async ({ requestId, title }: Sent) => (await (await apiRequest("POST", `/api/takes/${take.id}/scene`, { requestId, title })).json()) as Scene,
+    mutationFn: async ({ requestId, title }: Sent & { again: boolean }) => (await (await apiRequest("POST", `/api/takes/${take.id}/scene`, { requestId, title })).json()) as Scene,
     onSuccess: (made, { requestId }) => {
       store({ requestId, title: made.title, sceneId: made.id });
       onName(undefined);
       for (const queryKey of [["/api/projects"], ["/api/dashboard/scenes"], [`/api/projects/${made.projectId}/scenes`]])
         void client.invalidateQueries({ queryKey });
     },
-    onError: (error: Error, { title }) => {
-      if (!refused(error)) return;
+    onError: (error: Error, { title, again }) => {
+      if (!settled(error, again)) return;
       store(null);
       onName(title);
     },
@@ -78,7 +81,7 @@ export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene
     if (client.isMutating({ mutationKey: key }) || (!sent && !title)) return;
     const next = sent ?? { requestId: uuid(), title };
     store(next);
-    start.mutate(next);
+    start.mutate({ ...next, again: !!sent });
   };
   const box = useRef<HTMLElement>(null), made = sent?.sceneId;
   // On opening, and whenever the button that held focus is off or gone.
@@ -111,7 +114,9 @@ export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene
           </label>
           {unanswered && (
             <p role="alert">
-              {reason && `${reason.replace(/\.$/, "")}. `}It is not known whether “{sent.title}” was started. Trying again is safe: it finds that scene or starts it, and never makes two.
+              {reason && `${reason.replace(/\.$/, "")}. `}{start.error && !outcomeUnknown(start.error)
+                ? <>It is still not known whether the earlier try started “{sent.title}”.</>
+                : <>It is not known whether “{sent.title}” was started.</>} Trying again is safe: it finds that scene or starts it, and never makes two.
             </p>
           )}
           {/* A 409 can mean that an earlier try did make the scene, so only the server's sentence is said. */}

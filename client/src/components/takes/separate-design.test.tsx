@@ -87,6 +87,36 @@ it("a refusal starts nothing, says why, and lets the name be changed for a new r
   await screen.findByRole("link");
   expect(sent[1].requestId).not.toBe(sent[0].requestId);
 });
+const paused = () => Response.json({ error: "Editing is paused. Nothing was saved.", details: { capability: "changes", reason: "paused" } }, { status: 503 });
+it.each([
+  ["a pause", paused, "Editing is paused. Nothing was saved."],
+  ["a limit", refuse(429, "Too many requests"), "Too many requests"],
+  ["a missing take", refuse(404, "Take not found"), "Take not found"],
+  ["no access", refuse(403, "Not allowed"), "Not allowed"],
+  ["an ended session", refuse(401, "Unauthorized"), "Your session has ended. Sign in again."],
+])("%s on the first try starts nothing and leaves the name open", async (_what, answer, reason) => {
+  answers = [answer];
+  show();
+  fireEvent.change(screen.getByLabelText("Name of the new scene"), { target: { value: "Wider" } });
+  start();
+  expect((await screen.findByRole("alert")).textContent).toBe(`Nothing was started: ${reason}`);
+  const field = screen.getByLabelText("Name of the new scene") as HTMLInputElement;
+  expect([field.value, field.disabled]).toEqual(["Wider", false]);
+  expect(sessionStorage.length).toBe(0);
+});
+it.each([["a pause", paused], ["a limit", refuse(429, "Too many requests")], ["an ended session", refuse(401, "Unauthorized")]])("%s after a lost reply does not settle the earlier try: the same request is kept", async (_what, answer) => {
+  answers = [lost, answer, made];
+  show();
+  start();
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("It is still not known whether the earlier try started “Gallery A, option B”."));
+  expect((screen.getByLabelText("Name of the new scene") as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByRole("link");
+  expect(sent).toHaveLength(3);
+  expect(new Set(sent.map((s) => JSON.stringify(s))).size).toBe(1);
+});
 it("after a lost reply, says that the scene was made and deleted, and keeps the name for a new request", async () => {
   const deleted = "This creation completed, but its scene was deleted; start a new scene";
   answers = [lost, refuse(409, deleted), made];
