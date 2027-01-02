@@ -62,7 +62,9 @@ The scanner receives `POST /v1/scan` and answers `{ "contentValid": true, "clean
 
 ## Storage limit per account (#580)
 
-`ACCOUNT_STORAGE_LIMIT_BYTES` sets the most bytes one account may store. It is unset, so there is no limit until the owner chooses one. With it set, the three upload routes, saved project estimates and the Drive import answer 413 when a file does not fit. A value that is not a positive whole number refuses all uploads. Generated files count towards the total but are never refused. Uploads running at the same moment do not see each other, so an account can go over by the files in flight. Each upload lists the whole account first, so uploads get slower for an account with many thousands of files.
+`ACCOUNT_STORAGE_LIMIT_BYTES` sets the most bytes one account may store. It is unset, so there is no limit until the owner chooses one. With it set, the three upload routes, saved project estimates and the Drive import answer 413 when a file does not fit. A value that is not a positive whole number refuses all uploads. Generated files count towards the total but are never refused. Uploads at the same moment count each other, so together they cannot pass the limit. Each upload lists the whole account first, so uploads get slower for an account with many thousands of files.
+
+`GET /api/account/storage` answers with the same count and limit: `usedBytes`, `limitBytes` (null when there is none), `uploadingBytes` (room taken by uploads that are not done, or were cut off less than an hour ago), `byCategory` (`uploads`, `images`, `generated`, `exports`, `estimates`, `other`) and `asOf`. Chat images share one folder, so `images` holds uploaded and generated ones. Files are counted in storage each time. There is no saved total that could drift.
 
 ## What this does not do
 

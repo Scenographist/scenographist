@@ -1,3 +1,4 @@
+import { linkHours, reviewPolicy } from "../../shared/review-policy";
 import { recordRevoked } from "../services/withdrawals";
 import { stemResponse } from "./sounds";
 import { reviewStemKey, reviewStems, stemVersion } from "../services/sound-stems";
@@ -81,8 +82,8 @@ export const createLinkSchema = z
     access: z.enum(["view", "comment"]),
     /** The take to share; defaults to the scene's latest take. */
     takeId: z.string().min(1).max(100).optional(),
-    /** Hours from now; omit for no expiry. */
-    expiresInHours: z.number().positive().max(24 * 365).optional(),
+    /** Hours from now. Null for no end; omit for the default (shared/review-policy.ts), which is no end while the owner has chosen none. */
+    expiresInHours: z.number().positive().max(24 * 365).nullable().optional(),
     password: z.string().min(4).max(200).optional(),
   })
   .strict();
@@ -470,6 +471,14 @@ function toLinkSummary(r: ReviewLinkRow & { unresolved?: number; decision?: stri
   };
 }
 
+/** Room for one more comment, checked by the statement that adds it. A limit that is not decided is -1. */
+const COMMENT_ROOM = `(? < 0 OR (SELECT COUNT(*) FROM review_comments WHERE link_id = ?) < ?)
+  AND (? < 0 OR (SELECT COUNT(*) FROM review_comments WHERE link_id = ? AND created_at > ?) < ?)`;
+const commentRoom = (linkId: string) => {
+  const total = reviewPolicy.commentsPerLink ?? -1, day = reviewPolicy.commentsPerLinkPerDay ?? -1;
+  return [total, linkId, total, day, linkId, new Date(Date.now() - 86_400_000).toISOString(), day];
+};
+
 const review = new Hono<AppEnv>();
 
 // ---- Owner routes -----------------------------------------------------------
@@ -478,6 +487,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
   const body = await parseBody(c, createLinkSchema);
+  const hours = linkHours(body.expiresInHours);
+  if (hours === "too-long") throw new ApiError(400, `A review link can work for at most ${reviewPolicy.longestHours} hours.`, { reason: "link_too_long", longestHours: reviewPolicy.longestHours });
   // An optional Idempotency-Key names one request, as for comments below: a
   // repeat of it answers with the link that was made instead of a second one.
   const header = c.req.header("Idempotency-Key");
@@ -503,9 +514,7 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   // The write itself decides whether there is room, so a repeat never meets a limit that its own first try filled.
   const account = await accountPlan(c.env.DB, userId), free = room(account, "review-link.count");
   const linkId = newId("rvw");
-  const expiresAt = body.expiresInHours
-    ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
-    : null;
+  const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString();
   // As for an API token: a person whose access ended while this ran makes no new link.
   const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
@@ -926,7 +935,7 @@ review.post("/api/review/:token/comments", async (c) => {
     `INSERT INTO review_comments (id, link_id, user_id, scene_id, take_id, object_id, anchor_x, anchor_y, anchor_z,
        pin_number, parent_id, stop_id, author_name, body, created_at, operation_id,
        cue_id, cue_tick, cue_scene_revision, cue_rate_num, cue_rate_den)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${COMMENT_ROOM}
      ${onDuplicate}`,
   )
     .bind(
@@ -951,12 +960,14 @@ review.post("/api/review/:token/comments", async (c) => {
       playback?.sceneRevision ?? null,
       playback?.frameRate.num ?? null,
       playback?.frameRate.den ?? null,
+      ...commentRoom(link.id),
     )
     .run();
   if (key && !inserted.meta.changes) {
     const winner = await byOperation(c.env, link.id, key);
     if (winner) return replay(c, ctx, link, winner, body);
   }
+  if (!inserted.meta.changes) throw new ApiError(429, "This review link has as many comments as it can take. Ask its owner for a new link.", { reason: "comment_limit" });
   const threads = await threadsForLink(c.env, link);
   await broadcast(c.env, ctx, { type: "comments", threads });
   return c.json({ id: commentId, pinNumber: pin, threads }, 201);

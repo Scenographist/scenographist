@@ -91,7 +91,8 @@ export const CONNECTORS: Connector[] = [
     data: "A selected Revit or Rhino model version, read only, with units, coordinates and source ids",
     categories: ["cad"],
     availability: "planned",
-    note: "This app cannot connect to Speckle or import a model from it.",
+    issue: 1124,
+    note: "This app cannot connect to Speckle or import a model from it yet.",
   },
   {
     id: "mcp",
