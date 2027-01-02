@@ -31,6 +31,7 @@ import {
 import { rateLimit } from "../middleware/rateLimit";
 import { creditPolicy } from "../services/credit-policy";
 import { assertSameMode, findPack, planCreditEvent, topUpCustomer, topUpPurchase, TOP_UP_SESSION_ID } from "../services/stripe-credits";
+import { paymentFailedNotice } from "../services/notifications";
 
 const billing = new Hono<AppEnv>();
 
@@ -603,6 +604,7 @@ async function planAccount(
       args: [linked, next.tier, next.status, next.at, next.periodStart, next.periodEnd, next.endsAt,
         lateSince, late ? next.plan ?? user.past_due_tier : null, now(), user.id],
     });
+    if (late && user.subscription_status !== "past_due") effects.push(paymentFailedNotice(user.id, lateSince));
     // Paid for in a checkout page that was still open when the account was asked to be deleted.
     if (next.endsAt === 0 && next.status !== "canceled") effects.push(renewsWhileLeaving(user.id));
   } else if (linked !== user.stripe_customer_id) {

@@ -44,6 +44,18 @@ export async function notify(env: Env, notice: NoticeInput): Promise<boolean> {
   }
 }
 
+/**
+ * The notice that a plan's payment failed, for the billing webhook to store in
+ * the same transaction as the failure itself: both or neither. `since` is when
+ * the payment first failed, so later tries of the same payment add nothing.
+ * Ends inside its WHERE clause, like the webhook's other statements.
+ */
+export const paymentFailedNotice = (userId: string, since: number | null) => ({
+  sql: `INSERT OR IGNORE INTO notifications (id, user_id, kind, event_key, created_at)
+        SELECT ?, id, ?, ?, ? FROM users WHERE id = ?`,
+  args: [newId("ntc"), "invoice.payment_failed" satisfies NoticeKind, `payment_failed:${since ?? "undated"}`, now(), userId],
+});
+
 /** The notice for a job that has just ended. The job's own row says whose it is and how it ended. */
 export async function notifyJob(env: Env, jobId: string) {
   try {

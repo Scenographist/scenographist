@@ -346,16 +346,18 @@ decision or job when the list is read. Reviewers have no route to it, and
 nothing is emailed.
 
 `notify(env, {userId, kind, sceneId, takeId, subjectId, eventKey})` in
-`worker/services/notifications.ts` is the only writer. A second call with the
-same `eventKey` for the same account writes nothing. It never throws, so the
-review, job or payment it reports is not affected if the notice is lost.
+`worker/services/notifications.ts` writes all but the last kind. A second call
+with the same `eventKey` for the same account writes nothing. It never throws,
+so the review, job or payment it reports is not affected if the notice is
+lost. The notice of a failed payment is stored in the webhook's own
+transaction, so a retried or raced delivery cannot lose or double it.
 
 | Kind | Written when | Event key |
 | --- | --- | --- |
 | `review_comment` | a reviewer comments or replies | `review_comment:<id>` |
 | `review_decision` | a reviewer decides | `review_decision:<id>` |
 | `job_succeeded`, `job_failed` | a generation job ends, but not when its owner cancels it | `job:<id>:<status>` |
-| `invoice.payment_failed` | for the billing code to call | chosen by the caller |
+| `invoice.payment_failed` | Stripe says the plan became `past_due`; not again while it stays so | `payment_failed:<when it first failed>` |
 
 Export packages do not write notices.
 
