@@ -73,6 +73,8 @@ function settled(boxes: SceneOutbox[]) {
 function settleFocus(kind: ListedItem["kind"] | undefined) {
   let tries = 15;
   const settle = () => {
+    // The page can close before the last try: its document is gone then.
+    if (typeof document === "undefined") return;
     if (!document.activeElement || document.activeElement === document.body) {
       const heading = (kind === "project" && document.getElementById("home-projects")) || document.querySelector<HTMLElement>("main h1");
       if (heading) heading.tabIndex = -1;
