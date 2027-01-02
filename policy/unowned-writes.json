@@ -86,11 +86,35 @@
       ]
     },
     {
+      "file": "worker/services/export/lifetime.ts",
+      "why": "The hourly run works across accounts on rows it just selected, and the date is set on the package the same batch creates.",
+      "statements": [
+        "UPDATE export_packages SET cleared_at = ? WHERE id = ?",
+        "UPDATE export_packages SET expired_at = ? WHERE id = ? AND expired_at IS NULL",
+        "UPDATE export_packages SET expires_at = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/export/links.ts",
+      "why": "A download counts on the link found by its own secret. Revoking names the package, which the route read with its owner first.",
+      "statements": [
+        "UPDATE package_share_grants SET download_count = download_count + 1, last_download_at = ? WHERE ${open}",
+        "UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND package_id = ? AND revoked_at IS NULL"
+      ]
+    },
+    {
+      "file": "worker/services/export/receipt-index.ts",
+      "why": "Says when the receipt index was rebuilt, on a package that was read with its owner or by the hourly run.",
+      "statements": [
+        "UPDATE export_packages SET receipts_indexed_at = ? WHERE id = ?",
+        "UPDATE export_packages SET receipts_indexed_at = NULL WHERE id = ?"
+      ]
+    },
+    {
       "file": "worker/services/mcp/proposals.ts",
       "why": "The same call claimed the proposal with its owner first.",
       "statements": [
-        "UPDATE mcp_proposals SET command_id = ? WHERE id = ?",
-        "UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?"
+        "UPDATE mcp_proposals SET command_id = ? WHERE id = ?"
       ]
     },
     {
@@ -123,6 +147,13 @@
       "why": "The same call made the command with its owner.",
       "statements": [
         "UPDATE scene_commands SET take_id = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/speckle-store.ts",
+      "why": "The hourly sweep removes every account's expired previews.",
+      "statements": [
+        "DELETE FROM connector_previews WHERE expires_at <= ?"
       ]
     },
     {

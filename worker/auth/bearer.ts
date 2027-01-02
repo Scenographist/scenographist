@@ -15,6 +15,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../env";
 import { hashToken } from "./session";
+import { stayingAccount } from "../db/deleted";
 import { PRIVILEGED_COLUMN, redactPrivileged, toSessionUser, type UserRow } from "../db/rows";
 import { audit, bearerChallenge, mcpResource, serverOrigin } from "../services/oauth";
 
@@ -34,7 +35,7 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
             t.expires_at AS token_expires_at,
             t.oauth_client_id AS token_oauth_client_id, t.oauth_resource AS token_oauth_resource
        FROM api_tokens t JOIN users u ON u.id = t.user_id
-      WHERE t.token_hash = ?`,
+      WHERE t.token_hash = ? AND ${stayingAccount("u.id")}`,
   )
     .bind(await hashToken(match[1]))
     .first<

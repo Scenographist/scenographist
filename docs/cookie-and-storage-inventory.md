@@ -25,7 +25,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (38)
+## Local and session storage (39)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `film-review-move:<sceneId>` | sessionStorage | `client/src/components/lens/film-review.tsx` | An unsaved move outlives the dialog, the panel and a reload of this tab. | until the tab is closed |
 | `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` | purpose to be confirmed | until the tab is closed |
 | `free-scene-creation:<user?.id??'unknown'>` | sessionStorage | `client/src/lib/free-scene-recovery.ts` | purpose to be confirmed | until the tab is closed |
+| `package-grant:<token>` | sessionStorage | `client/src/pages/package.tsx` | purpose to be confirmed | until the tab is closed |
 | `project_<projectId>_initial_output` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |
 | `project_<projectId>_initial_prompt` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |
 | `project_<projectId>_uploaded_files` | localStorage | `client/src/components/project/project-files-panel.tsx` | Earlier versions kept attachments, with their bytes, in this browser only. | until the app or the person clears it |

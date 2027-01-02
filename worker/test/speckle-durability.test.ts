@@ -2,13 +2,7 @@
  * #143: Speckle import durability through the real scene persistence path
  * (writeScene -> SceneGraph /ops -> D1 `scenes.graph`), with the synthetic
  * fixture speckle-two-versions-synthetic and hand-computed expectations.
- * No route, no network, no Speckle host or credential: the connector stays off.
- *
- * Order matters in this file. The first test runs before anything imports
- * shared/speckle-mapping, so it shows where main's boundary ends: SceneGraph
- * does not know the source-element kind. Every later test loads the Speckle
- * modules, which register the kind in this runtime, the one-line decision
- * docs/speckle-import.md asks the owner for.
+ * No network, no Speckle host or credential.
  */
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -139,21 +133,54 @@ function expectBox(o: SceneObject | undefined, position: number[], size: number[
   near(o!.size.width, size[0]); near(o!.size.height, size[1]); near(o!.size.depth, size[2]);
 }
 
-describe("where main's persistence boundary ends", () => {
-  it("SceneGraph refuses a source-element until the kind is registered (the owner's registration decision)", async () => {
+describe("the kind and the version record belong to the importer (#1124)", () => {
+  const forged = (sourceId = "rvt-uid-wall-south-000a1f") => ({
+    ...userRiser, id: "spk_probe", kind: "source-element", locked: true,
+    params: { connector: "speckle", model: `${HOST}/${fixture.projectId}/${fixture.modelId}`, sourceId, speckleType: "Objects.BuiltElements.Wall" },
+  });
+  const model = { model: `${HOST}/${fixture.projectId}/${fixture.modelId}`, versionId: V2.info.id, units: { source: "mm", toMetres: 0.001 },
+    originOffset: { x: 0, y: 0, z: 0 }, revision: 1, appliedAt: "2026-12-09T09:00:00.000Z", exchangeId: "exc_forged" };
+
+  it("no other source can add an imported element, change where one came from, or write the version record", async () => {
     const { user, scene } = await setup();
-    const element = {
-      ...userRiser, id: "spk_probe", kind: "source-element", locked: true,
-      params: { connector: "speckle", model: `${HOST}/${fixture.projectId}/${fixture.modelId}`, sourceId: "rvt-uid-wall-south-000a1f", speckleType: "Objects.BuiltElements.Wall" },
-    };
-    const before = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [{ type: "add", object: element }] }));
-    expect(before.status).toBe(400);
-    expect(await before.text()).toContain("Unknown kind or invalid kind params");
-    expect((await stored(scene.id)).objects.map((o) => o.id)).toEqual(["user_riser"]);
-    // The decision is one registration call where SceneGraph (and the client) load shared/scene.
-    (await modules()).mapping.registerSpeckleScene();
-    const after = await requestAs(user, `/api/scenes/${scene.id}/ops`, json("POST", { baseRevision: scene.revision, ops: [{ type: "add", object: element }] }));
-    expect(after.status).toBe(200);
+    await importOnce(realDeps(user, [V1]), scene.id, V1);
+    const before = await stored(scene.id);
+    const wall = before.objects.find((o) => o.kind === "source-element")!;
+    const { kindRegistry } = await import("../../shared/scene");
+    expect(kindRegistry.has("source-element")).toBe(true);
+    const attempts: [string, unknown[]][] = [
+      ["add", [{ type: "add", object: forged() }]],
+      ["set params", [{ type: "set locked", id: wall.id, locked: false }, { type: "set params", id: wall.id, params: forged("another-wall").params }]],
+      ["swap for the user's own", [{ type: "set locked", id: wall.id, locked: false }, { type: "remove", id: wall.id }, { type: "add", object: { ...userRiser, id: wall.id, position: wall.position } }]],
+      ["version record", [{ type: "set scene setting", key: "connect-speckle", value: { models: [model] } }]],
+      ["clear version record", [{ type: "set scene setting", key: "connect-speckle", value: { models: [] } }]],
+    ];
+    for (const [name, ops] of attempts) {
+      const http = await edit(user, scene.id, ops);
+      expect(http.status, name).toBe(422);
+      expect(await http.text(), name).toContain("Only an import can");
+      // MCP and the command rail write with source "mcp" and "command"; a take pointer with "takes".
+      for (const source of ["mcp", "command", "takes", "client"])
+        expect((await writeScene(env, user.id, scene.id, { baseRevision: before.revision, ops } as never, source, "drawn")).status, `${name} ${source}`).toBe(422);
+    }
+    // Replacing the whole scene is the same: no new element, no other record.
+    const objects = before.objects.map(({ provenance: _p, ...o }) => o);
+    const put = (body: object) => requestAs(user, `/api/scenes/${scene.id}`, json("PUT", { baseRevision: before.revision, objects, ...body }));
+    expect((await put({ objects: [...objects, forged()] })).status).toBe(422);
+    expect((await put({ settings: { ...before.settings, "connect-speckle": { models: [model] } } })).status).toBe(422);
+    expect(await stored(scene.id)).toEqual(before);
+  });
+
+  it("the owner can still unlock, move and delete an imported element, and a take restores it", async () => {
+    const { user, scene } = await setup();
+    const d = realDeps(user, [V1]);
+    await importOnce(d, scene.id, V1);
+    const wall = (await stored(scene.id)).objects.find((o) => o.kind === "source-element")!;
+    const take = (await (await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name: "With the venue" }))).json()) as { id: string };
+    expect((await edit(user, scene.id, [{ type: "set locked", id: wall.id, locked: false }, { type: "move", id: wall.id, position: { ...wall.position, x: wall.position.x - 1 } }])).status).toBe(200);
+    expect((await edit(user, scene.id, [{ type: "remove", id: wall.id }])).status).toBe(200);
+    expect((await requestAs(user, `/api/takes/${take.id}/restore`, json("POST", {}))).status).toBe(200);
+    expect((await stored(scene.id)).objects.find((o) => o.id === wall.id)).toEqual(wall);
   });
 });
 

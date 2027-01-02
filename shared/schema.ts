@@ -362,7 +362,7 @@ export interface SceneReviewStatus {
   /** Open pins whose object changed in the latest take. */
   outOfDatePins: number;
 }
-export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision";
+export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision" | "proposal";
 /** Where an item's action leads: Open queue, Open review or Open in Studio. */
 export type NeedsYouTarget = "queue" | "review" | "studio";
 export interface NeedsYouItem {
@@ -397,6 +397,8 @@ export interface NeedsYou {
    * Absent from older servers.
    */
   decisions?: NeedsYouCount | null;
+  /** Paid changes a connected app proposed, waiting for approval (#1094). Absent from older servers. */
+  proposals?: NeedsYouCount | null;
   /**
    * One entry per counted thing, newest first (#163), at most itemLimit per
    * kind. Absent from older servers.
@@ -404,6 +406,36 @@ export interface NeedsYou {
   items?: NeedsYouItem[];
   /** Most items returned per kind (50). Absent from older servers. */
   itemLimit?: number;
+  /** The account's unread notices (#1093). Null means "not available yet"; absent from older servers. */
+  unreadNotices?: number | null;
+}
+export type NoticeKind = "review_comment" | "review_decision" | "job_succeeded" | "job_failed" | "invoice.payment_failed";
+/** One stored notice for the signed-in account (#1093). */
+export interface Notice {
+  id: string;
+  /** Grows with each notice; pass the largest seen as `since` to read the ones after it. */
+  seq: number;
+  kind: NoticeKind;
+  text: string;
+  sceneId: string | null;
+  sceneTitle: string | null;
+  /** ISO 8601. */
+  at: string;
+  href: string;
+  read: boolean;
+}
+/** How much waits for the account, sent with GET /api/auth/user. */
+export interface Waiting {
+  /** Unread notices. */
+  notices: number;
+  /** Proposals from connected apps, in every scene. */
+  proposals: number;
+}
+export interface NoticeList {
+  notifications: Notice[];
+  /** Every unread notice, on this page or not. */
+  unread: number;
+  cursor: number;
 }
 export interface SceneUsage {
   sceneId: string;

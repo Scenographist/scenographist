@@ -14,7 +14,7 @@ import type { AppEnv } from "../env";
 import { bearerAuth } from "../auth/bearer";
 import { reviewLinkAuth } from "../review/auth";
 import { getSession } from "../auth/session";
-import { unauthorized, forbidden } from "../lib/errors";
+import { ApiError, unauthorized, forbidden } from "../lib/errors";
 
 /** Paths reachable without a session. Everything else under /api requires one. */
 const PUBLIC_PATHS = new Set([
@@ -29,8 +29,11 @@ const PUBLIC_PATHS = new Set([
   "/api/fleet/v1/renew",
   "/api/fleet/v1/complete",
   "/api/release",
+  // Digests of a receipt whose digest the caller already has (#1097).
+  "/api/receipt-verification",
   "/api/capabilities",
   "/api/notices",
+  "/api/pricing",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/password/forgot",
@@ -63,17 +66,23 @@ const PUBLIC_PATHS = new Set([
  *  - /api/mcp     : API bearer token (#21), sets `user` and `userId`.
  *  - /api/host-files/ : signed URL (#31); the route verifies the token in its
  *    path and sets nothing. Only the GPU host's file reads and uploads.
+ *  - /api/package-links/ : package-link token (#1096); the route limits, then
+ *    checks it, and sets nothing.
  *  - /api/fleet/v1/attempts/ : node credential (#381); the route checks it and
  *    the attempt's lease, and sets nothing.
+ *  - /api/validation-runner/ : the package checker's secret (#1099); the route
+ *    checks it, and that the package's owner asked for a check.
  */
 export const AUTHENTICATORS: ReadonlyArray<{
   prefix: string;
-  name: "link-token" | "bearer" | "signed-url" | "node-key";
+  name: "link-token" | "bearer" | "signed-url" | "node-key" | "runner-key";
   authenticate: MiddlewareHandler<AppEnv>;
 }> = [
   { prefix: "/api/review/", name: "link-token", authenticate: reviewLinkAuth },
   { prefix: "/api/mcp", name: "bearer", authenticate: bearerAuth },
   { prefix: "/api/host-files/", name: "signed-url", authenticate: (_c, next) => next() },
+  { prefix: "/api/validation-runner/", name: "runner-key", authenticate: (_c, next) => next() },
+  { prefix: "/api/package-links/", name: "link-token", authenticate: (_c, next) => next() },
   { prefix: "/api/fleet/v1/attempts/", name: "node-key", authenticate: (_c, next) => next() },
 ];
 
@@ -87,6 +96,9 @@ export function authenticatorFor(pathname: string) {
         pathname[a.prefix.length] === "/"),
   );
 }
+
+/** All that an account may still do while it waits to be deleted (#1116). */
+const LEAVING_PATHS = new Set(["/api/account/deletion", "/api/account/deletion/cancel", "/api/logout"]);
 
 /** Public paths that create a session, so another site must not submit them either. */
 const SIGN_IN_PATHS = new Set(["/api/auth/login", "/api/auth/register"]);
@@ -116,10 +128,12 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   if (special) return special.authenticate(c, next);
   refuseOtherOrigins(c);
 
-  const session = await getSession(c);
+  const session = await getSession(c, { leaving: true });
   if (!session) {
     throw unauthorized();
   }
+  if (session.deleteAfter && !LEAVING_PATHS.has(pathname))
+    throw new ApiError(403, `This account is being deleted.${session.deleting ? "" : " Cancel the deletion to use it again."}`, { reason: "account_deleting", deleteAfter: session.deleteAfter });
 
   c.set("user", session.user);
   c.set("userId", session.user.id);

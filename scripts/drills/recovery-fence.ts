@@ -11,7 +11,7 @@ export interface Withdrawal {
   sequence: number;
   projectId: string;
   /** A withdrawn project is never restored; its id is the project's own. */
-  target: "media" | "grant" | "scene" | "project" | "chat" | "task";
+  target: "media" | "grant" | "scene" | "project" | "chat" | "task" | "package";
   id: string;
   /** It exists again, as a deleted file does once uploaded again. The last entry for an id decides. */
   returned?: boolean;
@@ -42,23 +42,24 @@ export function prepareIsolatedRestore(
     && Number.isSafeInteger(authority.historyThrough) && authority.historyThrough >= backup.historyThrough
     && authority.historyThrough - backup.historyThrough === authority.withdrawals.length
     && authority.withdrawals.every((item, i) => item.sequence === backup.historyThrough + i + 1
-      && ["media", "grant", "scene", "project", "chat", "task"].includes(item.target) && item.id && item.projectId);
+      && ["media", "grant", "scene", "project", "chat", "task", "package"].includes(item.target) && item.id && item.projectId);
   if (!evidenceValid || !currentGeneration || !historyValid || !Number.isSafeInteger(backup.revision)
     || backup.revision < 0 || !backup.projectId || authority.projectId !== backup.projectId
     || !/^[a-f0-9]{64}$/.test(backup.sceneDigest) || observedSceneDigest !== backup.sceneDigest)
     return { state: "held" as const };
 
   const withdrawn = { media: new Set<string>(), grant: new Set<string>(), scene: new Set<string>(),
-    project: new Set<string>(), chat: new Set<string>(), task: new Set<string>() };
+    project: new Set<string>(), chat: new Set<string>(), task: new Set<string>(), package: new Set<string>() };
   for (const item of authority.withdrawals)
     if (item.projectId === backup.projectId) withdrawn[item.target][item.returned ? "delete" : "add"](item.id);
   if (withdrawn.project.size) return { state: "held" as const };
   return {
     state: "verified" as const, projectId: backup.projectId, generation: authority.generation + 1,
     revision: backup.revision, sceneDigest: backup.sceneDigest,
-    media: backup.media.filter(id => !withdrawn.media.has(id)),
+    // A deleted package takes its files with it: users/<user>/exports/<package>/…
+    media: backup.media.filter(id => !withdrawn.media.has(id) && !withdrawn.package.has(/^users\/[^/]+\/exports\/([^/]+)\//.exec(id)?.[1] ?? "")),
     grants: backup.grants.filter(id => !withdrawn.grant.has(id)),
-    deletedScenes: [...withdrawn.scene], deletedChats: [...withdrawn.chat], deletedTasks: [...withdrawn.task],
+    deletedScenes: [...withdrawn.scene], deletedChats: [...withdrawn.chat], deletedTasks: [...withdrawn.task], deletedPackages: [...withdrawn.package],
   };
 }
 

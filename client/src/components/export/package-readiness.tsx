@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { validatedState } from "./package-validation";
 import { PACKS, type PackageReadiness } from "./types";
 
 const STATE_LABEL = {
@@ -121,6 +122,12 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
           {r.counts.cancelled ? ` · ${r.counts.cancelled} cancelled` : ""}
           {r.counts.pending ? ` · ${r.counts.pending} not written` : ""}
         </dd>
+        {r.validation && (
+          <>
+            <dt className="text-muted-foreground">Separate check</dt>
+            <dd data-testid="readiness-validation">{validatedState(r.validation)?.text ?? "Not independently validated. This report is the app's own."}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Objects</dt>
         <dd>
           {r.objects.drawn} drawn · {r.objects.exact} exact ·{" "}

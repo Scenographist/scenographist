@@ -4,16 +4,36 @@
  *  - not installed: no live (unrevoked) token for that client kind
  *  - waiting:       a token exists but no tool has read this scene recently
  *  - connected:     seen within CONNECTED_WINDOW_MS at the current revision
- *  - out of sync:   behind the current revision, or holding a conflict
+ *  - out of sync:   behind the current revision, holding a conflict, or with
+ *                   returned changes waiting for the owner
+ *
+ * pendingOut comes from the change feed, pendingIn from the inbox (#1126).
  */
 import type { Env } from "../../env";
-import { liveScene } from "../../db/deleted";
+import { changeFeed, liveLink, waitingCount } from "./liveExchange";
 
 export const LIVE_CLIENT_KINDS = ["blender", "unreal", "unity"] as const;
 export type LiveClientKind = (typeof LIVE_CLIENT_KINDS)[number];
 export type LiveLinkState = "not installed" | "waiting" | "connected" | "out of sync";
 export const CONNECTED_WINDOW_MS = 5 * 60 * 1000;
 
+/** A refused write: what the scene has and what the tool sent, per property. Older rows only name the object. */
+export interface LinkConflict {
+  objectId: string;
+  objectName: string;
+  fields?: { field: string; scene: unknown; tool: unknown }[];
+}
+/** What was offered to a tool and what it reported. `read` is seen here; the report is the tool's own word. */
+export interface ReceiverRecord {
+  offeredRevision: number | null;
+  offeredAt: string | null;
+  read: boolean;
+  application: string | null;
+  applicationVersion: string | null;
+  reportedRevision: number | null;
+  reportedResult: "applied" | "partly" | "failed" | null;
+  reportedAt: string | null;
+}
 export interface LiveLinkRow {
   kind: LiveClientKind;
   state: LiveLinkState;
@@ -21,7 +41,10 @@ export interface LiveLinkRow {
   sceneTitle: string | null;
   pendingIn: number;
   pendingOut: number;
-  conflicts: { objectId: string; objectName: string }[];
+  /** The tool must read the whole scene: the log no longer reaches back to its last read. */
+  resync: boolean;
+  conflicts: LinkConflict[];
+  receiver: ReceiverRecord | null;
 }
 
 export async function liveLinkState(
@@ -46,52 +69,38 @@ export async function liveLinkState(
       kind,
       sceneId: null,
       sceneTitle: null,
-      pendingIn: 0,
+      // Still the owner's to answer after the token ends.
+      pendingIn: await waitingCount(env, userId, kind, sceneId),
       pendingOut: 0,
+      resync: false,
       conflicts: [],
+      receiver: null,
     };
     if (!token) {
       rows.push({ ...empty, state: "not installed" });
       continue;
     }
-    const link = await env.DB.prepare(
-      `SELECT l.scene_id, l.last_seen_at, l.last_revision, l.conflicts, s.title, s.revision
-         FROM scene_links l
-         JOIN api_tokens t ON t.id = l.token_id
-         JOIN scenes s ON s.id = l.scene_id AND s.user_id = l.user_id
-        WHERE l.user_id = ? AND l.client_kind = ? AND t.user_id = l.user_id AND ${liveScene("s.id")}
-          AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
-          AND (t.scene_id IS NULL OR t.scene_id = l.scene_id)
-          AND (t.project_id IS NULL OR t.project_id = s.project_id)
-          ${sceneId ? "AND l.scene_id = ?" : ""}
-        ORDER BY l.last_seen_at DESC LIMIT 1`,
-    )
-      .bind(userId, kind, atIso, ...(sceneId ? [sceneId] : []))
-      .first<{
-        scene_id: string;
-        last_seen_at: string | null;
-        last_revision: number;
-        conflicts: string;
-        title: string;
-        revision: number;
-      }>();
+    const link = await liveLink(env, userId, kind, sceneId, atIso);
     if (!link) {
       rows.push({ ...empty, sceneId, state: "waiting" });
       continue;
     }
-    const conflicts = JSON.parse(link.conflicts) as LiveLinkRow["conflicts"];
-    const pendingOut = Math.max(0, link.revision - link.last_revision);
+    const conflicts = JSON.parse(link.conflicts) as LinkConflict[];
+    const feed = await changeFeed(env, link.scene_id, link.last_revision, link.revision);
+    const pendingIn = sceneId ? empty.pendingIn : await waitingCount(env, userId, kind, link.scene_id);
     const recent =
       !!link.last_seen_at && at - Date.parse(link.last_seen_at) <= CONNECTED_WINDOW_MS;
     rows.push({
       kind,
       sceneId: link.scene_id,
       sceneTitle: link.title,
-      pendingIn: conflicts.length,
-      pendingOut,
+      pendingIn,
+      pendingOut: feed.pending,
+      resync: feed.resync,
       conflicts,
+      receiver: await receiverRecord(env, userId, link),
       state:
-        conflicts.length || pendingOut
+        conflicts.length || feed.pending || pendingIn
           ? "out of sync"
           : recent
             ? "connected"
@@ -99,4 +108,13 @@ export async function liveLinkState(
     });
   }
   return rows;
+}
+
+async function receiverRecord(env: Env, userId: string, link: { token_id: string; scene_id: string; last_revision: number }): Promise<ReceiverRecord | null> {
+  const row = await env.DB.prepare(
+    `SELECT offered_revision AS offeredRevision, offered_at AS offeredAt, application, application_version AS applicationVersion,
+            reported_revision AS reportedRevision, reported_result AS reportedResult, reported_at AS reportedAt
+       FROM live_link_receivers WHERE token_id = ? AND scene_id = ? AND user_id = ?`,
+  ).bind(link.token_id, link.scene_id, userId).first<Omit<ReceiverRecord, "read">>();
+  return row && { ...row, read: row.offeredRevision !== null && link.last_revision >= row.offeredRevision };
 }

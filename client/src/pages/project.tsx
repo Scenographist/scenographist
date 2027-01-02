@@ -164,6 +164,7 @@ function ProjectPage({ id }: { id: string }) {
               <ul className="flex flex-wrap gap-x-5">
                 <li><Link href={`/tasks?project=${encodeURIComponent(id)}`} className={link}>Tasks</Link></li>
                 <li><Link href={`/projects/${id}/estimates`} className={link}>Estimates</Link></li>
+                <li><Link href={`/projects/${id}/deliveries`} className={link}>Who received what</Link></li>
                 <li><Link href={`${conversations}?instructions=1`} className={link}>Instructions</Link></li>
                 <li className="sm:hidden"><button type="button" className={link} onClick={share}>Share</button></li>
               </ul>
