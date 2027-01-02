@@ -2,7 +2,7 @@
  * Dress mode (#9): per-object generation with prices shown before any run,
  * a candidates strip, a fit row, the Dress all sheet and the budget bar.
  */
-import { useMemo, useRef, useState } from "react";
+import { useContext, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as THREE from "three";
 import {
@@ -36,6 +36,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { CompareButton, type PutIn } from "./finish-compare";
+import { NoCredits, NoCreditsNote } from "./no-credits";
 import type { ViewportExtras } from "./viewport";
 
 interface Options {
@@ -359,6 +360,10 @@ export function DressControls({
     [...(!!job.fromReference === !!reference ? [priced] : []), job.fromReference ? fromPicture : fromText];
   const quoteFor = (job: GenerationJob) =>
     quotesFor(job).flatMap((q) => q.data?.objects ?? []).find(matches(job));
+  const empty = useContext(NoCredits), emptyId = useId();
+  /** With no credits available, whatever has a price waits. */
+  const waits = (quote?: { credits: number }) => !!empty && !!quote?.credits;
+  const described = (quote?: { credits: number }) => (waits(quote) ? emptyId : undefined);
   const repeat = (verb: "retry" | "regenerate", job: GenerationJob) => {
     const quote = quoteFor(job);
     if (!quote) return;
@@ -391,7 +396,8 @@ export function DressControls({
             {!failed.reconciliationRequired && <Button
               size="sm"
               variant="outline"
-              disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed)}
+              disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed) || waits(quoteFor(failed))}
+              aria-describedby={described(quoteFor(failed))}
               onClick={() => repeat("retry", failed)}
             >
               {action.isPending ? "Retrying…" : priceLabel("Retry", failed)}
@@ -471,7 +477,8 @@ export function DressControls({
               <Button
                 size="sm"
                 className="w-full capitalize"
-                disabled={action.isPending || !row}
+                disabled={action.isPending || !row || waits(row)}
+                aria-describedby={described(row)}
                 onClick={() => row && run(quality, row)}
               >
                 {quality}
@@ -487,6 +494,7 @@ export function DressControls({
           );
         })}
       </div>
+      {[priced, fromText, fromPicture].some((q) => q.data?.objects.some(waits)) && <NoCreditsNote id={emptyId} />}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
@@ -550,7 +558,8 @@ export function DressControls({
                   </p>
                   {!job.reconciliationRequired && <button
                     className="underline disabled:no-underline disabled:opacity-60"
-                    disabled={action.isPending || !quoteFor(job)}
+                    disabled={action.isPending || !quoteFor(job) || waits(quoteFor(job))}
+                    aria-describedby={described(quoteFor(job))}
                     onClick={() => repeat("retry", job)}
                   >
                     {priceLabel("Retry", job)}
@@ -564,7 +573,8 @@ export function DressControls({
           <Button
             size="sm"
             variant="outline"
-            disabled={action.isPending || !quoteFor(jobs[0])}
+            disabled={action.isPending || !quoteFor(jobs[0]) || waits(quoteFor(jobs[0]))}
+            aria-describedby={described(quoteFor(jobs[0]))}
             onClick={() => repeat("regenerate", jobs[0])}
           >
             {priceLabel("Regenerate", jobs[0])}
@@ -644,6 +654,8 @@ export function DressAllSheet({
       totalMinutes: fresh.reduce((max, o) => Math.max(max, priced.get(o.id)!.minutes), 0),
     } : {}),
   } : null;
+  const empty = useContext(NoCredits), emptyId = useId();
+  const waits = !!empty && !!total?.totalCredits;
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
   const retryable = running.filter((j) => j.status === "failed" && !j.supersededBy && !j.reconciliationRequired && j.objectId);
   const retries = useEstimate(scene.id, retryable.map((j) => ({ objectId: j.objectId!, quality: j.quality ?? "draft", ...(j.provider ? { provider: j.provider } : {}) })));
@@ -748,12 +760,13 @@ export function DressAllSheet({
                         <span>
                           <span className="text-destructive">{job.reconciliationRequired ? RECONCILIATION_REQUIRED : job.error}</span>{" "}
                           {retryable.includes(job) && (() => {
-                            const quote = retries.data?.objects[retryable.indexOf(job)];
+                            const quote = retries.data?.objects[retryable.indexOf(job)], retryWaits = !!empty && !!quote?.credits;
                             return (
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={!quote || action.isPending}
+                                disabled={!quote || action.isPending || retryWaits}
+                                aria-describedby={retryWaits ? emptyId : undefined}
                                 onClick={() =>
                                   action.mutate(
                                     { path: `/api/jobs/${job.id}/retry`, body: { prices: [{ credits: quote!.credits, provider: quote!.provider }] } },
@@ -811,6 +824,7 @@ export function DressAllSheet({
             Already asked for like this, so not made or paid again here: {equal.map((o) => o.name).join(", ")}. Regenerate in the inspector makes another result.
           </p>
         )}
+        {(waits || (empty && retries.data?.objects.some((o) => o.credits))) && <div className="mt-2"><NoCreditsNote id={emptyId} /></div>}
         {error && (
           <p role="alert" className="text-xs text-destructive mt-2">
             {error}
@@ -818,7 +832,8 @@ export function DressAllSheet({
         )}
         <Button
           className="mt-4"
-          disabled={!fresh.length || !total || action.isPending}
+          disabled={!fresh.length || !total || action.isPending || waits}
+          aria-describedby={waits ? emptyId : undefined}
           onClick={() =>
             action.mutate(
               { path: `/api/scenes/${scene.id}/dress-all`, body: {

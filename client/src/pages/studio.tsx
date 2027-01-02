@@ -104,6 +104,7 @@ import { FieldDrafts } from "@/components/studio/field-drafts";
 import { describeEdits, GuidedReturnNotice, ReturnNotice, type GuidedReturn } from "@/components/studio/return-notice";
 import { usePlanZoom } from "@/components/studio/plan-zoom";
 import { useKeptSelection } from "@/components/studio/kept-selection";
+import { NoCredits, useNoCredits } from "@/components/studio/no-credits";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { useFirstSteps } from "@/components/studio/first-steps";
@@ -472,6 +473,7 @@ export default function Studio() {
   useEffect(() => {
     if (!projectId && projects.data?.length) setProjectId(projects.data[0].id);
   }, [projects.data, projectId]);
+  const noCredits = useNoCredits(sceneJobs.data?.jobs.map((j) => `${j.id} ${j.status}`).join());
   const jobs = useQuery<OutputRow[]>({
     queryKey: ["/api/generate/jobs"],
     enabled: dockOpen && dock === "Outputs",
@@ -1000,7 +1002,7 @@ export default function Studio() {
     </div>
   );
   return (
-    <DraftsContext.Provider value={drafts}>
+    <DraftsContext.Provider value={drafts}><NoCredits.Provider value={noCredits}>
     <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode && !guided ? 'overflow-y-auto' : ''}`}>
       {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
         onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
@@ -1072,6 +1074,7 @@ export default function Studio() {
         askRef={askSheet}
         askWaiting={railWaiting}
         askFailed={railFailed}
+        onPay={() => account && desk?.leaveToPay(account.id)}
         ask={<CommandRail
           ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={desk?.memory} session={desk ?? undefined} scene={scene} selected={selected}
           waiting={query.pending || !!query.unsaved} outcome={outcome} onOutcome={setRailOutcome}
@@ -1364,7 +1367,7 @@ export default function Studio() {
         </SheetContent>
       </Sheet>
     </div>
-    </DraftsContext.Provider>
+    </NoCredits.Provider></DraftsContext.Provider>
   );
 }
 

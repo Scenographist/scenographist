@@ -7,7 +7,7 @@
  * one folded row, so the scene keeps the height; every later step shows open.
  */
 import { assetUrl } from "@/components/lens/common";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Scene, SceneViolation } from "@shared/scene";
@@ -19,6 +19,7 @@ import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
 import { registerModePanel } from "./mode-panels";
+import { NoCredits, NoCreditsNote } from "./no-credits";
 
 interface Proposed {
   sourceId: string;
@@ -90,6 +91,8 @@ function SceneFromImage({ scene }: { scene: Scene }) {
   const [unfolded, setUnfolded] = useState(false);
   const disclosure = useRef<HTMLButtonElement>(null);
   const contentId = useId();
+  // While the price is not known it is not free either. Null: there is none, and the server says why.
+  const waits = !!useContext(NoCredits) && state.step === "confirm" && state.price !== null && state.price?.credits !== 0;
   const foldable = state.step === "empty", open = !foldable || unfolded;
   useEffect(() => registerShortcut({
     id: "blockout-from-image", label: "Blockout: open From image", key: "", enabled: () => !!disclosure.current,
@@ -127,6 +130,8 @@ function SceneFromImage({ scene }: { scene: Scene }) {
       body: JSON.stringify({ assetKey: key, operationId: crypto.randomUUID(), ...(price && provider ? { prices: [{ credits: price.credits, provider }] } : {}) }),
       credentials: "include",
     }).catch(() => null);
+    // The scene's jobs follow it from here, and with them the credits.
+    void client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/dress/jobs`] });
     // The job may exist. Starting another could run, and cost, twice.
     const unknown: State = { step: "failed", preview, message: "The answer did not arrive, so the job may have started. Check the render queue before you try again." };
     if (!res) return setState(unknown);
@@ -268,8 +273,9 @@ function SceneFromImage({ scene }: { scene: Scene }) {
               unavailableReason={state.configured === false ? "no image-to-layout host is set up" : undefined}
             />
           )}
+          {waits && <NoCreditsNote id={`${contentId}-credits`} />}
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => start(state)}>
+            <Button size="sm" disabled={waits} aria-describedby={waits ? `${contentId}-credits` : undefined} onClick={() => start(state)}>
               Make blockout
             </Button>
             <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>

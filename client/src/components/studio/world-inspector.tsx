@@ -5,7 +5,7 @@
  * dismissed. Scan upload streams a finished splat file to the Worker and
  * registers it as a world.
  */
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import type { GenerationJob } from "@shared/dress";
@@ -33,6 +33,7 @@ import { useCapability } from "@/hooks/use-assistance-availability";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
+import { NoCredits, NoCreditsNote } from "./no-credits";
 
 interface Estimate {
   /** The owner approved these prices. Until then the server refuses a world. */
@@ -123,6 +124,8 @@ export function WorldInspector({
   const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
+  /** The scene's jobs follow a World from its start, and with them the credits. */
+  const follow = () => void client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/dress/jobs`] });
   async function generate() {
     if (!priceReady || !estimate.data) return;
     setBusy(true);
@@ -149,6 +152,7 @@ export function WorldInspector({
       if (!unknown) operation.current = undefined;
       setUnresolved(unknown);
       setBusy(false);
+      follow();
     }
   }
   async function retry(jobId: string) {
@@ -163,6 +167,7 @@ export function WorldInspector({
       void retryEstimate.refetch();
     } finally {
       setBusy(false);
+      follow();
     }
   }
   async function uploadImage(file: File) {
@@ -186,6 +191,9 @@ export function WorldInspector({
   });
   const retryPrice = retryEstimate.isError ? undefined : retryEstimate.data?.[latestFailed?.quality === "final" ? "final" : "draft"];
   const retryReady = priceVerified && !!retryPrice && !retryEstimate.isFetching;
+  // After an unknown outcome, Generate asks for the same World again: it only finds out.
+  const empty = useContext(NoCredits) && !unresolved;
+  const waits = empty && priceVerified && !!price?.credits, retryWaits = empty && retryReady && !!retryPrice?.credits;
   return (
     <section aria-label="World" className="space-y-4" data-testid="world-inspector">
       <div className="flex justify-between items-center">
@@ -284,10 +292,13 @@ export function WorldInspector({
           ) : (
             <CostLine state={estimate.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
+          {waits && <NoCreditsNote id="world-no-credits" />}
           <Button
             className="w-full"
+            aria-describedby={waits ? "world-no-credits" : undefined}
             disabled={
               disabled ||
+              !!waits ||
               !priceReady ||
               busy ||
               working ||
@@ -309,11 +320,12 @@ export function WorldInspector({
       {params.state === "failed" && (
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
           <p>{!jobs.data ? "Not finished" : latestFailed?.reconciliationRequired ? "Result not known" : "Generation failed"}: {params.error ?? "no reason given"}</p>
-          {!ended && latestFailed && !latestFailed.reconciliationRequired && (
-            <Button size="sm" variant="outline" disabled={disabled || busy || unresolved || !retryReady} onClick={() => void retry(latestFailed.id)}>
+          {!ended && latestFailed && !latestFailed.reconciliationRequired && (<>
+            {retryWaits && <NoCreditsNote id="world-retry-no-credits" />}
+            <Button size="sm" variant="outline" aria-describedby={retryWaits ? "world-retry-no-credits" : undefined} disabled={!!retryWaits || disabled || busy || unresolved || !retryReady} onClick={() => void retry(latestFailed.id)}>
               Retry{!priceVerified ? " · price unavailable" : retryPrice ? ` · ${retryPrice.credits} ${retryEstimate.data!.unit}` : " · estimate unavailable"}
             </Button>
-          )}
+          </>)}
         </div>
       )}
 

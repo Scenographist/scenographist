@@ -28,11 +28,12 @@ const failedBefore = (query: { data: unknown; errorUpdateCount: number; isPaused
 /**
  * The signed-in account's credits, for every screen that shows them. The account
  * is in the key, so another account never sees this one's balance. Mount it only
- * where a balance is on screen: it is read each time.
+ * where a balance is on screen: it is read each time. `onReturn` reads it again
+ * when the person comes back to the window, as after paying in another one.
  */
-export function useCreditAccount() {
+export function useCreditAccount({ onReturn = false } = {}) {
   const { user } = useAuth();
-  const query = useQuery({ queryKey: [CREDITS_KEY, user?.id], queryFn: readAccount, enabled: !!user, staleTime: 0 });
+  const query = useQuery({ queryKey: [CREDITS_KEY, user?.id], queryFn: readAccount, enabled: !!user, staleTime: 0, refetchOnWindowFocus: onReturn });
   return { ...query, failed: failed(query) };
 }
 
