@@ -2,10 +2,11 @@
 import type { Env } from "../env";
 import { id, now } from "../lib/ids";
 import { ApiError, badRequest, notFound } from "../lib/errors";
-import { cleanFileName, projectFilePrefix, putProjectFile, usableProjectFile } from "./projectFiles";
+import { cleanFileName, projectFilePrefix, putProjectFile, soundPreviewKey, usableProjectFile } from "./projectFiles";
+import { measuresOf, projectMeasures } from "./sound-previews";
 import { sha256Hex } from "../../shared/export/take-publication";
 import { revokedProjectFiles } from "./file-scan";
-import { MAX_PROJECT_STEMS, STEM_MEDIA_TYPE, stemRightsSchema, type ProjectStem, type ReviewStem, type StemRights } from "../../shared/sound/project-stems";
+import { MAX_PROJECT_STEMS, STEM_MEDIA_TYPE, stemRightsSchema, type ProjectStem, type ReviewStem, type StemMeasures, type StemRights } from "../../shared/sound/project-stems";
 import { readWavInfo, type WavProblem } from "../../shared/sound/wav";
 import { soundLayoutOf, stemsOf } from "../../shared/sound/layout";
 import type { Scene } from "../../shared/scene";
@@ -28,7 +29,7 @@ const REFUSED: Record<WavProblem, string> = {
   truncated: "This WAV file is cut short. Export it again.",
 };
 
-const toStem = (r: StemRow, available: boolean): ProjectStem => ({
+const toStem = (r: StemRow, available: boolean, measures: StemMeasures | null): ProjectStem => ({
   assetId: r.asset_id, projectId: r.project_id, version: r.version, name: r.name, sha256: r.sha256,
   mediaType: STEM_MEDIA_TYPE, byteLength: r.byte_length, sampleRate: r.sample_rate, channels: r.channels,
   frames: r.frames, bitsPerSample: r.bits_per_sample,
@@ -37,10 +38,14 @@ const toStem = (r: StemRow, available: boolean): ProjectStem => ({
   rights: r.rights ? stemRightsSchema.parse(JSON.parse(r.rights)) : null,
   createdAt: r.created_at, releasedAt: r.released_at, withdrawnAt: r.withdrawn_at,
   url: `/api/projects/${r.project_id}/sounds/${r.asset_id}/${r.version}/audio`,
+  measures,
 });
 
 const available = async (env: Env, r: StemRow) => !!(await usableProjectFile(env, r.user_id, r.project_id, r.sha256));
-const describe = async (env: Env, r: StemRow) => toStem(r, await available(env, r));
+const describe = async (env: Env, r: StemRow) => {
+  const copy = await env.BUCKET.head(soundPreviewKey(r.user_id, r.project_id, r.sha256));
+  return toStem(r, await available(env, r), copy && measuresOf(copy));
+};
 
 const byBytes = (env: Env, projectId: string, sha256: string) =>
   env.DB.prepare("SELECT * FROM sound_stem_versions WHERE project_id = ? AND sha256 = ? AND withdrawn_at IS NULL")
@@ -66,8 +71,8 @@ export async function listStems(env: Env, userId: string, projectId: string): Pr
     for (const o of page.objects) files.add(o.key.slice(prefix.length));
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  const revoked = await revokedProjectFiles(env, userId, projectId);
-  return results.map((r) => toStem(r, files.has(r.sha256) && !revoked.has(r.sha256)));
+  const [revoked, measures] = await Promise.all([revokedProjectFiles(env, userId, projectId), projectMeasures(env, userId, projectId)]);
+  return results.map((r) => toStem(r, files.has(r.sha256) && !revoked.has(r.sha256), measures.get(r.sha256) ?? null));
 }
 
 /**
@@ -136,11 +141,11 @@ export async function withdrawStem(env: Env, userId: string, projectId: string, 
   return describe(env, await versionRow(env, userId, projectId, assetId, version));
 }
 
-/** The storage key an owner may listen to: a draft or a released version, never a withdrawn one. */
-export async function ownerStemKey(env: Env, userId: string, projectId: string, assetId: string, version: number) {
+/** The digest of a sound an owner may listen to: a draft or a released version, never a withdrawn one. */
+export async function ownerStem(env: Env, userId: string, projectId: string, assetId: string, version: number) {
   const row = await versionRow(env, userId, projectId, assetId, version);
   if (row.withdrawn_at || !(await available(env, row))) throw notFound("Sound not found");
-  return projectFilePrefix(userId, projectId) + row.sha256;
+  return row.sha256;
 }
 
 /** What a review link may play now: the sounds its frozen take uses that are released. The others are left out without a word. */
@@ -153,11 +158,11 @@ export async function reviewStems(env: Env, userId: string, projectId: string, t
 }
 
 /**
- * The storage key a reviewer may listen to. The frozen take must use exactly
+ * The digest of a sound a reviewer may listen to. The frozen take must use exactly
  * this version, and it must be released now. Every other case is one answer,
  * so a link does not tell a draft from a sound that never existed.
  */
-export async function reviewStemKey(
+export async function reviewStem(
   env: Env, userId: string, projectId: string, take: Pick<Scene, "settings">, assetId: string, version: number,
 ) {
   const layout = soundLayoutOf(take);
@@ -165,7 +170,7 @@ export async function reviewStemKey(
   if (!used.length) throw notFound("Sound not found");
   const row = await versionRow(env, userId, projectId, assetId, version);
   if (!row.released_at || row.withdrawn_at || !used.some((s) => s.sha256 === row.sha256) || !(await available(env, row))) throw notFound("Sound not found");
-  return projectFilePrefix(userId, projectId) + row.sha256;
+  return row.sha256;
 }
 
 /** A version number from a path. */

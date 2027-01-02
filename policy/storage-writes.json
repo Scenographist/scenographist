@@ -15,6 +15,7 @@
     { "file": "worker/routes/project-estimates.ts", "writes": 1, "source": "app", "what": "project estimate version JSON after schema validation, content-addressed" },
     { "file": "worker/services/estimate-decisions.ts", "writes": 1, "source": "app", "what": "decision on an estimate version, JSON after schema validation, written once per number" },
     { "file": "worker/services/billing-checkout.ts", "writes": 2, "source": "app", "what": "checkout attempt record" },
+    { "file": "worker/services/sound-previews.ts", "writes": 1, "source": "app", "what": "small copy of a project's sound for playing, made from the stored WAV, with its measured level and waveform" },
     { "file": "worker/services/cad-design.ts", "writes": 1, "source": "app", "what": "mesh built from a validated recipe" },
     { "file": "worker/services/native-take-files.ts", "writes": 1, "source": "app", "what": "copies of the files a frozen take needs, stored once a project by SHA-256" },
     { "file": "worker/services/native-takes.ts", "writes": 3, "source": "app", "what": "frozen take files, content-addressed" },

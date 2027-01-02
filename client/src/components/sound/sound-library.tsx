@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_DISTANCE, stemsOf, type Emitter, type SoundLayout } from "@shared/sound/layout";
-import { RIGHTS_BASES, stemReference, stemRightsSchema, type ProjectStem, type StemRights } from "@shared/sound/project-stems";
+import { levelFor } from "@shared/sound/loudness";
+import { RIGHTS_BASES, stemReference, stemRightsSchema, unpackWave, type ProjectStem, type StemMeasures, type StemRights } from "@shared/sound/project-stems";
 import { resolveStem, type ResolvedStem } from "@shared/sound/stems";
 import { addProjectStem, projectStemPorts, readProjectStems, releaseProjectStem, withdrawProjectStem } from "@/lib/sound/project-stems";
 
@@ -82,10 +83,25 @@ function RightsForm({ stem, onRelease, busy }: { stem: ProjectStem; onRelease: (
   );
 }
 
+/** The measured level and waveform, and a warning when the sound will click each time it repeats (#1209). */
+function Measured({ name, measures: m }: { name: string; measures: StemMeasures }) {
+  const parts = unpackWave(m.wave), dB = (v: number) => v.toFixed(1).replace("-", "−");
+  return (
+    <>
+      {parts.length > 0 && <svg role="img" aria-label={`Waveform of ${name}`} viewBox={`0 -127 ${parts.length} 254`} preserveAspectRatio="none" className="h-8 w-full">
+        <path d={parts.map((p, i) => `M${i + 0.5} ${-p.high - 1}V${-p.low + 1}`).join("")} stroke="currentColor" />
+      </svg>}
+      <p>{m.integratedLufs === null ? "Too short or too quiet to measure its loudness." : `Loudness ${dB(m.integratedLufs)} LUFS.`}{m.truePeakDbtp !== null && ` Peak ${dB(m.truePeakDbtp)} dBTP.`}</p>
+      {!m.loops && <p>Its end does not meet its start, so you may hear a click each time it repeats.</p>}
+    </>
+  );
+}
+
 type SourceKind = Emitter["kind"];
-/** A source for this sound: at head height in the middle of the scene, called now and then around that place, or the same everywhere. */
+/** A source for this sound: at head height in the middle of the scene, called now and then around that place, or the same everywhere. It starts at the level measured for its kind. */
 export function newSource(stem: ProjectStem, kind: SourceKind, id: string): Emitter {
-  const own = { id, name: stem.name.replace(/\.wav$/i, "").trim() || "Sound", gainDb: 0, muted: false }, ref = referenceOf(stem), place = { anchorObjectId: null, position: { x: 0, y: 1.6, z: 0 }, distance: DEFAULT_DISTANCE };
+  const gainDb = stem.measures ? levelFor(stem.measures.integratedLufs, stem.measures.truePeakDbtp, kind === "scatter" ? "one_shot" : "bed").gainDb : 0;
+  const own = { id, name: stem.name.replace(/\.wav$/i, "").trim() || "Sound", gainDb, muted: false }, ref = referenceOf(stem), place = { anchorObjectId: null, position: { x: 0, y: 1.6, z: 0 }, distance: DEFAULT_DISTANCE };
   if (kind === "ambient") return { kind, ...own, stem: ref };
   if (kind === "point") return { kind, ...own, stem: ref, ...place };
   return { kind, ...own, stems: [ref], ...place, region: { x: 6, y: 2, z: 6 }, interval: { min: 3, max: 9 }, gainVaryDb: 6, pitchVary: 1, seed: 1 + Math.floor(Math.random() * 9999) };
@@ -121,6 +137,7 @@ export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: 
           return (
             <li key={key} data-testid={`project-sound-${key}`} className="space-y-1 border p-2">
               <p>{s.name}{s.version > 1 && `, version ${s.version}`}, {(s.frames / s.sampleRate).toFixed(1)} s, {s.channels === 1 ? "mono" : "stereo"}</p>
+              {s.available && s.measures && <Measured name={s.name} measures={s.measures} />}
               {!s.available ? <p>Its file was deleted from the project. Upload it again to use it.</p>
                 : s.state === "draft" ? <RightsForm stem={s} busy={busy} onRelease={(rights) => void run(async () => { await releaseProjectStem(s, rights); return `${s.name} can now be placed.`; })} />
                 : <>

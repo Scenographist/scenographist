@@ -23,6 +23,23 @@ async function readList(url: string, init: RequestInit, what: string): Promise<u
 export const readProjectStems = async (projectId: string): Promise<ProjectStem[]> =>
   projectStemSchema.array().parse(await readList(soundsOf(projectId), { credentials: "include" }, "The project's sounds"));
 
+/** A sound to play: its small copy, or the WAV when there is no copy. The server checks each request. */
+const bytesAt = (base: string, init: RequestInit): AssetBytes => {
+  const ask = (assetId: string, version: number, as: string) => fetch(`${base}/${encodeURIComponent(assetId)}/${version}/${as}`, init);
+  return {
+    preview: async (assetId, version) => {
+      const res = await ask(assetId, version, "preview");
+      return res.ok ? { sha256: res.headers.get("X-Sound-Sha256") ?? "", bytes: new Uint8Array(await res.arrayBuffer()) } : null;
+    },
+    read: async (assetId, version) => {
+      const res = await ask(assetId, version, "audio");
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`The sound could not be read (${res.status}).`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+  };
+};
+
 export function projectStemPorts(projectId: string): { releases: ReleaseAdapter; authority: AssetAuthority; bytes: AssetBytes } {
   const find = async (assetId: string, version: number) =>
     (await readProjectStems(projectId)).find((s) => s.assetId === assetId && s.version === version);
@@ -41,14 +58,7 @@ export function projectStemPorts(projectId: string): { releases: ReleaseAdapter;
         return found.state === "released" ? { allowed: true } : { allowed: false, reason: "version_not_released" };
       },
     },
-    bytes: {
-      read: async (assetId, version) => {
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sounds/${encodeURIComponent(assetId)}/${version}/audio`, { credentials: "include" });
-        if (res.status === 404) return null;
-        if (!res.ok) throw new Error(`The sound could not be read (${res.status}).`);
-        return new Uint8Array(await res.arrayBuffer());
-      },
-    },
+    bytes: bytesAt(soundsOf(projectId), { credentials: "include" }),
   };
 }
 
@@ -90,13 +100,6 @@ export function reviewStemPorts(token: string, grant: string): ReturnType<typeof
     current,
     releases: { lookup: async (_project, stem) => { const s = await find(stem.assetId, stem.version); return s ? { ...s, projectId: REVIEW_PROJECT } : null; } },
     authority: { decide: async ({ assetId, version }) => ((await find(assetId, version)) ? { allowed: true } : { allowed: false, reason: "asset_not_found" }) },
-    bytes: {
-      read: async (assetId, version) => {
-        const res = await fetch(`${base}/${encodeURIComponent(assetId)}/${version}/audio`, init);
-        if (res.status === 404) return null;
-        if (!res.ok) throw new Error(`The sound could not be read (${res.status}).`);
-        return new Uint8Array(await res.arrayBuffer());
-      },
-    },
+    bytes: bytesAt(base, init),
   };
 }

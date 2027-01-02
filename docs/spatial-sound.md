@@ -38,7 +38,7 @@ This page covers the native spatial soundscape module. It ingests released stems
 
 ## Loudness, loop joins and preview copies (#1209)
 
-`shared/sound/loudness.ts` and `proxy.ts` hold these. They work on sample arrays. Nothing stores their results yet: that waits for stem storage ([#1113](https://github.com/Scenographist/scenographist/issues/1113)).
+`shared/sound/loudness.ts` and `proxy.ts` hold these. They are plain calculations. [Small copies for playing](#small-copies-for-playing-1209) says where their results are stored.
 
 - **Loudness** is integrated loudness and true peak as ITU-R BS.1770 defines them. EBU Tech 3341 tests 1 to 5 are met within 0.1 LU at 44.1 and 48 kHz. A sound shorter than 0.4 s has no loudness figure.
 - **Level gain** brings a bed to −30 LUFS and a one-shot to −20 LUFS, and never lifts a true peak above −1 dBTP. The levels are our own starting points, not a delivery standard. The file is not changed.
@@ -175,8 +175,10 @@ A sound is an uploaded WAV with numbered versions. The bytes are a project file,
 | `POST .../:assetId/:version/release` | Release it, with a statement of rights |
 | `POST .../:assetId/:version/withdraw` | Stop every use of it. This cannot be undone |
 | `GET .../:assetId/:version/audio` | The bytes, whole or one range. A withdrawn version is 404 |
+| `GET .../:assetId/:version/preview` | The small copy a browser plays, made first when it is missing (#1209) |
 | `GET /api/review/:token/sounds` | The sounds the link's take uses that are released now, without the project's name or its other sounds |
 | `GET /api/review/:token/sounds/:assetId/:version/audio` | The same for a reviewer, only when the link's take uses this exact version and it is released now |
+| `GET /api/review/:token/sounds/:assetId/:version/preview` | The small copy, under the same rule |
 
 - **Formats.** PCM WAV (16, 24 or 32 bit) or 32-bit float, mono or stereo, up to 25 MB, 500 versions in a project. Everything else is refused in plain words and not stored.
 - **Rights.** `basis` is `own`, `licensed` or `public_domain`; `holder` is required, and `licence` too when it is licensed. This is what the owner states. Nothing checks it, and it cannot be changed after release: withdraw the version and upload the sound again.
@@ -184,6 +186,16 @@ A sound is an uploaded WAV with numbered versions. The bytes are a project file,
 - **Release ledger.** #363's `project_media_versions` records the safety check of the bytes, by digest. This table records the owner's decision about a sound and its rights. Both must allow a read.
 - **After a database restore** a sound withdrawn since the backup is released again. The [withdrawal record](withdrawal-record.md) does not cover sounds yet, so withdraw it again by hand before reopening.
 - **Playback.** `projectStemPorts(projectId)` gives `loadTakeSound` and `TakeSoundView` their `ReleaseAdapter`, `AssetAuthority` and `AssetBytes`.
+
+### Small copies for playing (#1209)
+
+Code: `worker/services/sound-previews.ts`. The copy is at `users/<owner>/projects/<project>/previews/<SHA-256 of the WAV>` in file storage, with the measured figures in its metadata. There is no table for it.
+
+- **What it is.** The sound at half its rate (from 44.1 kHz up) in IMA ADPCM, about an eighth of a 16-bit WAV. The stored WAV stays the master. The sound exchange refuses a copy.
+- **When it is made.** Right after an upload. Sounds stored before this, and copies that failed, are made at the first play. The largest file (25 MB) took about 3 seconds of computing here. The sound is read in parts, so the samples of a long one are never all in memory. The WAV itself and the copy are.
+- **Who may read it.** Exactly who may read the WAV, decided again at each request. It goes with its file and with its project. It is not listed in Files and does not count towards the storage limit.
+- **What the browser checks.** The answer names the sound the copy was made from, in `X-Sound-Sha256`. The browser cannot prove that from the bytes: it trusts the server for it. With another name, or a copy it cannot read, it loads the WAV and checks that against the digest in the take.
+- **Level.** Studio shows loudness, peak and a waveform, and warns when the end does not meet the start. This is a warning, not a refusal: a door slam need not repeat. A new source starts at the gain for its kind, −30 LUFS when it plays on and −20 LUFS when it is called now and then, never above −1 dBTP. Sources already placed keep their level.
 
 Not built: compressed formats. Export packages do not carry these records yet.
 
@@ -193,6 +205,6 @@ Not built: compressed formats. Export packages do not carry these records yet.
 - **Takes.** A take keeps the layout it was frozen with. Later edits do not reach it.
 - **Review links.** "Sound in this take" reads nothing until it is opened. It plays only released sounds and says which ones are not available. The reviewer can mute and solo, but not move a source. The camera is the listener.
 - **Withdrawing** ends the next play everywhere, in frozen takes too. Studio and review links ask the server at every Play, and every half minute while playing. A preview stops when one of its sounds was withdrawn, the link was revoked, or the server cannot be asked. A sound can so go on for up to half a minute, plus the time the answer takes. This guards the page, not the bytes: someone who already has the audio can keep it.
-- **Not done:** uploading a new version of a sound from Studio, cues and timing, and anything about how it sounds in a room. Decoded sounds stay in memory while the panel is open, and a preview holds a second copy of each file it plays, one per file and not per source. A 25 MB mono 16-bit file takes about 50 MB for each copy, so many long files are heavy.
+- **Not done:** uploading a new version of a sound from Studio, cues and timing, and anything about how it sounds in a room. Decoded sounds stay in memory while the panel is open, and a preview holds a second copy of each file it plays, one per file and not per source. Since #1209 they are the half-rate copies: a 25 MB mono 16-bit file takes about 25 MB for each, so many long files are heavy.
 
 `tests/e2e/sound-in-scene.spec.ts` takes a synthetic tone from a file on disk to a reviewer's browser. It shows that playing starts, not that it was heard.

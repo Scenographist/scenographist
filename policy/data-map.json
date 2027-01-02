@@ -81,6 +81,7 @@
     {"name": "users/projects/*/brief-draft.json", "holds": "Unsent brief", "readers": ["owner"], "removedIn": ["worker/routes/projects.ts"]},
     {"name": "users/projects/*/cad", "holds": "Meshes built from CAD parts", "readers": ["owner"], "removedIn": ["worker/services/cad-design.ts"]},
     {"name": "users/projects/*/files", "holds": "Files a person added", "readers": ["owner", "reviewer link (released sounds of its take)"], "removedIn": ["worker/routes/assets.ts", "worker/services/projectFiles.ts"]},
+    {"name": "users/projects/*/previews", "holds": "Small copies of a project's sounds for playing, with their level and waveform", "readers": ["owner", "reviewer link (released sounds of its take)"], "removedIn": ["worker/services/projectFiles.ts", "worker/services/project-file-index.ts"]},
     {"name": "users/projects/*/takes", "holds": "Files frozen in a take", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"], "note": "Removed with the project, not with the scene."},
     {"name": "users/projects/*/thumbs", "holds": "Small versions of project images", "readers": ["owner"], "removedIn": ["worker/services/projectFiles.ts"]},
     {"name": "users/publications", "holds": "Published takes", "readers": ["owner"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},

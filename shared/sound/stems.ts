@@ -8,11 +8,15 @@
  *   4. the bytes must hash to the reference's digest;
  *   5. only then is the WAV header read, and samples decoded on request.
  *
+ * A store for listening may hand out a small copy instead of steps 3 to 5
+ * (#1209). Such a stem says so, and an export refuses it.
+ *
  * A failure at any step returns a state with a next action. Nothing that
  * failed a step can reach playback, because only the "ready" state carries
  * samples.
  */
 import { sha256Hex } from "../export/take-publication";
+import { decodeProxy } from "./proxy";
 import {
   releasedAssetReferenceSchema,
   type AssetAuthority,
@@ -30,7 +34,7 @@ import {
 
 export interface ResolvedStem {
   reference: ReleasedAssetReference;
-  /** The content digest the bytes were checked against. */
+  /** The content digest the bytes were checked against. Of a copy, the digest of the sound it was made from. */
   digest: string;
   sampleRate: number;
   channels: number;
@@ -42,6 +46,8 @@ export interface ResolvedStem {
   bitsPerSample: number;
   /** Deinterleaved samples in [-1, 1], one array per channel. */
   samples: Float32Array[];
+  /** The small copy for listening. Its rate and frames are the copy's own. */
+  copy?: true;
 }
 
 export type StemState =
@@ -152,6 +158,28 @@ export async function resolveStem(
       state: "unauthorized",
       reason: decision.reason,
       action: AUTHORITY_ACTION[decision.reason],
+    };
+  const copy = await store.preview?.(reference.assetId, reference.version);
+  // The digest of the WAV cannot be checked against a copy. The server says which
+  // sound it made it from; anything else is not used, and the WAV itself decides.
+  const small = copy && copy.sha256 === reference.sha256 ? decodeProxy(copy.bytes) : null;
+  const shape = small && channelLayout(small.samples.length);
+  if (small && shape)
+    return {
+      state: "ready",
+      stem: {
+        reference,
+        digest: reference.sha256,
+        sampleRate: small.sampleRate,
+        channels: small.samples.length,
+        layout: shape,
+        channelOrder: CHANNEL_ORDER[shape],
+        frames: small.frames,
+        encoding: "pcm-int",
+        bitsPerSample: 16,
+        samples: small.samples,
+        copy: true,
+      },
     };
   const bytes = await store.read(reference.assetId, reference.version);
   if (!bytes || bytes.byteLength === 0)

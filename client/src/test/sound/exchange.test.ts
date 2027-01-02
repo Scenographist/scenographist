@@ -13,6 +13,7 @@ import {
   setEmitterPosition,
   type SoundLayout,
 } from "@shared/sound/layout";
+import { encodeProxy } from "@shared/sound/proxy";
 import { resolveStem } from "@shared/sound/stems";
 import type { StemReference } from "@shared/sound/ports";
 import {
@@ -246,5 +247,15 @@ describe("frozen sound exchange", () => {
     expect(r.state).toBe("refused");
     const none = scene([]);
     expect(await build(none)).toMatchObject({ state: "no_sound" });
+  });
+
+  it("refuses the small copies a browser plays (#1209)", async () => {
+    const { frozen, cues, click, bed } = await fixture(), s05 = localS05([click, bed]);
+    const tone = new Float32Array(960), bytes = encodeProxy([tone], 48_000);
+    const store = { ...s05.store, preview: async (assetId: string) => ({ sha256: (assetId === "ast_bed" ? bed : click).reference.sha256, bytes }) };
+    expect(await buildSoundExchange({
+      take: await localTakeIdentity("take_a", frozen), snapshot: frozen, cues, timeBase: TIME_BASE,
+      stem: (ref) => resolveStem({ actorId: OWNER, projectId: PROJECT, reference: [click, bed].find((a) => a.reference.assetId === ref.assetId)!.reference }, s05.authority, store),
+    })).toMatchObject({ state: "refused", reasons: [expect.stringContaining("ast_bed@1: only the small copy"), expect.stringContaining("ast_click@1: only the small copy")] });
   });
 });

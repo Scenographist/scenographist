@@ -6,7 +6,7 @@ import type { Env } from "../env";
 import { FILE_ORIGINS, MAX_FILE_PAGE, type FileOrigin, type ProjectFile } from "../../shared/files";
 import { badRequest } from "../lib/errors";
 import { PROJECT_FILE_SOURCE } from "./file-scan";
-import { projectFilePrefix, projectThumbnailKey, toProjectFile } from "./projectFiles";
+import { projectFilePrefix, projectThumbnailKey, soundPreviewKey, toProjectFile } from "./projectFiles";
 
 interface Row {
   id: string; name: string; content_type: string; size: number; origin: FileOrigin;
@@ -25,7 +25,7 @@ export async function indexProjectFile(env: Pick<Env, "DB">, userId: string, fil
 }
 
 export async function forgetProjectFile(env: Pick<Env, "DB" | "BUCKET">, userId: string, projectId: string, fileId: string): Promise<void> {
-  await env.BUCKET.delete(projectThumbnailKey(userId, projectId, fileId));
+  await env.BUCKET.delete([projectThumbnailKey(userId, projectId, fileId), soundPreviewKey(userId, projectId, fileId)]);
   await env.DB.prepare("DELETE FROM project_files WHERE project_id = ? AND user_id = ? AND id = ?").bind(projectId, userId, fileId).run();
 }
 

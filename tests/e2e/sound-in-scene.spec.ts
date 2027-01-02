@@ -36,6 +36,7 @@ test('a sound placed in Studio survives a reload, stays in its take, and plays i
   await sound.getByRole('button', { name: 'Allow use of rain.wav' }).click();
   await sound.getByRole('button', { name: 'Place rain.wav' }).click();
   await expect.poll(async () => (await saved()).length).toBe(1);
+  await expect(sound.getByText(/^Loudness −17\.\d LUFS\. Peak −14\.0 dBTP\.$/)).toBeVisible();
   const x = sound.getByLabel('X', { exact: true });
   await x.fill('2.5');
   await x.press('Enter');
@@ -62,14 +63,15 @@ test('a sound placed in Studio survives a reload, stays in its take, and plays i
   await sound.getByRole('button', { name: 'Remove rain' }).click();
   await expect.poll(async () => (await saved()).length).toBe(0);
 
-  const visitor = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } }), review = await visitor.newPage(), read: number[] = [];
-  review.on('response', (r) => { if (/\/api\/review\/[^/]+\/sounds\/.*\/audio$/.test(r.url())) read.push(r.status()); });
+  const visitor = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } }), review = await visitor.newPage(), read: string[] = [];
+  // #1209: the browser loads the small copy, never the WAV.
+  review.on('response', (r) => { const as = /\/api\/review\/[^/]+\/sounds\/.*\/(audio|preview)$/.exec(r.url()); if (as) read.push(`${as[1]} ${r.status()}`); });
   await review.goto(`/review/${token}`);
   const heard = review.getByTestId('review-sound');
   await heard.locator('summary').click();
   await heard.getByRole('button', { name: 'Play preview' }).click();
   await expect(heard.getByRole('button', { name: 'Stop preview' })).toBeVisible();
-  expect(read).toEqual([200]);
+  expect(read).toEqual(['preview 200']);
   await testInfo.attach('review.png', { body: await review.screenshot({ path: testInfo.outputPath('review.png') }), contentType: 'image/png' });
 
   await sound.getByRole('button', { name: 'Withdraw rain.wav' }).click();
@@ -78,6 +80,6 @@ test('a sound placed in Studio survives a reload, stays in its take, and plays i
   await review.reload();
   await heard.locator('summary').click();
   await expect(heard.getByText('rain: not available in this review.')).toBeVisible();
-  expect(read).toEqual([200]);
+  expect(read).toEqual(['preview 200']);
   await visitor.close();
 });
