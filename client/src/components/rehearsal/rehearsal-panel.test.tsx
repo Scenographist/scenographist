@@ -356,3 +356,99 @@ describe("#380 changing the frame rate", () => {
     expect(changes[2].cues[0].trigger).toEqual({ type: "manual", at: seconds(4) });
   });
 });
+
+describe("fade time in seconds", () => {
+  const field = () => screen.getByRole<HTMLInputElement>("spinbutton", { name: "Fade time (seconds)" }), kept = () => screen.getByTestId("fade-time-kept").textContent;
+  const open = (score: Score) => { const p = panel({ score }); openDetails(); fireEvent.click(button(/^Fade at stop 2/)); return p; };
+  const points = (score?: Score) => score?.cues[0].changes[0];
+
+  it("stores a chosen or typed time as frames, keeps the focus and the frame field, and undoes it", () => {
+    const { changes } = open(scored());
+    expect([field().value, kept()]).toEqual(["1.92", "1.92 s: 48 frames at 25 frames per second. A time you choose is rounded to a whole frame."]);
+    const three = button("3 seconds");
+    three.focus(); fireEvent.click(three);
+    expect(points(changes[0])).toEqual({ trackId: "trk-light-b-intensity", curve: "linear", points: [{ at: seconds(3), value: 1 }] });
+    expect(document.activeElement).toBe(three);
+    expect(three.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole<HTMLInputElement>("spinbutton", { name: "Point 1 frame" }).value).toBe("75");
+    fireEvent.click(three);
+    expect(changes).toHaveLength(1);
+    // 2.51 s is 62.75 frames: 63 are kept, and the field says so.
+    field().focus(); fireEvent.change(field(), { target: { value: "2.51" } }); fireEvent.keyDown(field(), { key: "Enter" });
+    expect(points(changes[1])!.points[0].at).toBe(seconds(63 / 25));
+    expect([field().value, document.activeElement]).toEqual(["2.52", field()]);
+    fireEvent.change(field(), { target: { value: "2.53" } }); fireEvent.blur(field());
+    expect([changes.length, field().value]).toEqual([2, "2.52"]);
+    fireEvent.click(button("Undo fade time"));
+    expect(field().value).toBe("3");
+  });
+
+  it("uses the score's own rate and shows the time that rate can keep", () => {
+    const score = scored(); score.frameRate = { num: 30000, den: 1001 }; score.cues[0].changes[0].points[0].at = seconds(0.5);
+    const { changes } = open(score);
+    expect(kept()).toContain("0.5 s: between frames 14 and 15 at 29.97 (non-drop)");
+    fireEvent.focus(field()); fireEvent.blur(field());
+    expect(changes).toEqual([]);
+    fireEvent.click(button("3 seconds"));
+    expect(points(changes[0])!.points[0].at).toBe((90 * 1001 * seconds(1)) / 30000);
+    expect([field().value, button("3 seconds").getAttribute("aria-pressed")]).toEqual(["3.003", "true"]);
+    expect(kept()).toContain("3.003 s: 90 frames");
+  });
+
+  it("refuses a time that is no length, and says so beside the field", () => {
+    const { changes } = open(scored());
+    for (const [value, why] of [["", "a fade time is a number of seconds, 0 or more"], ["-1", "a fade time is a number of seconds, 0 or more"], ["1e12", "that is longer than a score can hold"]]) {
+      fireEvent.change(field(), { target: { value } }); fireEvent.blur(field());
+      expect(within(screen.getByRole("group", { name: /^Fade time/ })).getByRole("alert").textContent).toBe(`Not changed: ${why}.`);
+      expect(field().value).toBe("1.92");
+    }
+    expect(changes).toEqual([]);
+    fireEvent.click(button("1 second"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("takes a fade longer than the score, as the frame field does, and says the score ends first", () => {
+    const score = scored(); score.durationTicks = seconds(4);
+    const { changes } = open(score);
+    expect(kept()).not.toContain("The score is");
+    fireEvent.click(button("5 seconds"));
+    expect(points(changes[0])!.points[0].at).toBe(seconds(5));
+    expect(kept()).toContain("The score is 4 s long, so it ends before this fade does.");
+  });
+
+  it("refuses an end before an earlier point in plain words beside the buttons", () => {
+    const score = scored(); score.cues[0].changes[0].points = [{ at: seconds(2), value: 0.5 }, { at: seconds(4), value: 1 }];
+    const { changes } = open(score);
+    fireEvent.click(button("1 second"));
+    expect(changes).toEqual([]);
+    expect(within(screen.getByRole("group", { name: /^Fade time/ })).getByRole("alert").textContent).toBe("Not changed: this fade has an earlier point at 2 s, and its end must come after that.");
+    fireEvent.click(button("3 seconds"));
+    expect(points(changes[0])!.points.map((p) => p.at)).toEqual([seconds(2), seconds(3)]);
+  });
+
+  it("changes the light at once at 0, and stays a fade when the frame is edited after that", () => {
+    const { changes } = open(scored());
+    fireEvent.change(field(), { target: { value: "0" } }); fireEvent.blur(field());
+    expect(points(changes[0])).toMatchObject({ curve: "linear", points: [{ at: 0 }] });
+    expect(kept()).toMatch(/^No fade/);
+    const frame = screen.getByRole("spinbutton", { name: "Point 1 frame" });
+    fireEvent.change(frame, { target: { value: "75" } }); fireEvent.blur(frame);
+    expect(points(changes[1])).toMatchObject({ curve: "linear", points: [{ at: seconds(3) }] });
+    expect(field().value).toBe("3");
+  });
+
+  it("keeps the cue's own fields in place across an edit, with fresh texts, so the next field keeps the focus", () => {
+    open(scored());
+    const frame = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Point 1 frame" }), time = screen.getByRole<HTMLInputElement>("textbox", { name: "Cue time (timecode)" });
+    field().focus(); fireEvent.change(field(), { target: { value: "2.51" } });
+    act(() => frame.focus());
+    expect([document.activeElement, frame.value]).toEqual([frame, "63"]);
+    act(() => time.focus()); fireEvent.change(time, { target: { value: "00:00:05:00" } });
+    act(() => frame.focus());
+    expect(document.activeElement).toBe(frame);
+    fireEvent.click(button("Undo retime"));
+    expect(time.value).toBe("00:00:04:00");
+    fireEvent.click(button("Undo fade time"));
+    expect(frame.value).toBe("48");
+  });
+});

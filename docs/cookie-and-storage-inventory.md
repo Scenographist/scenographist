@@ -25,7 +25,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (38)
+## Local and session storage (39)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
@@ -51,6 +51,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist.first-run` | sessionStorage | `client/src/components/studio/first-steps-model.ts` | purpose to be confirmed | until the tab is closed |
 | `scenographist.first-steps.<account>` | localStorage | `client/src/components/studio/first-steps-model.ts` | purpose to be confirmed | until the app or the person clears it |
 | `scenographist.guided-path.<sceneId>` | storage object passed in by the caller (kind to be confirmed) | `client/src/components/studio/guided-path-model.ts` | purpose to be confirmed | depends on the kind of storage |
+| `scenographist.left-request` | sessionStorage | `client/src/lib/session-desk.ts` | A request that no session has yet, typed before the payment page opened in this tab. | until the tab is closed |
 | `scenographist.plan-intent` | sessionStorage | `client/src/lib/plan-checkout.ts` | A plan picked on the landing page survives the sign-in, including the Google redirect, for this tab only, and only for a short while: an abandoned choice must not surprise a later sign-in. | until the tab is closed |
 | `scenographist.queue-pause-fixture.v1` | sessionStorage | `client/src/pages/queue-pause-prototype.tsx` | purpose to be confirmed | until the tab is closed |
 | `scenographist.scene-selections` | localStorage | `client/src/components/studio/kept-selection.ts` | purpose to be confirmed | until the app or the person clears it |

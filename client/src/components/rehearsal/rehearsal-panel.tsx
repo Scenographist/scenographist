@@ -16,6 +16,7 @@ import { readScore, type Change, type Score, type Trigger } from "@shared/playba
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { addObjectCue, addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
 import { framesToTicks, ticksToFrames } from "@shared/playback/ticks";
+import { FadeTime, isFade } from "./fade-time";
 import { FrameRateForm } from "./frame-rate-form";
 import { browserClock, useTransportClock, type Clock } from "./transport-clock";
 
@@ -238,7 +239,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
             <li key={c.id}><button type="button" className="min-h-11" aria-pressed={c.id === shown} aria-current={c.id === cueAtPlayhead(score, tick) ? "time" : undefined}
               onClick={() => setSelected(c.id)}>{`${c.label ?? c.id} · ${formatTimecode(cueTick(c), rate)}`}</button></li>))}</ul>
           <p data-testid="rehearsal-levels">{playback.current.sample(tick).map((v) => `${v.target.id} ${v.param} ${v.value.toFixed(2)}`).join(" · ") || "No tracks yet"}</p>
-          {cue && <CueEditor key={`${rate.num}/${rate.den}:${cue.id}:${JSON.stringify(cue)}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
+          {cue?.changes.map((change) => {
+            const track = score.tracks.find((t) => t.id === change.trackId);
+            return track?.param === "intensity" && isFade(change) && <FadeTime key={`${cue.id}:${change.trackId}`} score={score} cueId={cue.id} change={change} commit={commit}
+              light={scene.objects.find((o) => o.id === track.target.id)?.name ?? track.target.id} />;
+          })}
+          {cue && <CueEditor key={`${rate.num}/${rate.den}:${cue.id}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
             zone={stops.find((s) => s.id === cue.stopId)?.zoneId ?? null} />}
           {stop && <ObjectCueForm scene={scene} score={score} stop={stop} at={snapTick(playback.current.tick, score.frameRate, snapping)} commit={commit} />}
           <LoopEditor key={JSON.stringify([score.loop, rate])} score={score} commit={commit} />
@@ -260,6 +266,8 @@ function CueEditor({ score, cueId, snapping, commit, zone }: { score: Score; cue
   const cue = score.cues.find((c) => c.id === cueId)!;
   const rate = score.frameRate;
   const [time, setTime] = useState(formatTimecode(cueTick(cue), rate));
+  // An edit refreshes the texts in place: starting again would drop the field that is getting the focus.
+  useEffect(() => setTime(formatTimecode(cueTick(cue), rate)), [cue]);
   const commitTime = (el: HTMLInputElement) => {
     // Text nobody changed is not an edit, also when the cue starts between two frames and the text shows the frame before.
     if (time === formatTimecode(cueTick(cue), rate)) return;
@@ -306,6 +314,7 @@ function ChangeEditor({ score, cueId, change, commit }: { score: Score; cueId: s
     if (!commit(setChange(score, cue.id, next), "curve edit", el)) reset();
   };
   const reset = () => setPoints(change.points.map((p) => ({ frames: String(ticksToFrames(p.at, rate)), value: String(p.value) })));
+  useEffect(reset, [change]);
   return (
     <>
       {points.map((p, i) => (

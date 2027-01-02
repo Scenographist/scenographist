@@ -162,6 +162,73 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`Lights a
   expect(sent.filter((path) => path !== 'ops' && path !== 'undo')).toEqual([]);
 });
 
+for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`by keyboard at ${width} × ${height}: a light is aimed at an object in one step that Undo takes back, and a fade is set in seconds`, async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width, height });
+  const focus = { x: 0, y: 1, z: -1 };
+  const { read } = await open(page, context, `aim-${width}`, [...seedExhibition(), ...pieces.slice(0, 1), { type: 'add', object: { ...box('spot', 'Spot', 0), kind: 'fixture', group: 'lights', position: { x: -0.5, y: 2.75, z: 3 }, size: { width: 0.3, height: 0.4, depth: 0.3 },
+    params: { type: 'profile', mode: '1ch', channel: 2, universe: 1, address: 2, colour: '#fff1d6', purpose: 'Opening', positionId: 'gallery-bar', offset: 0.5, focus, beamAngle: 26 } } }], { bounds: exhibitionBounds });
+  const row = page.getByTestId('lights-row'), aimed = async () => (await read()).objects.find((o) => o.id === 'spot')!.params.focus;
+  await openRow(page, 'Lights and cues');
+  await select(page, 'Spot');
+  const choice = row.getByLabel('Aim at', { exact: true });
+  await choice.focus();
+  await choice.press('B'); await choice.press('ArrowUp'); await choice.press('ArrowDown');
+  await expect(choice).toHaveValue('bench-1');
+  expect(await aimed()).toEqual(focus);
+  await choice.press('Tab');
+  await expect(row.getByRole('button', { name: 'Aim', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(aimed).toEqual({ x: -2.5, y: 0.25, z: 1 });
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+  await expect(row.getByRole('button', { name: 'Aim', exact: true })).toBeFocused();
+  await expect(row.getByTestId('light-aim')).toHaveText('The focus is at the centre of Bench 1. The light does not follow if the object moves later.');
+  await expect(row.getByLabel('Focus x (m)', { exact: true })).toHaveValue('-2.5');
+  await fits(page);
+  await choice.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await shot(page, `aim-light-${width}`);
+  await page.getByRole('button', { name: 'Undo scene edit' }).click();
+  await expect.poll(aimed).toEqual(focus);
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+
+  await row.getByRole('button', { name: 'Timing and cue details' }).press('Enter');
+  await row.getByRole('list', { name: 'Cues', exact: true }).getByRole('button').first().press('Enter');
+  const three = row.getByRole('button', { name: '3 seconds', exact: true }), field = row.getByLabel('Fade time (seconds)'), frame = row.getByLabel('Point 1 frame');
+  await three.press('Enter');
+  await expect(three).toBeFocused();
+  await expect(three).toHaveAttribute('aria-pressed', 'true');
+  await expect(field).toHaveValue('3');
+  const rate = ((await read()).settings[PLAYBACK_SETTINGS_KEY] as Score).frameRate;
+  await expect(frame).toHaveValue(String(Math.round(3 * rate.num / rate.den)));
+  await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
+  await expect(field).toBeFocused();
+  await field.fill('2.51');
+  await field.press('Tab');
+  await expect(row.getByLabel('Trigger')).toBeFocused();
+  const kept = Math.round(2.51 * rate.num / rate.den);
+  await expect(frame).toHaveValue(String(kept));
+  await expect(row.getByTestId('fade-time-kept')).toContainText(`${kept} frames`);
+  await fits(page);
+  await axe(page, width < 768 ? '[data-testid="guided-sheet"]' : 'aside[aria-label="Precision"]');
+  // Longer than this 3 s score: taken, and said beside the buttons.
+  await row.getByRole('button', { name: '5 seconds', exact: true }).press('Enter');
+  await expect(frame).toHaveValue(String(Math.round(5 * rate.num / rate.den)));
+  await expect(row.getByTestId('fade-time-kept')).toContainText('The score is 3 s long');
+  await field.fill('-1');
+  await field.press('Enter');
+  await expect(row.getByTestId('fade-time-refused')).toBeInViewport();
+  await fits(page);
+  await field.fill('2.51');
+  await field.press('Enter');
+  await expect(frame).toHaveValue(String(kept));
+  await field.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await shot(page, `fade-time-${width}`);
+  await row.getByRole('button', { name: 'Save score' }).click();
+  await expect(row.getByTestId('rehearsal-dock-message')).toHaveText('Score saved');
+  const { cues } = (await read()).settings[PLAYBACK_SETTINGS_KEY] as Score;
+  expect(cues.flatMap((cue) => cue.changes.map((change) => change.points.at(-1)!.at))).toContain(Math.round(kept * rate.den * seconds(1) / rate.num));
+});
+
 test('an unsaved cue goes along to Field mode and to Rehearsal in the full workspace, and is saved there; one for a light that is gone does not stop a save', async ({ page, context }) => {
   const { read, write, sent } = await open(page, context, 'kept-cue', seedExhibition(), { bounds: exhibitionBounds }), row = page.getByTestId('lights-row');
   const before = JSON.stringify((await read()).settings['playback-score'] ?? null), bar = seedExhibition().flatMap((op) => op.type === 'add' && op.object.id === 'gallery-bar' ? [op.object] : [])[0];

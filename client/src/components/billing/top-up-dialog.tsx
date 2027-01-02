@@ -6,6 +6,7 @@ import { creditAmount } from "@/lib/credits";
 import { stripeRedirect } from "@/lib/plan-checkout";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
+import { cn } from "@/lib/utils";
 
 const touch = "min-h-11 sm:min-h-9 aria-disabled:cursor-default aria-disabled:opacity-50";
 const packName = (credits: number) => `${credits.toLocaleString("en-US")} ${credits === 1 ? "credit" : "credits"}`;
@@ -20,7 +21,7 @@ function problemOf(error: unknown) {
   return /nothing was charged/i.test(reason) ? reason : `${reason.replace(/[.\s]*$/, "")}. Nothing was charged.`;
 }
 
-function TopUpForm({ packs, expiresAfterDays, close }: { packs: Offers["packs"]; expiresAfterDays: number | null; close: () => void }) {
+function TopUpForm({ packs, expiresAfterDays, close, onLeave }: { packs: Offers["packs"]; expiresAfterDays: number | null; close: () => void; onLeave?: () => void }) {
   const [chosen, setChosen] = useState(packs[0].id);
   const pack = packs.find(({ id }) => id === chosen) ?? packs[0];
   const [opening, setOpening] = useState(false);
@@ -51,7 +52,9 @@ function TopUpForm({ packs, expiresAfterDays, close }: { packs: Offers["packs"];
       const { url } = await response.json() as { url: string };
       unanswered.current = null;
       // Closed meanwhile: the person no longer wants to pay.
-      if (!closed.current) stripeRedirect.go(url);
+      if (closed.current) return;
+      onLeave?.();
+      stripeRedirect.go(url);
     } catch (error) {
       const status = errorStatus(error);
       // 504: the server got no answer from Stripe.
@@ -98,20 +101,24 @@ function TopUpForm({ packs, expiresAfterDays, close }: { packs: Offers["packs"];
   );
 }
 
-/** Opens the purchase of credits. Nothing at all while credits are not on sale. */
-export function AddCreditsButton({ label = "Add credits" }: { label?: string }) {
+/**
+ * Opens the purchase of credits. Nothing at all while credits are not on sale. `quiet` is for a line among other buttons,
+ * `onOpen` for a place that could go away while it is open, and `onLeave` runs just before the payment page opens.
+ */
+export function AddCreditsButton({ label = "Add credits", quiet = false, onOpen, onLeave }: { label?: string; quiet?: boolean; onOpen?: (open: boolean) => void; onLeave?: () => void }) {
   const { packs, data } = useCreditOffers();
   const [open, setOpen] = useState(false);
+  const show = (next: boolean) => { setOpen(next); onOpen?.(next); };
   if (!packs.length) return null;
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button className={touch}>{label}</Button></DialogTrigger>
+    <Dialog open={open} onOpenChange={show}>
+      <DialogTrigger asChild><Button {...(quiet && { size: "sm", variant: "outline" })} className={cn(touch, quiet && "border-primary text-primary")}>{label}</Button></DialogTrigger>
       <DialogContent className="max-h-[100dvh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-serif text-3xl font-normal">Add credits</DialogTitle>
           <DialogDescription>Your plan stays the same. What you buy is added to the credits you have.</DialogDescription>
         </DialogHeader>
-        <TopUpForm packs={packs} expiresAfterDays={data!.expiresAfterDays} close={() => setOpen(false)} />
+        <TopUpForm packs={packs} expiresAfterDays={data!.expiresAfterDays} close={() => show(false)} onLeave={onLeave} />
       </DialogContent>
     </Dialog>
   );

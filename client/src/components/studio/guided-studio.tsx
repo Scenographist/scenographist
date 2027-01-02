@@ -43,6 +43,7 @@ import { hasNativeGeometry } from "./native-starters";
 import { Viewport, type CameraPose, type ViewportExtras, type ViewportTool } from "./viewport";
 import { ARROW_STEPS, editable, guidedNextAction, nudge, WORKSPACE_NAMES, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import type { StudioMode } from "./mode-panels";
+import { NoCreditsLine } from "./no-credits";
 import { ObjectBar, SeveralBar } from "./object-bar";
 import { ExplodeSlider, partParams } from "./part-view";
 import { PrecisionPanel, PrecisionRows, type PrecisionAt, type PrecisionPlace } from "./precision-panel";
@@ -175,7 +176,7 @@ export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
   project, precision, onPrecision, talk, panels, parts, onMenu, moved,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, onPay, extras,
 }: {
   scene: Scene;
   selected: string[];
@@ -242,6 +243,8 @@ export function GuidedStudio({
   askWaiting?: boolean | "answer" | "changed";
   /** Why the last request failed, until the next one. */
   askFailed?: string | null;
+  /** Just before the payment page for credits opens in this tab. */
+  onPay?: () => void;
   /** The open proposal's outlines. */
   extras?: ViewportExtras;
 }) {
@@ -519,6 +522,13 @@ export function GuidedStudio({
     setPanelOpen(true);
     if (panelOpen) sizeFields.current?.querySelector("input")?.focus();
   }, [object, panelOpen, mobile]);
+  // With no credits available. Without a size to change, as for a locked object, it is the list that helps.
+  const editByHand = () => {
+    if (sizable && !fixed) return openPanel();
+    if (!mobile) return onPrecision({ at: "objects" });
+    revealList();
+    requestAnimationFrame(() => { if (!list.current?.focusRow()) toolsButton.current?.focus(); });
+  };
   const selectFromList = useCallback((id: string, extend: boolean, quiet = false) => {
     // Space and Shift+click can leave one object selected too: the list stays then as well.
     const next = !extend ? [id] : selected.includes(id) ? selected.filter((other) => other !== id) : [...selected, id];
@@ -1193,7 +1203,7 @@ export function GuidedStudio({
           onHide={mobile ? undefined : () => { quietScenes.add(scene.id); setQuiet(true); }} after={() => mobile ? toolsPanel.current?.querySelector<HTMLElement>("button") ?? null : toolsButton.current} />
       </InSlot>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
-      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{ask}</AskShown.Provider></InSlot></div>}
+      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}><NoCreditsLine onByHand={editByHand} announce={announce} onLeave={onPay} />{ask}</AskShown.Provider></InSlot></div>}
       </div>
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
       {talkBeside && <ConversationPanel ref={talkPanel} id={`${ids}-talk`} name={talk!.name} onClose={closeTalk}>{talk!.content}</ConversationPanel>}

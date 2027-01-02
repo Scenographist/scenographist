@@ -69,13 +69,17 @@ function closure(manifest, seeds, edges, blocked = new Set()) {
   return seen;
 }
 
-/** The emitted files (chunk file and its CSS) of a set of manifest keys, each once. */
+/**
+ * The emitted files of a set of manifest keys, each once: the chunk file, its
+ * CSS, and the scripts it loads by address, such as the PDF reader's worker.
+ */
 function filesOf(manifest, keys) {
   const files = new Set();
   for (const key of keys) {
     const chunk = manifest[key];
     if (typeof chunk.file === 'string') files.add(chunk.file);
     for (const css of chunk.css ?? []) files.add(css);
+    for (const asset of chunk.assets ?? []) if (/\.m?js$/.test(asset)) files.add(asset);
   }
   return files;
 }

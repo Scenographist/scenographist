@@ -24,6 +24,28 @@
       "note": "Publisher repository licence read; locked tarball and retention decision still need verification."
     },
     {
+      "id": "pdfjs-dist",
+      "version": "6.5.438",
+      "class": "SELF-HOST",
+      "runsIn": "browser, only once a PDF opens",
+      "license": "Apache-2.0",
+      "source": "https://www.npmjs.com/package/pdfjs-dist/v/6.5.438",
+      "status": "verified",
+      "checkedOn": "2026-12-27",
+      "publisher": "Mozilla",
+      "note": "Owner approved this exact version on 27 December 2026 (in chat). Licence read from the npm tarball pinned in package-lock.json. The package also carries parts under other licences: those served are listed in client/public/third-party/pdfjs.txt (BSD, MIT, CC0-1.0). Not served, and left out by vite.config.ts: Liberation Sans, which is GPL-2.0 with a font exception, and the QuickJS script engine."
+    },
+    {
+      "id": "@napi-rs/canvas",
+      "version": "1.2.1",
+      "class": "BUILD",
+      "runsIn": "not used by the app; npm installs it where it can",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/@napi-rs/canvas/v/1.2.1",
+      "status": "unverified",
+      "note": "Optional dependency of pdfjs-dist for drawing in Node, and optional peer of jsdom, which uses it in client tests when present. In no client or Worker bundle: the build gives the same files without it. The licence is the one npm states; what its native binary contains was not reviewed."
+    },
+    {
       "id": "node",
       "version": "22.23.5",
       "class": "SELF-HOST",

@@ -4,7 +4,7 @@ import { CREDIT_LOTS_LISTED, type CreditLot, type FundedCredits } from "@shared/
 import { TokenHistory, creditDate } from "@/components/billing/token-history";
 import { Button } from "@/components/ui/button";
 import { CREDITS_KEY, useCreditAccount } from "@/hooks/use-credit-account";
-import { creditAmount } from "@/lib/credits";
+import { creditAmount, DISPUTED, isShort, noneLeft, OWED } from "@/lib/credits";
 
 /** Where credits came from, as the ledger records it. Anything else is "Other". */
 const ORIGINS: Record<string, string> = { monthly_grant: "Monthly", top_up: "Bought", signup_grant: "Free", restored: "Given back" };
@@ -69,8 +69,7 @@ function Note({ testId, children }: { testId?: string; children: ReactNode }) {
 
 function Funded({ account, readAt }: { account: FundedCredits; readAt: number }) {
   const { available, reserved, spent, debt = 0, frozen, lots, held } = account;
-  // A refund takes its credits back even while a request has them reserved.
-  const short = !!lots && !isCut(lots) && lots.reduce((sum, lot) => sum + lot.remaining, 0) < reserved;
+  const short = isShort(account);
   const figures: [string, number][] = [["Available", available], ["Reserved", reserved], ["Spent", spent]];
   if (debt > 0) figures.push(["Owed", debt]);
   return (
@@ -79,10 +78,10 @@ function Funded({ account, readAt }: { account: FundedCredits; readAt: number })
         {figures.map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{creditAmount(amount)}</dd></div>)}
       </dl>
       {/* More than one of these can be true at once. */}
-      {frozen && <p className="text-sm" data-testid="credit-disputed">A payment on this account is disputed. New paid work is paused until the dispute is decided.</p>}
-      {debt > 0 && <p className="text-sm" data-testid="credit-debt">A payment was taken back after its credits were used. New credits cover what is owed first, and new paid work is paused until then.</p>}
+      {frozen && <p className="text-sm" data-testid="credit-disputed">{DISPUTED}</p>}
+      {debt > 0 && <p className="text-sm" data-testid="credit-debt">{OWED}</p>}
       {!available && !debt && <p className="text-sm" data-testid="credit-none">
-        {short ? "More credits are reserved than are left, because credits were taken back." : reserved > 0 ? "Every credit left is reserved for requests that are not settled yet." : "No credits are left."} Manual scene editing is available.
+        {noneLeft(account)} Manual scene editing is available.
       </p>}
       {!!held?.count && <Note testId="text-held-credits">
         {held.count === 1 ? "1 request" : `${held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. If a result could not be put in its scene, they can also go back by themselves after 7 days. Nothing runs again.
